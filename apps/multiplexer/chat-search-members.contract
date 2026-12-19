@@ -53,6 +53,8 @@ members Multiplexer
     jumpEvent = event
     jumpedTo = ""
     jumpMissed = ""
+    olderFirst = ""
+    olderAsked = ""
     chatSearching = false
     chatSearchFocused = false
     blur()

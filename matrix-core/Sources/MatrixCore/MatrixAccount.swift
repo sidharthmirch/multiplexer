@@ -368,7 +368,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // the list learns a kept delivery of the chat's newest message only from its open chat.
         if items.newestForPreview()?.isDelivered == true { notify(.rooms) }
         // the rest of the chat's first screen comes behind it; the chat hears when it is in.
-        live.startFill(to: limit) { [weak self] paged in if paged { self?.notify(.room(roomId)) } }
+        live.startFill(to: limit) { [weak self] in self?.notify(.room(roomId)) }
         return live
     }
 
@@ -700,6 +700,8 @@ final class LiveTimeline: @unchecked Sendable {
     private var pagedToReceipt: String?
     /// The opening's page back to a full first screen, while it runs (`startFill`).
     private var fill: Task<Void, Never>?
+    /// The items' reset count when a fill last ended: a reset since makes the chat fill again.
+    private var filledAtReset: Int?
 
     init(timeline: Timeline, items: TimelineItems, handle: TaskHandle) {
         self.timeline = timeline
@@ -750,21 +752,26 @@ final class LiveTimeline: @unchecked Sendable {
     var isFilling: Bool { lock.withLock { fill != nil } }
 
     /// Pages back, behind the opened chat, until it shows its last `count` messages (or the room's
-    /// first); `done` says whether the screen needs a refresh. Paging back for older messages or to an event waits
-    /// for it, so two page-backs never run at once.
-    func startFill(to count: Int, done: @escaping @Sendable (Bool) -> Void) {
+    /// first); `done` runs when the fill ends (even offline or without new messages) so `settling`
+    /// clears. Paging back for older messages or to an event waits for it, so two page-backs never
+    /// run at once.
+    func startFill(to count: Int, done: @escaping @Sendable () -> Void) {
         let missing = count - shown(limit: count).count
         guard missing > 0, !reachedStart, !items.reachesCut else { return }
         lock.withLock {
-            guard fill == nil else { return }
+            guard fill == nil, filledAtReset != items.resetCount else { return }
             fill = Task { [weak self] in
                 guard let self else { return }
-                let before = self.items.messages().count
+                let resets = self.items.resetCount
                 try? await self.pageBack(until: missing, quiet: 0.15)
                 self.widen(toLast: count)
-                self.lock.withLock { self.fill = nil }
-                // the last page can reach the start without adding a message, and no fill runs again after it.
-                done(self.items.messages().count > before || self.atStart)
+                self.lock.withLock {
+                    self.fill = nil
+                    self.filledAtReset = resets
+                }
+                // Always notify when a fill ends (including offline, failure, or reaching the start
+                // with no new message) so `settling` clears; `filledAtReset` stops it repeating.
+                done()
             }
         }
     }

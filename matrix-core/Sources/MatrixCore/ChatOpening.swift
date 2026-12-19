@@ -23,7 +23,7 @@ extension MatrixAccount {
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
         // a timeline reset (a sync with a gap, as a new device's first sync or a return after a long
         // time away has) leaves only the newest messages: the chat fills its first screen again.
-        live.startFill(to: limit) { [weak self] paged in if paged { self?.notify(.room(roomId)) } }
+        live.startFill(to: limit) { [weak self] in self?.notify(.room(roomId)) }
         if !early { await live.waitForFill() }
         if live.isFilling {
             let firstUnread = try? await firstUnread(roomId: roomId, pageBack: false, timeout: timeout)

@@ -23,7 +23,7 @@ final class OlderMessagesTests: XCTestCase {
 
     func testTheOpeningsFillNeitherHoldsNorUndoesAScrollUp() async throws {
         let (live, pages) = open(loaded: 1...70, showing: 20)
-        live.startFill(to: 30) { _ in }
+        live.startFill(to: 30) {}
         try await live.showOlder(20)
         XCTAssertTrue(live.isFilling)
         await live.waitForFill()
@@ -35,14 +35,52 @@ final class OlderMessagesTests: XCTestCase {
         let (live, pages) = open(loaded: 1...5, showing: 20)
         XCTAssertFalse(live.atStart)
         let finished = expectation(description: "the opening asks for a fresh screen")
-        live.startFill(to: 20) { changed in
-            XCTAssertTrue(changed)
+        live.startFill(to: 20) {
+            XCTAssertFalse(live.isFilling)
             finished.fulfill()
         }
         await fulfillment(of: [finished], timeout: 3)
         XCTAssertEqual(pages.asked, 1)
         XCTAssertEqual(shown(live), Array(1...5))
         XCTAssertTrue(live.atStart)
+    }
+
+    func testFillNotifiesWhenPageBackFailsAndDoesNotRepeatUntilReset() async {
+        let (live, pages) = open(loaded: 1...5, showing: 20, error: PageError.offline)
+        let first = expectation(description: "a failed fill still notifies so settling clears")
+        live.startFill(to: 20) {
+            XCTAssertFalse(live.isFilling)
+            first.fulfill()
+        }
+        await fulfillment(of: [first], timeout: 3)
+        XCTAssertEqual(pages.asked, 1)
+        XCTAssertFalse(live.atStart)
+
+        live.startFill(to: 20) { XCTFail("a fill should not repeat on the same reset after failing") }
+        XCTAssertFalse(live.isFilling)
+        XCTAssertEqual(pages.asked, 1)
+
+        live.items.onUpdate(diff: [.reset(values: (11...15).map(Row.init))])
+        let afterReset = expectation(description: "a reset timeline fills again")
+        live.startFill(to: 20) { afterReset.fulfill() }
+        await fulfillment(of: [afterReset], timeout: 3)
+        XCTAssertEqual(pages.asked, 2)
+    }
+
+    func testFillNotifiesWhenPageBackAddsNothingWithoutStart() async {
+        let (live, pages) = open(loaded: 1...5, showing: 20, reachesStart: false)
+        let finished = expectation(description: "a fill that finds no messages or start still notifies")
+        live.startFill(to: 20) {
+            XCTAssertFalse(live.isFilling)
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 10)
+        XCTAssertEqual(pages.asked, 20)
+        XCTAssertFalse(live.atStart)
+
+        live.startFill(to: 20) { XCTFail("a fill should not repeat on the same reset after finding nothing") }
+        XCTAssertFalse(live.isFilling)
+        XCTAssertEqual(pages.asked, 20)
     }
 
     func testTooFewLoadedPagesBackAndWaitsForItsMessages() async throws {
@@ -78,8 +116,9 @@ final class OlderMessagesTests: XCTestCase {
         XCTAssertTrue(live.atStart)
     }
 
-    private func open(loaded: ClosedRange<Int>, showing: Int, older: ClosedRange<Int>? = nil) -> (LiveTimeline, Pages) {
-        let items = TimelineItems(me: "@me:example.org"), pages = Pages(items, older)
+    private func open(loaded: ClosedRange<Int>, showing: Int, older: ClosedRange<Int>? = nil,
+                      reachesStart: Bool = true, error: Error? = nil) -> (LiveTimeline, Pages) {
+        let items = TimelineItems(me: "@me:example.org"), pages = Pages(items, older, reachesStart: reachesStart, error: error)
         items.onUpdate(diff: [.reset(values: loaded.map(Row.init))])
         let live = LiveTimeline(timeline: pages, items: items, handle: Handle(noHandle: .init()))
         live.show(last: showing)
@@ -89,15 +128,21 @@ final class OlderMessagesTests: XCTestCase {
     private func shown(_ live: LiveTimeline) -> [Int] { live.shown(limit: 20).compactMap { Int($0.id) } }
 }
 
-/// A timeline whose one older page reaches the room's start; its diffs come after the call returns.
+private enum PageError: Error { case offline }
+
+/// A timeline whose one older page reaches the room's start (unless configured otherwise); its diffs come after the call returns.
 private final class Pages: Timeline, @unchecked Sendable {
     private let items: TimelineItems
     private var older: ClosedRange<Int>?
+    private let reachesStart: Bool
+    private let error: Error?
     private(set) var asked = 0
 
-    init(_ items: TimelineItems, _ older: ClosedRange<Int>?) {
+    init(_ items: TimelineItems, _ older: ClosedRange<Int>?, reachesStart: Bool = true, error: Error? = nil) {
         self.items = items
         self.older = older
+        self.reachesStart = reachesStart
+        self.error = error
         super.init(noHandle: .init())
     }
 
@@ -105,13 +150,14 @@ private final class Pages: Timeline, @unchecked Sendable {
 
     override func paginateBackwards(numEvents: UInt16) async throws -> Bool {
         asked += 1
-        guard let page = older else { return true }
+        if let error { throw error }
+        guard let page = older else { return reachesStart }
         older = nil
         Task { [items] in
             try? await Task.sleep(nanoseconds: 100_000_000)
             items.onUpdate(diff: page.reversed().map { .pushFront(value: Row($0)) })
         }
-        return true
+        return reachesStart
     }
 }
 
