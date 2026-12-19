@@ -1093,7 +1093,9 @@ component Multiplexer
     now = performanceNow()
     heldY = frame(`message-${id}`).y
     heldHeight = min(320, frame(`message-${id}`).height)
-    heldWidth = frame(`message-${id}`).width
+    // Let text size itself as in the transcript, up to 80% of the row inside its two 12pt insets.
+    // The drawn bubble's width can be too tight when used as a new line-breaking constraint.
+    heldWidth = (frame(`row-${id}`).width - 24) * 0.8
     held = id
     heldKind = "text"
     heldBody = body
@@ -2388,13 +2390,14 @@ component Multiplexer
               column keycapture=menuKey position="absolute" inset=0 z-index=30 testId="message-menu"
                 -exact-exit-animation="menuOut 180ms ease-in both"
                 // the blur reaches past the screen's top and bottom edges too: under the status bar and the home indicator.
-                button press=letGo aria-label="Close" position="absolute" top=-120 left=0 right=0 bottom=-60 backgroundMaterial="thin" testId="close-menu"
+                button appearance="none" press=letGo aria-label="Close" position="absolute" top=-120 left=0 right=0 bottom=-60 backgroundMaterial="thin" testId="close-menu"
                   animation="menuDim 240ms ease-out both"
-                column position="absolute" left=12 right=12 gap=10 align-items=(heldOwn ? "flex-end" : "flex-start")
+                // Only the three visible parts take touches. The gaps and sides belong to Close.
+                column pointer-events="none" position="absolute" left=12 right=12 gap=10 align-items=(heldOwn ? "flex-end" : "flex-start")
                   padding-left=(thread.group and not heldOwn ? 36 : 0)
                   top=max(76, min(heldY - 64, viewport.height - heldShown - min(heldMenuHeight, heldMenuRoom) - 120))
                   // Beeper's six, then "+" for every emoji.
-                  row gap=2 padding=6 border-radius=28 backgroundMaterial="glass" testId="quick-reactions"
+                  row pointer-events="auto" gap=2 padding=6 border-radius=28 backgroundMaterial="glass" testId="quick-reactions"
                     transform-origin=(heldOwn ? "100% 100%" : "0% 100%") animation=menuPopMotion
                     for k in quickReactions key=k
                       // fixed as Beeper's, a little larger at the largest text sizes, so the bar fits the screen.
@@ -2408,7 +2411,7 @@ component Multiplexer
                   // video's poster, a sticker) or a file.
                   if heldKind == "photo" or heldKind == "video" or heldKind == "sticker"
                     // the margin keeps the menu clear of the picture, which the host enlarges.
-                    view contextTarget=`${heldKind}-${held}` contextMagnify=true width=(heldWidth * heldScale) height=(heldHeight * heldScale)
+                    view pointer-events="auto" contextTarget=`${heldKind}-${held}` contextMagnify=true width=(heldWidth * heldScale) height=(heldHeight * heldScale)
                       max-width="100%" border-radius=(heldKind == "sticker" ? 0 : 18) overflow="hidden" position="relative"
                       background-color=(heldKind == "sticker" ? "transparent" : (heldKind == "video" ? "media.backdrop" : "-exact-secondary-background"))
                       margin-bottom=14 testId="held-photo"
@@ -2426,7 +2429,7 @@ component Multiplexer
                             justify-content="center"
                             image "symbol:play-fill" font-size="min(-exact-title2, 24px)" color="media.ink" margin-left=3
                   else if heldKind == "file"
-                    column contextTarget=`file-${held}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-file"
+                    column pointer-events="auto" contextTarget=`file-${held}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-file"
                       match heldMessage
                         case some(m)
                           FileBubble(appearance=appearance, name=m.fileName, size=m.fileSize, outgoing=m.isOwn, progress=-1, opening=false,
@@ -2434,7 +2437,7 @@ component Multiplexer
                         case none
                           view
                   else if heldKind == "voice"
-                    column contextTarget=`voice-${held}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-voice"
+                    column pointer-events="auto" contextTarget=`voice-${held}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-voice"
                       match heldMessage
                         case some(m)
                           VoiceStill(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, speed=voiceSpeed, dimmed=false,
@@ -2442,11 +2445,11 @@ component Multiplexer
                         case none
                           view
                   else if heldBig
-                    column contextTarget=`message-${held}` contextMagnify=true width=heldWidth max-width="100%" testId="held-emoji"
+                    column pointer-events="auto" contextTarget=`message-${held}` contextMagnify=true max-width=heldWidth testId="held-emoji"
                       BigEmoji(body=heldBody, dimmed=false, identifier="held-big-emoji")
                   else
                     // a bubble cut at the cap keeps round corners where it is cut.
-                    column contextTarget=`message-${held}` contextMagnify=true width=heldWidth max-width="100%" max-height=heldCap overflow="hidden"
+                    column pointer-events="auto" contextTarget=`message-${held}` contextMagnify=true max-width=heldWidth max-height=heldCap overflow="hidden"
                       animation=menuLiftMotion
                       border-radius=(heldHeight > heldCap ? 20 : 0)
                       padding-bottom=6.65
@@ -2458,7 +2461,8 @@ component Multiplexer
                               LinkBalloon(appearance=appearance, runs=hm.runs, linkOnly=hm.linkOnly, site=hm.linkSite,
                                 preview=p, outgoing=heldOwn, tail=heldTail, dimmed=false, identifier="held-bubble", open=letGoLink)
                             case none
-                              Balloon(appearance=appearance, body=heldBody, outgoing=heldOwn, tail=heldTail, dimmed=false, identifier="held-bubble")
+                              RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, tail=heldTail, dimmed=false,
+                                identifier="held-bubble", open=letGoLink, shift=0, shiftMotion="none")
                         case none
                           Balloon(appearance=appearance, body=heldBody, outgoing=heldOwn, tail=heldTail, dimmed=false, identifier="held-bubble")
                   // the emoji sheet hides the actions, as Beeper's does: they would show through it.
