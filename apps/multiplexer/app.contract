@@ -1583,6 +1583,7 @@ component Multiplexer
                         flex-shrink=0
                         if m.showName
                           text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=14 margin-bottom=2
+                            overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                         // a video shows its poster here, a sticker its picture.
                         if m.isImage or m.isVideo or m.isSticker
                           view width=`${m.photoWidth}rem` max-width="80%"
@@ -1923,7 +1924,7 @@ component Multiplexer
                               press=showReplies(m.replyEvent, m.replyName, m.replyBody), message=m.id)
                           if m.showName
                             text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=(thread.group ? 50 : 14)
-                              margin-bottom=2
+                              margin-bottom=2 overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           // in a group, the sender's picture sits beside the last bubble of their run.
                           row position="relative" max-width="80%" min-width=0
                             margin-left=(m.isOwn ? 0 : replyInset(m)) margin-right=(m.isOwn ? replyInset(m) : 0)
@@ -2191,6 +2192,7 @@ component Multiplexer
                             DayHeader(time=m.time, now=shown, offset=time.utcOffset, identifier=`reply-time-${m.id}`)
                           if thread.group and not m.isOwn
                             text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding="0 14px 2px"
+                              overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           column max-width="80%" min-width=0 align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2
                             id=`focus-${m.id}` testId=`focus-${m.id}` opacity=(flying and flightId == m.presentationId ? 0 : 1)
                             animation=(entering and m.presentationId == lastKey ? "incoming 250ms cubic-bezier(.2,.8,.25,1) both" : "none")
