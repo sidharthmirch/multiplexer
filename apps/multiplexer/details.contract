@@ -346,10 +346,17 @@ component VideoPlayer
 component OlderLine
   props
     atStart: bool
+    failed: bool
+    retry: action
   view
     row align-self="stretch" justify-content="center" padding="8px 0 12px" testId="older-line"
       if atStart
         text "Start of the chat" font="-exact-footnote" color="-exact-secondary-label" testId="chat-start"
+      else if failed
+        row align-items="center" gap=8
+          text "Couldn’t load older messages." font="-exact-footnote" color="-exact-secondary-label"
+          button press=retry min-height=44 testId="retry-older"
+            text "Retry"
       else
         view position="relative"
           text "Start of the chat" font="-exact-footnote" opacity=0 aria-hidden=true

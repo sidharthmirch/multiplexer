@@ -731,7 +731,7 @@ final class LiveTimeline: @unchecked Sendable {
     var isFilling: Bool { lock.withLock { fill != nil } }
 
     /// Pages back, behind the opened chat, until it shows its last `count` messages (or the room's
-    /// first); `done` says whether it brought more messages. Paging back for older messages or to an event waits
+    /// first); `done` says whether the screen needs a refresh. Paging back for older messages or to an event waits
     /// for it, so two page-backs never run at once.
     func startFill(to count: Int, done: @escaping @Sendable (Bool) -> Void) {
         let missing = count - shown(limit: count).count
@@ -744,8 +744,8 @@ final class LiveTimeline: @unchecked Sendable {
                 try? await self.pageBack(until: missing, quiet: 0.15)
                 self.widen(toLast: count)
                 self.lock.withLock { self.fill = nil }
-                // only news makes the chat ask again, so a fill that finds nothing more ends there.
-                done(self.items.messages().count > before)
+                // the last page can reach the start without adding a message, and no fill runs again after it.
+                done(self.items.messages().count > before || self.atStart)
             }
         }
     }

@@ -31,6 +31,20 @@ final class OlderMessagesTests: XCTestCase {
         XCTAssertEqual(pages.asked, 0)
     }
 
+    func testFillReportsTheStartEvenWithoutAnotherMessage() async {
+        let (live, pages) = open(loaded: 1...5, showing: 20)
+        XCTAssertFalse(live.atStart)
+        let finished = expectation(description: "the opening asks for a fresh screen")
+        live.startFill(to: 20) { changed in
+            XCTAssertTrue(changed)
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(pages.asked, 1)
+        XCTAssertEqual(shown(live), Array(1...5))
+        XCTAssertTrue(live.atStart)
+    }
+
     func testTooFewLoadedPagesBackAndWaitsForItsMessages() async throws {
         let (live, pages) = open(loaded: 46...70, showing: 20, older: 1...45)
         try await live.showOlder(20)
