@@ -57,7 +57,7 @@ const shownGifs = new Map<string, KlipyItem>();
 // what modules/apple/Matrix.swift answers. a refused sign-in names its problem;
 // this module says it to the person.
 type SignInAnswer = { ok: boolean; problem: string; detail: string };
-// every chat (listed: the list shows it under the filter and the network), the network's pinned
+// every chat (listed: the list shows it under the filter), the inbox's pinned
 // chats' ids in pin order, and the filter sheet's networks and each list's unread chats.
 // oneToOne: a chat with one other person.
 type RoomsAnswer = {
@@ -500,13 +500,10 @@ const sources: Sources = {
     useStore(session.store);
     return { userId: session.userId, resolved: true };
   },
-  // matrixcore answers every capsule list under the filter (list: "" scoped); network: one
-  // network's chats, or "" for every network; community: one community's chats instead, a space's
-  // id or "". The contract's chatList picks inbox/Archive/Low Priority/Reminders without refetch.
-  // inbox+all: pinned chats leave the rows for the grid (listedRooms).
-  loadRoomsByRecency: async ([userId, filter, network, community, label], _store, storage, native): Promise<Result<'loadRoomsByRecency'>> => {
+  // One answer per account and menu filter. The view picks the list and scope.
+  loadRoomsByRecency: async ([userId, filter], _store, storage, native): Promise<Result<'loadRoomsByRecency'>> => {
     if (userId === '' || !native?.available) {
-      return { cached: false, owner: userId, filter, network, community, list: '', label, rooms: [], pinned: [], networks: [], communities: [], unread: 0,
+      return { cached: false, owner: userId, filter, rooms: [], pinned: [], networks: [], communities: [], unread: 0,
         archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
     }
     native.watch('rooms'); // Matrix.swift says when a room's last message or the list changes
@@ -515,12 +512,12 @@ const sources: Sources = {
     if (store && !triedInbox) {
       triedInbox = true;
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
-      if (saved && saved.owner === userId && saved.filter === filter && saved.network === network &&
-          saved.community === community && saved.label === label && Array.isArray(saved.rooms) && saved.rooms.length) {
+      if (saved && saved.owner === userId && saved.filter === filter &&
+          Array.isArray(saved.rooms) && Array.isArray(saved.rooms[0]?.spaces)) {
         return { ...saved, cached: true };
       }
     }
-    const answer = (await native.later({ op: 'rooms', filter, network, community, list: '', label })) as RoomsAnswer;
+    const answer = (await native.later({ op: 'rooms', filter })) as RoomsAnswer;
     if (store !== snapshotStore) throw new Error('session changed');
     // a 411-chat answer exceeded the phone's 100 ms turn budget. split row construction
     // across turns, including pin lookups and reminder selection.
@@ -550,12 +547,12 @@ const sources: Sources = {
     // a newer native answer may finish its batches first.
     if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
     const result = {
-      cached: false, owner: userId, filter, network, community, list: '', label, networks: answer.networks, communities: answer.communities, unread: answer.unread,
+      cached: false, owner: userId, filter, networks: answer.networks, communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
       rooms,
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),
     };
-    if (snapshot === latestRoomSnapshot && !label && store) {
+    if (snapshot === latestRoomSnapshot && store) {
       // device contacts are memory-only, including the lead name of a merged chat.
       const safe = originalNames.size === 0 ? result : {
         ...result,

@@ -27,7 +27,7 @@ test('a large inbox keeps native row and pin order across batch boundaries', asy
       rooms, pinned: ['410', 'missing', '40'], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0,
     }),
   };
-  const list = await answer('loadRoomsByRecency', ['owner', '', '', '', ''], {} as never, {} as never, native as never);
+  const list = await answer('loadRoomsByRecency', ['owner', 'all'], {} as never, {} as never, native as never);
   expect(list.rooms.map((room) => room.id)).toEqual(rooms.map((room) => room.id));
   expect(list.rooms[40].initials).toBe('FL');
   expect(list.rooms[40]).not.toHaveProperty('oneToOne');
@@ -48,11 +48,12 @@ test('an older inbox answer arriving last cannot reconcile reminders again', asy
     later: async () => (++requests === 1 ? older : empty),
   };
   const storage = { fs: { readFile: async () => { reconciliations++; return new TextEncoder().encode('{}'); } } };
-  const load = () => answer('loadRoomsByRecency', ['owner', '', '', '', ''], {} as never, storage as never, native as never);
-  const first = load();
-  await load();
+  const load = (filter: string) =>
+    answer('loadRoomsByRecency', ['owner', filter], {} as never, storage as never, native as never);
+  const first = load('all');
+  expect((await load('unread')).filter).toBe('unread');
   resolveOlder(empty);
-  await first;
+  expect((await first).filter).toBe('all');
   expect(reconciliations).toBe(1);
 });
 
@@ -67,7 +68,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'saveSnapshot') disk.set(roomId, text);
       if (op === 'rooms') {
         requests++;
-        return { rooms: [{ id: 'chat', name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+        return { rooms: [{ id: 'chat', spaces: ['space'], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -77,7 +78,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
     },
   };
   const params = [{} as never, {} as never, native as never] as const;
-  const inbox = (filter = 'all') => answer('loadRoomsByRecency', ['returning', filter, '', '', ''], ...params);
+  const inbox = (filter = 'all') => answer('loadRoomsByRecency', ['returning', filter], ...params);
   const chat = () => answer('loadMessages', ['chat', true, 'First Last', 0, 'matrix', 'thread'], ...params);
   await answer('currentSession', [], ...params);
   expect((await inbox()).rooms[0].name).toBe('Device Contact');
@@ -91,6 +92,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(requests).toBe(1);
   expect(first.rooms[0].lastMessage).toBe('hello');
   expect(first.cached).toBe(true);
+  expect(first.rooms[0].spaces).toEqual(['space']);
   expect(first.rooms[0].name).toBe('First Last');
   expect(first.pinned[0].initials).toBe('FL');
   const kept = await chat();
@@ -104,10 +106,16 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(live.openAtUnread).toBe(false);
   expect((await inbox()).cached).toBe(false);
   expect(requests).toBe(2);
-  await answer('signOut', [], ...params);
-  await answer('currentSession', [], ...params);
-  expect((await inbox('unread')).cached).toBe(false);
-  expect(requests).toBe(3);
+  // Old snapshots may have listed only one network, even under All.
+  const saved = JSON.parse(disk.get('')!);
+  for (const stale of [{ ...saved, filter: 'unread' }, { ...saved, owner: 'other' },
+    { ...saved, network: 'signal', rooms: [{ id: 'chat', listed: false }] }]) {
+    await answer('signOut', [], ...params);
+    disk.set('', JSON.stringify(stale));
+    await answer('currentSession', [], ...params);
+    expect((await inbox()).cached).toBe(false);
+  }
+  expect(requests).toBe(5);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
@@ -177,4 +185,34 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
   expect(writes).toHaveLength(2);
   expect(JSON.parse(writes[1]).messages).toHaveLength(40);
   await answer('signOut', [], ...params);
+});
+
+test('one unscoped rooms answer serves network, space and overlapping label choices', async () => {
+  const row = { listed: true, name: 'Chat', networks: ['signal'], spaces: ['space'], mergeRooms: [] };
+  const pair = { ...row, id: 'pair', networks: ['signal', 'whatsapp'], mergeRooms: [{ id: 'left' }, { id: 'right' }], open: 'left' };
+  const rooms = [pair, { ...row, id: 'right', listed: false }, { ...row, id: 'single' },
+    { ...row, id: 'old', networks: ['whatsapp'], archived: true }, { ...row, id: 'pin', spaces: [] }];
+  const requests: unknown[] = [];
+  const native = { available: true, watch() {}, async later(request: { op: string }) {
+    if (request.op === 'labels') return { labels: [{ id: 'a', rooms: ['right', 'single', 'old'] }, { id: 'b', rooms: ['single'] }] };
+    requests.push(request);
+    return { rooms, pinned: ['pin', 'pair'], communities: [], networks: [] };
+  } };
+  const params = [{} as never, {} as never, native as never] as const;
+  const list = await answer('loadRoomsByRecency', ['owner', 'all'], ...params);
+  const { labels } = await answer('loadLabels', ['owner'], ...params);
+  // Expected rows and pin order from Inbox.on(network:), Inbox.on(community:) and labelInbox.
+  const visible = list.rooms.filter(r => r.listed);
+  const signal = visible.filter(r => r.networks.includes('signal'));
+  const whatsapp = visible.filter(r => r.networks.includes('whatsapp'));
+  const space = visible.filter(r => r.spaces.includes('space'));
+  const pins = (scope: typeof visible) => list.pinned.filter(p => scope.some(r => r.id === p.id)).map(p => p.id);
+  expect(pins(signal)).toEqual(['pin', 'pair']);
+  expect(pins(space)).toEqual(['pair']);
+  expect(whatsapp.map(r => r.id)).toEqual(['pair', 'old']);
+  expect(whatsapp[0].open).toBe('left');
+  expect(whatsapp.filter(r => r.archived).map(r => r.id)).toEqual(['old']);
+  expect(labels.map(l => visible.filter(r => l.rooms.includes(r.id) || r.mergeRooms.some(m => l.rooms.includes(m.id)))
+    .map(r => r.id))).toEqual([['pair', 'single', 'old'], ['single']]);
+  expect(requests).toEqual([{ op: 'rooms', filter: 'all' }]);
 });
