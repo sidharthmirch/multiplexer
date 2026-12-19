@@ -1012,6 +1012,8 @@ component Multiplexer
   task resolveOriginal when missingOriginal and not thread.cached key=`${openRoom}/${replyRoot}`
     after(1, loadOriginal)
   action loadOriginal
+    olderFirst = ""
+    olderAsked = ""
     send original = showMessage(openRoom, replyRoot)
   // a keyboard toolbar's lift isn't included in frame(). sample it again once it settles.
   task replyKeyboard when replying key=`${composerFocus}/${viewport.height}/${panel}`
@@ -1060,6 +1062,8 @@ component Multiplexer
       jumpEvent = event
       jumpedTo = ""
       jumpMissed = ""
+      olderFirst = ""
+      olderAsked = ""
   // Send Later's text now waits on the server: the composer empties, its reply too. A root action,
   // as a members file cannot name Composer (send-later-members.contract calls it).
   action clearComposer
@@ -1241,10 +1245,18 @@ component Multiplexer
     send retried = retryMessage(openRoom, id)
   // not before or while the chat moves to its "New" line: the list's first render and that move can
   // reach the top of what is loaded, and older messages added above then move the line out of view.
-  // nor during a jump to a found message, which pages back by itself.
-  derive canLoadOlder = (liveChat and not thread.atStart and not pending(older) and not placing and
+  // nor while the opening fill still runs (settling), nor during a jump to a found message, which
+  // pages back by itself.
+  derive canLoadOlder = (liveChat and not thread.atStart and not thread.settling and not pending(older) and not placing and
     (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
   action loadOlder
+    if canLoadOlder and not olderStalled
+      olderAsked = roomVisit
+      olderFirst = firstKey
+      send older = loadOlderMessages(openRoom)
+  action retryOlder
+    olderEmpty = 0
+    olderEmptyVisit = ""
     if canLoadOlder
       olderAsked = roomVisit
       olderFirst = firstKey
@@ -1911,7 +1923,7 @@ component Multiplexer
                       column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="1px 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 8 : 1)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
-                          OlderLine(atStart=thread.atStart, failed=olderFailed, retry=loadOlder)
+                          OlderLine(atStart=thread.atStart, failed=olderRetry, retry=retryOlder)
                         else if m.id == "~typing"
                           TypingBubble(still=viewport.prefersReducedMotion)
                         else

@@ -59,6 +59,8 @@ members Multiplexer
     jumpEvent = event
     jumpedTo = ""
     jumpMissed = ""
+    olderFirst = ""
+    olderAsked = ""
     follow(path("room", room))
   // a chat's own list, over its info page: both close to the chat under them, which pages back to
   // the message (jumpWhenOpen).
@@ -67,6 +69,8 @@ members Multiplexer
     jumpEvent = event
     jumpedTo = ""
     jumpMissed = ""
+    olderFirst = ""
+    olderAsked = ""
     chatSearching = false
     chatSearchFocused = false
     blur()
