@@ -568,9 +568,9 @@ component Multiplexer
   // a chat marked unread by hand counts one: reading it takes the mark away.
   derive openUnread = match openRoomInfo { case some(r) => r.unread + (r.markedUnread ? 1 : 0), case none => 0 }
   // under the filter/network/label; the capsule (or a label) picks which of those rows show.
-  // inbox+all: pinned chats leave the rows for the grid above, as MatrixCore's matches() does.
+  // every inbox filter: pinned chats leave the rows for the grid above.
   derive pinnedIds = roomList.pinned.map(p => p.id)
-  derive listedRooms = roomList.rooms.filter(r => r.listed and (labelFilter != "" or (inChatList(r, chatList) and (chatList != "inbox" or filter != "all" or not pinnedIds.includes(r.id)))))
+  derive listedRooms = roomList.rooms.filter(r => r.listed and (labelFilter != "" or (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
   // the filter sheet's community, while the list knows it (a space left on another device is not).
   derive shownCommunity = first(roomList.communities.filter(c => c.id == community))
   // the name of what the list is narrowed to, for the title and the empty list: the community's,
@@ -578,7 +578,7 @@ component Multiplexer
   derive scopeName = match shownCommunity { case some(c) => c.name, case none => (network == "" ? "" : networkName(network)) }
   // the first collection item reserves the header's measured space and holds the pinned grid.
   derive inboxRows = [none].concat(listedRooms.map(r => some(r)))
-  derive gridShown = labelFilter == "" and filter == "all" and chatList == "inbox" and roomList.pinned.length > 0
+  derive gridShown = labelFilter == "" and chatList == "inbox" and roomList.pinned.length > 0
   // the held chat's last messages, for its menu's preview. loading them reads nothing: only the
   // chat screen marks a chat read.
   derive aimedRoom = first(roomList.rooms.filter(r => r.id == aimed))

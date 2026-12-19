@@ -6,7 +6,7 @@ use MergeTab from "./chat.contract"
 // avatar: the room's picture once it is downloaded (""), else its initials show. network: the
 // chat network its bridge brings it from (whatsapp, instagram, ...), or matrix for none. listed:
 // under the filter and network/community (or label), across inbox/Archive/Low Priority; the
-// capsule picks among those with inChatList (a pinned chat under inbox+all still sits in the
+// capsule picks among those with inChatList (a pinned chat under every inbox filter still sits in the
 // grid, not the rows). markedUnread: marked unread by hand. muted: its messages do not notify,
 // so its count is grey; mentions: its unread messages that mention you. lowPriority, archived:
 // in those lists, not the inbox.
