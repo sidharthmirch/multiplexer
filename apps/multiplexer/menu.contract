@@ -60,7 +60,7 @@ component MessageActions
     edit: action
     delete: action
   view
-    scroll width="14.5rem" max-width="100%" max-height=maxHeight padding="6px 0" border-radius=22 backgroundMaterial="material" role="menu"
+    scroll pointer-events="auto" width="14.5rem" max-width="100%" max-height=maxHeight padding="6px 0" border-radius=22 backgroundMaterial="material" role="menu"
       testId="message-actions" transform-origin=origin animation=motion
       if hasEvent
         MenuRow(label="Reply", symbol="symbol:icon.arrowshape-turn-up-left", press=reply, destructive=false, identifier="menu-reply")
