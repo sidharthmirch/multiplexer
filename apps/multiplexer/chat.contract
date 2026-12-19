@@ -35,6 +35,11 @@ component ChatBar
     back: action
     pinned: bool
     pin: action
+    preferences: bool
+    privateReads: bool
+    quickHeart: bool
+    togglePrivate: action
+    toggleHeart: action
     muted: bool
     mute: action
     // marks the chat unread and leaves it.
@@ -151,6 +156,11 @@ component ChatBar
                 image "symbol:ellipsis" font-size=labelSize
     // the inbox's actions that suit an open chat, in Beeper's order; the chat's info page adds the rest.
     column id="chat-actions" popover="auto" role="menu" pointer-events="auto"
+      if preferences
+        button press=toggleHeart popovertarget="chat-actions" popovertargetaction="hide" testId="network-heart"
+          text (quickHeart ? `Disable double-tap likes on ${networkName(network)}` : `Enable double-tap likes on ${networkName(network)}`)
+        button press=togglePrivate popovertarget="chat-actions" popovertargetaction="hide" testId="network-receipts"
+          text (privateReads ? `Send read receipts on ${networkName(network)}` : `Hide read receipts on ${networkName(network)}`)
       button press=pin popovertarget="chat-actions" popovertargetaction="hide" testId="chat-pin"
         image (pinned ? "symbol:icon.pin-slash" : "symbol:pin")
         text (pinned ? "Unpin" : "Pin")

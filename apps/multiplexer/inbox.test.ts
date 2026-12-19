@@ -178,3 +178,33 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
   expect(JSON.parse(writes[1]).messages).toHaveLength(40);
   await answer('signOut', [], ...params);
 });
+
+test('automatic and explicit reads carry privacy choices to the native account', async () => {
+  const requests: unknown[] = [];
+  const native = { available: true, later: async (r: unknown) => { requests.push(r); } } as never;
+  const args = [{} as never, {} as never, native] as const;
+  await answer('markRead', ['ig', true], ...args);
+  await answer('markRead', ['wa', false], ...args);
+  await answer('changeChat', ['merged', 'read', ['instagram']], ...args);
+  await answer('changeChats', [['ig', 'wa'], 'read', ['instagram']], ...args);
+  expect(requests).toEqual([
+    { op: 'markRead', roomId: 'ig', privateRead: true },
+    { op: 'markRead', roomId: 'wa', privateRead: false },
+    { op: 'chat', roomId: 'merged', action: 'read', privateNetworks: ['instagram'] },
+    { op: 'chats', roomIds: ['ig', 'wa'], action: 'read', privateNetworks: ['instagram'] },
+  ]);
+});
+
+test('a pin survives the inbox filter even when its row is excluded', async () => {
+  const native = {
+    available: true, watch: () => {},
+    later: async () => ({
+      rooms: [{ id: 'pin', name: 'Pinned', avatar: '', listed: false, unread: 0, reminder: 0 }],
+      pinned: ['pin'], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0,
+    }),
+  };
+  for (const filter of ['all', 'unanswered', 'unread', 'groups', 'people']) {
+    const result = await answer('loadRoomsByRecency', ['owner', filter, '', '', ''], {} as never, {} as never, native as never);
+    expect(result.pinned.map(p => p.id)).toEqual(['pin']);
+  }
+});

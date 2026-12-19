@@ -56,7 +56,7 @@ members Multiplexer
       case none
         remindRefused = "failed"
   action clearReminder(id: string)
-    send changedChat = changeChat(id, "clearReminder")
+    send changedChat = changeChat(id, "clearReminder", privateNetworks)
     closeNotification(tag=`reminder-${id}`)
   action clearAimedReminder
     clearReminder(aimed)

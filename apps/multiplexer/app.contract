@@ -447,6 +447,10 @@ component Multiplexer
   resource notifications = notificationStatus() as shape NotificationStatus
   // the app's own preference (Settings' switch), kept across launches. The system permission is
   // separate: register only when both this and notifications.state are on.
+  state privateNetworks: string[] = [] persist
+  state heartNetworks: string[] = ["instagram"] persist
+  derive privateReads = privateNetworks.includes(openNetwork)
+  derive quickHeart = heartNetworks.includes(openNetwork)
   state messageNotifications = true persist
   resource desktopState = updateDesktop(session.userId, composerSurface.desktop, notifications.state, messageNotifications, openRoom, page.visibilityState) as shape DesktopState
   // with the permission and the preference, the phone's push token goes to the server as a
@@ -677,7 +681,7 @@ component Multiplexer
     sentAway = ""
   action back
     if reading and not away and openUnread > 0
-      send markedRead = markRead(openRoom)
+      send markedRead = markRead(openRoom, privateReads or (openRoomInfo == none and privateNetworks.length > 0))
     // closing a sheet over the chat keeps an edit; leaving the chat ends it.
     let sheet = top(nav).name == "reactions" or top(nav).name == "forward" or top(nav).name == "gifs"
     keepDraftNow()
@@ -691,7 +695,7 @@ component Multiplexer
       if replying and composer.text == "" and composer.attachments.length == 0
         cancelReply()
   action readNow
-    send markedRead = markRead(openRoom)
+    send markedRead = markRead(openRoom, privateReads or (openRoomInfo == none and privateNetworks.length > 0))
   action keepDraftNow
     if unsaved != "" and composers.map(c => c.room).includes(unsaved)
       send keptDraft = saveDraft(unsaved, unsavedComposer.text, replying and unsaved == openRoom and unsavedComposer.text == "" ? "" : unsavedComposer.replyTo)
@@ -711,7 +715,7 @@ component Multiplexer
     let isAway = remaining > max(1, frame(`row-${lastId}`).height)
     if isAway != away
       if isAway and reading and openUnread > 0 and not placing
-        send markedRead = markRead(openRoom)
+        send markedRead = markRead(openRoom, privateReads or (openRoomInfo == none and privateNetworks.length > 0))
       // at the newest message, every message loaded has been passed: none counts below.
       if not isAway
         seenUnread = thread.messages.map(m => m.id)
@@ -1111,6 +1115,13 @@ component Multiplexer
     observe("message.reaction.requested")
     send reacted = react(openRoom, held, key)
     letGo()
+  action togglePrivateReads
+    privateNetworks = privateReads ? privateNetworks.filter(n => n != openNetwork) : [openNetwork].concat(privateNetworks)
+  action toggleHeart
+    heartNetworks = quickHeart ? heartNetworks.filter(n => n != openNetwork) : [openNetwork].concat(heartNetworks)
+  action likeMessage(id: string, liked: bool)
+    if quickHeart and not liked and not pending(reacted)
+      toggleReaction(id, "❤️")
   action toggleReaction(id: string, key: string)
     observe("message.reaction.requested")
     send reacted = react(openRoom, id, key)
@@ -1323,13 +1334,13 @@ component Multiplexer
   // the held chat's other actions (app.ts's changeChat); each shows in the list at once.
   action changeAimed(change: string)
     observe("inbox.chat_change.requested")
-    send changedChat = changeChat(aimed, change)
+    send changedChat = changeChat(aimed, change, privateNetworks)
     haptic("success")
   // a row's swipe action (its read, archive or mute state flipped); as the long-press menu's, each
   // shows in the list at once, and a merged chat's acts on each of its rooms (Matrix.swift).
   action swipeChat(id: string, change: string)
     observe("inbox.chat_change.requested")
-    send changedChat = changeChat(id, change)
+    send changedChat = changeChat(id, change, privateNetworks)
     haptic("success")
   action markListShown
     send listShownMark = markListShown(session.userId, listOnTop)
@@ -1342,13 +1353,13 @@ component Multiplexer
     haptic("success")
   action toggleMuteOpen
     observe("inbox.chat_change.requested")
-    send changedChat = changeChat(openChatId, openMuted ? "unmute" : "mute")
+    send changedChat = changeChat(openChatId, openMuted ? "unmute" : "mute", privateNetworks)
     haptic("success")
   // the chat is marked unread and left: staying, it would read itself again a second later. Unlike
   // back, leaving does not mark it read.
   action markUnreadOpen
     observe("inbox.chat_change.requested")
-    send changedChat = changeChat(openChatId, "unread")
+    send changedChat = changeChat(openChatId, "unread", privateNetworks)
     keepDraftNow()
     nav = back(nav)
     composerFocus = false
@@ -1766,7 +1777,7 @@ component Multiplexer
                         display="flex" align-items="center" justify-content="center"
                         image "symbol:send" font-size="min(-exact-body, 22px)" color=appearance.onFill opacity=(sampleBody.trim() == "" ? 0.45 : 1)
                 ChatBar(desktop=composerSurface.desktop, name=r.name, picture=r.avatar, initials=r.initials, network=r.network,
-                  unread=sampleOthers, back=back, pinned=samplePins.includes(r.id), pin=pinExample(r.id), muted=r.muted, mute=muteExample,
+                  preferences=false, privateReads=false, quickHeart=false, togglePrivate=explainSample, toggleHeart=explainSample, unread=sampleOthers, back=back, pinned=samplePins.includes(r.id), pin=pinExample(r.id), muted=r.muted, mute=muteExample,
                   markUnread=unreadExample, info=explainSample, covered=false, focused=false, close=letGo, tabs=[], shown=r.id, switchTo=openExample,
                   largeText=viewport.accessibilityTextSize, solid=viewport.prefersReducedTransparency, dark=(viewport.prefersColorScheme == "dark"))
               case none
@@ -1926,6 +1937,7 @@ component Multiplexer
                               margin-bottom=2
                           // in a group, the sender's picture sits beside the last bubble of their run.
                           row position="relative" max-width="80%" min-width=0
+                            dblclick=likeMessage(m.id, m.isDeleted or m.waitingForKey or m.state == "sending" or m.reactions.filter(x => x.isMine and (x.key == "❤️" or x.key == "❤")).length > 0)
                             margin-left=(m.isOwn ? 0 : replyInset(m)) margin-right=(m.isOwn ? replyInset(m) : 0)
                             padding-left=(thread.group and not m.isOwn ? 36 : 0)
                             padding-bottom=(m.endsRun and m.balloon and (thread.group or not m.isOwn) ? 6.65 : 0)
@@ -2293,7 +2305,13 @@ component Multiplexer
                     opacity=(recording != "idle" ? 0 : 1) height=(recording != "idle" ? 0 : "auto") overflow="hidden"
                     pointer-events=(recording != "idle" ? "none" : "auto") aria-hidden=(recording != "idle")
                     // the network's logo only while the field is empty, as Beeper's: typing takes its room.
-                    if openNetwork != "matrix" and not viewport.accessibilityTextSize and recording == "idle" and voiceOffered
+                    if openMerge != none and recording == "idle"
+                      button appearance="none" popovertarget="compose-network" min-width=44 min-height=44
+                        disabled=(editing != "" or pending(sent) or pending(sentMedia) or pending(sentVoice) or not composerReady) aria-label=`Switch chat, currently ${networkName(openNetwork)}` testId="compose-network-button"
+                        row align-items="center" gap=3
+                          image `assets/networks/${openNetwork}.svg` width=20 height=20
+                          image "symbol:sf/chevron.down" font-size=10 color="-exact-secondary-label"
+                    else if openNetwork != "matrix" and not viewport.accessibilityTextSize and recording == "idle" and voiceOffered
                       view flex-shrink=0 -exact-exit-animation="logoOut 150ms ease-in both"
                         ComposerNetwork(network=openNetwork)
                     if composerSurface.desktop
@@ -2335,6 +2353,12 @@ component Multiplexer
                   VoiceStop(press=stopVoice, disabled=(recording != "recording"))
                 else if voiceOffered
                   VoiceButton(press=beginVoice, disabled=(not composerReady or pending(sentVoice)), still=viewport.prefersReducedMotion)
+            column id="compose-network" popover="auto" role="menu"
+              for t in (match openMerge { case some(m) => m.mergeRooms, case none => [] }) key=t.id
+                button press=switchMerged(t.id) popovertarget="compose-network" popovertargetaction="hide" testId=`compose-network-${t.id}`
+                  if t.id == openRoom
+                    image "symbol:checkmark"
+                  text networkName(t.network)
             column id="send-later-menu" inert=(not composerReady) popover="auto" role="menu"
               button press=scheduleDraft("tomorrow") popovertarget="send-later-menu" popovertargetaction="hide" testId="later-tomorrow"
                 image "symbol:icon.clock"
@@ -2353,6 +2377,7 @@ component Multiplexer
               JumpNote(largeText=viewport.accessibilityTextSize)
             ChatBar(desktop=composerSurface.desktop, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
+              preferences=(openRoomInfo != none), privateReads=privateReads, quickHeart=quickHeart, togglePrivate=togglePrivateReads, toggleHeart=toggleHeart,
               unread=otherUnread, back=back, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
               markUnread=markUnreadOpen, info=openInfo, covered=(held != ""), focused=replying, close=cancelReply,
               tabs=(match openMerge { case some(m) => m.mergeRooms, case none => [] }), shown=openRoom, switchTo=switchMerged,

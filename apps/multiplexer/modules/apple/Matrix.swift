@@ -240,7 +240,13 @@ final class Matrix: ExactModule {
                         let chosen = request["op"] as? String == "chats" ? request["roomIds"] as? [String] ?? [] : [roomId]
                         var rooms: [String] = []
                         for id in chosen { rooms += await account.roomsOf(id) }
-                        if rooms.count == 1 { try await account.change(roomId: rooms[0], change) } else { try await account.change(roomIds: rooms, change) }
+                        if action == "read", let hidden = request["privateNetworks"] as? [String], !hidden.isEmpty {
+                            let summaries = try await account.rooms()
+                            for id in rooms {
+                                let network = summaries.first { $0.id == id }?.network
+                                try await account.markRead(roomId: id, privateRead: network.map { hidden.contains($0) } ?? true)
+                            }
+                        } else if rooms.count == 1 { try await account.change(roomId: rooms[0], change) } else { try await account.change(roomIds: rooms, change) }
                     }
                     reply.send(["ok": true])
                 case "spaceChoices":
@@ -328,7 +334,7 @@ final class Matrix: ExactModule {
                 case "markRead":
                     // the screen asks once the reader has seen the chat's newest message; a load does not.
                     let account = try await signedIn()
-                    if try sendsReadReceipts(account) { try await account.markRead(roomId: request["roomId"] as? String ?? "") }
+                    if try sendsReadReceipts(account) { try await account.markRead(roomId: request["roomId"] as? String ?? "", privateRead: request["privateRead"] as? Bool ?? false) }
                     reply.send(["ok": true])
                 case "draft":
                     // the chat's kept draft, as the view's composer holds one; "" for none.

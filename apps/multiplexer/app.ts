@@ -605,14 +605,14 @@ const sources: Sources = {
   // Later's; a time not ahead is refused with problem "past".
   remindChat: async ([roomId, when], _store, _storage, native): Promise<Result<'remindChat'>> =>
     (await native!.later({ op: 'chat', roomId, action: 'remind', when })) as { ok: boolean; at: number; problem: string },
-  changeChat: async ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => {
-    await native!.later({ op: 'chat', roomId, action });
+  changeChat: async ([roomId, action, privateNetworks], _store, _storage, native): Promise<Result<'changeChat'>> => {
+    await native!.later({ op: 'chat', roomId, action, privateNetworks });
     return { ok: true };
   },
   // select chats: one of changechat's actions, or pin or unpin, on several chats; the list shows
   // each at once.
-  changeChats: async ([roomIds, action], _store, _storage, native): Promise<Result<'changeChats'>> => {
-    await native!.later({ op: 'chats', roomIds, action });
+  changeChats: async ([roomIds, action, privateNetworks], _store, _storage, native): Promise<Result<'changeChats'>> => {
+    await native!.later({ op: 'chats', roomIds, action, privateNetworks });
     return { ok: true };
   },
   // the search screen's results (search.ts): a kind's messages, the chats opened last (recent,
@@ -824,8 +824,8 @@ const sources: Sources = {
     return await native.later({ op: 'clearChatNotifications', owner, roomId }) as Result<'clearChatNotifications'>;
   },
   // the view asks when the reader has seen the chat's newest message; loading a chat reads nothing.
-  markRead: async ([roomId], _store, _storage, native): Promise<Result<'markRead'>> => {
-    await native!.later({ op: 'markRead', roomId });
+  markRead: async ([roomId, privateRead], _store, _storage, native): Promise<Result<'markRead'>> => {
+    await native!.later({ op: 'markRead', roomId, privateRead });
     return { ok: true };
   },
   // a chat's draft from the account's store, so it outlives the app; the composer's photos and

@@ -485,8 +485,8 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Sends a read receipt for the room's newest message. Others see it as read; a bridge
     /// with double puppeting passes it on (on WhatsApp, the chat turns read too). A chat marked
     /// unread by hand loses its mark: the sdk's receipt leaves it.
-    public func markRead(roomId: String, timeout: TimeInterval = 30) async throws {
-        try await room(roomId, timeout: timeout).markAsRead(receiptType: .read)
+    public func markRead(roomId: String, privateRead: Bool = false, timeout: TimeInterval = 30) async throws {
+        try await room(roomId, timeout: timeout).markAsRead(receiptType: privateRead ? .readPrivate : .read)
         try await setMarkedUnread(roomId: roomId, false, timeout: timeout)
     }
 

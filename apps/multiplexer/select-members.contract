@@ -50,7 +50,7 @@ members Multiplexer
   action changeChosen(change: string)
     if chosenIds.length > 0 and not pending(changedChats)
       observe("inbox.bulk_change.requested")
-      send changedChats = changeChats(chosenIds, change)
+      send changedChats = changeChats(chosenIds, change, privateNetworks)
   action afterChangingChats
     if match changedChats { case some(r) => r.ok, case none => false }
       haptic("success")

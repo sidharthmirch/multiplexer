@@ -133,24 +133,24 @@ members Multiplexer
       nav = push(nav, path("photo", openRoom, id))
   // the four buttons and More: each shows on the page and in the list at once.
   action archiveOpen
-    send changedChat = changeChat(openChatId, openArchived ? "unarchive" : "archive")
+    send changedChat = changeChat(openChatId, openArchived ? "unarchive" : "archive", privateNetworks)
     haptic("success")
   action lowPriorityOpen
-    send changedChat = changeChat(openChatId, openLowPriority ? "inbox" : "lowPriority")
+    send changedChat = changeChat(openChatId, openLowPriority ? "inbox" : "lowPriority", privateNetworks)
     haptic("success")
   // marked unread, the chat is left, as the chat bar's Mark as Unread does; read, it stays.
   action readOpen
     if openUnread > 0
-      send changedChat = changeChat(openChatId, "read")
+      send changedChat = changeChat(openChatId, "read", privateNetworks)
       haptic("success")
     else
-      send changedChat = changeChat(openChatId, "unread")
+      send changedChat = changeChat(openChatId, "unread", privateNetworks)
       haptic("success")
       nav = back(back(nav))
   action askDeleteOpen
     showModal("info-delete")
   action deleteOpen
-    send changedChat = changeChat(openChatId, "delete")
+    send changedChat = changeChat(openChatId, "delete", privateNetworks)
     haptic("success")
     nav = back(back(nav))
   // Edit: the group's name (and picture) for everyone, or a name only you see.
