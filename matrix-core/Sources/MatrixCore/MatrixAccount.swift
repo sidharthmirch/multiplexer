@@ -757,9 +757,10 @@ final class LiveTimeline: @unchecked Sendable {
 
     /// Shows the last `count` messages, unless the chat already shows more (older ones it loaded).
     private func widen(toLast count: Int) {
-        let all = items.messages()
-        guard let target = all.suffix(count).first?.id else { return }
         lock.withLock {
+            // read under the lock, as in `showLoaded`: an older view of them can lack the first one shown.
+            let all = items.messages()
+            guard let target = all.suffix(count).first?.id else { return }
             guard let first = firstShown, let shownAt = all.firstIndex(where: { $0.id == first }),
                   let targetAt = all.firstIndex(where: { $0.id == target }) else { firstShown = target; return }
             if targetAt < shownAt { firstShown = target }
@@ -809,8 +810,10 @@ final class LiveTimeline: @unchecked Sendable {
             await items.settle(quiet: 0.15, limit: 2)
         }
         try Task.checkCancellation()
-        let rows = items.messages().map { ($0.id, $0.eventId) }
-        return lock.withLock { revealEvent(eventId, in: rows, context: context, firstShown: &firstShown) }
+        return lock.withLock {
+            let rows = items.messages().map { ($0.id, $0.eventId) }
+            return revealEvent(eventId, in: rows, context: context, firstShown: &firstShown)
+        }
     }
 
     /// `show(event:)` for the read receipt's message, once per receipt: a chat whose receipt is
