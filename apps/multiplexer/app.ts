@@ -304,6 +304,9 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
 type Native = NonNullable<Parameters<Answer>[4]>;
 const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
+let previewRoom = '';
+const roomLinks = new Set<string>();
+const roomPending = new Set<string>();
 const showingLive = new Map<string, string>();
 const threadRequests = new Map<string, object>();
 let snapshotStore = '';
@@ -315,6 +318,9 @@ function useStore(store: string) {
   latestRoomSnapshot = ++roomRequest;
   threadCopies.clear();
   cards.clear();
+  previewRoom = '';
+  roomLinks.clear();
+  roomPending.clear();
   showingLive.clear();
   threadRequests.clear();
 }
@@ -800,24 +806,58 @@ const sources: Sources = {
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
     const thread = threadOf(shown, roomId, isDirect, roomName, utcOffset, network, false, opening);
-    // the chat's links' kept previews join their messages (cards); the module says when a fetch
-    // adds one (topic links). Fetching is links-members.contract's, for the rows on screen.
-    const links = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''))];
-    if (links.length === 0) return thread;
-    native.watch('links');
-    const previews = (await native.later({ op: 'linkPreviews', known: links, fetch: [] })) as { items: Card[] };
+    // the chat's links' kept previews join their messages (cards). Fetching and updates are
+    // links-members.contract's, so a completed preview updates cards without reloading the chat.
+    const unknown = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== '' && cards.get(u)?.state !== 'ready'))];
+    if (unknown.length === 0) return thread;
+    const previews = (await native.later({ op: 'linkPreviews', known: unknown, fetch: [] })) as { items: Card[] };
     if (store !== snapshotStore) throw new Error('session changed');
     for (const c of previews.items) cards.set(c.url, c);
     return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
   },
-  // link previews (R11): a fetch on the phone of the links on screen that have no kept preview
-  // yet; their previews join their messages in loadMessages (cards).
-  loadLinkPreviews: async ([fetch], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
-    if (fetch.length === 0 || !native?.available) return { items: [] };
+  // link previews (R11): fetch visible links missing a ready preview on the phone, and keep this
+  // room's fetched ready previews so completing a fetch updates rows without reloading the chat.
+  loadLinkPreviews: async ([roomId, fetch], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
+    if (!native?.available || roomId === '') {
+      if (roomId === '') {
+        previewRoom = '';
+        roomLinks.clear();
+        roomPending.clear();
+      }
+      return { items: [] };
+    }
+    if (roomId !== previewRoom) {
+      previewRoom = roomId;
+      roomLinks.clear();
+      roomPending.clear();
+    }
+    const visible = [...new Set(fetch.filter((u) => u !== ''))];
+    for (const u of visible) roomLinks.add(u);
+    const readyItems = () => [...roomLinks].map((u) => cards.get(u)).filter((c): c is Card => c?.state === 'ready');
+    const missingVisible = visible.filter((u) => cards.get(u)?.state !== 'ready');
+    const checkPending = [...roomPending].filter((u) => cards.get(u)?.state !== 'ready' && !missingVisible.includes(u));
+    const known = [...missingVisible, ...checkPending];
+    if (known.length === 0) return { items: readyItems() };
     native.watch('links');
-    const answer = (await native.later({ op: 'linkPreviews', known: fetch, fetch })) as Result<'loadLinkPreviews'>;
-    for (const c of answer.items) cards.set(c.url, c);
-    return answer;
+    for (const u of missingVisible) {
+      if (!cards.has(u)) roomPending.add(u);
+    }
+    const store = snapshotStore;
+    const answer = (await native.later({ op: 'linkPreviews', known, fetch: missingVisible })) as Result<'loadLinkPreviews'>;
+    if (store !== snapshotStore) throw new Error('session changed');
+    const returned = new Set<string>();
+    for (const c of answer.items) {
+      cards.set(c.url, c);
+      returned.add(c.url);
+      if (roomId === previewRoom) roomPending.delete(c.url);
+    }
+    if (roomId === previewRoom) {
+      for (const u of missingVisible) {
+        if (!returned.has(u)) roomPending.add(u);
+      }
+      return { items: readyItems() };
+    }
+    return { items: answer.items.filter((c) => c.state === 'ready') };
   },
   clearChatNotifications: async ([owner, roomId, visible], _store, _storage, native): Promise<Result<'clearChatNotifications'>> => {
     if (!owner || !roomId || !visible || !native?.available) return { count: 0 };
