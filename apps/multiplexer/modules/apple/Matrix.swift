@@ -45,6 +45,8 @@ final class Matrix: ExactModule {
     }
     /// The signed-in account, made once and shared by every ask; nil when signed out or not restored yet.
     private var account: Task<MatrixAccount, Error>?
+    @MainActor private var indexedSearch: (owner: ObjectIdentifier, visit: Int, query: String, kind: SearchKind?,
+                                          task: Task<(messages: [FoundMessage], links: [FoundMessage]), Error>)?
     private var conversationRevision = 0
     @MainActor private var typing: RoomTyping?
     @MainActor private lazy var phoneContacts = PhoneContacts()
@@ -789,44 +791,71 @@ final class Matrix: ExactModule {
     /// files, audio or "") and the chats opened last (`recent`, newest first). With `room`, the
     /// search in that chat: its messages, and its kinds by their type.
     @MainActor private func search(_ request: [String: Any]) async throws -> [String: Any] {
-        let started = Date(), account = try await signedIn()
+        let started = Date()
         let query = request["query"] as? String ?? "", room = request["room"] as? String ?? ""
         let kind = SearchKind(rawValue: request["kind"] as? String ?? "")
-        let typed = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let part = request["part"] as? String ?? ""
+        let account: MatrixAccount
+        if part == "chats", !query.isEmpty, let current = self.account { account = try await current.value }
+        else { account = try await signedIn() }
+        let topic = !room.isEmpty ? "search" : (part == "chats" ? "searchChats" : "searchMedia")
         var people: [FoundPerson] = []
         var chats: [RoomSummary] = [], messages: [FoundMessage] = [], links: [FoundMessage] = []
         if !room.isEmpty {
             if let kind {
                 messages = try await account.chatKind(kind, query, roomId: room)
-            } else if typed {
+            } else if !query.isEmpty {
                 let found = try await account.search(query, in: room)
                 (messages, links) = (found.messages, found.links)
             }
-        } else if let kind {
-            messages = try await account.search(kind: kind, query)
-        } else if !typed {
-            chats = try await account.chats(request["recent"] as? [String] ?? [])
+        } else if part == "chats" {
+            if query.isEmpty {
+                chats = try await account.chats(request["recent"] as? [String] ?? [])
+            } else {
+                let rooms = try await account.roomsForSearch()
+                chats = Array(MatrixAccount.chatsNamed(query, in: rooms).prefix(8))
+            }
+        } else if part == "people" {
+            let rooms = try await account.roomsForSearch()
+            (people, chats) = await Task.detached { account.people(query, in: rooms) }.value
+            chats = Array(chats.prefix(8))
         } else {
-            let found = try await account.search(query)
-            (chats, messages, links) = (found.chats, found.messages, found.links)
-            people = found.people
+            let visit = request["visit"] as? Int ?? 0, owner = ObjectIdentifier(account)
+            if let previous = indexedSearch, previous.owner == owner, visit < previous.visit { throw CancellationError() }
+            // A downloaded thumbnail redraws the rows from the same index answer.
+            if indexedSearch?.owner != owner || indexedSearch?.visit != visit || indexedSearch?.query != query || indexedSearch?.kind != kind {
+                indexedSearch?.task.cancel()
+                indexedSearch = (owner, visit, query, kind, Task {
+                    let rooms = try await account.roomsForSearch()
+                    if let kind {
+                        let matches = try await account.searchMessages(kind: kind, query, using: rooms)
+                        return (matches, [])
+                    }
+                    let found = try await account.searchMessages(query, using: rooms)
+                    return (found.messages, found.links)
+                })
+            }
+            if let task = indexedSearch?.task {
+                let found = try await task.value
+                (messages, links) = (found.messages, found.links)
+            }
         }
-        moduleLog("matrix: search answered \(chats.count) chats, \(messages.count) messages and \(links.count) links in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        moduleLog("matrix: search \(part.isEmpty ? "messages" : part) answered \(chats.count) chats, \(messages.count) messages and \(links.count) links in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
         func hit(_ m: FoundMessage) -> [String: Any] {
             ["room": m.chat.id, "chatName": m.chat.name, "isDirect": m.chat.isDirect, "network": m.chat.network,
-             "avatar": cached(m.chat.avatarName, topic: "search") { _ = try await account.avatarFile(roomId: m.chat.id, directory: self.media) },
+             "avatar": cached(m.chat.avatarName, topic: topic) { _ = try await account.avatarFile(roomId: m.chat.id, directory: self.media) },
              "event": m.eventId, "senderName": m.senderName, "isOwn": m.isOwn, "body": m.body, "time": Double(m.timestamp),
              "kind": m.kind.rawValue, "links": m.links,
-             "picture": cached(m.image?.thumbnailName ?? m.video?.posterName ?? "", topic: "search") {
+             "picture": cached(m.image?.thumbnailName ?? m.video?.posterName ?? "", topic: topic) {
                  _ = try await account.searchPicture(eventId: m.eventId, directory: self.media) },
              "width": m.image?.width ?? m.video?.width ?? 0, "height": m.image?.height ?? m.video?.height ?? 0,
              "seconds": Int((Double(m.video?.duration ?? m.audio?.duration ?? 0) / 1000).rounded(m.audio == nil ? .down : .toNearestOrAwayFromZero)),
              "isVoice": m.audio?.isVoice ?? false, "fileName": m.file?.name ?? "", "fileSize": m.file?.size ?? 0,
-             "senderPicture": cached(m.senderPictureName, topic: "search") {
+             "senderPicture": cached(m.senderPictureName, topic: topic) {
                  _ = try await account.pictureFile(url: m.senderPicture, directory: self.media) }]
         }
         return ["people": people.map { ["id": $0.id, "name": $0.name, "detail": $0.detail, "network": $0.network, "phone": $0.phones.first ?? "", "account": $0.accountId, "identifier": $0.identifier] },
-                "chats": chats.map { roomRecord($0, listed: true, account, topic: "search") },
+                "chats": chats.map { roomRecord($0, listed: true, account, topic: topic) },
                 "messages": messages.map(hit), "links": links.map(hit)]
     }
 
@@ -994,6 +1023,8 @@ final class Matrix: ExactModule {
     @MainActor private func signOut() async throws {
         conversationRevision += 1
         typing = nil
+        indexedSearch?.task.cancel()
+        indexedSearch = nil
         // resolving first refuses sign-out when the actual store cannot be reached.
         // read the metadata after migration, so deletion always names its actual directory.
         let resolved = try stored()

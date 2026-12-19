@@ -643,19 +643,22 @@ const sources: Sources = {
   setPhoneContacts: async ([enabled], _store, _storage, native) => {
     return await native!.later({ op: "phoneContacts", enabled }) as Result<"setPhoneContacts">;
   },
-  loadSearch: async ([userId, searching, query, kind, recent, room], _store, _storage, native): Promise<Result<'loadSearch'>> => {
-    const none = { owner: userId, room, query, kind, people: [], chats: [], messages: [], links: [] };
+  loadSearch: async ([userId, searching, query, kind, recent, room, part, visit], _store, _storage, native): Promise<Result<'loadSearch'>> => {
+    const none = { owner: userId, visit, room, query, kind, people: [], chats: [], messages: [], links: [] };
     // a chat's Bookmarks kind shows its saved messages (loadBookmarks), which no search finds.
-    if (userId === '' || !searching || !native?.available || (room !== '' && query === '' && kind === '') || kind === 'bookmarks') return none;
-    // a found photo's or sender's picture, once downloaded, and a chat's new file, link or voice
-    // message on a kind's page; a chat's new photo or video (the info page's); the recent chats'
-    // last messages as they change.
-    native.watch('search');
-    native.watch('rooms');
-    if (room !== '' && (kind === 'images' || kind === 'videos')) native.watch(`info:${room}`);
-    if (room === '' && query === '' && kind === '') native.watch('rooms');
-    const answer = (await native.later({ op: 'search', query, kind, recent, room })) as SearchAnswer;
-    return { owner: userId, room, query, kind, ...searchFound(answer, query, initials, room !== '') };
+    if (userId === '' || !searching || !native?.available || kind === 'bookmarks' ||
+        (part !== 'chats' && query === '' && kind === '')) return none;
+    if (room !== '') {
+      native.watch('search');
+      native.watch('rooms');
+      if (kind === 'images' || kind === 'videos') native.watch(`info:${room}`);
+    } else {
+      // Global queries stay stable through sync. Media completions reuse the native index answer.
+      if (part !== 'people') native.watch(part === 'chats' ? 'searchChats' : 'searchMedia');
+      if (query === '' && kind === '') native.watch('rooms');
+    }
+    const answer = (await native.later({ op: 'search', query, kind, recent, room, part, visit })) as SearchAnswer;
+    return { owner: userId, visit, room, query, kind, ...searchFound(answer, query, initials, room !== '') };
   },
   // Send Later (send-later-members.contract): the open chat can have it once it is known not to be
   // end-to-end encrypted (a message that waits on the server cannot be).

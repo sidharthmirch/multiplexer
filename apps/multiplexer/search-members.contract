@@ -22,9 +22,23 @@ members Multiplexer
   state jumpEvent = ""
   state jumpedTo = ""
   state jumpMissed = ""
-  resource found = loadSearch(session.userId, searching, searchQuery.trim(), searchKind, recentChats, "") as shape SearchFound else empty()
+  state searchVisit = 0
+  derive searchWords = searchQuery.trim()
+  resource named = loadSearch(session.userId, searching and searchKind == "", searchWords, "", (searchWords == "" and recentOwner == session.userId ? recentChats : noChats), "", "chats", searchVisit) as shape SearchFound else empty()
+  resource peopleFound = loadSearch(session.userId, searching and searchKind == "", searchWords, "", noChats, "", "people", searchVisit) as shape SearchFound else empty()
+  resource found = loadSearch(session.userId, searching, searchWords, searchKind, noChats, "", "", searchVisit) as shape SearchFound else empty()
   mutation jumped as shape Jump then afterJump
-  derive foundShown = found.owner == session.userId and found.query == searchQuery.trim() and found.kind == searchKind
+  derive namedShown = named.owner == session.userId and named.visit == searchVisit and named.query == searchWords and searchKind == ""
+  derive peopleShown = peopleFound.owner == session.userId and peopleFound.visit == searchVisit and peopleFound.query == searchWords and searchWords != "" and searchKind == ""
+  derive foundShown = found.owner == session.userId and found.visit == searchVisit and found.query == searchWords and found.kind == searchKind
+  derive namedChats = namedShown ? named.chats : []
+  derive namedIds = namedChats.map(c => c.id)
+  derive searchResults = SearchFound(owner=session.userId, visit=searchVisit, room="", query=searchWords, kind=searchKind,
+    chats=namedChats.concat(peopleShown ? peopleFound.chats.filter(c => not namedIds.includes(c.id)) : []),
+    people=(peopleShown ? peopleFound.people : []),
+    messages=(foundShown ? found.messages : []), links=(foundShown ? found.links : []))
+  derive searchReady = foundShown and (searchKind != "" or (namedShown and peopleShown))
+  derive searchLoading = (pending(found) and not foundShown) or (searchKind == "" and ((pending(named) and not namedShown) or (pending(peopleFound) and not peopleShown)))
   task noteRecentChat when openRoom != "" key=openRoom
     after(1, rememberChat)
   task recentForAccount when session.userId != "" and session.userId != recentOwner
@@ -41,6 +55,7 @@ members Multiplexer
 
   action openSearch
     observe("search.opened")
+    searchVisit = searchVisit + 1
     searching = true
     searchQuery = ""
     searchKind = ""
@@ -52,6 +67,8 @@ members Multiplexer
     searchFocused = false
     blur()
   action typeSearch(v: string)
+    if v.trim() != searchWords
+      searchVisit = searchVisit + 1
     searchQuery = v
   action searchFocus
     searchFocused = true
@@ -64,12 +81,13 @@ members Multiplexer
   // a second press on the kind chosen clears it. A kind is for looking through: the keyboard goes.
   action chooseKind(k: string)
     let chosen = searchKind == k ? "" : k
+    searchVisit = searchVisit + 1
     searchKind = chosen
     if chosen != ""
       blur()
     haptic("selection")
   action useSearch(q: string)
-    searchQuery = q
+    typeSearch(q)
   action clearSearches
     recentSearches = []
   action rememberSearch

@@ -1,5 +1,12 @@
-import { expect, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import { searchFound, snippetOf, type SearchAnswer } from './search.ts';
+
+mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
+mock.module('@exact/notifications', () => ({
+  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
+  setAppBadge: async () => {}, showNotification: async () => {},
+}));
+const { answer: load } = await import('./app');
 
 const initials = (name: string): string => name.slice(0, 1).toUpperCase();
 const hit = (over: Partial<SearchAnswer['messages'][number]>): SearchAnswer['messages'][number] => ({
@@ -33,4 +40,41 @@ test('a voice message keeps its length and says it is one', () => {
 test('the words searched for are marked where they start a word', () => {
   const runs = snippetOf('See you at the harbour', ['harb']);
   expect(runs.filter((r) => r.hit).map((r) => r.text)).toEqual(['harb']);
+});
+
+test('chat results can arrive while the index search is still pending', async () => {
+  const chat = { id: 'chat', name: 'Harbour', lastMessage: '' };
+  const people = [{ id: 'contact', name: 'Harbour contact' }];
+  const index = Promise.withResolvers<SearchAnswer>();
+  const native = { available: true, watch: () => {}, later: async ({ part }: { part: string }) => {
+    if (part === 'chats') return { ...answer([]), chats: [chat] };
+    if (part === 'people') return { ...answer([]), people };
+    return index.promise;
+  } };
+  const search = (part: string) => load('loadSearch', ['owner', true, 'harb', '', [], '', part, 2],
+    {} as never, {} as never, native as never);
+  const messages = search('');
+  try {
+    expect(await Promise.race([search('chats').then(r => r.chats.map(c => c.name)), Bun.sleep(100).then(() => [])]))
+      .toEqual(['Harbour']);
+    expect((await search('people')).people).toEqual(people);
+  } finally {
+    index.resolve(answer([hit({ event: '$fixture' })]));
+  }
+  expect((await messages).messages[0].event).toBe('$fixture');
+});
+
+test('inbox sync cannot reissue a global query, and an empty field only requests recent chats', async () => {
+  const topics = new Set<string>(), requests: string[] = [];
+  const native = { available: true, watch: (topic: string) => topics.add(topic), later: async ({ part }: { part: string }) => {
+    requests.push(part);
+    return answer([]);
+  } };
+  const search = (query: string, part: string, kind = '') => load('loadSearch', ['owner', true, query, kind, [], '', part, 2],
+    {} as never, {} as never, native as never);
+  await Promise.all([search('harb', 'chats'), search('harb', 'people'), search('harb', ''), search('', '', 'images')]);
+  expect([...topics]).toEqual(['searchChats', 'searchMedia']);
+  requests.length = 0;
+  await Promise.all([search('', 'chats'), search('', 'people'), search('', '')]);
+  expect(requests).toEqual(['chats']);
 });

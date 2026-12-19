@@ -1550,7 +1550,7 @@ component Multiplexer
                     if slowInbox
                       progress aria-busy=true aria-label="Loading chats" testId="rooms-loading"
               if searching
-                SearchResults(desktop=composerSurface.desktop, appearance=appearance, found=found, shown=foundShown, loading=pending(found), query=searchQuery, kind=searchKind,
+                SearchResults(desktop=composerSurface.desktop, appearance=appearance, found=searchResults, shown=searchReady, loading=searchLoading, query=searchQuery, kind=searchKind,
                   recentSearches=recentSearches, now=shown, offset=time.utcOffset, largeText=viewport.accessibilityTextSize,
                   reduced=viewport.prefersReducedMotion, chooseKind=chooseKind, openChat=openFoundChat, openMessage=openFoundMessage, openLink=openFoundLink,
                   openPerson=openFoundPerson, useSearch=useSearch, clearSearches=clearSearches)
