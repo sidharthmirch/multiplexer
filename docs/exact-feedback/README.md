@@ -228,6 +228,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 195 | A fullscreen transition does not make the image zoomable. A native pinch needs a separate test driver. | About two minutes of lookup and a native view | P3 | [fullscreen photo](issues/20261212-a-fullscreen-photo-needs-a-native.md) |
 | 196 | The context preview example omits how to stop watching data on dismissal. | About a minute reading the popover reference and iOS host | P3 | [context preview dismissal](issues/20261213-the-context-preview-example-omits-dismissal.md) |
 | 197 | The motion recipe omits when an in-page shared element scrolls its destination into view. | About a minute reading the iOS host | P3 | [shared element scrolling](issues/20261216-shared-element-scroll.md) |
+| 198 | A web test opening a modal route finds its controls outside the viewport even after resizing. | About a minute | P3 | [modal route taps](issues/20261219-web-modal-route-taps.md) |
 
 2026-12-12 added interrupted-drag evidence to 151 and a copied build directory reproduction to 30.
 

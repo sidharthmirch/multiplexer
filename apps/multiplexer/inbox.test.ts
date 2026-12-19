@@ -48,11 +48,12 @@ test('an older inbox answer arriving last cannot reconcile reminders again', asy
     later: async () => (++requests === 1 ? older : empty),
   };
   const storage = { fs: { readFile: async () => { reconciliations++; return new TextEncoder().encode('{}'); } } };
-  const load = () => answer('loadRoomsByRecency', ['owner', '', '', '', ''], {} as never, storage as never, native as never);
-  const first = load();
-  await load();
+  const load = (network: string, community: string, label: string) =>
+    answer('loadRoomsByRecency', ['owner', 'all', network, community, label], {} as never, storage as never, native as never);
+  const first = load('', '', 'tag');
+  expect(await load('signal', '', '')).toMatchObject({ network: 'signal', community: '', label: '' });
   resolveOlder(empty);
-  await first;
+  expect(await first).toMatchObject({ network: '', community: '', label: 'tag' });
   expect(reconciliations).toBe(1);
 });
 
