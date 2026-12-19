@@ -14,7 +14,7 @@ members Multiplexer
   state chatSearchClosed = false
   // the search in a chat shows no recent chats: an empty list of their ids, typed for the source.
   state noChats: string[] = []
-  resource chatFound = loadSearch(session.userId, chatSearching and infoRoom != "", chatQuery.trim(), chatKind, noChats, infoRoom) as shape SearchFound else empty()
+  resource chatFound = loadSearch(session.userId, chatSearching and infoRoom != "", chatQuery.trim(), chatKind, noChats, infoRoom, "", 0) as shape SearchFound else empty()
   derive chatFoundShown = (chatFound.owner == session.userId and chatFound.room == infoRoom and chatFound.query == chatQuery.trim()
     and chatFound.kind == chatKind)
 

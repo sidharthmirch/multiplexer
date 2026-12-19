@@ -81,7 +81,7 @@ const kindText = (h: Hit): string =>
 /** The module's answer for `query` as the screen's shapes. A chat with one person names no sender,
  * but in one chat's search (inChat) each row names its sender. */
 export const searchFound = (answer: SearchAnswer, query: string, initials: (name: string) => string, inChat = false):
-  Omit<Found, 'owner' | 'room' | 'query' | 'kind'> => {
+  Omit<Found, 'owner' | 'visit' | 'room' | 'query' | 'kind'> => {
   const words = wordsOf(query);
   const chat = (c: Chat): Found['chats'][number] => ({
     id: c.id, name: c.name, avatar: c.avatar, initials: initials(c.name), network: c.network, lastTime: c.lastTime,

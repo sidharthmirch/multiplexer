@@ -79,6 +79,7 @@ shape FoundPerson
 
 shape SearchFound
   owner: string
+  visit: number
   room: string
   query: string
   kind: string
@@ -484,7 +485,7 @@ component ChatSearchResults
             text (kind == "bookmarks" ? (typed ? "No saved message in this chat has those words." : "Hold a message and choose Bookmark to find it here later.")
               : (kind != "" ? "A kind shows from about this chat’s last 1,000 messages." : "Search finds whole words in the messages this iPhone has from about the last 3 months."))
               font="-exact-subheadline" color="-exact-secondary-label"
-      else if kind != ""
+      else if kind != "" and (shown or kind == "bookmarks")
         section testId=`chat-found-${kind}`
           header
             text kindName(kind)
@@ -505,7 +506,7 @@ component ChatSearchResults
           else
             for m in found.messages key=m.id
               MessageResult(message=m, open=openMessage, openLink=openLink, showLink=true, inChat=true, now=now, offset=offset)
-      else if typed
+      else if typed and shown and kind == ""
         if found.messages.length > 0
           section testId="chat-found-messages"
             header

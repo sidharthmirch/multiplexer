@@ -276,15 +276,21 @@ extension MatrixAccount {
         let words = SearchIndex.words(text)
         let chats = try await rooms(timeout: timeout)
         guard !words.isEmpty else { return SearchResults(chats: [], messages: [], links: []) }
-        let found = try await messages(words, also: [], in: roomId, chats: chats, limit: limit, pages: roomId == nil ? 3 : 30) { _ in true }
-        // a link with one of the words puts its message under links.
-        let inLink = found.filter { m in m.links.contains { link in words.contains { SearchIndex.fold(link).contains($0) } } }
-        let linked = Set(inLink.map(\.eventId))
+        let found = try await searchMessages(text, in: roomId, using: chats, limit: limit)
         let people = roomId == nil ? self.people(text, in: chats) : (people: [], chats: [])
         let named = roomId == nil ? Self.chatsNamed(text, in: chats) : []
         let ids = Set(named.map(\.id))
         return SearchResults(people: people.people, chats: named + people.chats.filter { !ids.contains($0.id) },
-                             messages: found.filter { !linked.contains($0.eventId) }, links: inLink)
+                             messages: found.messages, links: found.links)
+    }
+
+    public func searchMessages(_ text: String, in roomId: String? = nil, using chats: [RoomSummary], limit: Int = 40) async throws -> SearchResults {
+        let words = SearchIndex.words(text)
+        let found = try await messages(words, also: [], in: roomId, chats: chats, limit: limit, pages: roomId == nil ? 3 : 30) { _ in true }
+        // a link with one of the words puts its message under links.
+        let inLink = found.filter { m in m.links.contains { link in words.contains { SearchIndex.fold(link).contains($0) } } }
+        let linked = Set(inLink.map(\.eventId))
+        return SearchResults(chats: [], messages: found.filter { !linked.contains($0.eventId) }, links: inLink)
     }
 
     /// One kind's messages across chats, the newest first; the words of `text` narrow them. A
@@ -292,8 +298,11 @@ extension MatrixAccount {
     /// video or file by its file name only (`indexWords`); in one chat, `chatKind` finds them by
     /// their type.
     public func search(kind: SearchKind, _ text: String = "", limit: Int = 60, timeout: TimeInterval = 30) async throws -> [FoundMessage] {
-        let chats = try await rooms(timeout: timeout)
-        return try await messages(SearchIndex.words(text), also: kind.indexWords, in: nil, chats: chats, limit: limit, pages: 15, keep: kind.has)
+        try await searchMessages(kind: kind, text, using: rooms(timeout: timeout), limit: limit)
+    }
+
+    public func searchMessages(kind: SearchKind, _ text: String, using chats: [RoomSummary], limit: Int = 60) async throws -> [FoundMessage] {
+        try await messages(SearchIndex.words(text), also: kind.indexWords, in: nil, chats: chats, limit: limit, pages: 15, keep: kind.has)
     }
 
     /// One kind's messages in one chat, the newest first, at most `limit`; the words of `text`
@@ -368,11 +377,11 @@ extension MatrixAccount {
         let whole = SearchIndex.fold(text).trimmingCharacters(in: .whitespacesAndNewlines)
         let words = whole.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
+        let digits = PhoneNumber.looksLikeNumber(text) ? PhoneNumber.parse(text).digits : nil
         let ranked = chats.enumerated().compactMap { i, chat -> (rank: Int, at: Int, chat: RoomSummary)? in
             let name = SearchIndex.fold(chat.name)
             let aliases = SearchIndex.fold(chat.roomName)
-            let digits = PhoneNumber.parse(text).digits
-            let phone = PhoneNumber.looksLikeNumber(text) && chat.phones.contains { PhoneNumber.parse($0).digits.contains(digits) }
+            let phone = digits.map { digits in chat.phones.contains { PhoneNumber.parse($0).digits.contains(digits) } } ?? false
             guard !chat.isHidden, words.allSatisfy(name.contains) || words.allSatisfy(aliases.contains) || phone else { return nil }
             let nameWords = name.split { !$0.isLetter && !$0.isNumber }
             let starts = words.allSatisfy { w in nameWords.contains { $0.hasPrefix(w) } }
@@ -424,12 +433,14 @@ extension MatrixAccount {
     private func messages(_ words: [String], also: [String], in roomId: String?, chats: [RoomSummary], limit: Int, pages: Int,
                           keep: (FoundMessage) -> Bool) async throws -> [FoundMessage] {
         guard !words.isEmpty || !also.isEmpty else { return [] }
+        try Task.checkCancellation()
         let service = client.searchService()
         try await service.setQuery(query: SearchIndex.query(words, also: also))
         let byId = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let me = (try? client.userId()) ?? ""
         var read = 1
         while true {
+            try Task.checkCancellation()
             let results = await Self.results(of: service)
             let found = results.compactMap { result -> FoundMessage? in
                 guard case .message(let room, let message) = result, roomId == nil || room == roomId,
