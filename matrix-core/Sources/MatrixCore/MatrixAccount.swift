@@ -700,8 +700,10 @@ final class LiveTimeline: @unchecked Sendable {
     private var pagedToReceipt: String?
     /// The opening's page back to a full first screen, while it runs (`startFill`).
     private var fill: Task<Void, Never>?
-    /// The items' reset count when a fill last ended: a reset since makes the chat fill again.
+    /// The items' reset count when a fill last ended without error: a reset since fills again.
     private var filledAtReset: Int?
+    /// The items' reset count when a fill last failed: skips its own settling-clear refresh, then retries.
+    private var fillFailedAtReset: Int?
 
     init(timeline: Timeline, items: TimelineItems, handle: TaskHandle) {
         self.timeline = timeline
@@ -760,17 +762,25 @@ final class LiveTimeline: @unchecked Sendable {
         guard missing > 0, !reachedStart, !items.reachesCut else { return }
         lock.withLock {
             guard fill == nil, filledAtReset != items.resetCount else { return }
+            if fillFailedAtReset == items.resetCount { fillFailedAtReset = nil; return }
             fill = Task { [weak self] in
                 guard let self else { return }
                 let resets = self.items.resetCount
-                try? await self.pageBack(until: missing, quiet: 0.15)
+                let failed: Bool
+                do {
+                    try await self.pageBack(until: missing, quiet: 0.15)
+                    failed = false
+                } catch {
+                    failed = true
+                }
                 self.widen(toLast: count)
                 self.lock.withLock {
                     self.fill = nil
-                    self.filledAtReset = resets
+                    if failed { self.fillFailedAtReset = resets }
+                    else { self.filledAtReset = resets; self.fillFailedAtReset = nil }
                 }
                 // Always notify when a fill ends (including offline, failure, or reaching the start
-                // with no new message) so `settling` clears; `filledAtReset` stops it repeating.
+                // with no new message) so `settling` clears without looping.
                 done()
             }
         }

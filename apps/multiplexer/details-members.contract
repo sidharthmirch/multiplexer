@@ -27,7 +27,7 @@ members Multiplexer
   derive olderStalled = olderEmptyVisit == roomVisit and olderEmpty >= 3
   derive olderRetry = olderFailed or olderStalled
   derive olderInJump = jumpRoom == openRoom and (jumpEvent != "" or jumpedTo != "")
-  task keepLoading when canLoadOlder and olderVisible and not olderRetry and not pending(thread) and olderFirst == ""
+  task keepLoading when canLoadOlder and olderVisible and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
     after(250, loadOlder)
   task olderLanded when olderFirst != "" and olderAsked == roomVisit and threadShown and not olderInJump and firstKey != olderFirst
     after(1, keepPlace, wait=scrollend)

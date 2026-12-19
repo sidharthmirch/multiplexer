@@ -45,8 +45,8 @@ final class OlderMessagesTests: XCTestCase {
         XCTAssertTrue(live.atStart)
     }
 
-    func testFillNotifiesWhenPageBackFailsAndDoesNotRepeatUntilReset() async {
-        let (live, pages) = open(loaded: 1...5, showing: 20, error: PageError.offline)
+    func testFailedFillClearsSettlingWithoutLoopingThenRetries() async {
+        let (live, pages) = open(loaded: 21...25, showing: 20, older: 1...20, failCount: 1)
         let first = expectation(description: "a failed fill still notifies so settling clears")
         live.startFill(to: 20) {
             XCTAssertFalse(live.isFilling)
@@ -56,14 +56,23 @@ final class OlderMessagesTests: XCTestCase {
         XCTAssertEqual(pages.asked, 1)
         XCTAssertFalse(live.atStart)
 
-        live.startFill(to: 20) { XCTFail("a fill should not repeat on the same reset after failing") }
+        // the refresh triggered by the failure's notification does not immediately refill.
+        live.startFill(to: 20) { XCTFail("the settling-clear refresh should not refill") }
         XCTAssertFalse(live.isFilling)
         XCTAssertEqual(pages.asked, 1)
 
-        live.items.onUpdate(diff: [.reset(values: (11...15).map(Row.init))])
-        let afterReset = expectation(description: "a reset timeline fills again")
-        live.startFill(to: 20) { afterReset.fulfill() }
-        await fulfillment(of: [afterReset], timeout: 3)
+        // the next opening or reconnect retries and succeeds without a timeline reset.
+        let retry = expectation(description: "the next opening retries and finishes")
+        live.startFill(to: 20) {
+            XCTAssertFalse(live.isFilling)
+            retry.fulfill()
+        }
+        await fulfillment(of: [retry], timeout: 3)
+        XCTAssertEqual(pages.asked, 2)
+        XCTAssertEqual(shown(live), Array(6...25))
+
+        live.startFill(to: 20) { XCTFail("a completed fill should not repeat on the same reset") }
+        XCTAssertFalse(live.isFilling)
         XCTAssertEqual(pages.asked, 2)
     }
 
@@ -117,8 +126,8 @@ final class OlderMessagesTests: XCTestCase {
     }
 
     private func open(loaded: ClosedRange<Int>, showing: Int, older: ClosedRange<Int>? = nil,
-                      reachesStart: Bool = true, error: Error? = nil) -> (LiveTimeline, Pages) {
-        let items = TimelineItems(me: "@me:example.org"), pages = Pages(items, older, reachesStart: reachesStart, error: error)
+                      reachesStart: Bool = true, failCount: Int = 0) -> (LiveTimeline, Pages) {
+        let items = TimelineItems(me: "@me:example.org"), pages = Pages(items, older, reachesStart: reachesStart, failCount: failCount)
         items.onUpdate(diff: [.reset(values: loaded.map(Row.init))])
         let live = LiveTimeline(timeline: pages, items: items, handle: Handle(noHandle: .init()))
         live.show(last: showing)
@@ -135,14 +144,14 @@ private final class Pages: Timeline, @unchecked Sendable {
     private let items: TimelineItems
     private var older: ClosedRange<Int>?
     private let reachesStart: Bool
-    private let error: Error?
+    private var failLeft: Int
     private(set) var asked = 0
 
-    init(_ items: TimelineItems, _ older: ClosedRange<Int>?, reachesStart: Bool = true, error: Error? = nil) {
+    init(_ items: TimelineItems, _ older: ClosedRange<Int>?, reachesStart: Bool = true, failCount: Int = 0) {
         self.items = items
         self.older = older
         self.reachesStart = reachesStart
-        self.error = error
+        self.failLeft = failCount
         super.init(noHandle: .init())
     }
 
@@ -150,7 +159,7 @@ private final class Pages: Timeline, @unchecked Sendable {
 
     override func paginateBackwards(numEvents: UInt16) async throws -> Bool {
         asked += 1
-        if let error { throw error }
+        if failLeft > 0 { failLeft -= 1; throw PageError.offline }
         guard let page = older else { return reachesStart }
         older = nil
         Task { [items] in

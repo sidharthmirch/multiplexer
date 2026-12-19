@@ -1265,7 +1265,7 @@ component Multiplexer
   // reach the top of what is loaded, and older messages added above then move the line out of view.
   // nor while the opening fill still runs (settling), nor during a jump to a found message, which
   // pages back by itself.
-  derive canLoadOlder = (liveChat and not thread.atStart and not thread.settling and not pending(older) and not placing and
+  derive canLoadOlder = (liveChat and not thread.atStart and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
     (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
   action loadOlder
     if canLoadOlder and not olderStalled
