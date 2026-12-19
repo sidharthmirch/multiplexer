@@ -61,6 +61,8 @@ members Multiplexer
   // takes the other room, so Back still goes to the list.
   action switchMerged(id: string)
     if id != openRoom
+      olderVisit = ""
+      olderFirst = ""
       nav = replace(nav, path("room", id))
   // the info page's More: the merged chat's rooms show as their own chats again.
   action unmergeOpen

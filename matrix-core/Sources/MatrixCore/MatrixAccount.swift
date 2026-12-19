@@ -731,7 +731,7 @@ final class LiveTimeline: @unchecked Sendable {
     var isFilling: Bool { lock.withLock { fill != nil } }
 
     /// Pages back, behind the opened chat, until it shows its last `count` messages (or the room's
-    /// first); `done` says whether it brought more messages. Showing older messages and paging to an event wait
+    /// first); `done` says whether the screen needs a refresh. Paging back for older messages or to an event waits
     /// for it, so two page-backs never run at once.
     func startFill(to count: Int, done: @escaping @Sendable (Bool) -> Void) {
         let missing = count - shown(limit: count).count
@@ -744,8 +744,8 @@ final class LiveTimeline: @unchecked Sendable {
                 try? await self.pageBack(until: missing, quiet: 0.15)
                 self.widen(toLast: count)
                 self.lock.withLock { self.fill = nil }
-                // only news makes the chat ask again, so a fill that finds nothing more ends there.
-                done(self.items.messages().count > before)
+                // the last page can reach the start without adding a message, and no fill runs again after it.
+                done(self.items.messages().count > before || self.atStart)
             }
         }
     }
@@ -757,9 +757,10 @@ final class LiveTimeline: @unchecked Sendable {
 
     /// Shows the last `count` messages, unless the chat already shows more (older ones it loaded).
     private func widen(toLast count: Int) {
-        let all = items.messages()
-        guard let target = all.suffix(count).first?.id else { return }
         lock.withLock {
+            // read under the lock, as in `showLoaded`: an older view of them can lack the first one shown.
+            let all = items.messages()
+            guard let target = all.suffix(count).first?.id else { return }
             guard let first = firstShown, let shownAt = all.firstIndex(where: { $0.id == first }),
                   let targetAt = all.firstIndex(where: { $0.id == target }) else { firstShown = target; return }
             if targetAt < shownAt { firstShown = target }
@@ -809,8 +810,10 @@ final class LiveTimeline: @unchecked Sendable {
             await items.settle(quiet: 0.15, limit: 2)
         }
         try Task.checkCancellation()
-        let rows = items.messages().map { ($0.id, $0.eventId) }
-        return lock.withLock { revealEvent(eventId, in: rows, context: context, firstShown: &firstShown) }
+        return lock.withLock {
+            let rows = items.messages().map { ($0.id, $0.eventId) }
+            return revealEvent(eventId, in: rows, context: context, firstShown: &firstShown)
+        }
     }
 
     /// `show(event:)` for the read receipt's message, once per receipt: a chat whose receipt is
@@ -826,12 +829,27 @@ final class LiveTimeline: @unchecked Sendable {
         return try await show(event: eventId, context: context, limit: limit) != nil
     }
 
+    /// Shows `count` older messages: at once when the timeline holds that many, else after a page back.
     func showOlder(_ count: Int) async throws {
+        if showLoaded(count) { return }
         await waitForFill()
         try await pageBack(until: count)
-        let all = items.messages(), older = olderThanShown()
-        let first = all.isEmpty ? nil : all[max(0, older - count)].id
-        lock.withLock { firstShown = first }
+        showLoaded(count, orFewer: true)
+    }
+
+    /// Shows `count` older messages the timeline holds; false, showing none, when it holds fewer
+    /// and not `orFewer`. The messages are read under the lock, so a call never moves the first one
+    /// shown from an older view of them than another call's.
+    @discardableResult
+    private func showLoaded(_ count: Int, orFewer: Bool = false) -> Bool {
+        lock.withLock {
+            let all = items.messages()
+            // a first one that is gone (a reset, a delete) has none before it: the timeline pages back.
+            let older = firstShown == nil ? all.count : all.firstIndex { $0.id == firstShown } ?? 0
+            guard orFewer || older >= count else { return false }
+            firstShown = all.isEmpty ? nil : all[max(0, older - count)].id
+            return true
+        }
     }
 
     /// How many loaded messages come before the first one shown.

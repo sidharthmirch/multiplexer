@@ -11,8 +11,20 @@ members Multiplexer
   // the chat moves to its "New" line as it opens; that move is not the reader leaving the newest
   // message, which would read the chat (app.contract's scrolled).
   state placing = false
-  // the list asked for older messages while the chat moved to its line (app.contract's loadOlder).
-  state olderWanted = false
+  // `reachstart` asks once while the list's top stays in reach. While the line above the oldest
+  // message still shows (olderVisit: the visit it shows in), the chat asks again after each answer.
+  state olderVisit = ""
+  // the visit that last asked, and the first message it then had ("" once older ones are above it).
+  state olderAsked = ""
+  state olderFirst = ""
+  derive roomVisit = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => `${r.id}/${openRoom}`, case none => "" }
+  derive firstKey = match thread.messages.at(0) { case some(m) => m.presentationId, case none => "" }
+  derive olderVisible = olderVisit != "" and olderVisit == roomVisit
+  derive olderFailed = failed(older) and not pending(older) and olderAsked == roomVisit
+  task keepLoading when canLoadOlder and olderVisible and not olderFailed and not pending(thread)
+    after(250, loadOlder)
+  task olderLanded when olderFirst != "" and olderAsked == roomVisit and threadShown and firstKey != olderFirst
+    after(1, keepPlace)
   derive shownVideo = top(nav).name == "video" ? top(nav).params.message : ""
   derive shownVideoMessage = first(thread.messages.filter(m => m.id == shownVideo))
   resource video = loadVideo(openRoom, shownVideo) as shape VideoFile else empty()
@@ -59,13 +71,23 @@ members Multiplexer
     seenUnread = []
   // a message's row came into view: below the "New" line, it is no longer below the reader.
   action sawMessage(id: string, e: IntersectionObserverEntry)
-    if e.isIntersecting and newLineAt >= 0 and not seenUnread.includes(id)
+    if id == "~older"
+      sawOlder(e.isIntersecting)
+    else if e.isIntersecting and newLineAt >= 0 and not seenUnread.includes(id)
       seenUnread = seenUnread.concat([id])
+  action sawOlder(seen: bool)
+    if seen != olderVisible
+      olderVisit = seen ? roomVisit : ""
+  // with its top row in view the list stays at its top, so messages added there push down those
+  // being read: the first of them goes back to where it was, right under the line.
+  action keepPlace
+    let line = frame("row-~older")
+    let list = frame("transcript")
+    if olderVisible and not line.unavailable and line.y + line.height > list.y and thread.messages.map(m => m.presentationId).includes(olderFirst)
+      scrollIntoView("transcript", olderFirst, offset=list.y - line.y - line.height, behavior="instant")
+    olderFirst = ""
   action donePlacing
     placing = false
-    if olderWanted and threadShown and not thread.atStart and not pending(older)
-      olderWanted = false
-      send older = loadOlderMessages(openRoom)
   // to the very end, as far as the transcript scrolls: past the last row's own bottom by the list's
   // padding under the composer and, with the keyboard up, its inset. block="end" stopped the last
   // row at the list's edge, behind the composer. The offset is clamped to the scroll range.
