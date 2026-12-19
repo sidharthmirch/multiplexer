@@ -731,7 +731,7 @@ final class LiveTimeline: @unchecked Sendable {
     var isFilling: Bool { lock.withLock { fill != nil } }
 
     /// Pages back, behind the opened chat, until it shows its last `count` messages (or the room's
-    /// first); `done` says whether it brought more messages. Showing older messages and paging to an event wait
+    /// first); `done` says whether it brought more messages. Paging back for older messages or to an event waits
     /// for it, so two page-backs never run at once.
     func startFill(to count: Int, done: @escaping @Sendable (Bool) -> Void) {
         let missing = count - shown(limit: count).count
@@ -826,12 +826,27 @@ final class LiveTimeline: @unchecked Sendable {
         return try await show(event: eventId, context: context, limit: limit) != nil
     }
 
+    /// Shows `count` older messages: at once when the timeline holds that many, else after a page back.
     func showOlder(_ count: Int) async throws {
+        if showLoaded(count) { return }
         await waitForFill()
         try await pageBack(until: count)
-        let all = items.messages(), older = olderThanShown()
-        let first = all.isEmpty ? nil : all[max(0, older - count)].id
-        lock.withLock { firstShown = first }
+        showLoaded(count, orFewer: true)
+    }
+
+    /// Shows `count` older messages the timeline holds; false, showing none, when it holds fewer
+    /// and not `orFewer`. The messages are read under the lock, so a call never moves the first one
+    /// shown from an older view of them than another call's.
+    @discardableResult
+    private func showLoaded(_ count: Int, orFewer: Bool = false) -> Bool {
+        lock.withLock {
+            let all = items.messages()
+            // a first one that is gone (a reset, a delete) has none before it: the timeline pages back.
+            let older = firstShown == nil ? all.count : all.firstIndex { $0.id == firstShown } ?? 0
+            guard orFewer || older >= count else { return false }
+            firstShown = all.isEmpty ? nil : all[max(0, older - count)].id
+            return true
+        }
     }
 
     /// How many loaded messages come before the first one shown.
