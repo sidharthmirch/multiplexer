@@ -608,14 +608,19 @@ component Multiplexer
   // a chat shown from its kept copy asks for the live answer at once (R04).
   task freshenThread when threadShown and thread.cached key=openRoom
     after(1, reloadThread)
-  state slowInbox = false
+  derive inboxChoice = `${session.userId}/${filter}/${network}/${community}/${labelFilter}`
+  state slowInbox = ""
   state slowThread = ""
-  task waitingForInbox when session.userId != "" and not roomsShown key=session.userId
+  task waitingForInbox when session.userId != "" and not roomsShown key=inboxChoice
     after(350, showInboxProgress)
+  task clearInboxProgress when slowInbox != "" and (roomsShown or slowInbox != inboxChoice)
+    after(1, hideInboxProgress)
   task waitingForThread when openRoom != "" and not threadShown key=openRoom
     after(350, showThreadProgress)
   action showInboxProgress
-    slowInbox = true
+    slowInbox = inboxChoice
+  action hideInboxProgress
+    slowInbox = ""
   action showThreadProgress
     slowThread = `${top(nav).id}`
   task tick mount
@@ -1553,7 +1558,7 @@ component Multiplexer
                       text "Try Again"
                 else
                   column flex=1 justify-content="center" align-items="center"
-                    if slowInbox
+                    if slowInbox == inboxChoice
                       progress aria-busy=true aria-label="Loading chats" testId="rooms-loading"
               if searching
                 SearchResults(desktop=composerSurface.desktop, appearance=appearance, found=found, shown=foundShown, loading=pending(found), query=searchQuery, kind=searchKind,

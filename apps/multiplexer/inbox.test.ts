@@ -78,7 +78,8 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
     },
   };
   const params = [{} as never, {} as never, native as never] as const;
-  const inbox = (filter = 'all') => answer('loadRoomsByRecency', ['returning', filter, '', '', ''], ...params);
+  const inbox = (filter = 'all', network = '', community = '', label = '') =>
+    answer('loadRoomsByRecency', ['returning', filter, network, community, label], ...params);
   const chat = () => answer('loadMessages', ['chat', true, 'First Last', 0, 'matrix', 'thread'], ...params);
   await answer('currentSession', [], ...params);
   expect((await inbox()).rooms[0].name).toBe('Device Contact');
@@ -105,10 +106,18 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(live.openAtUnread).toBe(false);
   expect((await inbox()).cached).toBe(false);
   expect(requests).toBe(2);
-  await answer('signOut', [], ...params);
-  await answer('currentSession', [], ...params);
-  expect((await inbox('unread')).cached).toBe(false);
-  expect(requests).toBe(3);
+  // Restart from the same saved inbox, changing one choice at a time.
+  const saved = disk.get('')!;
+  for (const [filter, network, community, label] of [
+    ['unread', '', '', ''], ['all', 'signal', '', ''], ['all', '', 'space', ''], ['all', '', '', 'tag'],
+  ]) {
+    await answer('signOut', [], ...params);
+    disk.set('', saved);
+    await answer('currentSession', [], ...params);
+    const list = await inbox(filter, network, community, label);
+    expect(list.cached).toBe(false);
+  }
+  expect(requests).toBe(6);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
