@@ -256,8 +256,10 @@ component LinkBalloon
               margin-bottom=3 aria-label="" testId=`card-image-${identifier}`
           column gap=3 padding=(linkOnly and preview.image == "" ? "4px 10px 0" : "0 10px") min-width=0
             if preview.title != ""
-              text preview.title font="-exact-subheadline" font-weight=600 color=ink line-clamp=3 testId=`card-title-${identifier}`
-            text site font="-exact-footnote" color=soft line-clamp=1 testId=`card-site-${identifier}`
+              text preview.title font="-exact-subheadline" font-weight=600 color=ink line-clamp=3 overflow-wrap="break-word" min-width=0
+                testId=`card-title-${identifier}`
+            text site font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
+              testId=`card-site-${identifier}`
 
 // a photo, a video, a sticker or a file in the chat: a tap opens it, a long press holds it, and a
 // swipe right answers it, as a text's bubble (it follows the finger and springs back, and the
