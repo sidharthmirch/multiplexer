@@ -6,21 +6,45 @@ import MatrixRustSDK
 enum ChatNumbers {
     static let type = "com.ramimaalouf.multiplexer.numbers"
 
-    static func fill(_ rooms: inout [RoomSummary], names: [String: String]) {
+    static func fill(_ rooms: inout [RoomSummary], names: [String: String], whoamiNames: [String: String] = [:]) {
         let numbers = Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }
             .map(\.receiver).filter { !$0.isEmpty }).sorted()
         guard numbers.count > 1 else { return }
-        var labels: [String: String] = [:]
+        func usable(_ raw: String?) -> String? {
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+            let digits = trimmed.filter(\.isNumber)
+            return numbers.contains(where: { digits.contains($0) }) ? nil : trimmed
+        }
+        var suffixes: [String: String] = [:]
+        var customLabels: [String: String] = [:]
+        var profileLabels: [String: String] = [:]
         for (index, number) in numbers.enumerated() {
             var length = 4
             while length < number.count && numbers.contains(where: { $0 != number && $0.hasSuffix(number.suffix(length)) }) {
                 length += 1
             }
             // A short ID or a collision up to the first digit must never expose the entire ID.
-            let fallback = length < number.count ? "WhatsApp ··\(number.suffix(length))" : "WhatsApp #\(index + 1)"
-            let name = names["whatsapp:" + number] ?? ""
-            let digits = name.filter(\.isNumber)
-            labels[number] = name.isEmpty || numbers.contains(where: { digits.contains($0) }) ? fallback : name
+            suffixes[number] = length < number.count ? "··\(number.suffix(length))" : "#\(index + 1)"
+            let key = "whatsapp:" + number
+            if let custom = usable(names[key]) {
+                customLabels[number] = custom
+            } else if let profile = usable(whoamiNames[key]) {
+                profileLabels[number] = profile
+            }
+        }
+        var taken: [String: Int] = [:]
+        for value in customLabels.values { taken[value.lowercased(), default: 0] += 1 }
+        for value in profileLabels.values { taken[value.lowercased(), default: 0] += 1 }
+        var labels: [String: String] = [:]
+        for number in numbers {
+            let suffix = suffixes[number] ?? ""
+            if let custom = customLabels[number] {
+                labels[number] = custom
+            } else if let profile = profileLabels[number] {
+                labels[number] = (taken[profile.lowercased()] ?? 0) > 1 ? "\(profile) \(suffix)" : profile
+            } else {
+                labels[number] = "WhatsApp \(suffix)"
+            }
         }
         for i in rooms.indices where rooms[i].network == "whatsapp" && rooms[i].isOneToOne {
             rooms[i].numberLabel = labels[rooms[i].receiver] ?? ""
@@ -35,7 +59,7 @@ extension MatrixAccount {
         }
         guard Set(rooms.map(\.receiver).filter { !$0.isEmpty }).count > 1 else { return }
         let stored = CustomNames.names(json: try? await client.accountData(eventType: ChatNumbers.type))
-        ChatNumbers.fill(&rooms, names: numberStates.names(stored: stored))
+        ChatNumbers.fill(&rooms, names: numberStates.names(stored: stored), whoamiNames: whoamiNames.snapshot())
     }
 
     public func nameNumber(roomId: String, name: String) async throws {

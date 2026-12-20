@@ -13,10 +13,12 @@ final class ConversationsTests: XCTestCase {
     func testWhoamiLabelsEachLoginAndContactUsesRemoteIDForStartingChat() throws {
         let data = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":[{"id":"123","name":"+123","profile":{"name":"alice"}}]}"#.utf8)
         let bridge = URL(string: "https://chat.example.org/bridges/wa")!
-        let sources = try JSONDecoder().decode(ConversationWhoami.self, from: data).sources(base: bridge)
+        let who = try JSONDecoder().decode(ConversationWhoami.self, from: data)
+        let sources = who.sources(base: bridge)
         XCTAssertEqual(sources.count, 1)
         XCTAssertEqual(sources[0].account.name, "whatsapp: alice (+123)")
         XCTAssertEqual(sources[0].account.network, "whatsapp")
+        XCTAssertEqual(who.whatsappProfileNames(), ["whatsapp:123": "alice"])
         let contact = try JSONDecoder().decode(ConversationResolved.self, from: Data(#"{"id":"remote/123","name":"bob","identifiers":["tel:+123"],"avatar_url":"mxc://example.org/avatar","dm_room_mxid":"!dm:example.org"}"#.utf8))
         let row = contact.contact(source: sources[0])
         XCTAssertEqual(row.identifier, "remote/123")
@@ -24,6 +26,19 @@ final class ConversationsTests: XCTestCase {
         XCTAssertEqual(row.avatar, "mxc://example.org/avatar")
         XCTAssertEqual(row.accountId, sources[0].account.id)
         XCTAssertEqual(contact.dm_room_mxid, "!dm:example.org")
+    }
+
+    func testWhoamiDecodesMissingProfileAndNameAndExtractsWhatsappProfileNames() throws {
+        let bridge = URL(string: "https://chat.example.org/bridges/wa")!
+        let wa = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":[{"id":"111"},{"id":"222","name":"+222"},{"id":"333","profile":{}},{"id":"444","name":"+444","profile":{"name":"  "}},{"id":"555","name":"+555","profile":{"name":"  Personal  "}}]}"#.utf8)
+        let decoded = try JSONDecoder().decode(ConversationWhoami.self, from: wa)
+        XCTAssertEqual(decoded.sources(base: bridge).map(\.account.name), [
+            "whatsapp: 111", "whatsapp: +222", "whatsapp: 333", "whatsapp: +444", "whatsapp: Personal (+555)"
+        ])
+        XCTAssertEqual(decoded.whatsappProfileNames(), ["whatsapp:555": "Personal"])
+
+        let signal = Data(#"{"network":{"displayname":"signal","network_id":"signal"},"logins":[{"id":"sig1","profile":{"name":"Alice"}}]}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ConversationWhoami.self, from: signal).whatsappProfileNames(), [:])
     }
 
     func testMatrixIdentifierCanBeSelectedWithoutDirectoryResults() {
