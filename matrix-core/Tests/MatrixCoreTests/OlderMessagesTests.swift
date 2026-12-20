@@ -4,6 +4,27 @@ import XCTest
 
 /// Scrolling up in an open chat, on a timeline whose pages the test hands out: no account, no network.
 final class OlderMessagesTests: XCTestCase {
+    func testFullOpeningReadsEachRowOnceOnRefresh() async {
+        let (live, _) = open(loaded: 1...21, showing: 20)
+        let row = Row(21)
+        live.items.onUpdate(diff: [.reset(values: (1...20).map(Row.init) + [row])])
+        live.startFill(to: 20) {}
+        let before = row.idReads
+        live.startFill(to: 20) {}
+        let page = live.page(limit: 20)
+        XCTAssertEqual(row.idReads - before, 1)
+        XCTAssertEqual(page.messages.count, 20)
+        XCTAssertFalse(page.atStart)
+
+        live.items.since = 1
+        XCTAssertTrue(live.page(limit: 20).atStart)
+        live.items.since = 0
+        live.items.onUpdate(diff: [.reset(values: [row])])
+        live.startFill(to: 20) {}
+        await live.waitForFill()
+        XCTAssertTrue(live.page(limit: 20).atStart)
+    }
+
     func testLoadedMessagesShowWithoutAPageBack() async throws {
         let (live, pages) = open(loaded: 21...120, showing: 20)
         let began = ContinuousClock.now
@@ -185,7 +206,12 @@ private final class Row: TimelineItem, @unchecked Sendable {
 
     required init(unsafeFromHandle handle: UInt64) { fatalError("not a real item") }
 
-    override func uniqueId() -> TimelineUniqueId { .init(id: "\(number)") }
+    private(set) var idReads = 0
+
+    override func uniqueId() -> TimelineUniqueId {
+        idReads += 1
+        return .init(id: "\(number)")
+    }
 
     override func asEvent() -> EventTimelineItem? {
         let text = MessageContent(msgType: .text(content: .init(body: "\(number)", formatted: nil)), body: "\(number)", isEdited: false, mentions: nil)
