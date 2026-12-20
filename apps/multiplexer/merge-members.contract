@@ -10,7 +10,7 @@ members Multiplexer
   mutation merged as shape MergeReply refreshes roomList then afterMerge
   // the chats a merge may take: not merged, those picked first, then the newest first; the search keeps those whose name holds it.
   derive mergeShown = roomList.rooms.filter(r => r.merge == "" and (mergePicked.includes(r.id) or mergeQuery.trim() == "" or r.name.toLowerCase().includes(mergeQuery.trim().toLowerCase())))
-  derive mergeCandidates = mergeShown.filter(r => mergePicked.includes(r.id)).concat(mergeShown.filter(r => not mergePicked.includes(r.id))).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, avatar=r.avatar, initials=r.initials))
+  derive mergeCandidates = mergeShown.filter(r => mergePicked.includes(r.id)).concat(mergeShown.filter(r => not mergePicked.includes(r.id))).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
 
   // the title menu's Merge Chats.
   action openMergeSheet

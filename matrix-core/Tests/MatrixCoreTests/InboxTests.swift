@@ -164,7 +164,7 @@ final class InboxTests: XCTestCase {
         // a kind is kept across launches in its file.
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("room-kinds-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        RoomKinds(file: file).remember("!a:x", .group)
+        RoomKinds(file: file).remember("!a:x", BridgedChat(kind: .group))
         XCTAssertEqual(RoomKinds(file: file).kind("!a:x"), .group)
         XCTAssertNil(RoomKinds(file: file).kind("!b:x"))
     }

@@ -445,7 +445,7 @@ final class Matrix: ExactModule {
                 case "linkPreviews":
                     // previews of the open chat's links, fetched on the phone (LinkPreviews.swift).
                     reply.send(linkPreviews(request))
-                case "chatInfo", "chatMembers", "portrait", "memberIdentifiers", "chatMedia", "rename", "customName", "invite", "setPicture", "expiry", "setExpiry":
+                case "chatInfo", "chatMembers", "portrait", "memberIdentifiers", "chatMedia", "rename", "customName", "nameNumber", "invite", "setPicture", "expiry", "setExpiry":
                     // a chat's info page (Info.swift).
                     reply.send(try await info(request))
                 case "registerPush":
@@ -474,7 +474,7 @@ final class Matrix: ExactModule {
                     try await signOut()
                     reply.send(["ok": true])
                 default:
-                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, markRead, draft, saveDraft, older, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, invite, setPicture and signOut")
+                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, markRead, draft, saveDraft, older, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
                 }
             } catch {
                 reply.fail(String(describing: error))
@@ -729,7 +729,7 @@ final class Matrix: ExactModule {
     /// A chat as app.ts takes it; `listed`: the list shows it. Its picture, once downloaded,
     /// tells `topic`.
     @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = []) -> [String: Any] {
-        ["spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
+        ["spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
          "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",
@@ -737,7 +737,7 @@ final class Matrix: ExactModule {
          "archived": room.isArchived, "reminder": Double(room.reminderAt ?? 0),
          // Merge Chats: every network, the room a merged chat opens, its merge (a folded room's too) and its rooms.
          "networks": room.networks, "open": room.opensRoom, "merge": room.mergeId ?? "",
-         "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network] },
+         "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network, "numberLabel": $0.numberLabel] },
          "avatar": cached(room.avatarName, topic: topic) { _ = try await account.avatarFile(roomId: room.id, directory: self.media) }]
     }
 

@@ -17,6 +17,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let search = SearchState()
     /// The chats' media timelines and own names (ChatInfo.swift).
     let infoStates = ChatInfoStates()
+    let numberStates = ChatInfoStates()
     /// The bookmarks this device wrote and the server has not confirmed (Bookmarks.swift).
     let bookmarkStates = BookmarkStates()
     let reminderStates = ReminderStates()
@@ -189,6 +190,7 @@ public final class MatrixAccount: @unchecked Sendable {
         var unknown: [NewestMessages.Request] = []
         // the chats whose kind waits on their bridge's word.
         var unkinded: [String] = []
+        var receivers = Set<String>()
         for room in joined {
             let info = try? await room.roomInfo()
             var summary = RoomSummary(id: room.id(), name: room.displayName() ?? room.id(), isDirect: await room.isDirect(),
@@ -197,7 +199,11 @@ public final class MatrixAccount: @unchecked Sendable {
                                       unreadCount: Int(info?.numUnreadMessages ?? 0),
                                       network: info.map { RoomNetwork.of($0, ownUserId: me) } ?? RoomNetwork.matrix)
             if let info {
-                if summary.fillKind(info, pins: pins, kinds: roomKinds) { unkinded.append(summary.id) }
+                let needsKind = summary.fillKind(info, pins: pins, kinds: roomKinds)
+                if summary.network == "whatsapp", summary.isOneToOne, roomKinds.receiver(summary.id) == nil {
+                    receivers.insert(summary.id)
+                }
+                if needsKind || receivers.contains(summary.id) { unkinded.append(summary.id) }
                 summary.fillActions(info, chats: chats)
                 if summary.isOneToOne {
                     summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
@@ -259,13 +265,14 @@ public final class MatrixAccount: @unchecked Sendable {
         latest.save()
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
-        roomKinds.ask(unkinded, fetch: { [weak self] id in await self?.bridgedKind(roomId: id) },
+        roomKinds.ask(unkinded, receivers: receivers, fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
         await fillChatStates(&rooms)
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
+        await fillNumbers(&rooms)
         await fillMerges(&rooms)
         lock.withLock { lastRooms = rooms }
         return rooms

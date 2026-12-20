@@ -20,12 +20,14 @@ fn unreadText(n: number): string = n > 999 ? "999+" : n.toString()
 // the transcript under it.
 // a room of a merged chat (Merge Chats), and its network.
 shape MergeTab
+  numberLabel: string
   id: string
   network: string
 
 component ChatBar
   props
     desktop: bool
+    numberLabel: string
     name: string
     picture: string
     initials: string
@@ -61,18 +63,21 @@ component ChatBar
     if desktop
       column order=-1 flex-shrink=0 inert=covered border-bottom="1px solid -exact-separator" testId="chat-bar"
         row min-height=64 padding="10px 16px" gap=12 align-items="center"
-          button appearance="none" press=info id="chat-title" aria-label=`${name}, Chat Info` testId="chat-title"
+          button appearance="none" press=info id="chat-title" aria-label=(numberLabel == "" ? `${name}, Chat Info` : `${name}, ${numberLabel}, Chat Info`) testId="chat-title"
             display="flex" align-items="center" gap=10 flex=1 min-width=0 text-align="start"
             Face(picture=picture, initials=initials, size=32)
-            text name role="heading" aria-level=1 font="-exact-headline" line-clamp=1 testId="chat-name"
+            column min-width=0
+              text name role="heading" aria-level=1 font="-exact-headline" line-clamp=1 testId="chat-name"
+              if numberLabel != ""
+                text numberLabel font="-exact-caption1" line-clamp=1
           button popovertarget="chat-actions" aria-label="More" testId="chat-more"
             image "symbol:ellipsis"
         if tabs.length > 1
           row role="tablist" aria-label="Network" gap=6 padding="0 16px 10px" flex-wrap="wrap" testId="merge-tabs"
             for t in tabs key=t.id
-              button role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=networkName(t.network)
-                testId=`merge-tab-${t.network}` min-height=28
-                text networkName(t.network)
+              button role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=(t.numberLabel != "" ? t.numberLabel : networkName(t.network))
+                testId=`merge-tab-${t.numberLabel != "" or tabs.filter(tab => tab.network == t.network).length > 1 ? t.id : t.network}` min-height=28
+                text (t.numberLabel != "" ? t.numberLabel : networkName(t.network))
     else
       // the route's top sits under the status bar (host pad); top=-62 pulls the soft edge into
       // that band so the page's colour is not a hard shelf above the clock. Controls stay where
@@ -108,7 +113,7 @@ component ChatBar
             // the title, and a merged chat's networks under it.
             column align-items="center" flex="0 1 auto" min-width=0 margin="0 8px" pointer-events="none"
               // a tap opens the chat's info page; the page zooms out of it (its id) and shrinks back into it.
-              button appearance="none" press=info id="chat-title" aria-label=`${name}, Chat Info` display="flex" flex-direction="column"
+              button appearance="none" press=info id="chat-title" aria-label=(numberLabel == "" ? `${name}, Chat Info` : `${name}, ${numberLabel}, Chat Info`) display="flex" flex-direction="column"
                 align-items="center" max-width="100%" pointer-events="auto" testId="chat-title"
                 // the picture is opaque over the transcript, and sits on the name's capsule.
                 view position="relative" z-index=1 flex-shrink=0 border-radius=22 background-color="-exact-background"
@@ -118,25 +123,27 @@ component ChatBar
                 // its own press (the same info) makes the glass interactive: held, it swells and follows the finger.
                 // No dim on press (press-opacity 1): the glass's own response is the feedback.
                 view backgroundMaterial="glass" press=info -exact-press-opacity=1 testId="chat-title-glass" border-radius=22 padding="6px 14px" margin-top=-4 max-width="100%" box-sizing="border-box"
-                  display="flex" align-items="center" justify-content="center" min-height=44
+                  display="flex" flex-direction="column" align-items="center" justify-content="center" min-height=44
                   // it grows with the text size to a cap, as a system bar's title stays put.
                   // one line, cut short as a system bar's title is; two at the accessibility sizes.
                   text name role="heading" aria-level=1 font-size="min(-exact-headline, 22px)" font-weight=600 text-align="center"
                     line-clamp=(largeText ? 2 : 1)
                     testId="chat-name"
+                  if numberLabel != ""
+                    text numberLabel font="-exact-caption1" line-clamp=1
               // a merged chat: its networks under the name, the one shown chosen; a tap shows that network's chat.
               if not focused and tabs.length > 1
                 row role="tablist" aria-label="Network" gap=4 margin-top=6 padding=3 border-radius=25 backgroundMaterial="glass"
                   pointer-events="auto" justify-content="center" max-width="100%" box-sizing="border-box" testId="merge-tabs"
                   for t in tabs key=t.id
-                    button appearance="none" role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=networkName(t.network)
-                      testId=`merge-tab-${t.network}`
+                    button appearance="none" role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=(t.numberLabel != "" ? t.numberLabel : networkName(t.network))
+                      testId=`merge-tab-${t.numberLabel != "" or tabs.filter(tab => tab.network == t.network).length > 1 ? t.id : t.network}`
                       display="flex" flex-direction="row" align-items="center" gap=5 min-height=44 min-width=0 padding="4px 12px" border-radius=22
                       background-color=(t.id == shown ? "-exact-tertiary-fill" : "transparent")
                       image `assets/networks/${t.network}.svg` width=(largeText ? 22 : 16) height=(largeText ? 22 : 16) aria-hidden=true
                       // capped, as the title's; at the accessibility sizes the logos alone, which keep their names.
-                      if not largeText
-                        text networkName(t.network) font="-exact-footnote" font-size="min(-exact-footnote, 17px)" font-weight=(t.id == shown ? 600 : 400)
+                      if not largeText or t.numberLabel != ""
+                        text (t.numberLabel != "" ? t.numberLabel : networkName(t.network)) font="-exact-footnote" font-size="min(-exact-footnote, 17px)" font-weight=(t.id == shown ? 600 : 400)
                           line-clamp=1 min-width=0 color="-exact-label"
           view flex="1 1 0" display="flex" justify-content="flex-end"
             if focused

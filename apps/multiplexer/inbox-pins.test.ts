@@ -34,11 +34,11 @@ type Scope = { network?: string; spaceId?: string; chatList?: string; label?: st
 
 // by recency. `passes`: the filters besides All that keep the chat, as MatrixCore's passes() says.
 const chat = (id: string, passes: Filter[], more = {}) =>
-  ({ id, name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [], archived: false, lowPriority: false, ...more });
+  ({ id, numberLabel: '', name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [], archived: false, lowPriority: false, ...more });
 const chats = [
   chat('pin-group', ['groups'], { networks: ['whatsapp'], spaces: [] }),
   chat('new', ['unread', 'unanswered', 'people']),
-  chat('pin-merged', ['unread', 'people'], { networks: ['signal', 'whatsapp'], mergeRooms: [{ id: 'side' }] }),
+  chat('pin-merged', ['unread', 'people'], { networks: ['signal', 'whatsapp'], mergeRooms: [{ id: 'side', numberLabel: '' }] }),
   chat('side', [], { folded: true }),
   chat('team', ['unread', 'unanswered', 'groups'], { networks: ['whatsapp'], spaces: [] }),
   chat('pin-read', ['people']),
