@@ -4,8 +4,9 @@ extension Matrix {
     @MainActor func labelRequest(_ request: [String: Any]) async throws -> [String: Any] {
         let account = try await signedIn()
         if request["op"] as? String == "labels" {
-            let rooms = try await account.rooms()
             let labels = try await account.labels().sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            guard !labels.isEmpty else { return ["labels": [[String: Any]]()] }
+            let rooms = try await account.rooms()
             return ["labels": labels.map { label in
                 ["id": label.id, "name": label.name, "rooms": label.roomIds,
                  "unread": rooms.filter { label.contains($0) && !$0.isHidden && $0.foldedInto == nil && $0.isLoudlyUnread }.count] as [String: Any]
