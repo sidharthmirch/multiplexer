@@ -59,3 +59,16 @@ does not say that `EXACT2` decides which checkout it compares against. About 2 m
 
 
 2026-11-12 follow-up: in an isolated worktree, EXACT2 alone did not repair the generated cargo paths. update repaired those paths but left package file dependencies at the original folder depth; installed package copies were needed locally. no generated path changes are intended to ship.
+
+## Evidence (2026-12-19, `94b8671`)
+
+In an isolated app worktree, `contract build` failed to open the shared framework's
+`target/debug/.cargo-build-lock` with `Operation not permitted`. The launcher clears
+`CARGO_TARGET_DIR`, so setting it to a writable directory still tried the shared cache.
+Tracing the override took about a minute. Setting `CARGO_BUILD_TARGET_DIR` to a writable
+worktree-local directory cleared the lock error and let the full build pass. The launcher
+could mention this override when it reports a compiler cache permission error.
+
+The compiler then reported a missing declared framework package and suggested
+`bun install --frozen-lockfile`. Cloning the installed packages from the original app
+checkout took seconds and let the isolated compiler check pass with zero errors.
