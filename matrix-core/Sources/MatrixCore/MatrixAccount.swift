@@ -39,6 +39,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The list preview's receipts and the watch that reads them again (PreviewReceipts.swift).
     let receipts = PreviewReceipts()
     let receiptWatch = PreviewReceiptWatch()
+    private var signingOut = false
     private var syncService: SyncService?
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
@@ -546,13 +547,22 @@ public final class MatrixAccount: @unchecked Sendable {
         // a test run's shared device (the tests' SharedTestDevices) stays signed in for the whole run:
         // a test's sign-out closes only what that test opened, and the run signs it out at its end.
         if lock.withLock({ heldByTests }) { closeOpenedForTests(); return }
-        lock.withLock {
+        let start = lock.withLock {
+            signingOut = true
             changeHandler = nil
+            return syncStart
+        }
+        // Drain startup before tearing down any observers it may be installing.
+        start?.cancel()
+        _ = await start?.result
+        let service = lock.withLock {
             roomEntries = nil
             roomOrder = nil
             timelines = [:]
             readyTimelines = [:]
             syncStart = nil
+            defer { syncService = nil }
+            return syncService
         }
         search.stop()
         accountDataWatch.stop()
@@ -560,18 +570,14 @@ public final class MatrixAccount: @unchecked Sendable {
         // no request of the newest-message asks may still run when the client signs out.
         await newestMessages.stop()
         await roomKinds.stop()
-        let service = lock.withLock {
-            syncStart = nil
-            return syncService
-        }
         await service?.stop()
-        lock.withLock { syncService = nil }
         try await client.logout()
     }
 
     /// Starts the sync once, for every caller; a start that failed is tried again at the next call.
     func startSync(timeout: TimeInterval) async throws {
-        let start: Task<Void, Error> = lock.withLock {
+        let start: Task<Void, Error> = try lock.withLock {
+            guard !signingOut else { throw CancellationError() }
             if let started = syncStart { return started }
             let task = Task { try await self.openSync(timeout: timeout) }
             syncStart = task
@@ -579,6 +585,7 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         do {
             try await start.value
+            if lock.withLock({ signingOut }) { throw CancellationError() }
         } catch {
             lock.withLock { if syncStart == start { syncStart = nil } }
             throw error
@@ -586,28 +593,41 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     private func openSync(timeout: TimeInterval) async throws {
-        if lock.withLock({ syncService != nil }) { return }
+        try Task.checkCancellation()
         let service = try await client.syncService().finish()
-        lock.withLock { syncService = service }
+        do {
+            try await installSync(service, timeout: timeout)
+        } catch {
+            // Keep the shared start pending until the failed service has stopped.
+            await service.stop()
+            throw error
+        }
+    }
+
+    private func installSync(_ service: SyncService, timeout: TimeInterval) async throws {
+        try Task.checkCancellation()
         let state = RoomListState()
         let handle = service.roomListService().state(listener: state)
         defer { handle.cancel() }
         await service.start()
         try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
+        try Task.checkCancellation()
         let order = RoomEntries { [weak self] in self?.notify(.rooms) }
         let entries = try await service.roomListService().allRooms().entriesWithDynamicAdapters(pageSize: 1000, listener: order)
         // invites and spaces must notify too; rooms() keeps spaces out of the chat list.
         _ = entries.controller().setFilter(kind: .any(filters: [.joined, .invite]))
-        lock.withLock {
-            roomEntries = entries
-            roomOrder = order
-        }
-        startSearchBackfill()
         // another device's archive, delete, name, reminder or bookmark changes no room: the list
         // and the bookmarks hear of it here.
         // seed before startSync returns: a label read cannot finish before the watch samples
         // its baseline and then miss a marker that the sdk delivered during that read.
         let initial = await AccountDataWatch.values(client)
+        try lock.withLock {
+            guard !signingOut else { throw CancellationError() }
+            syncService = service
+            roomEntries = entries
+            roomOrder = order
+        }
+        startSearchBackfill()
         accountDataWatch.start(client, initial: initial) { [weak self] types in self?.accountDataChanged(types) }
         // another member's read receipt changes no room in the room list: the watch tells the list.
         receiptWatch.start(self) { [weak self] in self?.notify(.rooms) }
