@@ -817,11 +817,15 @@ const sources: Sources = {
       // message), so a chat that shows all of itself opens on "Start of the chat", not a spinner.
       const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
       // its links' kept previews, read at once, so the copy shows its cards too.
-      const unknown = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== '' && !cards.has(u)))];
-      if (unknown.length === 0) return thread;
-      const kept = native.call({ op: 'keptLinkPreviews', known: unknown }) as { items: Card[] };
-      if (store !== snapshotStore) throw new Error('session changed');
-      for (const c of kept.items) cards.set(c.url, c);
+      const links = new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''));
+      if (links.size === 0) return thread;
+      const unknown = [...links].filter((u) => !cards.has(u));
+      if (unknown.length) {
+        const kept = native.call({ op: 'keptLinkPreviews', known: unknown }) as { items: Card[] };
+        if (store !== snapshotStore) throw new Error('session changed');
+        for (const c of kept.items) cards.set(c.url, c);
+      }
+      // A preview may have arrived while earlier rows were yielding.
       return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
     }
     const generation = (threadGenerations.get(roomId) ?? 0) + 1;
@@ -855,6 +859,8 @@ const sources: Sources = {
     const previews = (await native.later({ op: 'linkPreviews', known: links, fetch: [] })) as { items: Card[] };
     if (store !== snapshotStore) throw new Error('session changed');
     for (const c of previews.items) cards.set(c.url, c);
+    await breathe();
+    if (store !== snapshotStore) throw new Error('session changed');
     return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
   },
   // link previews (R11): a fetch on the phone of the links on screen that have no kept preview
@@ -862,7 +868,9 @@ const sources: Sources = {
   loadLinkPreviews: async ([fetch], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
     if (fetch.length === 0 || !native?.available) return { items: [] };
     native.watch('links');
+    const store = snapshotStore;
     const answer = (await native.later({ op: 'linkPreviews', known: fetch, fetch })) as Result<'loadLinkPreviews'>;
+    if (store !== snapshotStore) throw new Error('session changed');
     for (const c of answer.items) cards.set(c.url, c);
     return answer;
   },

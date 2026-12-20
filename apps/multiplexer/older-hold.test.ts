@@ -298,6 +298,10 @@ test('hold clears into Retry when older succeeds and thread refresh fails withou
   expect(s.olderEmpty).toBe(0);
   expect(s.olderRequests).toBe(1);
 
+  // Scrolling back to the top while Retry is visible must not page again.
+  runAction(s, 'loadOlder');
+  expect(s.olderRequests).toBe(1);
+
   // explicit Retry sends exactly one request and recovers once thread advances
   runAction(s, 'retryOlder');
   expect(s.olderRequests).toBe(2);

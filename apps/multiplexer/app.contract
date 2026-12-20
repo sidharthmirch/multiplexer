@@ -1268,7 +1268,7 @@ component Multiplexer
   derive canLoadOlder = (liveChat and not thread.atStart and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
     (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
   action loadOlder
-    if canLoadOlder and not olderStalled and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
+    if canLoadOlder and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
       olderAsked = roomVisit
       olderFirst = firstKey
       send older = loadOlderMessages(openRoom)
