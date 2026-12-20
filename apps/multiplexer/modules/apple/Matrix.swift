@@ -94,8 +94,9 @@ final class Matrix: ExactModule {
     private var changedTopics: Set<String> = []
     /// Downloaded pictures, as `app:/cache/matrix-media/<name>` in the view.
     var media: URL { context.cache.appendingPathComponent("matrix-media", isDirectory: true) }
-    /// Thumbnails on their way, and ones that failed (not tried again until the next launch).
-    private var downloading: Set<String> = [], failedDownloads: Set<String> = []
+    /// Topics waiting for each file. Failed downloads are not retried until the next launch.
+    private var waiting: [String: Set<String>] = [:]
+    private var failedDownloads: Set<String> = []
     /// Each photo's last thumbnail shown, by room and message: a photo this device sent keeps it
     /// while the server's copy, under a new name, comes from the cache.
     private var shownThumbnails: [String: String] = [:]
@@ -155,7 +156,7 @@ final class Matrix: ExactModule {
                     #else
                     let active = true, visible = true
                     #endif
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms") },
+                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures") },
                                 "unread": inbox.unreadChats, "active": active, "visible": visible,
                                 "now": UInt64(Date().timeIntervalSince1970 * 1000)])
                 case "rooms":
@@ -182,14 +183,14 @@ final class Matrix: ExactModule {
                     let inbox = community != nil ? all.on(community: community) : all.on(network: network.isEmpty ? nil : network)
                     let rooms = inbox.chats
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms", spaces: spaces[$0.id] ?? []) },
+                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures", spaces: spaces[$0.id] ?? []) },
                        "pinned": inbox.pinned.map(\.id), "unread": inbox.unreadChats,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
                        "networks": inbox.networks.map { ["network": $0.network, "unread": $0.unread] },
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread,
-                            "avatar": cached(c.avatarName, topic: "rooms") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
+                            "avatar": cached(c.avatarName, topic: "rooms/pictures") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
                 case "labels", "label":
                     reply.send(try await labelRequest(request))
                 case "listShown":
@@ -272,7 +273,7 @@ final class Matrix: ExactModule {
                     let requests = try await account.requests()
                     reply.send(["requests": requests.map { r in
                         ["id": r.id, "name": r.name, "isDirect": r.isDirect, "inviterId": r.inviterId, "inviterName": r.inviterName,
-                         "avatar": cached(r.avatarName, topic: "rooms") { _ = try await account.avatarFile(roomId: r.id, directory: self.media) }] }])
+                         "avatar": cached(r.avatarName, topic: "rooms/pictures") { _ = try await account.avatarFile(roomId: r.id, directory: self.media) }] }])
                 case "answerRequest":
                     // Accept joins the chat; Decline refuses the invite. A drive answers only a test user's.
                     let roomId = request["roomId"] as? String ?? "", account = try await signedIn()
@@ -967,19 +968,24 @@ final class Matrix: ExactModule {
         cached(name, topic: topic(change), fetch: fetch)
     }
 
-    /// The same, telling app.ts's sources that watch `topic` (`rooms`, `thread:<room id>`, `search`, `info:<room id>`).
+    /// One fetch per file wakes every source waiting for it.
     @MainActor func cached(_ name: String, topic: String, fetch: @escaping () async throws -> Void) -> String {
         guard !name.isEmpty else { return "" }
         if FileManager.default.fileExists(atPath: media.appendingPathComponent(name).path) { return "app:/cache/matrix-media/\(name)" }
-        guard !failedDownloads.contains(name), downloading.insert(name).inserted else { return "" }
+        guard !failedDownloads.contains(name) else { return "" }
+        let first = waiting[name] == nil
+        waiting[name, default: []].insert(topic)
+        guard first else { return "" }
         Task { @MainActor in
             do {
                 try await fetch()
-                changed(topic: topic)
+                for topic in waiting.removeValue(forKey: name) ?? [] {
+                    changed(topic: topic)
+                }
             } catch {
+                waiting.removeValue(forKey: name)
                 failedDownloads.insert(name)
             }
-            downloading.remove(name)
         }
         return ""
     }
@@ -1002,7 +1008,11 @@ final class Matrix: ExactModule {
                 guard let self else { return }
                 let topics = changedTopics
                 changedTopics = []
-                topics.forEach(context.changed)
+                // Picture readers also watch their base. Exact asks once per emitted topic.
+                for topic in topics {
+                    if let slash = topic.lastIndex(of: "/"), topics.contains(String(topic[..<slash])) { continue }
+                    context.changed(topic)
+                }
             }
         }
         changedTopics.insert(topic)

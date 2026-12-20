@@ -42,6 +42,7 @@ export const infoSources: InfoSources = {
     };
     if (roomId === '' || !native?.available) return none;
     native.watch(`info:${roomId}`);
+    native.watch(`info:${roomId}/picture`);
     native.watch('rooms'); // a name only you see changes the list's name too
     const answer = (await native.later({ op: 'chatInfo', roomId })) as Omit<typeof none, 'initials'>;
     return { ...answer, initials: initials(answer.name) };
@@ -50,6 +51,7 @@ export const infoSources: InfoSources = {
   loadChatMembers: async ([roomId, limit], _store, _storage, native): Promise<Result<'loadChatMembers'>> => {
     if (roomId === '' || !native?.available) return { room: roomId, total: 0, members: [] };
     native.watch(`info:${roomId}`);
+    native.watch(`info:${roomId}/members`);
     const answer = (await native.later({ op: 'chatMembers', roomId, limit })) as
       { total: number; members: { id: string; name: string; isOwn: boolean; picture: string; pictureUrl: string }[] };
     return { room: roomId, total: answer.total, members: answer.members.map((m) => ({ ...m, initials: initials(m.name) })) };
@@ -58,6 +60,7 @@ export const infoSources: InfoSources = {
   loadChatMember: async ([roomId, userId], _store, _storage, native): Promise<Result<'loadChatMember'>> => {
     if (roomId === '' || userId === '' || !native?.available) return { room: roomId, total: 0, members: [] };
     native.watch(`info:${roomId}`);
+    native.watch(`info:${roomId}/members`);
     const answer = (await native.later({ op: 'chatMembers', roomId, userId, limit: 1 })) as
       { total: number; members: { id: string; name: string; isOwn: boolean; picture: string; pictureUrl: string }[] };
     return { room: roomId, total: answer.total, members: answer.members.map((m) => ({ ...m, initials: initials(m.name) })) };
@@ -75,6 +78,7 @@ export const infoSources: InfoSources = {
   loadChatMedia: async ([roomId, limit], _store, _storage, native): Promise<Result<'loadChatMedia'>> => {
     if (roomId === '' || !native?.available) return { room: roomId, items: [] };
     native.watch(`info:${roomId}`);
+    native.watch(`info:${roomId}/media`);
     const answer = (await native.later({ op: 'chatMedia', roomId, limit })) as {
       media: { id: string; isVideo: boolean; time: number; senderName: string; isOwn: boolean; caption: string;
         width: number; height: number; image: string; duration: number }[];
