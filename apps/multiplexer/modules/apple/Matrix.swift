@@ -767,6 +767,7 @@ final class Matrix: ExactModule {
                 return ["ok": true]
             default:
                 let waiting = try await account.scheduledMessages()
+                guard !waiting.isEmpty else { return ["messages": [[String: Any]]()] }
                 let byId = Dictionary(try await account.rooms().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 return ["messages": waiting.map { m -> [String: Any] in
                     let chat = byId[m.roomId]
