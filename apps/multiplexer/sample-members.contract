@@ -24,7 +24,7 @@ members Multiplexer
   derive sampleNeedle = sampleQuery.trim().toLowerCase()
   derive sampleMatches = sampleRooms.filter(r => sampleNeedle == "" ? not samplePins.includes(r.id) : matchesSample(r, sampleMessages, sampleNeedle))
   derive sampleRows = sortBy(sampleMatches, r => 0 - r.lastTime)
-  derive sampleGrid = sampleRooms.filter(r => samplePins.includes(r.id)).map(r => PinnedChat(id=r.id, name=r.name, shortName=r.name, avatar=r.avatar, initials=r.initials, unread=rowUnread(r)))
+  derive sampleGrid = sampleRooms.filter(r => samplePins.includes(r.id)).map(r => PinnedChat(id=r.id, numberLabel=r.numberLabel, name=r.name, shortName=r.name, avatar=r.avatar, initials=r.initials, unread=rowUnread(r)))
   derive sampleOthers = sampleRooms.filter(r => r.id != sampleId and rowUnread(r) and not r.muted).length
 
   // system dismissals and navigation outside the sample must forget the visit too.

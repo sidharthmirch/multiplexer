@@ -94,7 +94,7 @@ test('mention reset allows a later new mention, while initial historical mention
 
 test('merged children stay silent and merged rows route to a real room', () => {
   const child = room({ merge: 'pair', listed: false });
-  const merged = room({ id: 'merge:pair', name: 'Both networks', merge: 'pair', mergeRooms: [{ id: child.id, network: 'matrix' }] });
+  const merged = room({ id: 'merge:pair', name: 'Both networks', merge: 'pair', mergeRooms: [{ id: child.id, network: 'matrix', numberLabel: '' }] });
   const policy = baseline([child, merged]);
   const updated = [incoming({ ...child, lastTime: now + 100 }), incoming({ ...merged, lastTime: now + 100 })];
   expect(policy.update(snapshot(updated))).toEqual([
@@ -104,7 +104,7 @@ test('merged children stay silent and merged rows route to a real room', () => {
 });
 
 test('selecting any member of a merge suppresses its row while foregrounded', () => {
-  const merged = room({ id: 'merge:pair', merge: 'pair', open: '!b', mergeRooms: [{ id: '!a', network: 'matrix' }, { id: '!b', network: 'signal' }] });
+  const merged = room({ id: 'merge:pair', merge: 'pair', open: '!b', mergeRooms: [{ id: '!a', network: 'matrix', numberLabel: '' }, { id: '!b', network: 'signal', numberLabel: '' }] });
   for (const openRoom of ['!a', '!b', 'merge:pair']) {
     const child = room({ id: '!a', open: '!a', merge: 'pair' });
     const policy = baseline([child, merged]);
@@ -116,7 +116,7 @@ test('selecting any member of a merge suppresses its row while foregrounded', ()
 
 test('merged membership suppresses children even when their merge field is empty', () => {
   const child = room();
-  const merged = room({ id: 'merge:pair', merge: 'pair', mergeRooms: [{ id: child.id, network: 'matrix' }] });
+  const merged = room({ id: 'merge:pair', merge: 'pair', mergeRooms: [{ id: child.id, network: 'matrix', numberLabel: '' }] });
   const policy = baseline([child, merged]);
   const notices = policy.update(snapshot([
     { ...child, lastTime: now + 100 }, { ...merged, lastTime: now + 100 },
@@ -160,7 +160,7 @@ test('merged notification eligibility respects the originating room mute and rea
   const child = room({ merge: 'pair', muted: true });
   const other = room({ id: '!b', open: '!b', merge: 'pair' });
   const merged = room({ id: 'merge:pair', merge: 'pair', muted: false,
-    mergeRooms: [{ id: child.id, network: 'matrix' }, { id: other.id, network: 'signal' }] });
+    mergeRooms: [{ id: child.id, network: 'matrix', numberLabel: '' }, { id: other.id, network: 'signal', numberLabel: '' }] });
   const policy = baseline([child, other, merged]);
   expect(policy.update(snapshot([{ ...child, lastTime: now + 100 }, other, { ...merged, lastTime: now + 100 }]))).toEqual([]);
   expect(policy.update(snapshot([{ ...child, lastTime: now + 200, mentions: 1 }, other,

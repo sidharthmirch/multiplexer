@@ -15,6 +15,7 @@ shape Room
   name: string
   // the chat's own name, which everyone sees; name is yours when you gave it one (B20).
   roomName: string
+  numberLabel: string
   isDirect: bool
   lastMessage: string
   lastSender: string
@@ -48,6 +49,7 @@ fn rowUnread(r: Room): bool = r.unread > 0 or r.markedUnread
 // a pinned chat in the grid. shortName: a person's first name, or a group's whole name.
 // unread: unread messages, or marked unread by hand.
 shape PinnedChat
+  numberLabel: string
   id: string
   name: string
   shortName: string
@@ -212,7 +214,7 @@ component PinnedGrid
     row id="pinned" flex-wrap="wrap" justify-content="center" padding="4px 8px 12px" border-bottom="none" testId="pinned"
       for r in rooms key=r.id
         button appearance="none" press=open(r.id) disabled=busy contextmenu=aim(r.id) contextPopover=(selecting ? "" : menu)
-          width="33.333%" box-sizing="border-box" aria-label=(r.unread ? `${r.name}, unread` : r.name) testId=`pinned-${r.id}`
+          width="33.333%" box-sizing="border-box" aria-label=`${r.name}${r.numberLabel != "" ? `, ${r.numberLabel}` : ""}${r.unread ? ", unread" : ""}` testId=`pinned-${r.id}`
           role=(selecting ? "checkbox" : "button") aria-checked=(selecting and chosen.includes(r.id))
           display="flex" flex-direction="column" align-items="center" gap=6 padding="8px 4px"
           view position="relative" width=size height=size
@@ -228,6 +230,8 @@ component PinnedGrid
             if selecting
               view position="absolute" right=0 bottom=0 border-radius=14 background-color="-exact-background" padding=2
                 ChooseMark(on=chosen.includes(r.id), identifier=`pinned-mark-${r.id}`)
+          if r.numberLabel != ""
+            text r.numberLabel font="-exact-caption1" line-clamp=1
           text r.shortName font="-exact-subheadline" font-size="min(-exact-subheadline, 22px)" color="-exact-secondary-label"
             line-clamp=2 max-width="100%" text-align="center" overflow-wrap="break-word"
 

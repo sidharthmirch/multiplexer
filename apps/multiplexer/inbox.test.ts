@@ -68,7 +68,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'saveSnapshot') disk.set(roomId, text);
       if (op === 'rooms') {
         requests++;
-        return { rooms: [{ id: 'chat', spaces: ['space'], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+        return { rooms: [{ id: 'chat', spaces: ['space'], numberLabel: 'Work', mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -90,6 +90,9 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   await answer('currentSession', [], ...params);
   const first = await inbox();
   expect(requests).toBe(1);
+  expect(first.rooms[0].numberLabel).toBe('Work');
+  expect(first.pinned[0].numberLabel).toBe('Work');
+  expect(disk.get('')).not.toContain('receiver');
   expect(first.rooms[0].lastMessage).toBe('hello');
   expect(first.cached).toBe(true);
   expect(first.rooms[0].spaces).toEqual(['space']);
@@ -108,7 +111,9 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(requests).toBe(2);
   // Old snapshots may have listed only one network, even under All.
   const saved = JSON.parse(disk.get('')!);
-  for (const stale of [{ ...saved, communities: [{ id: 'space', name: 'Old', avatar: '', unread: 0 }] },
+  for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
+    { ...saved, rooms: [{ ...saved.rooms[0], mergeRooms: [{ id: 'child', network: 'whatsapp' }] }] },
+    { ...saved, communities: [{ id: 'space', name: 'Old', avatar: '', unread: 0 }] },
     { ...saved, filter: 'unread' }, { ...saved, owner: 'other' },
     { ...saved, network: 'signal', rooms: [{ id: 'chat', listed: false }] }]) {
     await answer('signOut', [], ...params);
@@ -116,7 +121,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
     await answer('currentSession', [], ...params);
     expect((await inbox()).cached).toBe(false);
   }
-  expect(requests).toBe(6);
+  expect(requests).toBe(8);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
@@ -189,8 +194,8 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
 });
 
 test('one unscoped rooms answer serves network, space and overlapping label choices', async () => {
-  const row = { listed: true, name: 'Chat', networks: ['signal'], spaces: ['space'], mergeRooms: [] };
-  const pair = { ...row, id: 'pair', networks: ['signal', 'whatsapp'], mergeRooms: [{ id: 'left' }, { id: 'right' }], open: 'left' };
+  const row = { numberLabel: '', listed: true, name: 'Chat', networks: ['signal'], spaces: ['space'], mergeRooms: [] };
+  const pair = { ...row, id: 'pair', networks: ['signal', 'whatsapp'], mergeRooms: [{ id: 'left', numberLabel: '' }, { id: 'right', numberLabel: '' }], open: 'left' };
   const rooms = [pair, { ...row, id: 'right', listed: false }, { ...row, id: 'single' },
     { ...row, id: 'old', networks: ['whatsapp'], archived: true }, { ...row, id: 'pin', spaces: [] }];
   const requests: unknown[] = [];
@@ -355,4 +360,13 @@ test('space edits send only changed fields and always discard the compressed upl
   await expect(edit('Friends', [{ path: 'original' }])).rejects.toThrow('upload failed');
   expect(calls).toEqual([{ op: 'setPicture', roomId: 'space', path: 'tmp.jpg', mimetype: 'image/jpeg', width: 100, height: 90 }]);
   expect(removed).toEqual(['tmp.jpg']);
+});
+
+test('number edits send only the room ID and trimmed name, including reset', async () => {
+  const calls: unknown[] = [];
+  const native = { available: true, later: async (request: unknown) => { calls.push(request); } };
+  for (const name of [' Work ', ' ']) {
+    await answer('nameNumber', ['chat', name], {} as never, {} as never, native as never);
+  }
+  expect(calls).toEqual(['Work', ''].map(name => ({ op: 'nameNumber', roomId: 'chat', name })));
 });

@@ -4,7 +4,7 @@ import { memberLinks } from './network-profiles';
 // a chat's info page (info.contract): what modules/apple/Info.swift answers. MatrixCore says when
 // any of it changes, on the topic info:<room>.
 type InfoSources = Pick<Sources, 'loadPortrait' | 'loadChatInfo' | 'loadChatMember' | 'loadMemberLink' | 'loadChatMembers' | 'loadChatMedia' | 'renameChat' | 'setChatPicture'
-  | 'setCustomName' | 'inviteMember' | 'loadExpiry' | 'setExpiry'>;
+  | 'setCustomName' | 'nameNumber' | 'inviteMember' | 'loadExpiry' | 'setExpiry'>;
 
 const initials = (name: string): string =>
   name.split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w)).slice(0, 2).map((w) => [...w][0].toUpperCase()).join('')
@@ -104,6 +104,10 @@ export const infoSources: InfoSources = {
   // "" goes back to the chat's own name.
   setCustomName: async ([roomId, name], _store, _storage, native): Promise<Result<'setCustomName'>> => {
     await native!.later({ op: 'customName', roomId, name: name.trim() });
+    return { ok: true };
+  },
+  nameNumber: async ([roomId, name], _store, _storage, native): Promise<Result<'nameNumber'>> => {
+    await native!.later({ op: 'nameNumber', roomId, name: name.trim() });
     return { ok: true };
   },
   inviteMember: async ([roomId, userId], _store, _storage, native): Promise<Result<'inviteMember'>> => {

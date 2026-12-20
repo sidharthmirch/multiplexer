@@ -596,6 +596,9 @@ const sources: Sources = {
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
       if (saved && saved.owner === userId && saved.filter === filter &&
           Array.isArray(saved.rooms) && Array.isArray(saved.rooms[0]?.spaces) &&
+          saved.rooms.every(room => typeof room?.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
+            room.mergeRooms.every(tab => typeof tab?.numberLabel === 'string')) &&
+          Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string') &&
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
         return { ...saved, cached: true };
       }
@@ -622,7 +625,7 @@ const sources: Sources = {
       rooms.push(Object.assign(room, { initials: avatarInitials }));
       if (pinIds.has(room.id)) {
         pins.set(room.id, {
-          id: room.id, name: room.name, shortName: shortName(room.name, oneToOne),
+          id: room.id, name: room.name, numberLabel: room.numberLabel, shortName: shortName(room.name, oneToOne),
           avatar: room.avatar, initials: avatarInitials, unread: room.unread > 0 || room.markedUnread,
         });
       }
