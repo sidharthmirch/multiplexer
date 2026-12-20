@@ -808,7 +808,7 @@ const sources: Sources = {
     // the chat's links' kept previews join their messages (cards); the module says when a fetch
     // adds one (topic links). Fetching is links-members.contract's, for the rows on screen.
     const links = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''))];
-    if (links.length === 0) return thread;
+    if (links.length === 0 || showingLive.get(screen) !== roomId) return thread;
     native.watch('links');
     const previews = (await native.later({ op: 'linkPreviews', known: links, fetch: [] })) as { items: Card[] };
     if (store !== snapshotStore) throw new Error('session changed');
