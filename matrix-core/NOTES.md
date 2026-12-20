@@ -171,9 +171,14 @@ that does not make the full iOS network/media suite portable to Mac.
 
 ## The chat list
 
-- `rooms()` returns the joined rooms in the room list service's order (the server's
-  recency ranking, kept from the entries listener's diffs); a room it has not ranked yet
-  comes after, in the client's order.
+- `rooms()` sorts joined chats by newest message time. Server order breaks ties, with
+  unranked rooms in client order after ranked rooms. Unknown times stay zero and follow
+  the preceding timed row for sorting only. Leading unknowns stay first.
+- Remote rows use the raw event time for deletion detection, then the resolved message
+  time for receipts and sorting. Each new raw time can trigger a lookup that skips edits
+  and deleted events. Messages retain their current preview, state changes take the full
+  result, and calls retain their own time. Empty SDK rows reuse a cached message or
+  request one with raw time zero.
 - `RoomSummary.unreadCount` is the sdk's `numUnreadMessages`; `markRead(roomId:)` sends a
   read receipt for the room's newest message.
 - Spaces are not chats: `rooms()` leaves them out (`isSpace()`). The list service watches
