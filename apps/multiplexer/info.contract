@@ -255,7 +255,7 @@ component InfoPage
           text "Customize for Me"
         if numberLabel != ""
           button press=editNumber popovertarget="info-edit" popovertargetaction="hide" testId="name-number"
-            image "symbol:sf/phone"
+            image "symbol:icon.phone"
             text "Name This Number…"
       // the info page's own actions, in Beeper's order; Jump to Date is not here (the SDK has none).
       // the message expiry's choices, as WhatsApp offers them (the menu is not inside the list).

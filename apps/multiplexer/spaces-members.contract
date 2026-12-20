@@ -54,9 +54,10 @@ members Multiplexer
     send spaceAdded = addToSpace(spaceRoom, id)
   action openSpaceEdit(id: string, picture: bool)
     managedSpace = id
-    originalSpaceName = match first(roomList.communities.filter(c => c.id == id)) { case some(c) => c.name, case none => "" }
+    let selectedName = match first(roomList.communities.filter(c => c.id == id)) { case some(c) => c.name, case none => "" }
     originalSpaceAvatar = match first(roomList.communities.filter(c => c.id == id)) { case some(c) => c.avatar, case none => "" }
-    spaceName = originalSpaceName
+    originalSpaceName = selectedName
+    spaceName = selectedName
     spacePictures = []
     spaceEditTitle = picture ? "Change Picture" : "Rename Space"
     spaceEdited = none

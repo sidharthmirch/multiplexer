@@ -702,9 +702,10 @@ component Multiplexer
   // drafted reply together. An empty focused reply belongs only to this visit.
   // The inbox preview stays drawn until settlePeek finishes its animation.
   action prepareNavigation
+    let wasFocused = composerFocus
     keepDraftNow()
     dismissComposerControls()
-    if composerFocus
+    if wasFocused
       blur("composer")
     if replying and composerReady and composer.text == "" and composer.attachments.length == 0
       composers = withComposer(composers, Composer(composer, replyTo=""))
