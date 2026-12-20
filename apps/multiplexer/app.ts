@@ -306,6 +306,11 @@ const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
 const showingLive = new Map<string, string>();
 const threadGenerations = new Map<string, number>();
+// the chats whose screen waits for its latest native answer: warming leaves them alone.
+const inFlightThreads = new Set<string>();
+// the chats made ready before their first open (warmThreads), and its latest run.
+const warmed = new Set<string>();
+let warming = 0;
 let snapshotStore = '';
 let triedInbox = false;
 function useStore(store: string) {
@@ -317,6 +322,9 @@ function useStore(store: string) {
   cards.clear();
   showingLive.clear();
   threadGenerations.clear();
+  inFlightThreads.clear();
+  warmed.clear();
+  warming++;
 }
 
 async function readSnapshot<T>(native: Native, store: string, roomId: string): Promise<T | undefined> {
@@ -335,6 +343,25 @@ function rememberThread(roomId: string, answer: MessagesAnswer) {
   threadCopies.delete(roomId);
   threadCopies.set(roomId, answer);
   if (threadCopies.size > 40) threadCopies.delete(threadCopies.keys().next().value!);
+}
+
+// the chat's kept copy: this session's, else the one on disk.
+async function keptThread(native: Native, store: string, roomId: string): Promise<MessagesAnswer | undefined> {
+  if (!threadCopies.has(roomId) && store) {
+    const saved = await readSnapshot<MessagesAnswer>(native, store, roomId);
+    if (saved && Array.isArray(saved.messages) && saved.messages.length && !threadCopies.has(roomId)) {
+      rememberThread(roomId, saved);
+    }
+  }
+  return threadCopies.get(roomId);
+}
+
+function keepThread(native: Native, store: string, roomId: string, answer: MessagesAnswer) {
+  // paging through history should not expand every future launch.
+  const recent = answer.messages.length > 2 * MESSAGE_COUNT
+    ? { ...answer, atStart: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
+  rememberThread(roomId, recent);
+  saveSnapshot(native, store, roomId, recent);
 }
 
 /** While the first answer still fills (it holds the newest messages only), the copy's older
@@ -803,14 +830,7 @@ const sources: Sources = {
     const store = snapshotStore;
     const opening = showingLive.get(screen) !== roomId;
     showingLive.set(screen, roomId);
-    let copy = threadCopies.get(roomId);
-    if (opening && !copy && store) {
-      const saved = await readSnapshot<MessagesAnswer>(native, store, roomId);
-      if (saved && Array.isArray(saved.messages) && saved.messages.length && !threadCopies.has(roomId)) {
-        rememberThread(roomId, saved);
-      }
-      copy = threadCopies.get(roomId);
-    }
+    const copy = opening ? await keptThread(native, store, roomId) : threadCopies.get(roomId);
     if (store !== snapshotStore) throw new Error('session changed');
     if (opening && copy) {
       // its "New" line is the live answer's to say; its start is the copy's (it shows the same first
@@ -831,22 +851,22 @@ const sources: Sources = {
     const generation = (threadGenerations.get(roomId) ?? 0) + 1;
     threadGenerations.set(roomId, generation);
     const isCurrent = () => generation === threadGenerations.get(roomId);
-    const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
+    inFlightThreads.add(roomId);
+    let answer: MessagesAnswer;
+    try {
+      answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
+    } finally {
+      if (store === snapshotStore && isCurrent()) inFlightThreads.delete(roomId);
+    }
     if (store !== snapshotStore) throw new Error('session changed');
     if (answer.settling && !answer.messages.length && copy) {
       return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
     }
     const shown = withKeptOlder(answer, copy);
     if (isCurrent() && !(answer.settling && copy)) {
-      // paging through history should not expand every future launch.
-      const recent = answer.messages.length > 2 * MESSAGE_COUNT
-        ? { ...answer, atStart: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
       await breathe();
       if (store !== snapshotStore) throw new Error('session changed');
-      if (isCurrent()) {
-        rememberThread(roomId, recent);
-        saveSnapshot(native, store, roomId, recent);
-      }
+      if (isCurrent()) keepThread(native, store, roomId, answer);
     }
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
@@ -862,6 +882,34 @@ const sources: Sources = {
     await breathe();
     if (store !== snapshotStore) throw new Error('session changed');
     return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
+  },
+  // the chats at the top of the list get their first screen before they are opened, one at a time,
+  // so a first open shows its messages at once, as a later one does. It marks nothing read. Its own
+  // answer, as Exact refuses native work that no answer waits for; new args let the old run go.
+  warmThreads: async ([roomIds], _store, _storage, native): Promise<Result<'warmThreads'>> => {
+    const run = ++warming;
+    const store = snapshotStore;
+    if (!store || !native?.available) return { ok: true };
+    for (const roomId of roomIds) {
+      if (warmed.has(roomId) || inFlightThreads.has(roomId)) continue;
+      try {
+        if (!await keptThread(native, store, roomId)) {
+          if (run !== warming) break;
+          const gen = threadGenerations.get(roomId) ?? 0;
+          const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: false }) as MessagesAnswer;
+          // signing out, or a newer list, lets this answer go.
+          if (run !== warming || store !== snapshotStore) break;
+          // a chat with unread messages keeps no copy: only a live first answer opens it at its "New"
+          // line, and its timeline, open now, gives one without the fill's waits. Nor does a chat whose
+          // screen asked meanwhile: that answer is the newer.
+          if (!answer.settling && answer.messages.length > 0 && answer.firstUnread === '' &&
+              !threadCopies.has(roomId) && (threadGenerations.get(roomId) ?? 0) === gen) keepThread(native, store, roomId, answer);
+        }
+        if (store === snapshotStore) warmed.add(roomId);
+      } catch { /* offline, or let go: the next run tries it again */ }
+      if (run !== warming) break;
+    }
+    return { ok: true };
   },
   // link previews (R11): a fetch on the phone of the links on screen that have no kept preview
   // yet; their previews join their messages in loadMessages (cards).
@@ -1094,6 +1142,7 @@ const sources: Sources = {
     return { userId: p.userId, name: p.name, avatar: p.avatar, initials: initials(p.name), version: p.version };
   },
   signOut: async (_args, _store, _storage, native): Promise<Result<'signOut'>> => {
+    warming++;
     await native!.later({ op: 'signOut' });
     useStore('');
     return { ok: true };
