@@ -72,3 +72,7 @@ could mention this override when it reports a compiler cache permission error.
 The compiler then reported a missing declared framework package and suggested
 `bun install --frozen-lockfile`. Cloning the installed packages from the original app
 checkout took seconds and let the isolated compiler check pass with zero errors.
+
+The same cache permission error recurred on 2026-12-20 at `94b8671` in another
+restricted app worktree. `EXACT2` located the framework, and a worktree-local
+`CARGO_BUILD_TARGET_DIR` let the full contract build and type check pass.
