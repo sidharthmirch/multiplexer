@@ -174,13 +174,11 @@ public final class MatrixAccount: @unchecked Sendable {
         lock.withLock { changeHandler }?(change)
     }
 
-    /// The chats this account has joined (no spaces), after the first sync: the most recent
-    /// activity first.
+    /// The chats this account has joined (no spaces), after the first sync, newest message first.
     public func rooms(timeout: TimeInterval = 30) async throws -> [RoomSummary] {
         try await startSync(timeout: timeout)
         var rooms: [RoomSummary] = []
-        // the room list service's order: the most recent activity first, as the server ranks
-        // it, so a room whose newest event this device cannot show still sits in its place.
+        // Start in server order to break ties and place chats whose message time is unknown.
         let ordered = lock.withLock { roomOrder }?.ids() ?? []
         let rank = Dictionary(ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         // a room the service has not ranked yet keeps the client's order, after the ranked ones.
@@ -189,8 +187,7 @@ public final class MatrixAccount: @unchecked Sendable {
             .sorted { (rank[$0.element.id()] ?? Int.max, $0.offset) < (rank[$1.element.id()] ?? Int.max, $1.offset) }
             .map(\.element)
         let me = (try? client.userId()) ?? ""
-        // the chats the sdk has no latest event for, and no newest message is known for yet.
-        var unknown: [String] = []
+        var unknown: [NewestMessages.Request] = []
         // the chats whose kind waits on their bridge's word.
         var unkinded: [String] = []
         for room in joined {
@@ -220,15 +217,35 @@ public final class MatrixAccount: @unchecked Sendable {
                    summary.lastSenderName == sender || summary.lastSenderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     summary.fillPreviewSender(sender: sender, memberName: try? await room.memberDisplayName(userId: sender))
                 }
+                // Detect deletions against the raw event before resolving the message time.
                 latest.fill(&summary)
+                if summary.lastMessage != "Message deleted" {
+                    switch content {
+                    case .callInvite, .rtcNotification:
+                        break
+                    case .msgLike, .roomMembership, .profileChange, .state,
+                         .failedToParseMessageLike, .failedToParseState:
+                        if let found = newestMessages.newest(summary.id), found.seen == timestamp {
+                            if case .msgLike = content {
+                                // The fetched event may still contain the text before an edit.
+                                summary.lastTimestamp = found.timestamp
+                            } else {
+                                found.fill(&summary)
+                            }
+                        } else {
+                            unknown.append(.init(id: summary.id, raw: timestamp))
+                        }
+                    }
+                }
                 if summary.lastIsOwn, !summary.lastMessage.isEmpty, summary.lastMessage != "Message deleted" {
-                    summary.lastStatus = await previewStatus(room, info: info, timestamp: timestamp, text: summary.lastMessage)
+                    summary.lastStatus = await previewStatus(room, info: info, timestamp: summary.lastTimestamp, text: summary.lastMessage)
                 }
             case .local(let timestamp, let sender, let profile, let content, _):
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: true, profile: profile, content: content)
             case .none:
-                // its newest event here is no message: its newest message is on the server.
-                if !newestMessages.fill(&summary) { unknown.append(summary.id) }
+                // A previously visible event may have been deleted.
+                if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 { found.fill(&summary) }
+                else { unknown.append(.init(id: summary.id, raw: 0)) }
             case .remoteInvite:
                 break
             }
@@ -241,6 +258,7 @@ public final class MatrixAccount: @unchecked Sendable {
             if summary.lastMessage == "Message deleted" { summary.lastStatus = "" }
             rooms.append(summary)
         }
+        rooms = inMessageOrder(rooms) { $0.lastTimestamp }
         latest.save()
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
@@ -1238,8 +1256,7 @@ extension RoomSummary {
     }
 
     mutating func fillLast(timestamp: Timestamp, sender: String, isOwn: Bool, profile: ProfileDetails, content: TimelineItemContent) {
-        // the newest event orders the list even when it is no message (a new picture, a
-        // join); then there is no preview.
+        // Keep the raw time until the newest message is known.
         lastTimestamp = timestamp
         guard let preview = preview(content) else { return }
         lastMessage = preview

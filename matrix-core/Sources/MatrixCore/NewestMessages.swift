@@ -3,13 +3,8 @@ import Foundation
 import MatrixRustSDK
 #endif
 
-/// The newest message of a chat whose sdk latest event is empty, read from the server, so its row has
-/// a preview and a time as its chat shows them. The sdk computes the latest event from the events this
-/// device has; the room list syncs only each room's newest event, so a chat whose newest event is no
-/// message (a reaction, a member's new picture, a redaction) has none until it is opened, and on a new
-/// device most bridged chats have none (seen 2026-11-06: 132 of 187 chats). Each such chat is asked
-/// once per launch; what is found is kept in the account's store folder, so the next launch shows it
-/// at once. A newer message replaces it: the sdk has every message that comes by sync.
+/// Resolve the newest message behind an edit, state change or empty sdk preview.
+/// Cache the raw event time alongside the answer so another edit triggers a fresh lookup.
 final class NewestMessages: @unchecked Sendable {
     struct Found: Codable, Equatable {
         var eventId: String
@@ -18,6 +13,19 @@ final class NewestMessages: @unchecked Sendable {
         var senderName: String
         var isOwn: Bool
         var preview: String
+        var seen: UInt64?
+
+        func fill(_ summary: inout RoomSummary) {
+            summary.lastTimestamp = timestamp
+            summary.lastMessage = preview
+            summary.lastSenderName = senderName
+            summary.lastIsOwn = isOwn
+        }
+    }
+
+    struct Request: Hashable {
+        let id: String
+        let raw: UInt64
     }
 
     /// At most this many chats are asked at once.
@@ -25,7 +33,7 @@ final class NewestMessages: @unchecked Sendable {
     private let file: URL?
     private let lock = NSLock()
     private var found: [String: Found]
-    private var asked: Set<String> = []
+    private var asked: Set<Request> = []
     private var changed = false
     /// The asks under way, which a sign-out stops and waits for: a request still running when the
     /// client signs out made the sign-out fail, and the device stayed on the server (seen 2026-11-06).
@@ -41,36 +49,21 @@ final class NewestMessages: @unchecked Sendable {
 
     func newest(_ roomId: String) -> Found? { lock.withLock { found[roomId] } }
 
-    /// Fills a summary from the newest message found for its chat; false when none is known yet.
-    func fill(_ summary: inout RoomSummary) -> Bool {
-        guard let newest = newest(summary.id) else { return false }
-        summary.lastTimestamp = newest.timestamp
-        summary.lastMessage = newest.preview
-        summary.lastSenderName = newest.senderName
-        summary.lastIsOwn = newest.isOwn
-        return true
-    }
-
-    /// Asks the server for each chat's newest message, `width` at a time, each chat once per launch;
+    /// Ask once per room and raw time per launch, at most `width` at a time.
     /// `done` runs (and what is found is written) after each `batch` chats with a message, and at the end.
-    func ask(_ roomIds: [String], batch: Int = 8, fetch: @escaping @Sendable (String) async -> Found?, done: @escaping @Sendable () -> Void) {
-        let todo = lock.withLock { () -> [String] in
+    func ask(_ requests: [Request], batch: Int = 8, fetch: @escaping @Sendable (String) async -> Found?, done: @escaping @Sendable () -> Void) {
+        let todo = lock.withLock { () -> [Request] in
             guard !stopped else { return [] }
-            let todo = roomIds.filter { !asked.contains($0) }
-            asked.formUnion(todo)
-            return todo
+            return requests.filter { asked.insert($0).inserted }
         }
         guard !todo.isEmpty else { return }
         let task = Task.detached(priority: .utility) { [weak self] in
             var unsaid = 0
-            await withTaskGroup(of: (String, Found?).self) { group in
+            await withTaskGroup(of: (Request, Found?).self) { group in
                 var next = todo.makeIterator()
-                for _ in 0..<Self.width { if let id = next.next() { group.addTask { (id, await fetch(id)) } } }
-                for await (id, newest) in group {
-                    if let newest, let self {
-                        self.lock.withLock {
-                            if self.found[id] != newest { self.found[id] = newest; self.changed = true }
-                        }
+                for _ in 0..<Self.width { if let request = next.next() { group.addTask { (request, await fetch(request.id)) } } }
+                for await (request, newest) in group {
+                    if let newest, let self, self.store(newest, for: request) {
                         unsaid += 1
                         if unsaid >= batch {
                             unsaid = 0
@@ -78,7 +71,7 @@ final class NewestMessages: @unchecked Sendable {
                             done()
                         }
                     }
-                    if !Task.isCancelled, let id = next.next() { group.addTask { (id, await fetch(id)) } }
+                    if !Task.isCancelled, let request = next.next() { group.addTask { (request, await fetch(request.id)) } }
                 }
             }
             self?.save()
@@ -86,6 +79,19 @@ final class NewestMessages: @unchecked Sendable {
         }
         // an ask that begins as a sign-out stops is stopped at once.
         if lock.withLock({ running.append(task); return stopped }) { task.cancel() }
+    }
+
+    private func store(_ message: Found, for request: Request) -> Bool {
+        lock.withLock {
+            guard !stopped, request.raw == 0 || (found[request.id]?.seen ?? 0) <= request.raw else { return false }
+            var newest = message
+            newest.seen = request.raw
+            if found[request.id] != newest {
+                found[request.id] = newest
+                changed = true
+            }
+            return true
+        }
     }
 
     /// Stops the asks under way and waits for them to end; no ask starts after.
@@ -120,8 +126,8 @@ extension MatrixAccount {
         let me = (try? client.userId()) ?? ""
         for id in ids {
             guard !Task.isCancelled else { return nil }
-            guard let event = try? await room.loadOrFetchEvent(eventId: id),
-                  case .messageLike(let content)? = try? event.content() else { continue }
+            guard let event = try? await room.loadOrFetchEvent(eventId: id) else { return nil }
+            guard case .messageLike(let content)? = try? event.content() else { continue }
             let text: String
             switch content {
             case .roomMessage(let type, _): text = preview(type)
