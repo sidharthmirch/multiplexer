@@ -1659,6 +1659,7 @@ component Multiplexer
                   dark=viewport.prefersColorScheme == "dark")
               else if roomsLoaded
                 BottomBar(compact=compactHeight, desktop=composerSurface.desktop, filter=filter, tint=appearance.tint, onTint=appearance.onTint, choose=chooseFilter, top=toInbox, archive=toArchive, list=(labelFilter == "" ? chatList : "label"), network=network,
+                  labelName=(labelFilter == "" ? "" : activeLabelName),
                   communityName=(community != "" ? scopeName : ""), communityPicture=(match shownCommunity { case some(c) => c.avatar, case none => "" }),
                   sheet=openInboxes, search=openSearch, largeText=viewport.accessibilityTextSize,
                   dark=viewport.prefersColorScheme == "dark")
