@@ -842,7 +842,9 @@ const sources: Sources = {
       // its "New" line is the live answer's to say; its start is the copy's (it shows the same first
       // message), so a chat that shows all of itself opens on "Start of the chat", not a spinner.
       const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
-      // its links' kept previews, read at once, so the copy shows its cards too.
+      // its links' kept previews, read at once, so the copy shows its cards too (the long-press
+      // preview draws none).
+      if (screen === 'peek') return thread;
       const links = new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''));
       if (links.size === 0) return thread;
       const unknown = [...links].filter((u) => !cards.has(u));
@@ -879,6 +881,8 @@ const sources: Sources = {
     const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, store);
     // the chat's links' kept previews join their messages (cards). Fetching and updates are
     // links-members.contract's, so a completed preview updates cards without reloading the chat.
+    // The long-press preview draws no cards, and a screen that closed meanwhile needs none.
+    if (screen === 'peek' || showingLive.get(screen) !== roomId) return thread;
     const links = new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''));
     if (links.size === 0) return thread;
     const unknown = [...links].filter((u) => cards.get(u)?.state !== 'ready');
