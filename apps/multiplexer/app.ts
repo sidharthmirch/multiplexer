@@ -305,7 +305,7 @@ type Native = NonNullable<Parameters<Answer>[4]>;
 const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
 const showingLive = new Map<string, string>();
-const threadRequests = new Map<string, object>();
+const threadGenerations = new Map<string, number>();
 let snapshotStore = '';
 let triedInbox = false;
 function useStore(store: string) {
@@ -316,7 +316,7 @@ function useStore(store: string) {
   threadCopies.clear();
   cards.clear();
   showingLive.clear();
-  threadRequests.clear();
+  threadGenerations.clear();
 }
 
 async function readSnapshot<T>(native: Native, store: string, roomId: string): Promise<T | undefined> {
@@ -383,60 +383,103 @@ function focusReceipts(rows: Result<'loadMessages'>['messages'], group: boolean)
   return rows;
 }
 
+const MESSAGE_BATCH = 40;
+
+function threadMeta(answer: MessagesAnswer, isDirect: boolean, roomName: string) {
+  // a bridged one-to-one chat is often not marked direct, but it is named after the other person.
+  const group = !isDirect && answer.messages.some((m) => !m.isOwn && m.senderName !== roomName);
+  // a reply from someone else or an upload in progress doesn't supersede an outgoing receipt.
+  const confirmed = answer.messages.findLast(m => m.isOwn && m.state === 'sent');
+  // the read marker stays at the last message the other person has seen.
+  const lastRead = group ? undefined : answer.messages.findLast(m => m.isOwn && m.state === 'sent' && m.readers.length > 0);
+  return { group, confirmed, lastRead };
+}
+
+function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: boolean,
+  confirmed: MessagesAnswer['messages'][number] | undefined, lastRead: MessagesAnswer['messages'][number] | undefined,
+  utcOffset: number, network: string) {
+  const m = messages[i];
+  const before = messages[i - 1];
+  const after = messages[i + 1];
+  const startsGroup = before === undefined || !sameMessageGroup(before.time, m.time, utcOffset);
+  // a run is one sender's messages in a row; its last bubble has the tail and the sender's picture.
+  const continues = after && after.sender === m.sender && sameMessageGroup(m.time, after.time, utcOffset);
+  const readBreak = m === lastRead && !!continues;
+  const endsRun = !continues || readBreak || !!after?.reply.event;
+  // a group chat names the sender above the first message of each run.
+  const showName = group && !m.isOwn && (startsGroup || before.sender !== m.sender);
+  const isVideo = m.video.duration !== undefined;
+  const isAudio = m.audio.duration !== undefined;
+  // a video and a sticker show their picture where a photo shows its own.
+  const [width, height] = isVideo ? [m.video.width ?? 0, m.video.height ?? 0] : [m.imageWidth, m.imageHeight];
+  const side = m.isSticker ? STICKER_SIDE : PHOTO_MAX_WIDTH;
+  const tall = m.isSticker ? STICKER_SIDE : PHOTO_MAX_HEIGHT;
+  const media = m.isImage || m.file.name !== undefined || isVideo || m.isSticker || isAudio;
+  const bigEmoji = !media && !m.waitingForKey && isBigEmoji(m.body);
+  const status = m === confirmed || m === lastRead || !after ? statusOf(m, group) : { status: '', statusTime: 0, ticks: 0 };
+  const focus = !group && m.isOwn && status.status === '' ? statusOf(m, false) : status;
+  const runs = runsOf(m.body);
+  // a text message's first web link, for its preview card (links.ts), and its kept card.
+  const link = media || m.waitingForKey || m.isDeleted ? noLink : linkOf(runs);
+  return {
+    id: m.id, presentationId: m.presentationId || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
+    body: m.body, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
+    isImage: m.isImage && !m.isSticker, image: isVideo ? m.poster : m.image, imageWidth: width, imageHeight: height,
+    isVideo, seconds: isAudio ? secondsOf(m.audio.duration ?? 0) : Math.round((m.video.duration ?? 0) / 1000),
+    isSticker: m.isSticker, bigEmoji, isAudio, bars: isAudio ? barsOf(m.audio.waveform ?? []) : [], audioKey: m.audio.key ?? '',
+    balloon: !m.waitingForKey && !m.isDeleted && !bigEmoji && (!media || m.body !== ''), runs, ...status,
+    focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
+    ...link, card: cards.get(link.previewUrl) ?? noCard,
+    waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
+    isDeleted: m.isDeleted, isEditable: m.isEditable,
+    editUntil: editUntil(network, m.time), deleteUntil: deleteUntil(network, m.time),
+    replyOwn: m.reply.isOwn ?? false,
+    hasReply: (m.reply.body ?? '') !== '',
+    replyName: m.reply.isOwn ? 'You' : (m.reply.senderName ?? ''),
+    replyBody: m.reply.body ?? '',
+    replyEvent: m.reply.event ?? '',
+    isFile: m.file.name !== undefined, fileName: m.file.name ?? '', fileSize: m.file.size ?? 0, progress: m.progress,
+    photoWidth: width > 0 && height > 0 ? Math.min(side, (tall * width) / height) : side,
+  };
+}
+
 /** The chat's screen from the native side's answer (or its copy). */
 function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
   cached: boolean, opening = false): Result<'loadMessages'> {
-    // a bridged one-to-one chat is often not marked direct, but it is named after the other person.
-    const group = !isDirect && answer.messages.some((m) => !m.isOwn && m.senderName !== roomName);
-    // a reply from someone else or an upload in progress doesn't supersede an outgoing receipt.
-    const confirmed = answer.messages.findLast(m => m.isOwn && m.state === 'sent');
-    // the read marker stays at the last message the other person has seen.
-    const lastRead = group ? undefined : answer.messages.findLast(m => m.isOwn && m.state === 'sent' && m.readers.length > 0);
-    const messages = answer.messages.map((m, i) => {
-      const before = answer.messages[i - 1];
-      const after = answer.messages[i + 1];
-      const startsGroup = before === undefined || !sameMessageGroup(before.time, m.time, utcOffset);
-      // a run is one sender's messages in a row; its last bubble has the tail and the sender's picture.
-      const continues = after && after.sender === m.sender && sameMessageGroup(m.time, after.time, utcOffset);
-      const readBreak = m === lastRead && !!continues;
-      const endsRun = !continues || readBreak || !!after?.reply.event;
-      // a group chat names the sender above the first message of each run.
-      const showName = group && !m.isOwn && (startsGroup || before.sender !== m.sender);
-      const isVideo = m.video.duration !== undefined;
-      const isAudio = m.audio.duration !== undefined;
-      // a video and a sticker show their picture where a photo shows its own.
-      const [width, height] = isVideo ? [m.video.width ?? 0, m.video.height ?? 0] : [m.imageWidth, m.imageHeight];
-      const side = m.isSticker ? STICKER_SIDE : PHOTO_MAX_WIDTH;
-      const tall = m.isSticker ? STICKER_SIDE : PHOTO_MAX_HEIGHT;
-      const media = m.isImage || m.file.name !== undefined || isVideo || m.isSticker || isAudio;
-      const bigEmoji = !media && !m.waitingForKey && isBigEmoji(m.body);
-      const status = m === confirmed || m === lastRead || !after ? statusOf(m, group) : { status: '', statusTime: 0, ticks: 0 };
-      const focus = !group && m.isOwn && status.status === '' ? statusOf(m, false) : status;
-      return {
-        id: m.id, presentationId: m.presentationId || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
-        body: m.body, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
-        isImage: m.isImage && !m.isSticker, image: isVideo ? m.poster : m.image, imageWidth: width, imageHeight: height,
-        isVideo, seconds: isAudio ? secondsOf(m.audio.duration ?? 0) : Math.round((m.video.duration ?? 0) / 1000),
-        isSticker: m.isSticker, bigEmoji, isAudio, bars: isAudio ? barsOf(m.audio.waveform ?? []) : [], audioKey: m.audio.key ?? '',
-        balloon: !m.waitingForKey && !m.isDeleted && !bigEmoji && (!media || m.body !== ''), runs: runsOf(m.body), ...status,
-        focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
-        // a text message's first web link, for its preview card (links.ts), and its kept card.
-        ...(media || m.waitingForKey || m.isDeleted ? noLink : linkOf(runsOf(m.body))),
-        waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
-        isDeleted: m.isDeleted, isEditable: m.isEditable,
-        editUntil: editUntil(network, m.time), deleteUntil: deleteUntil(network, m.time),
-        replyOwn: m.reply.isOwn ?? false,
-        hasReply: (m.reply.body ?? '') !== '',
-        replyName: m.reply.isOwn ? 'You' : (m.reply.senderName ?? ''),
-        replyBody: m.reply.body ?? '',
-        replyEvent: m.reply.event ?? '',
-        isFile: m.file.name !== undefined, fileName: m.file.name ?? '', fileSize: m.file.size ?? 0, progress: m.progress,
-        photoWidth: width > 0 && height > 0 ? Math.min(side, (tall * width) / height) : side,
-      };
-    });
-    const withCards = messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard }));
-    return { room: roomId, atStart: answer.atStart, group, firstUnread: answer.firstUnread,
-      openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages: focusReceipts(withReplyThreads(withCards), group) };
+  const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
+  const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network));
+  return { room: roomId, atStart: answer.atStart, group, firstUnread: answer.firstUnread,
+    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages: focusReceipts(withReplyThreads(rows), group) };
+}
+
+/** Builds a large chat's rows across turns so long histories stay within the turn budget. */
+async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
+  cached: boolean, opening: boolean, store: string): Promise<Result<'loadMessages'>> {
+  const guard = () => { if (store !== snapshotStore) throw new Error('session changed'); };
+  guard();
+  await breathe();
+  guard();
+  const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
+  const rows: ReturnType<typeof messageRowOf>[] = [];
+  for (let i = 0; i < answer.messages.length; i++) {
+    if (i > 0 && i % MESSAGE_BATCH === 0) {
+      await breathe();
+      guard();
+    }
+    rows.push(messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network));
+  }
+  if (answer.messages.length >= MESSAGE_BATCH) {
+    await breathe();
+    guard();
+  }
+  const threaded = withReplyThreads(rows);
+  if (answer.messages.length >= MESSAGE_BATCH) {
+    await breathe();
+    guard();
+  }
+  const messages = focusReceipts(threaded, group);
+  return { room: roomId, atStart: answer.atStart, group, firstUnread: answer.firstUnread,
+    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages };
 }
 
 // the web has no Matrix SDK: it shows the sign-in screen and refuses to sign in.
@@ -772,39 +815,38 @@ const sources: Sources = {
     if (opening && copy) {
       // its "New" line is the live answer's to say; its start is the copy's (it shows the same first
       // message), so a chat that shows all of itself opens on "Start of the chat", not a spinner.
-      const thread = threadOf({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true);
+      const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
       // its links' kept previews, read at once, so the copy shows its cards too.
       const unknown = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== '' && !cards.has(u)))];
       if (unknown.length === 0) return thread;
       const kept = native.call({ op: 'keptLinkPreviews', known: unknown }) as { items: Card[] };
+      if (store !== snapshotStore) throw new Error('session changed');
       for (const c of kept.items) cards.set(c.url, c);
       return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
     }
-    const request = {};
-    threadRequests.set(roomId, request);
-    let answer: MessagesAnswer;
-    let current: boolean;
-    try {
-      answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
-    } finally {
-      current = request === threadRequests.get(roomId);
-      if (current) threadRequests.delete(roomId);
-    }
+    const generation = (threadGenerations.get(roomId) ?? 0) + 1;
+    threadGenerations.set(roomId, generation);
+    const isCurrent = () => generation === threadGenerations.get(roomId);
+    const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
     if (store !== snapshotStore) throw new Error('session changed');
     if (answer.settling && !answer.messages.length && copy) {
-      return threadOf({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true);
+      return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
     }
     const shown = withKeptOlder(answer, copy);
-    if (current && !(answer.settling && copy)) {
+    if (isCurrent() && !(answer.settling && copy)) {
       // paging through history should not expand every future launch.
       const recent = answer.messages.length > 2 * MESSAGE_COUNT
         ? { ...answer, atStart: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
-      rememberThread(roomId, recent);
-      saveSnapshot(native, store, roomId, recent);
+      await breathe();
+      if (store !== snapshotStore) throw new Error('session changed');
+      if (isCurrent()) {
+        rememberThread(roomId, recent);
+        saveSnapshot(native, store, roomId, recent);
+      }
     }
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
-    const thread = threadOf(shown, roomId, isDirect, roomName, utcOffset, network, false, opening);
+    const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, store);
     // the chat's links' kept previews join their messages (cards); the module says when a fetch
     // adds one (topic links). Fetching is links-members.contract's, for the rows on screen.
     const links = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''))];
