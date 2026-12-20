@@ -14,6 +14,25 @@ test('chat order and newest message cache work without the SDK', () => {
     writeFileSync(fixture, `
 ${source('ChatOrder')}
 ${source('NewestMessages').split('extension MatrixAccount')[0]}
+// Exercise the production scan with a failed fetch or a state event before a sticker.
+struct Scan {
+    enum Message { case roomMessage(String, Int), sticker, poll(String), roomEncrypted, other }
+    enum Content { case messageLike(Message), state }
+    func loadOrFetchEvent(eventId: String) async throws -> Event {
+        if eventId == "failed" { throw URLError(.timedOut) }
+        return Event(id: eventId)
+    }
+    struct Event {
+        let id: String
+        func content() throws -> Content { id == "state" ? .state : .messageLike(.sticker) }
+        func senderId() -> String { "sender" }
+        func timestamp() -> UInt64 { 1 }
+    }
+    func memberDisplayName(userId: String) async throws -> String? { nil }
+    func preview(_ text: String) -> String { text }
+    func scan(_ ids: [String]) async -> NewestMessages.Found? {
+        let room = self, me = "me"
+        for id in ids {${source('NewestMessages').split('for id in ids {')[1].split('/// The ids of')[0]}
 struct RoomSummary {
     var lastTimestamp: UInt64 = 0
     var lastMessage = "", lastSenderName = ""
@@ -29,6 +48,10 @@ struct RoomSummary {
     }
 
     static func main() async throws {
+        let failed = await Scan().scan(["failed", "older"])
+        precondition(failed == nil)
+        let skipped = await Scan().scan(["state", "older"])
+        precondition(skipped?.eventId == "older")
         check([], [])
         check([20, 40, 10, 30], [1, 3, 0, 2])
         check([10, 20, 10, 20], [1, 3, 0, 2])
@@ -62,6 +85,11 @@ struct RoomSummary {
         precondition(cache.newest("r")?.timestamp == 4)
         precondition(NewestMessages(file: file).newest("r")?.seen == 20)
 
+        // An empty preview after a deletion supersedes the previous raw timestamp.
+        await resolve([.init(id: "r", raw: 0), .init(id: "batch", raw: 0)], time: 1)
+        precondition(cache.newest("r")?.seen == 0)
+        precondition(NewestMessages(file: file).newest("r")?.timestamp == 1)
+
         await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
             cache.ask([.init(id: "r", raw: 30)], fetch: { _ in
                 started.resume()
@@ -70,7 +98,7 @@ struct RoomSummary {
             }, done: { fatalError("stopped request notified") })
         }
         await cache.stop()
-        precondition(cache.newest("r")?.seen == 20)
+        precondition(cache.newest("r")?.seen == 0)
         cache.ask([.init(id: "r", raw: 40)], fetch: { _ in fatalError("restarted") }, done: {})
         await cache.stop()
     }
@@ -91,10 +119,11 @@ test('rooms resolves after raw deletion checks and before receipts and merges', 
   for (const step of [
     'case .remote(', 'summary.fillLast(timestamp: timestamp', 'latest.fill(&summary)',
     'if summary.lastMessage != "Message deleted"', 'case .callInvite, .rtcNotification:',
-    'break', 'found.seen == timestamp', 'if case .msgLike = content',
+    'break', 'case .msgLike, .roomMembership, .profileChange, .state,',
+    '.failedToParseMessageLike, .failedToParseState:', 'found.seen == timestamp', 'if case .msgLike = content',
     'summary.lastTimestamp = found.timestamp', 'found.fill(&summary)', 'raw: timestamp',
     'previewStatus(room, info: info, timestamp: summary.lastTimestamp', 'case .local(',
-    'case .none:', 'raw: 0', 'rooms.append(summary)', 'rooms = inMessageOrder(rooms)',
+    'case .none:', '(found.seen ?? 0) == 0', 'found.fill(&summary)', 'raw: 0', 'rooms.append(summary)', 'rooms = inMessageOrder(rooms)',
     'receipts.remember(rooms)', 'fillMerges(&rooms)',
   ]) {
     const index = rooms.indexOf(step, offset);

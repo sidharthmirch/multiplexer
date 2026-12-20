@@ -220,7 +220,8 @@ public final class MatrixAccount: @unchecked Sendable {
                     switch content {
                     case .callInvite, .rtcNotification:
                         break
-                    case .msgLike, .roomMembership, .profileChange, .state:
+                    case .msgLike, .roomMembership, .profileChange, .state,
+                         .failedToParseMessageLike, .failedToParseState:
                         if let found = newestMessages.newest(summary.id), found.seen == timestamp {
                             if case .msgLike = content {
                                 // The fetched event may still contain the text before an edit.
@@ -239,8 +240,8 @@ public final class MatrixAccount: @unchecked Sendable {
             case .local(let timestamp, let sender, let profile, let content, _):
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: true, profile: profile, content: content)
             case .none:
-                // its newest event here is no message: its newest message is on the server.
-                if let found = newestMessages.newest(summary.id) { found.fill(&summary) }
+                // A previously visible event may have been deleted.
+                if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 { found.fill(&summary) }
                 else { unknown.append(.init(id: summary.id, raw: 0)) }
             case .remoteInvite:
                 break

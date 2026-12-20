@@ -83,7 +83,7 @@ final class NewestMessages: @unchecked Sendable {
 
     private func store(_ message: Found, for request: Request) -> Bool {
         lock.withLock {
-            guard !stopped, (found[request.id]?.seen ?? 0) <= request.raw else { return false }
+            guard !stopped, request.raw == 0 || (found[request.id]?.seen ?? 0) <= request.raw else { return false }
             var newest = message
             newest.seen = request.raw
             if found[request.id] != newest {
@@ -127,7 +127,8 @@ extension MatrixAccount {
         for id in ids {
             guard !Task.isCancelled else { return nil }
             guard let event = try? await room.loadOrFetchEvent(eventId: id),
-                  case .messageLike(let content)? = try? event.content() else { continue }
+                  let loaded = try? event.content() else { return nil }
+            guard case .messageLike(let content) = loaded else { continue }
             let text: String
             switch content {
             case .roomMessage(let type, _): text = preview(type)
