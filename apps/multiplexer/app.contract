@@ -384,6 +384,7 @@ component Multiplexer
   state atTranscriptEnd = true
   // a message sent with no flight, until the chat has scrolled to its row (endAfterSend).
   state sentAway = ""
+  state mediaVisit = ""
   // the chat list is scrolled from its top: its header softens the chats under it (InboxHeader, R05).
   state roomsScrolled = false
   state inboxHeaderHeight = 0
@@ -688,13 +689,43 @@ component Multiplexer
   action follow(url: string)
     prepareNavigation()
     nav = go(nav, url)
-  action prepareNavigation
-    keepDraftNow()
+  action dismissComposerControls
     composerFocus = false
     held = ""
     panel = false
     tooLarge = ""
-    editing = ""
+  // Flush the outgoing room before navigation. Keep its text, attachments and
+  // drafted reply together. An empty focused reply belongs only to this visit.
+  // The inbox preview stays drawn until settlePeek finishes its animation.
+  action prepareNavigation
+    keepDraftNow()
+    dismissComposerControls()
+    if composerFocus
+      blur("composer")
+    if replying and composerReady and composer.text == "" and composer.attachments.length == 0
+      composers = withComposer(composers, Composer(composer, replyTo=""))
+    cancelEdit()
+    editOld = ""
+    deleting = ""
+    revealing = ""
+    replyVisit = ""
+    replyPhase = 0
+    replyX = 0
+    replyY = 0
+    atReplyEnd = true
+    olderVisit = ""
+    olderFirst = ""
+    olderAsked = ""
+    olderEmpty = 0
+    olderEmptyVisit = ""
+    jumpRoom = ""
+    jumpEvent = ""
+    jumpedTo = ""
+    jumpMissed = ""
+    forgetNewLine()
+    placing = false
+    laterText = ""
+    mediaVisit = ""
     // a chat opens at its newest message.
     away = false
     atTranscriptEnd = true
@@ -704,17 +735,15 @@ component Multiplexer
       send markedRead = markRead(openRoom)
     // closing a sheet over the chat keeps an edit; leaving the chat ends it.
     let sheet = top(nav).name == "reactions" or top(nav).name == "forward" or top(nav).name == "gifs"
-    keepDraftNow()
+    if top(nav).name == "room"
+      prepareNavigation()
+    else
+      keepDraftNow()
+      dismissComposerControls()
+      if not sheet
+        cancelEdit()
     nav = back(nav)
-    composerFocus = false
-    held = ""
     peeking = false
-    panel = false
-    tooLarge = ""
-    if not sheet
-      editing = ""
-      if replying and composer.text == "" and composer.attachments.length == 0
-        cancelReply()
   action readNow
     send markedRead = markRead(openRoom)
   action keepDraftNow
@@ -910,6 +939,7 @@ component Multiplexer
         if not pending(sentMedia)
           // the text is the caption: it goes with the last photo or file, the reply with the first.
           observe("message.media.requested")
+          mediaVisit = roomVisit
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           unsaved = openRoom
@@ -1252,7 +1282,8 @@ component Multiplexer
   action mediaQueued
     if match sentMedia { case some(r) => r.ok, case none => false }
       observe("message.media.queued")
-    toEnd()
+    if mediaVisit != "" and mediaVisit == roomVisit
+      toEnd()
   action toEnd
     if replying
       scrollIntoView("reply-list", lastReplyKey, offset=1000000, behavior="smooth")
@@ -1412,14 +1443,9 @@ component Multiplexer
   action markUnreadOpen
     observe("inbox.chat_change.requested")
     send changedChat = changeChat(openChatId, "unread")
-    keepDraftNow()
+    prepareNavigation()
     nav = back(nav)
-    composerFocus = false
-    held = ""
     peeking = false
-    panel = false
-    tooLarge = ""
-    editing = ""
     haptic("success")
 
   view

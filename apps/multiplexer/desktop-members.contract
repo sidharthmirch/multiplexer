@@ -30,7 +30,7 @@ members Multiplexer
         openNewConversation()
       else if event.metaKey and not event.altKey and not event.ctrlKey and (key == "k" or key == "K")
         preventDefault()
-        keepDraftNow()
+        prepareNavigation()
         nav = go(nav, path("home"))
         openSearch()
         focus("search-field")
