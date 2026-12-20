@@ -126,9 +126,8 @@ extension MatrixAccount {
         let me = (try? client.userId()) ?? ""
         for id in ids {
             guard !Task.isCancelled else { return nil }
-            guard let event = try? await room.loadOrFetchEvent(eventId: id),
-                  let loaded = try? event.content() else { return nil }
-            guard case .messageLike(let content) = loaded else { continue }
+            guard let event = try? await room.loadOrFetchEvent(eventId: id) else { return nil }
+            guard case .messageLike(let content)? = try? event.content() else { continue }
             let text: String
             switch content {
             case .roomMessage(let type, _): text = preview(type)

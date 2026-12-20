@@ -14,7 +14,7 @@ test('chat order and newest message cache work without the SDK', () => {
     writeFileSync(fixture, `
 ${source('ChatOrder')}
 ${source('NewestMessages').split('extension MatrixAccount')[0]}
-// Exercise the production scan with a failed fetch or a state event before a sticker.
+// Exercise the production scan with a failed fetch, malformed content, or a state event before a sticker.
 struct Scan {
     enum Message { case roomMessage(String, Int), sticker, poll(String), roomEncrypted, other }
     enum Content { case messageLike(Message), state }
@@ -24,7 +24,10 @@ struct Scan {
     }
     struct Event {
         let id: String
-        func content() throws -> Content { id == "state" ? .state : .messageLike(.sticker) }
+        func content() throws -> Content {
+            if id == "malformed" { throw URLError(.cannotParseResponse) }
+            return id == "state" ? .state : .messageLike(.sticker)
+        }
         func senderId() -> String { "sender" }
         func timestamp() -> UInt64 { 1 }
     }
@@ -50,6 +53,8 @@ struct RoomSummary {
     static func main() async throws {
         let failed = await Scan().scan(["failed", "older"])
         precondition(failed == nil)
+        let recovered = await Scan().scan(["malformed", "older"])
+        precondition(recovered?.eventId == "older")
         let skipped = await Scan().scan(["state", "older"])
         precondition(skipped?.eventId == "older")
         check([], [])
