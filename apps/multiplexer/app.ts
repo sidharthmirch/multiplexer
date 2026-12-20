@@ -7,7 +7,7 @@ import { sampleInbox } from './sample.ts';
 import { searchFound, type SearchAnswer } from './search.ts';
 import { infoSources } from './info.ts';
 import { appLinkSources } from './app-links.ts';
-import { deleteUntil, editUntil } from './limits.ts';
+import { deleteUntil, editUntil, type RoomLimits } from './limits.ts';
 import { linkOf, noLink } from './links.ts';
 
 // a link's kept preview (details.contract's LinkPreview); state "" while there is none.
@@ -134,6 +134,8 @@ type MessagesAnswer = {
   settling: boolean;
   // the first message after this account's read receipt, or "".
   firstUnread: string;
+  // optional edit/delete time limits from com.beeper.room_features, in seconds; absent in older kept copies.
+  limits?: RoomLimits;
   messages: {
     // event: its event id once the server has it, else "".
     id: string; presentationId?: string; event: string; sender: string; senderName: string; body: string; time: number; isOwn: boolean; state: string;
@@ -435,7 +437,7 @@ function threadMeta(answer: MessagesAnswer, isDirect: boolean, roomName: string)
 
 function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: boolean,
   confirmed: MessagesAnswer['messages'][number] | undefined, lastRead: MessagesAnswer['messages'][number] | undefined,
-  utcOffset: number, network: string) {
+  utcOffset: number, network: string, limits?: RoomLimits) {
   const m = messages[i];
   const before = messages[i - 1];
   const after = messages[i + 1];
@@ -470,7 +472,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     ...link, card: cards.get(link.previewUrl) ?? noCard,
     waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
     isDeleted: m.isDeleted, isEditable: m.isEditable,
-    editUntil: editUntil(network, m.time), deleteUntil: deleteUntil(network, m.time),
+    editUntil: editUntil(network, m.time, limits?.edit), deleteUntil: deleteUntil(network, m.time, limits?.delete),
     replyOwn: m.reply.isOwn ?? false,
     hasReply: (m.reply.body ?? '') !== '',
     replyName: m.reply.isOwn ? 'You' : (m.reply.senderName ?? ''),
@@ -485,7 +487,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
 function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
   cached: boolean, opening = false): Result<'loadMessages'> {
   const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
-  const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network));
+  const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
   return { room: roomId, atStart: answer.atStart, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages: focusReceipts(withReplyThreads(rows), group) };
 }
@@ -504,7 +506,7 @@ async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: b
       await breathe();
       guard();
     }
-    rows.push(messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network));
+    rows.push(messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
   }
   if (answer.messages.length >= MESSAGE_BATCH) {
     await breathe();

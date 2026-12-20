@@ -22,14 +22,29 @@ public enum BridgedKind: String, Codable, Sendable {
     }
 }
 
+/// A chat's edit and delete time windows from `com.beeper.room_features`, in seconds.
+/// nil field: the bridge did not declare a limit (the app falls back to `limits.ts`).
+public struct RoomLimits: Codable, Equatable, Sendable {
+    public var edit: Int?
+    public var delete: Int?
+
+    public init(edit: Int? = nil, delete: Int? = nil) {
+        self.edit = edit
+        self.delete = delete
+    }
+}
+
 struct BridgedChat: Codable, Equatable, Sendable {
     let kind: BridgedKind
     // nil on pre-number caches, empty when the lookup found no receiver.
     var receiver: String?
+    // nil on pre-limits caches; non-nil once state has been read (fields nil when absent).
+    var limits: RoomLimits?
 
-    init(kind: BridgedKind, receiver: String? = nil) {
+    init(kind: BridgedKind, receiver: String? = nil, limits: RoomLimits? = nil) {
         self.kind = kind
         self.receiver = receiver
+        self.limits = limits
     }
 
     init(from decoder: Decoder) throws {
@@ -38,7 +53,8 @@ struct BridgedChat: Codable, Equatable, Sendable {
         } else {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             try self.init(kind: values.decode(BridgedKind.self, forKey: .kind),
-                          receiver: values.decodeIfPresent(String.self, forKey: .receiver))
+                          receiver: values.decodeIfPresent(String.self, forKey: .receiver),
+                          limits: values.decodeIfPresent(RoomLimits.self, forKey: .limits))
         }
     }
 
@@ -51,7 +67,21 @@ struct BridgedChat: Codable, Equatable, Sendable {
         let direct = bridges.contains { content in
             ["com.beeper.room_type", "com.beeper.room_type.v2"].contains { content[$0] as? String == "dm" }
         }
-        return BridgedChat(kind: bridges.isEmpty ? .unknown : (direct ? .direct : .group), receiver: receiver)
+        // Scan every `com.beeper.room_features` entry regardless of `state_key`: bridgev2 posts
+        // under `state_key = <bridge id>` unless `NoBridgeInfoStateKey` is set.
+        let features = events.filter { $0["type"] as? String == "com.beeper.room_features" }
+            .compactMap { $0["content"] as? [String: Any] }
+        func age(_ key: String) -> Int? {
+            features.compactMap { content -> Int? in
+                guard let number = content[key] as? NSNumber,
+                      CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      let seconds = Int(exactly: number.doubleValue),
+                      seconds >= 0 else { return nil }
+                return seconds
+            }.first
+        }
+        let limits = RoomLimits(edit: age("edit_max_age"), delete: age("delete_max_age"))
+        return BridgedChat(kind: bridges.isEmpty ? .unknown : (direct ? .direct : .group), receiver: receiver, limits: limits)
     }
 }
 
@@ -100,11 +130,14 @@ final class RoomKinds: @unchecked Sendable {
 
     func kind(_ roomId: String) -> BridgedKind? { lock.withLock { kinds[roomId]?.kind } }
     func receiver(_ roomId: String) -> String? { lock.withLock { kinds[roomId]?.receiver } }
+    func limits(_ roomId: String) -> RoomLimits? { lock.withLock { kinds[roomId]?.limits } }
 
     /// Keeps a kind read now (the info page reads one at once).
     func remember(_ roomId: String, _ chat: BridgedChat) {
         let changed = lock.withLock { () -> Bool in
-            let value = BridgedChat(kind: chat.kind, receiver: kinds[roomId]?.receiver ?? chat.receiver)
+            let value = BridgedChat(kind: chat.kind,
+                                    receiver: kinds[roomId]?.receiver ?? chat.receiver,
+                                    limits: kinds[roomId]?.limits ?? chat.limits)
             guard kinds[roomId] != value else { return false }
             kinds[roomId] = value
             return true
@@ -114,12 +147,15 @@ final class RoomKinds: @unchecked Sendable {
 
     /// Asks the server for each room's kind not known yet, one request per room at a time.
     /// Failed lookups can be retried by a later ask; `done` runs after each batch of eight successes and the remainder.
-    func ask(_ roomIds: [String], receivers: Set<String> = [],
+    func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [],
              fetch: @escaping @Sendable (String) async -> BridgedChat?, done: @escaping @Sendable () -> Void) {
         lock.withLock {
             guard !stopped else { return }
             let todo = roomIds.filter {
-                (kinds[$0] == nil || (receivers.contains($0) && kinds[$0]?.receiver == nil)) && inFlight.insert($0).inserted
+                (kinds[$0] == nil
+                 || (receivers.contains($0) && kinds[$0]?.receiver == nil)
+                 || (limits.contains($0) && kinds[$0]?.limits == nil))
+                && inFlight.insert($0).inserted
             }
             guard !todo.isEmpty else { return }
             let task = Task.detached(priority: .utility) { [weak self] in
@@ -133,7 +169,12 @@ final class RoomKinds: @unchecked Sendable {
                         guard let self else { return }
                         self.lock.withLock {
                             if let chat {
-                                self.kinds[id] = receivers.contains(id) ? chat : BridgedChat(kind: chat.kind, receiver: self.kinds[id]?.receiver)
+                                let existing = self.kinds[id]
+                                self.kinds[id] = BridgedChat(
+                                    kind: chat.kind,
+                                    receiver: receivers.contains(id) ? (chat.receiver ?? existing?.receiver) : existing?.receiver,
+                                    limits: limits.contains(id) ? (chat.limits ?? existing?.limits) : existing?.limits
+                                )
                             }
                             self.inFlight.remove(id)
                         }

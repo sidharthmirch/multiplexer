@@ -315,7 +315,7 @@ final class Matrix: ExactModule {
                     let opening = try await account.opening(roomId: roomId, limit: request["limit"] as? Int ?? 20,
                                                             early: request["early"] as? Bool ?? true)
                     let messages = opening.messages
-                    reply.send(["atStart": opening.atStart, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
+                    var payload: [String: Any] = ["atStart": opening.atStart, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
                                 "messages": messages.map {
                         ["id": $0.id, "presentationId": $0.presentationId, "event": $0.eventId, "sender": $0.sender, "senderName": $0.senderName, "body": $0.body,
                          "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
@@ -332,7 +332,15 @@ final class Matrix: ExactModule {
                          "poster": poster(account, roomId: roomId, message: $0),
                          "audio": $0.audio.map { ["isVoice": $0.isVoice, "duration": $0.duration, "waveform": $0.waveform, "key": $0.fileName] } ?? [:],
                          "readers": $0.readBy.map { ["name": $0.name, "time": Double($0.timestamp ?? 0)] }]
-                    }])
+                    }]
+                    // optional edit/delete time limits from com.beeper.room_features, in seconds.
+                    if let limits = opening.limits, limits.edit != nil || limits.delete != nil {
+                        var roomLimits: [String: Int] = [:]
+                        if let edit = limits.edit { roomLimits["edit"] = edit }
+                        if let delete = limits.delete { roomLimits["delete"] = delete }
+                        payload["limits"] = roomLimits
+                    }
+                    reply.send(payload)
                 case "clearChatNotifications":
                     let count = try await ChatNotifications.clear(userId: request["owner"] as? String ?? "",
                         roomId: request["roomId"] as? String ?? "", currentUser: { try self.stored()?.session.session.userId })

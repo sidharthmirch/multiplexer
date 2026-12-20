@@ -195,6 +195,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // the chats whose kind waits on their bridge's word.
         var unkinded: [String] = []
         var receivers = Set<String>()
+        var limitsToAsk = Set<String>()
         for room in joined {
             let info = try? await room.roomInfo()
             var summary = RoomSummary(id: room.id(), name: "", isDirect: await room.isDirect(),
@@ -207,7 +208,11 @@ public final class MatrixAccount: @unchecked Sendable {
                 if summary.network == "whatsapp", summary.isOneToOne, roomKinds.receiver(summary.id) == nil {
                     receivers.insert(summary.id)
                 }
-                if needsKind || receivers.contains(summary.id) { unkinded.append(summary.id) }
+                if (needsKind || receivers.contains(summary.id) || roomKinds.kind(summary.id) != nil),
+                   roomKinds.limits(summary.id) == nil {
+                    limitsToAsk.insert(summary.id)
+                }
+                if needsKind || receivers.contains(summary.id) || limitsToAsk.contains(summary.id) { unkinded.append(summary.id) }
                 summary.fillActions(info, chats: chats)
                 if summary.isOneToOne {
                     summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
@@ -271,7 +276,8 @@ public final class MatrixAccount: @unchecked Sendable {
         latest.save()
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
-        roomKinds.ask(unkinded, receivers: receivers, fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
+        roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk,
+                      fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
