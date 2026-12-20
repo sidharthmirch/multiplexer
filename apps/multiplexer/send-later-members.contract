@@ -1,7 +1,7 @@
 // Send Later's state and actions (send-later.contract). Holding Send offers set times and a
 // picked one; the composer empties once the server holds the message. The list opens from the
 // filter sheet or the chat's bar; Change Time opens the same time sheet for a waiting message.
-use LaterInfo, ScheduledList, Scheduled, LaterChange, weekdayOf from "./send-later.contract"
+use LaterInfo, ScheduledList, Scheduled, LaterChange, SendViaList, weekdayOf from "./send-later.contract"
 
 members Multiplexer
   // the picked time (no zone, "2026-11-04T09:30"); the waiting message Change Time moves ("" for
@@ -13,12 +13,22 @@ members Multiplexer
   state laterRefused = ""
   resource laterInfo = loadSendLater(openRoom) as shape LaterInfo else empty()
   resource scheduledList = loadScheduled(session.userId, floor(shown / 60000)) as shape ScheduledList else empty()
+  derive mergeTabs = match openMerge { case some(m) => m.mergeRooms, case none => [] }
+  resource sendViaList = loadSendViaChoices(openRoom, mergeTabs) as shape SendViaList else empty()
+  derive sendViaChoices = openMerge != none and sendViaList.room == openRoom ? sendViaList.choices.filter(c => c.id != openRoom and mergeTabs.map(t => t.id).includes(c.id)) : []
+  derive sendViaTargetIds = sendViaChoices.map(c => c.id)
   mutation scheduledSend as shape Scheduled refreshes scheduledList then afterSend
   mutation rescheduled as shape Scheduled refreshes scheduledList then afterMove
   mutation scheduledChanged as shape LaterChange refreshes scheduledList then afterChange
   // the composer's text can wait: a chat that is not encrypted, a text and nothing picked, not an edit.
   derive canLater = (laterInfo.room == openRoom and laterInfo.can and editing == "" and composer.attachments.length == 0
     and composer.text.trim() != "")
+  // one-shot "Send via" for merged chats: independent of Send Later (works on encrypted chats and
+  // attachments), and never offered while editing or replying so edits/replies stay on their room.
+  derive canSendVia = (composerReady and editing == "" and composer.replyTo == ""
+    and not holdingSentDraft and (composer.attachments.length > 0 or composer.text.trim() != "")
+    and sendViaChoices.length > 0)
+  derive canHoldSend = canLater or canSendVia
   derive scheduledShown = scheduledList.owner == session.userId ? scheduledList.messages : []
   derive openScheduled = scheduledShown.filter(m => m.room == openRoom)
   derive laterSaving = pending(scheduledSend) or pending(rescheduled)

@@ -9,6 +9,7 @@ import { infoSources } from './info.ts';
 import { appLinkSources } from './app-links.ts';
 import { deleteUntil, editUntil } from './limits.ts';
 import { linkOf, noLink } from './links.ts';
+import { sendViaChoices } from './send-via.ts';
 
 // a link's kept preview (details.contract's LinkPreview); state "" while there is none.
 type Card = { url: string; title: string; image: string; width: number; height: number; state: string };
@@ -1056,6 +1057,8 @@ const sources: Sources = {
     if (answer.ok) return { ok: true, error: '' };
     return { ok: false, error: problems[answer.problem]?.(server) ?? `Mux could not sign in: ${answer.detail}` };
   },
+  loadSendViaChoices: async ([roomId, tabs]): Promise<Result<'loadSendViaChoices'>> =>
+    ({ room: roomId, choices: sendViaChoices(tabs, roomId) }),
   // a failure to send shows on the message itself (state "failed"), not as a refusal here.
   sendMessage: async ([roomId, text, replyTo, presentationId], _store, _storage, native): Promise<Result<'sendMessage'>> => {
     const answer = await native!.later({ op: 'send', roomId, text, replyTo, presentationId }) as { ok: boolean; id: string };
