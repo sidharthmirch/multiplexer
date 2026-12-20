@@ -1,6 +1,14 @@
-use SpaceCreated, SpaceChoices, SpaceAdded from "./spaces.contract"
+use SpaceChats, SpaceCreated, SpaceChoices, SpaceAdded from "./spaces.contract"
 
 members Multiplexer
+  state managedSpace = ""
+  state originalSpaceName = ""
+  state originalSpaceAvatar = ""
+  state spaceEditTitle = ""
+  state spaceEditVisit = ""
+  mutation spaceEdited as shape SpaceAdded refreshes roomList then spaceEditDone
+  resource directChats = spaceChats(top(nav).name == "spaceChats" ? managedSpace : "") as shape SpaceChats else empty()
+  mutation spaceRemoved as shape SpaceAdded refreshes roomList, directChats
   state spaceName = ""
   state spacePictures: Picked[] = []
   state spaceAsked = false
@@ -44,3 +52,27 @@ members Multiplexer
     spaceAddAsked = true
     observe("space.add_chat.requested")
     send spaceAdded = addToSpace(spaceRoom, id)
+  action openSpaceEdit(id: string, picture: bool)
+    managedSpace = id
+    originalSpaceName = match first(roomList.communities.filter(c => c.id == id)) { case some(c) => c.name, case none => "" }
+    originalSpaceAvatar = match first(roomList.communities.filter(c => c.id == id)) { case some(c) => c.avatar, case none => "" }
+    spaceName = originalSpaceName
+    spacePictures = []
+    spaceEditTitle = picture ? "Change Picture" : "Rename Space"
+    spaceEdited = none
+    nav = push(nav, path("editSpace"))
+  action saveSpaceEdit
+    if managedSpace != "" and spaceName.trim() != "" and not pending(spaceEdited)
+      spaceEditVisit = `${top(nav).id}`
+      send spaceEdited = editSpace(managedSpace, originalSpaceName, spaceName, spacePictures)
+  action spaceEditDone
+    if top(nav).name == "editSpace" and `${top(nav).id}` == spaceEditVisit
+      nav = back(nav)
+      haptic("success")
+  action openSpaceChats(id: string)
+    managedSpace = id
+    spaceRemoved = none
+    nav = push(nav, path("spaceChats"))
+  action removeSpaceChat(id: string)
+    if not pending(spaceRemoved)
+      send spaceRemoved = removeFromSpace(id, managedSpace)
