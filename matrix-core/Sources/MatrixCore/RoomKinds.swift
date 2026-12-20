@@ -137,7 +137,7 @@ final class RoomKinds: @unchecked Sendable {
         let changed = lock.withLock { () -> Bool in
             let value = BridgedChat(kind: chat.kind,
                                     receiver: kinds[roomId]?.receiver ?? chat.receiver,
-                                    limits: kinds[roomId]?.limits ?? chat.limits)
+                                    limits: chat.limits ?? kinds[roomId]?.limits)
             guard kinds[roomId] != value else { return false }
             kinds[roomId] = value
             return true
@@ -219,9 +219,17 @@ final class RoomKinds: @unchecked Sendable {
 }
 
 extension MatrixAccount {
-    /// The room's bridged kind, read from the server's state of the room; nil when it cannot be
-    /// asked. Asked only for a room of at most two people besides its bridge's bot, so the state
-    /// is small.
+    /// Avoid downloading the full state of a large unbridged room on open.
+    func openingFeatures(roomId: String) async -> BridgedChat? {
+        let kind = roomKinds.kind(roomId)
+        if kind != .direct && kind != .group {
+            guard let room = try? client.getRoom(roomId: roomId), let info = try? await room.roomInfo(),
+                  !info.serviceMembers.isEmpty || info.activeMembersCount <= 2 else { return nil }
+        }
+        return await bridgedChat(roomId: roomId)
+    }
+
+    /// The room's bridge and features from server state, nil when unavailable.
     func bridgedChat(roomId: String) async -> BridgedChat? {
         guard let session = try? savedSession(), let base = URL(string: session.homeserverUrl) else { return nil }
         let url = base.appendingPathComponent("_matrix/client/v3/rooms").appendingPathComponent(roomId).appendingPathComponent("state")

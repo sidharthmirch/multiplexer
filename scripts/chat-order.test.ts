@@ -69,6 +69,7 @@ struct RoomSummary {
         let cache = NewestMessages(file: file)
         let old = cache.newest("r")!
         precondition(old.seen == nil && old.timestamp == 1)
+        precondition(cache.pendingTime(.init(id: "r", raw: 10)) == nil)
 
         func resolve(_ requests: [NewestMessages.Request], time: UInt64) async {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -88,7 +89,24 @@ struct RoomSummary {
         await resolve([.init(id: "r", raw: 15), .init(id: "other", raw: 0)], time: 2)
         precondition(cache.newest("other")?.seen == 0)
         precondition(cache.newest("r")?.timestamp == 4)
+        precondition(cache.pendingTime(.init(id: "r", raw: 15)) == nil)
         precondition(NewestMessages(file: file).newest("r")?.seen == 20)
+
+        // Hold the resolved time for an edit, then release it even if the only lookup fails.
+        let next = NewestMessages.Request(id: "r", raw: 25)
+        precondition(cache.pendingTime(next) == 4)
+        precondition(cache.pendingTime(.init(id: "other", raw: 25)) == nil)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            cache.ask([next], fetch: { _ in
+                precondition(cache.pendingTime(next) == 4)
+                return nil
+            }, done: { done.resume() })
+        }
+        precondition(cache.pendingTime(next) == nil)
+        cache.ask([next], fetch: { _ in fatalError("retried failed lookup") }, done: {})
+        precondition(cache.pendingTime(.init(id: "r", raw: 26)) == 4)
+        await resolve([.init(id: "r", raw: 26)], time: 26)
+        precondition(cache.newest("r")?.timestamp == 26)
 
         // An empty preview after a deletion supersedes the previous raw timestamp.
         await resolve([.init(id: "r", raw: 0), .init(id: "batch", raw: 0)], time: 1)
@@ -127,6 +145,7 @@ test('rooms resolves after raw deletion checks and before receipts and merges', 
     'break', 'case .msgLike, .roomMembership, .profileChange, .state,',
     '.failedToParseMessageLike, .failedToParseState:', 'found.seen == timestamp', 'if case .msgLike = content',
     'summary.lastTimestamp = found.timestamp', 'found.fill(&summary)', 'raw: timestamp',
+    'summary.lastTimestamp = newestMessages.pendingTime(request) ?? timestamp', 'unknown.append(request)',
     'previewStatus(room, info: info, timestamp: summary.lastTimestamp', 'case .local(',
     'case .none:', '(found.seen ?? 0) == 0', 'found.fill(&summary)', 'raw: 0', 'rooms.append(summary)', 'rooms = inMessageOrder(rooms)',
     'receipts.remember(rooms)', 'fillMerges(&rooms)',

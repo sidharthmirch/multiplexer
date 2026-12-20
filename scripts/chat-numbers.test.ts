@@ -171,6 +171,15 @@ struct Payload {
         ChatNumbers.fill(&digitCheck, names: ["whatsapp:" + a: formatted], whoamiNames: ["whatsapp:" + a: "SafePush", "whatsapp:" + b: ""])
         precondition(digitCheck.map(\\.numberLabel) == ["SafePush", "WhatsApp ··21234"])
 
+        let phone = "16045551234"
+        var partial = [room("p", phone), room("b", b)]
+        ChatNumbers.fill(&partial, names: ["whatsapp:" + phone: "(604) 555-1234"],
+                         whoamiNames: ["whatsapp:" + phone: "Work 2", "whatsapp:" + b: "555-1234"])
+        precondition(partial.map(\\.numberLabel) == ["Work 2", "WhatsApp ··21234"])
+        ChatNumbers.fill(&partial, names: ["whatsapp:" + b: "6045551", "whatsapp:" + phone: "Line 1"],
+                         whoamiNames: ["whatsapp:" + b: "551234"])
+        precondition(partial.map(\\.numberLabel) == ["Line 1", "551234"])
+
         // Duplicate push names disambiguated (case-insensitive, custom vs whoami, and short IDs)
         var dupes = [room("a", a), room("b", b)]
         ChatNumbers.fill(&dupes, names: [:], whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "alice"])

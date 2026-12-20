@@ -20,6 +20,8 @@ test('a full chat converts once per settled opening plus the unread lookup', () 
     const binary = join(dir, 'check');
     writeFileSync(fixture, `
 import Foundation
+${readFileSync(join(core, 'RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]}
+public struct RoomSummary {}
 public struct Message: Sendable { let id: String }
 struct Timeline {
     func fetchDetailsForEvent(eventId: String) async throws {}
@@ -46,6 +48,8 @@ ${slice('final class LiveTimeline:', '    /// Pages back until the timeline hold
     func pageBack(until: Int, quiet: TimeInterval) async throws { fatalError("already full") }
 }
 public final class MatrixAccount: @unchecked Sendable {
+    let roomKinds = RoomKinds(file: nil)
+    func openingFeatures(roomId: String) async -> BridgedChat? { nil }
     let items = TimelineItems()
     var ready: LiveTimeline?
     var unread = false, revealOlder = false

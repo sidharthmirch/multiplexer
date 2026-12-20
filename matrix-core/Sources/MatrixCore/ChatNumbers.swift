@@ -12,8 +12,9 @@ enum ChatNumbers {
         guard numbers.count > 1 else { return }
         func usable(_ raw: String?) -> String? {
             guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-            let digits = trimmed.filter(\.isNumber)
-            return numbers.contains(where: { digits.contains($0) }) ? nil : trimmed
+            let digits = trimmed.filter { $0.isASCII && $0.isNumber }
+            let exposesNumber = numbers.contains { digits.contains($0) || (digits.count >= 7 && $0.contains(digits)) }
+            return exposesNumber ? nil : trimmed
         }
         var suffixes: [String: String] = [:]
         var customLabels: [String: String] = [:]

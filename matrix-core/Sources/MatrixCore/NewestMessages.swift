@@ -34,6 +34,7 @@ final class NewestMessages: @unchecked Sendable {
     private let lock = NSLock()
     private var found: [String: Found]
     private var asked: Set<Request> = []
+    private var failed: Set<Request> = []
     private var changed = false
     /// The asks under way, which a sign-out stops and waits for: a request still running when the
     /// client signs out made the sign-out fail, and the device stayed on the server (seen 2026-11-06).
@@ -49,8 +50,15 @@ final class NewestMessages: @unchecked Sendable {
 
     func newest(_ roomId: String) -> Found? { lock.withLock { found[roomId] } }
 
+    func pendingTime(_ request: Request) -> UInt64? {
+        lock.withLock {
+            guard !failed.contains(request), let previous = found[request.id], (previous.seen ?? 0) > 0 else { return nil }
+            return previous.timestamp
+        }
+    }
+
     /// Ask once per room and raw time per launch, at most `width` at a time.
-    /// `done` runs (and what is found is written) after each `batch` chats with a message, and at the end.
+    /// `done` runs (and what is found is written) after each `batch` updates, and at the end.
     func ask(_ requests: [Request], batch: Int = 8, fetch: @escaping @Sendable (String) async -> Found?, done: @escaping @Sendable () -> Void) {
         let todo = lock.withLock { () -> [Request] in
             guard !stopped else { return [] }
@@ -63,7 +71,7 @@ final class NewestMessages: @unchecked Sendable {
                 var next = todo.makeIterator()
                 for _ in 0..<Self.width { if let request = next.next() { group.addTask { (request, await fetch(request.id)) } } }
                 for await (request, newest) in group {
-                    if let newest, let self, self.store(newest, for: request) {
+                    if let self, self.store(newest, for: request) {
                         unsaid += 1
                         if unsaid >= batch {
                             unsaid = 0
@@ -81,10 +89,15 @@ final class NewestMessages: @unchecked Sendable {
         if lock.withLock({ running.append(task); return stopped }) { task.cancel() }
     }
 
-    private func store(_ message: Found, for request: Request) -> Bool {
+    private func store(_ message: Found?, for request: Request) -> Bool {
         lock.withLock {
-            guard !stopped, request.raw == 0 || (found[request.id]?.seen ?? 0) <= request.raw else { return false }
-            var newest = message
+            guard !stopped else { return false }
+            let seen = found[request.id]?.seen ?? 0
+            guard var newest = message, request.raw == 0 || seen <= request.raw else {
+                // Keep the request in asked, and notify rows that were holding the previous time.
+                failed.insert(request)
+                return seen > 0
+            }
             newest.seen = request.raw
             if found[request.id] != newest {
                 found[request.id] = newest

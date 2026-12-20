@@ -247,7 +247,10 @@ public final class MatrixAccount: @unchecked Sendable {
                                 found.fill(&summary)
                             }
                         } else {
-                            unknown.append(.init(id: summary.id, raw: timestamp))
+                            let request = NewestMessages.Request(id: summary.id, raw: timestamp)
+                            // An edit changes the raw time. Keep the resolved time for both order and receipts.
+                            summary.lastTimestamp = newestMessages.pendingTime(request) ?? timestamp
+                            unknown.append(request)
                         }
                     }
                 }
@@ -1279,7 +1282,6 @@ extension RoomSummary {
     }
 
     mutating func fillLast(timestamp: Timestamp, sender: String, isOwn: Bool, profile: ProfileDetails, content: TimelineItemContent) {
-        // Keep the raw time until the newest message is known.
         lastTimestamp = timestamp
         guard let preview = preview(content) else { return }
         lastMessage = preview

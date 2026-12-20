@@ -18,6 +18,19 @@ test('com.beeper.room_features parsing, stale cache re-ask, and messages limits 
 ${source('RoomKinds').split('extension MatrixAccount')[0]}
 public struct RoomSummary {}
 
+struct Room {
+    let activeMembersCount: UInt64
+    let serviceMembers: [String]
+    func roomInfo() async throws -> Room { self }
+    func getRoom(roomId: String) throws -> Room? { self }
+}
+struct MatrixAccount {
+    let roomKinds: RoomKinds
+    let client: Room
+    func bridgedChat(roomId: String) async -> BridgedChat? { BridgedChat(kind: .direct) }
+    func openingFeatures${source('RoomKinds').split('func openingFeatures')[1].split('    func bridgedChat(')[0]}
+}
+
 struct Opening { var limits: RoomLimits? }
 func serializeLimits(_ limits: RoomLimits?) -> [String: Any] {
     let opening = Opening(limits: limits)
@@ -102,6 +115,18 @@ func serializeLimits(_ limits: RoomLimits?) -> [String: Any] {
         precondition(cache.kind("a") == .direct && cache.receiver("a") == receiver && cache.limits("a") == nil)
         precondition(cache.kind("b") == .group && cache.limits("b") == nil)
 
+        func asks(_ id: String, _ count: UInt64, service: [String] = [], expected: Bool) async {
+            let room = Room(activeMembersCount: count, serviceMembers: service)
+            let answer = await MatrixAccount(roomKinds: cache, client: room).openingFeatures(roomId: id)
+            precondition((answer != nil) == expected)
+        }
+        await asks("b", 100, expected: true)
+        await asks("other", 100, service: ["bot"], expected: true)
+        await asks("other", 2, expected: true)
+        await asks("other", 3, expected: false)
+        cache.remember("plain", BridgedChat(kind: .unknown))
+        await asks("plain", 100, expected: false)
+
         // Failed re-ask preserves kind and receiver and leaves limits nil.
         await withCheckedContinuation { finished in
             cache.ask(["a", "other"], limits: ["a", "other"], fetch: { id in
@@ -110,6 +135,9 @@ func serializeLimits(_ limits: RoomLimits?) -> [String: Any] {
         }
         precondition(cache.kind("a") == .direct && cache.receiver("a") == receiver && cache.limits("a") == nil)
         precondition(cache.limits("other") == RoomLimits(edit: nil, delete: nil))
+
+        cache.remember("other", BridgedChat(kind: .group, limits: both?.limits))
+        precondition(cache.limits("other") == both?.limits)
 
         // Successful re-ask fills limits while preserving existing receiver (even though receivers set is empty).
         let refreshed = BridgedChat(kind: .direct, receiver: "", limits: RoomLimits(edit: nil, delete: 172800))
@@ -126,7 +154,7 @@ func serializeLimits(_ limits: RoomLimits?) -> [String: Any] {
         let reloaded = RoomKinds(file: cacheFile)
         precondition(reloaded.kind("a") == .direct && reloaded.receiver("a") == receiver)
         precondition(reloaded.limits("a") == RoomLimits(edit: nil, delete: 172800))
-        precondition(reloaded.limits("other") == RoomLimits(edit: nil, delete: nil))
+        precondition(reloaded.limits("other") == both?.limits)
         reloaded.ask(["a", "other"], limits: ["a", "other"], fetch: { _ in
             fatalError("cached limits must not be fetched again")
         }, done: {})

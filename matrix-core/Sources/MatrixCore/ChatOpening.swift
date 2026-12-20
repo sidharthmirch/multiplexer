@@ -24,7 +24,7 @@ extension MatrixAccount {
     public func opening(roomId: String, limit: Int, early: Bool = true, timeout: TimeInterval = 30) async throws -> ChatOpening {
         if roomKinds.limits(roomId) == nil {
             roomKinds.ask([roomId], limits: [roomId],
-                          fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
+                          fetch: { [weak self] id in await self?.openingFeatures(roomId: id) },
                           done: { [weak self] in self?.notify(.room(roomId)) })
         }
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
