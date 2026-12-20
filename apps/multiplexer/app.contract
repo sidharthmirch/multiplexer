@@ -583,6 +583,11 @@ component Multiplexer
   derive scopeName = match shownCommunity { case some(c) => c.name, case none => (network == "" ? "" : networkName(network)) }
   // the first collection item reserves the header's measured space and holds the pinned grid.
   derive inboxRows = [none].concat(listedRooms.map(r => some(r)))
+  // the pinned chats and the first rows (about a screen) load before they are opened, while the list is in front.
+  derive warmRooms = (listOnTop and roomsShown and not roomList.cached
+    ? roomList.rooms.filter(r => gridShown and pinnedIds.includes(r.id)).concat(listedRooms.slice(0, 12)).map(r => r.open)
+    : [])
+  resource warmedThreads = warmThreads(warmRooms) as shape Reply else empty()
   derive gridShown = labelFilter == "" and filter == "all" and chatList == "inbox" and shownPins.length > 0
   // the held chat's last messages, for its menu's preview. loading them reads nothing: only the
   // chat screen marks a chat read.
