@@ -316,3 +316,20 @@ test('warming leaves a chat its screen is loading alone, and its own older answe
   expect([...account.disk.keys()].sort()).toEqual(['a', 'b']);
   await account.signOut();
 });
+
+test('only the inbox and requests watch room pictures', async () => {
+  const watches: string[] = [];
+  const native = {
+    available: true, watch: (topic: string) => watches.push(topic),
+    later: async () => ({ rooms: [], pinned: [], networks: [], communities: [], unread: 0, requests: [], labels: [] }),
+  } as never;
+  const args = [{} as never, {} as never, native] as const;
+  await answer('loadRoomsByRecency', ['owner', 'all'], ...args);
+  expect(watches.splice(0)).toEqual(['rooms', 'rooms/pictures']);
+  await answer('loadRequests', ['owner'], ...args);
+  expect(watches.splice(0)).toEqual(['rooms', 'rooms/pictures']);
+  await answer('loadLabels', ['owner'], ...args);
+  expect(watches.splice(0)).toEqual(['rooms']);
+  await answer('updateDesktop', ['owner', true, 'granted', true, '', 'visible'], ...args);
+  expect(watches).toEqual(['rooms', 'desktop']);
+});

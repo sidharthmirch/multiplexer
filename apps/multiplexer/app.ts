@@ -583,6 +583,7 @@ const sources: Sources = {
         archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
     }
     native.watch('rooms'); // Matrix.swift says when a room's last message or the list changes
+    native.watch('rooms/pictures');
     const snapshot = ++roomRequest;
     const store = snapshotStore;
     if (store && !triedInbox) {
@@ -766,6 +767,7 @@ const sources: Sources = {
   loadRequests: async ([userId], _store, _storage, native): Promise<Result<'loadRequests'>> => {
     if (userId === '' || !native?.available) return { owner: userId, requests: [] };
     native.watch('rooms');
+    native.watch('rooms/pictures');
     const answer = (await native.later({ op: 'requests' })) as {
       requests: { id: string; name: string; isDirect: boolean; inviterId: string; inviterName: string; avatar: string }[];
     };
