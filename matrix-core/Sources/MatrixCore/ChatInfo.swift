@@ -68,8 +68,7 @@ extension MatrixAccount {
         let me = try client.userId()
         let levels = try? await target.getPowerLevels()
         let custom = await customNames()[roomId] ?? ""
-        let roomName = target.displayName() ?? roomId
-        var summary = RoomSummary(id: roomId, name: roomName, isDirect: await target.isDirect(), lastMessage: "",
+        var summary = RoomSummary(id: roomId, name: "", isDirect: await target.isDirect(), lastMessage: "",
                                   lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
         // a chat the member count leaves open is asked of its bridge now, and kept for the list.
         if summary.fillKind(info, pins: pins, kinds: roomKinds), let kind = await bridgedKind(roomId: roomId) {
@@ -77,6 +76,9 @@ extension MatrixAccount {
             summary.fillKind(info, pins: pins, kinds: roomKinds)
         }
         summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
+        let roomName = RoomName.display(target.displayName(), roomId: roomId, oneToOne: summary.isOneToOne,
+                                        counterpart: summary.counterpart, canonicalAlias: info.canonicalAlias)
+        summary.name = roomName
         var named = [summary]
         fillContactNames(&named, custom: [:])
         // the people who have joined, as `chatMembers` lists them: a bridge's bot (a service member,
@@ -199,7 +201,7 @@ extension MatrixAccount {
         try await infoStates.serially {
             // the store's names, else the server's: a new device must not start from none.
             var names = self.infoStates.names(stored: CustomNames.names(json: try await self.accountDataForChange(CustomNames.type)))
-            names[roomId] = trimmed.isEmpty ? nil : trimmed
+            names[roomId] = RoomName.visible(trimmed)
             self.infoStates.wrote(names)
             self.notify(.rooms)
             self.notify(.info(roomId))
@@ -240,7 +242,7 @@ enum CustomNames {
     static func names(json: String?) -> [String: String] {
         guard let data = json?.data(using: .utf8),
               let content = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
-        return ((content["names"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        return ((content["names"] as? [String: Any]) ?? [:]).compactMapValues { RoomName.visible($0 as? String) }
     }
 
     static func json(_ names: [String: String]) -> String {
