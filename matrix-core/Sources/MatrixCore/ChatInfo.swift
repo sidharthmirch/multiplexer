@@ -73,7 +73,7 @@ extension MatrixAccount {
         // a chat the member count leaves open is asked of its bridge now, and kept for the list.
         if summary.fillKind(info, pins: pins, kinds: roomKinds), let chat = await bridgedChat(roomId: roomId) {
             let whatsapp = RoomNetwork.of(info, ownUserId: me) == "whatsapp"
-            roomKinds.remember(roomId, whatsapp && chat.kind != .group ? chat : BridgedChat(kind: chat.kind))
+            roomKinds.remember(roomId, whatsapp && chat.kind != .group ? chat : BridgedChat(kind: chat.kind, limits: chat.limits))
             summary.fillKind(info, pins: pins, kinds: roomKinds)
         }
         summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
