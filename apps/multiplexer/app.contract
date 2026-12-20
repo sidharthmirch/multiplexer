@@ -467,8 +467,10 @@ component Multiplexer
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session
   mutation sent as shape SentMessage then sentText
+  mutation sentVia as shape SentMessage
   resource sendOrigin = sendOrigin(flightId) as shape SendOrigin else empty()
   mutation sentMedia as shape Reply then mediaQueued
+  mutation sentViaMedia as shape Reply
   mutation staged as shape Reply queue
   mutation opened as shape OpenedFile then openDownloaded
   mutation retried as shape Reply
@@ -964,6 +966,19 @@ component Multiplexer
       // the person put away (a drag down).
       if composerFocus
         focus("composer")
+  // one-shot send to another room of the open merged chat: keeps the visible tab, its draft,
+  // and any active flight untouched, and never sends replies or edits across rooms.
+  action sendVia(targetRoom: string)
+    if composerReady and editing == "" and composer.replyTo == "" and targetRoom != "" and targetRoom != openRoom and sendViaTargetIds.includes(targetRoom)
+      if composer.attachments.length > 0
+        if not pending(sentViaMedia)
+          observe("message.media.requested")
+          send sentViaMedia = sendMedia(targetRoom, composer.attachments, composer.text.trim(), "")
+      else if composer.text.trim() != "" and not pending(sentVia) and not holdingSentDraft
+        let sendId = `send-${shown}-${flightSerial + 1}`
+        flightSerial = flightSerial + 1
+        observe("message.text.requested")
+        send sentVia = sendMessage(targetRoom, composer.text.trim(), "", sendId, session.userId, shown)
   action handOffSend
     let draft = composerOf(composers, flightRoom, savedDraft)
     if flightVoice and recordingRoom == flightRoom and recording == "draft" and draftRecording == sentRecording
@@ -2420,7 +2435,7 @@ component Multiplexer
                   // and cut its first line. A long press offers Send Later's times (send-later-members.contract)
                   // where the chat can have it; it is on a view around Send, as a native button takes no long press.
                   if recording == "idle" and not voiceOffered and (not flightHoldsField or composer.text != "")
-                    view position="absolute" right=8 bottom=8 contextmenu=holdSend contextPopover=(canLater ? "send-later-menu" : "")
+                    view position="absolute" right=8 bottom=8 contextmenu=holdSend contextPopover=(canHoldSend ? "send-later-menu" : "")
                       testId="send-hold"
                       animation=(viewport.prefersReducedMotion ? "none" : "sendIn 280ms 60ms cubic-bezier(.32,.72,0,1) both")
                       -exact-exit-animation="sendOut 90ms ease-in both"
@@ -2444,16 +2459,26 @@ component Multiplexer
                 else if voiceOffered
                   VoiceButton(press=beginVoice, disabled=(not composerReady or pending(sentVoice)), still=viewport.prefersReducedMotion)
             column id="send-later-menu" inert=(not composerReady) popover="auto" role="menu"
-              button press=scheduleDraft("tomorrow") popovertarget="send-later-menu" popovertargetaction="hide" testId="later-tomorrow"
-                image "symbol:icon.clock"
-                text "Tomorrow, 9:00 AM"
-              if laterMonday
-                button press=scheduleDraft("monday") popovertarget="send-later-menu" popovertargetaction="hide" testId="later-monday"
+              if canLater
+                button press=scheduleDraft("tomorrow") popovertarget="send-later-menu" popovertargetaction="hide" testId="later-tomorrow"
                   image "symbol:icon.clock"
-                  text "Monday, 9:00 AM"
-              button press=pickDraftTime popovertarget="send-later-menu" popovertargetaction="hide" testId="later-custom"
-                image "symbol:calendar"
-                text "Custom Time…"
+                  text "Tomorrow, 9:00 AM"
+                if laterMonday
+                  button press=scheduleDraft("monday") popovertarget="send-later-menu" popovertargetaction="hide" testId="later-monday"
+                    image "symbol:icon.clock"
+                    text "Monday, 9:00 AM"
+                button press=pickDraftTime popovertarget="send-later-menu" popovertargetaction="hide" testId="later-custom"
+                  image "symbol:calendar"
+                  text "Custom Time…"
+              if canLater and canSendVia
+                hr
+              if canSendVia
+                for c in sendViaChoices key=c.id
+                  button press=sendVia(c.id) popovertarget="send-later-menu" popovertargetaction="hide"
+                    disabled=(composer.attachments.length > 0 ? pending(sentViaMedia) : pending(sentVia))
+                    testId=`send-via-${c.id}`
+                    image "symbol:send"
+                    text `Send via ${c.label}`
             if threadShown and panel and composerReady
               AddPanel(photos=choosePhotos, camera=openCamera, cameraOffered=cameraOffered, files=chooseFiles, gifs=openGifs,
                 reduced=viewport.prefersReducedMotion)

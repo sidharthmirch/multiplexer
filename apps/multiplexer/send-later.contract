@@ -11,6 +11,16 @@ shape LaterInfo
   room: string
   can: bool
 
+// another room of the open merged chat offered as a one-shot "Send via <label>" item.
+shape SendViaChoice
+  id: string
+  network: string
+  label: string
+
+shape SendViaList
+  room: string
+  choices: SendViaChoice[]
+
 // a message waiting on the server: its chat, its text, and when it goes (at, ms since 1970).
 // isReply: it answers a message.
 shape ScheduledItem
