@@ -13,6 +13,7 @@ public struct Community: Equatable, Sendable {
     public var name: String
     /// The space's picture, as `RoomSummary.avatarName` names a room's ("" for none).
     public var avatarName: String
+    public var isMine: Bool = false
     /// The chats in it: the space's rooms, and the rooms of the spaces inside it.
     public var rooms: Set<String>
 }
@@ -22,6 +23,7 @@ public struct CommunityCount: Equatable, Sendable {
     public var id: String
     public var name: String
     public var avatarName: String
+    public var isMine: Bool = false
     public var unread: Int
 }
 
@@ -63,7 +65,7 @@ extension Community {
     /// The communities in the filter sheet's order: by name, as Beeper lists them. A space whose
     /// chats this account has none of is still listed, so a newly created space is usable.
     static func listed(_ spaces: [Community], chats: Set<String>) -> [Community] {
-        spaces.map { Community(id: $0.id, name: $0.name, avatarName: $0.avatarName, rooms: $0.rooms.intersection(chats)) }
+        spaces.map { Community(id: $0.id, name: $0.name, avatarName: $0.avatarName, isMine: $0.isMine, rooms: $0.rooms.intersection(chats)) }
             .sorted {
                 let order = $0.name.localizedStandardCompare($1.name)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
@@ -82,7 +84,7 @@ extension Inbox {
     /// Each community with its unread chats in the inbox, whatever the filter and the list shown.
     public func counts(of communities: [Community]) -> [CommunityCount] {
         communities.map { c in
-            CommunityCount(id: c.id, name: c.name, avatarName: c.avatarName,
+            CommunityCount(id: c.id, name: c.name, avatarName: c.avatarName, isMine: c.isMine,
                            unread: chats.filter { c.rooms.contains($0.id) && $0.isInInbox && $0.isLoudlyUnread }.count)
         }
     }
@@ -111,6 +113,7 @@ extension MatrixAccount {
         let service = await client.spaceService()
         // the graph is built from the joined rooms' space state; this asks for its latest.
         _ = await service.topLevelJoinedSpaces()
+        let editable = Set(await service.editableSpaces().map { $0.roomId })
         let joinedSpaces = client.rooms().filter { $0.membership() == .joined && $0.isSpace() }
         var parents: [String: [String]] = [:]
         for id in chatIds.union(joinedSpaces.map { $0.id() }) {
@@ -131,7 +134,9 @@ extension MatrixAccount {
                 if Community.isBridgeSpace(serviceMembers: info.serviceMembers, members: members, ownUserId: me) { continue }
             }
             spaces.append(Community(id: space.id(), name: space.displayName() ?? space.id(),
-                                    avatarName: space.avatarUrl().map(avatarFileName) ?? "", rooms: rooms[space.id()] ?? []))
+                                    avatarName: space.avatarUrl().map(avatarFileName) ?? "",
+                                    isMine: info.creators?.contains(me) == true && editable.contains(space.id()),
+                                    rooms: rooms[space.id()] ?? []))
         }
         return Community.listed(spaces, chats: chatIds)
     }
@@ -171,6 +176,34 @@ extension MatrixAccount {
         defer { notify(.rooms) }
         for child in await roomsOf(roomId) {
             try await service.addChildToSpace(childId: child, spaceId: spaceId)
+        }
+    }
+
+    /// Only direct links can be removed here. Show a merged chat once for all its linked rooms.
+    public func spaceChats(spaceId: String) async throws -> [RoomSummary] {
+        let chats = try await rooms()
+        let service = await client.spaceService()
+        _ = await service.topLevelJoinedSpaces()
+        var direct = Set<String>()
+        for chat in chats where chat.mergeRooms.isEmpty {
+            if try await service.joinedParentIdsOfChild(childId: chat.id).contains(spaceId) {
+                direct.insert(chat.id)
+            }
+        }
+        return chats.filter { chat in
+            chat.foldedInto == nil && (direct.contains(chat.id) || chat.mergeRooms.contains { direct.contains($0.id) })
+        }
+    }
+
+    public func removeFromSpace(chatId: String, spaceId: String) async throws {
+        try await startSync(timeout: 30)
+        let service = await client.spaceService()
+        _ = await service.topLevelJoinedSpaces()
+        defer { notify(.rooms) }
+        for child in await roomsOf(chatId) {
+            if try await service.joinedParentIdsOfChild(childId: child).contains(spaceId) {
+                try await service.removeChildFromSpace(childId: child, spaceId: spaceId)
+            }
         }
     }
 }

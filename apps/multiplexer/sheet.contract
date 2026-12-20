@@ -15,6 +15,7 @@ shape NetworkCount
 // a community (a space the account has joined: a WhatsApp community, or a space of Matrix), its
 // picture once it is downloaded ("" for none), and how many of its chats are unread.
 shape CommunityCount
+  isMine: bool
   id: string
   name: string
   avatar: string
@@ -101,6 +102,8 @@ component InboxSheet
     requests: number
     openRequests: action
     newSpace: action
+    editSpace: action
+    manageChats: action
     // messages waiting on the server, and the list of them (Send Later).
     scheduled: number
     openScheduled: action
@@ -108,6 +111,15 @@ component InboxSheet
     openBookmarks: action
     largeText: bool
   view
+    for c in communities key=c.id
+      if c.isMine
+        column id=`space-menu-${c.id}` popover="auto" role="menu"
+          button press=editSpace(c.id, false) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-rename-${c.id}`
+            text "Rename…"
+          button press=editSpace(c.id, true) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-picture-${c.id}`
+            text "Change Picture…"
+          button press=manageChats(c.id) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-remove-${c.id}`
+            text "Remove Chats…"
     for l in labels key=l.id
       column id=`label-menu-${l.id}` popover="auto" role="menu"
         button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-rename-${l.id}`
@@ -146,8 +158,13 @@ component InboxSheet
         // the communities after the networks, by name, as Beeper lists WhatsApp's; one with no
         // picture shows the people symbol. The gear, New Space and Edit come under the rows.
         for c in communities key=c.id
-          SheetRow(picture=(c.avatar != "" ? c.avatar : "symbol:people"), logo=(c.avatar != ""), rounded=true, name=c.name,
-            unread=c.unread, noun="unread", chosen=(community == c.id), value=c.id, choose=chooseCommunity, largeText=largeText,
-            identifier=`inboxes-community-${c.id}`)
+          row align-items="center"
+            column flex=1 min-width=0
+              SheetRow(picture=(c.avatar != "" ? c.avatar : "symbol:people"), logo=(c.avatar != ""), rounded=true, name=c.name,
+                unread=c.unread, noun="unread", chosen=(community == c.id), value=c.id, choose=chooseCommunity, largeText=largeText,
+                identifier=`inboxes-community-${c.id}`)
+            if c.isMine
+              button popovertarget=`space-menu-${c.id}` width=44 height=44 aria-label=`Edit ${c.name}` testId=`space-menu-button-${c.id}`
+                image "symbol:ellipsis"
         SheetRow(rounded=false, picture="symbol:add", logo=false, name="New Space", unread=0, noun="", chosen=false,
           value="new", choose=newSpace, largeText=largeText, identifier="inboxes-new-space")

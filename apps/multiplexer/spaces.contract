@@ -21,6 +21,10 @@ shape SpaceAdded
 component NewSpaceSheet
   props
     appearance: Appearance
+    title: string
+    done: string
+    original: string
+    avatar: string
     route: string
     name: string
     picture: string
@@ -32,11 +36,14 @@ component NewSpaceSheet
     close: action
     save: action
   view
-    InfoSheet(appearance=appearance, route=route, title="New Space", done="Create", canSave=(name.trim() != ""), saving=saving, close=close, save=save)
+    InfoSheet(appearance=appearance, route=route, title=title, done=done,
+      canSave=(name.trim() != "" and (name.trim() != original or picture != "")), saving=saving, close=close, save=save)
       section background-color="transparent"
         column align-items="center" gap=8 width="100%"
           if picture != ""
             Face(picture=picture, initials="", size=96)
+          else if avatar != ""
+            Face(picture=avatar, initials="", size=96)
           else
             view width=96 height=96 border-radius=48 background-color="-exact-tertiary-fill" display="flex"
               align-items="center" justify-content="center"
@@ -51,7 +58,7 @@ component NewSpaceSheet
         input value=name input=type placeholder="Space name" disabled=saving aria-label="Space Name" autocapitalize="words"
           testId="space-name" enterkeyhint="done"
         footer
-          text (refused ? "Couldn’t create the space. Try again." : "Group chats here without changing them on their networks. Only people you invite can join this space.")
+          text (refused ? "Couldn’t save the space. Try again." : original != "" ? "Changes are visible to everyone in this space." : "Group chats here without changing them on their networks. Only people you invite can join this space.")
             color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="space-footer"
 
 component AddToSpaceSheet
@@ -91,3 +98,45 @@ component AddToSpaceSheet
             button press=create("new") disabled=saving testId="add-space-new"
               image "symbol:add"
               text "New Space"
+
+shape SpaceChat
+  id: string
+  name: string
+
+shape SpaceChats
+  spaceId: string
+  chats: SpaceChat[]
+
+component RemoveFromSpaceSheet
+  props
+    route: string
+    chats: SpaceChat[]
+    loaded: bool
+    loadFailed: bool
+    saving: bool
+    refused: bool
+    close: action
+    remove: action
+  view
+    column navigationKey=route navigationPresentation="modal" navigationScroll="space-chats" position="absolute" inset=0
+      display="flex" flex-direction="column" testId="space-chats-sheet"
+      header display="flex" align-items="center"
+        button id="back" press=close testId="space-chats-close"
+          text "Done"
+        text "Remove Chats" role="heading" aria-level=1
+      list id="space-chats" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+        section
+          text "Removing a chat from this space keeps it in Mux and on its network."
+          if refused
+            text "Couldn’t remove the chat. Try again." color="-exact-system-red"
+          if loadFailed
+            text "Couldn’t load chats. Reopen this sheet to try again." color="-exact-system-red"
+          else if not loaded
+            progress aria-label="Loading chats"
+          else if chats.length == 0
+            text "No chats are linked directly to this space." color="-exact-secondary-label"
+          else
+            for chat in chats key=chat.id
+              button press=remove(chat.id) disabled=saving destructive=true testId=`space-remove-chat-${chat.id}`
+                text chat.name
+                text "Remove"

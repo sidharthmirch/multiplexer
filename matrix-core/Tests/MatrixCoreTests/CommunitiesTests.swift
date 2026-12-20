@@ -46,13 +46,14 @@ final class CommunitiesTests: XCTestCase {
     /// by name, including an empty space so a newly created one can be selected.
     func testCommunitiesAreListedByNameWithTheirChats() {
         let spaces = [
-            Community(id: "!c", name: "happy town", avatarName: "", rooms: ["!1", "!gone"]),
+            Community(id: "!c", name: "happy town", avatarName: "", isMine: true, rooms: ["!1", "!gone"]),
             Community(id: "!a", name: "Arab Run Club", avatarName: "a.jpg", rooms: ["!2"]),
             Community(id: "!e", name: "Empty", avatarName: "", rooms: ["!gone"]),
             Community(id: "!b", name: "Bahen", avatarName: "", rooms: ["!3", "!1"]),
         ]
         let listed = Community.listed(spaces, chats: ["!1", "!2", "!3"])
         XCTAssertEqual(listed.map(\.name), ["Arab Run Club", "Bahen", "Empty", "happy town"])
+        XCTAssertEqual(listed.last?.isMine, true)
         XCTAssertEqual(listed.last?.rooms, ["!1"])
     }
 
@@ -67,14 +68,14 @@ final class CommunitiesTests: XCTestCase {
         }
         let chats = [chat("!1", unread: 2), chat("!2"), chat("!3", unread: 1, archived: true), chat("!4", unread: 5)]
         let inbox = Inbox(chats: chats, listed: ["!1", "!2", "!4"], pinned: [chat("!2"), chat("!4")])
-        let community = Community(id: "!s", name: "S", avatarName: "", rooms: ["!1", "!2", "!3"])
+        let community = Community(id: "!s", name: "S", avatarName: "", isMine: true, rooms: ["!1", "!2", "!3"])
         let narrowed = inbox.on(community: community)
         XCTAssertEqual(narrowed.listed, ["!1", "!2"])
         XCTAssertEqual(narrowed.pinned.map(\.id), ["!2"])
         XCTAssertEqual(narrowed.chats.count, 4, "every chat stays, so an open chat keeps its name")
         XCTAssertEqual(inbox.on(community: nil), inbox)
         // the archived unread chat is not in the inbox, so it does not count.
-        XCTAssertEqual(inbox.counts(of: [community]), [CommunityCount(id: "!s", name: "S", avatarName: "", unread: 1)])
+        XCTAssertEqual(inbox.counts(of: [community]), [CommunityCount(id: "!s", name: "S", avatarName: "", isMine: true, unread: 1)])
     }
 
     func testACommunityIncludesAMergedChatWhenOneOfItsRoomsBelongs() {

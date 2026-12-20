@@ -108,14 +108,15 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(requests).toBe(2);
   // Old snapshots may have listed only one network, even under All.
   const saved = JSON.parse(disk.get('')!);
-  for (const stale of [{ ...saved, filter: 'unread' }, { ...saved, owner: 'other' },
+  for (const stale of [{ ...saved, communities: [{ id: 'space', name: 'Old', avatar: '', unread: 0 }] },
+    { ...saved, filter: 'unread' }, { ...saved, owner: 'other' },
     { ...saved, network: 'signal', rooms: [{ id: 'chat', listed: false }] }]) {
     await answer('signOut', [], ...params);
     disk.set('', JSON.stringify(stale));
     await answer('currentSession', [], ...params);
     expect((await inbox()).cached).toBe(false);
   }
-  expect(requests).toBe(5);
+  expect(requests).toBe(6);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
@@ -332,4 +333,26 @@ test('only the inbox and requests watch room pictures', async () => {
   expect(watches.splice(0)).toEqual(['rooms']);
   await answer('updateDesktop', ['owner', true, 'granted', true, '', 'visible'], ...args);
   expect(watches).toEqual(['rooms', 'desktop']);
+});
+
+test('space edits send only changed fields and always discard the compressed upload', async () => {
+  const calls: unknown[] = [], removed: string[] = [];
+  const storage = { fs: {
+    mkdir: async () => {},
+    compressImage: async () => ({ path: 'tmp.jpg', type: 'image/jpeg', width: 100, height: 90 }),
+    rm: async (path: string) => removed.push(path),
+  } };
+  const native = { later: async (request: { op: string }) => {
+    calls.push(request);
+    if (request.op === 'setPicture') throw new Error('upload failed');
+  } };
+  const edit = (name: string, pictures: unknown[]) => answer('editSpace',
+    ['space', 'Friends', name, pictures as never], {} as never, storage as never, native as never);
+  await edit('Friends', []);
+  expect(calls).toEqual([]);
+  await edit(' Family ', []);
+  expect(calls.splice(0)).toEqual([{ op: 'rename', roomId: 'space', name: 'Family' }]);
+  await expect(edit('Friends', [{ path: 'original' }])).rejects.toThrow('upload failed');
+  expect(calls).toEqual([{ op: 'setPicture', roomId: 'space', path: 'tmp.jpg', mimetype: 'image/jpeg', width: 100, height: 90 }]);
+  expect(removed).toEqual(['tmp.jpg']);
 });
