@@ -576,14 +576,14 @@ component Multiplexer
   derive scopedIds = scopedRooms.map(r => r.id)
   derive shownPins = network == "" and spaceId == "" ? roomList.pinned : roomList.pinned.filter(p => scopedIds.includes(p.id))
   derive pinnedIds = shownPins.map(p => p.id)
-  // Labels span every list, including pins. Only Inbox under All moves pins into the grid.
-  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or filter != "all" or not pinnedIds.includes(r.id)))))
+  // Labels span every list, including pins. Inbox moves the scope's pins into the grid under every filter.
+  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
   // the name of what the list is narrowed to, for the title and the empty list: the community's,
   // else the network's ("": every chat).
   derive scopeName = match shownCommunity { case some(c) => c.name, case none => (network == "" ? "" : networkName(network)) }
   // the first collection item reserves the header's measured space and holds the pinned grid.
   derive inboxRows = [none].concat(listedRooms.map(r => some(r)))
-  derive gridShown = labelFilter == "" and filter == "all" and chatList == "inbox" and shownPins.length > 0
+  derive gridShown = labelFilter == "" and chatList == "inbox" and shownPins.length > 0
   // the held chat's last messages, for its menu's preview. loading them reads nothing: only the
   // chat screen marks a chat read.
   derive aimedRoom = first(roomList.rooms.filter(r => r.id == aimed))
