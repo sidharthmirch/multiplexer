@@ -37,6 +37,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let roomKinds: RoomKinds
     /// Cached WhatsApp `whoami` push names for multi-number labels (Conversations.swift).
     let whoamiNames: WhoamiNames
+    let bridgeHealth = BridgeHealth()
     /// This account's messages that a bridge reported as delivered (Deliveries.swift).
     let deliveries: Deliveries
     let accountDataWatch = AccountDataWatch()
@@ -288,6 +289,13 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillNumbers(&rooms)
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
+        let chatNetworks = Set(rooms.map(\.network)).subtracting(["matrix"])
+        if !chatNetworks.isEmpty {
+            bridgeHealth.refresh(chatNetworks: chatNetworks, fetch: { [weak self] in
+                guard let session = try? self?.savedSession() else { return nil }
+                return await ConversationHTTP(saved: session).connections()
+            }, done: { [weak self] in self?.notify(.rooms) })
+        }
         if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
             whoamiNames.refresh(fetch: { [weak self] in
                 guard let session = try? self?.savedSession() else { return nil }
@@ -298,6 +306,10 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillChatStates(&rooms)
         lock.withLock { lastRooms = rooms }
         return rooms
+    }
+
+    public func connectionIssues() -> [BridgeConnection] {
+        bridgeHealth.snapshot()
     }
 
     /// Searches reuse the unfiltered inbox summaries. If search opens before the inbox
@@ -619,6 +631,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // no request of the newest-message asks may still run when the client signs out.
         await newestMessages.stop()
         await roomKinds.stop()
+        await bridgeHealth.stop()
         await whoamiNames.stop()
         await service?.stop()
         try await client.logout()

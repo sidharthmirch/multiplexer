@@ -70,6 +70,23 @@ final class ConversationsTests: XCTestCase {
         XCTAssertFalse(accounts.problem.isEmpty)
     }
 
+    func testConnectionsDistinguishEmptyDiscoveryFromUnreachableBridges() async throws {
+        let bridges = ("mautrix", 200, #"{"fi.mau.bridges":["https://chat.example.org/a","https://chat.example.org/b"]}"#)
+        let failure = ("whoami", 503, "{}")
+        let discoveryFailed = await http([("mautrix", 503, "{}")]).connections()
+        XCTAssertNil(discoveryFailed)
+        let none = await http([("mautrix", 200, "{}")]).connections()
+        XCTAssertEqual(none?.reachable, [])
+        let failed = await http([bridges, failure, failure]).connections()
+        XCTAssertNil(failed)
+        let empty = ("whoami", 200, #"{"network":{"displayname":"Signal","network_id":"signal"},"logins":[]}"#)
+        let partial = await http([bridges, failure, empty]).connections()
+        XCTAssertEqual(partial?.reachable, ["signal"])
+        XCTAssertEqual(partial?.logins, [])
+        XCTAssertEqual(partial?.failedBases, [URL(string: "https://chat.example.org/a")!])
+        XCTAssertEqual(partial?.complete, false)
+    }
+
     func testFailedPeopleRefreshPreservesCacheAndWaitsBeforeRetry() async throws {
         let http = http([
             ("mautrix", 200, #"{"fi.mau.bridges":["https://chat.example.org/bridge"]}"#),
@@ -269,11 +286,15 @@ final class ConversationsTests: XCTestCase {
     }
 
     private func http(_ replies: [(String, Int, String)]) -> ConversationHTTP {
+        Self.http(replies, in: self)
+    }
+
+    static func http(_ replies: [(String, Int, String)], in test: XCTestCase) -> ConversationHTTP {
         ConversationProtocol.configure(replies)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ConversationProtocol.self]
         let transport = URLSession(configuration: config, delegate: ConversationRedirects(), delegateQueue: nil)
-        addTeardownBlock { transport.invalidateAndCancel() }
+        test.addTeardownBlock { transport.invalidateAndCancel() }
         return ConversationHTTP(saved: SavedSession(userId: "@test:example.org", deviceId: "test",
                                                     homeserverUrl: "https://chat.example.org", accessToken: "fixture-token",
                                                     nativeSlidingSync: true), transport: transport)

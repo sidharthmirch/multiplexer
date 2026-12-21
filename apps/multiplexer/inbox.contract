@@ -257,6 +257,7 @@ component PinnedGrid
 // UIKit draws the material solid.
 component InboxHeader
   props
+    notice: string
     title: string
     selecting: bool
     count: number
@@ -312,6 +313,8 @@ component InboxHeader
         SelectTitle(count=count, done=done, busy=busy)
       else
         TitleMenu(title=title, select=select, settings=settings, merge=merge, newConversation=newConversation, largeText=largeText, desktop=desktop)
+      if not selecting and notice != ""
+        text notice role="status" font="-exact-footnote" color="-exact-system-red" padding="4px 16px 8px" testId="connection-notice"
       if selecting and problem != ""
         text problem role="alert" font="-exact-footnote" color="-exact-system-red" padding="4px 16px 8px" testId="select-error"
 
