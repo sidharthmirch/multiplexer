@@ -10,17 +10,21 @@ public struct ChatMerge: Equatable, Sendable {
     public var name: String
     public var rooms: [String]
     public var defaultRoom: String
+    public var alwaysReplyOnDefault: Bool
 
-    public init(id: String, name: String, rooms: [String], defaultRoom: String) {
+    public init(id: String, name: String, rooms: [String], defaultRoom: String, alwaysReplyOnDefault: Bool = false) {
         self.id = id
         self.name = name
         self.rooms = rooms
         self.defaultRoom = defaultRoom
+        self.alwaysReplyOnDefault = alwaysReplyOnDefault
     }
 
     /// The list's id for the merged chat.
     public var chatId: String { MergeStore.prefix + id }
 }
+
+enum MergeStoreError: Error, Equatable { case noMerge, notInMerge }
 
 /// The account's merges: one global account data event, so its other devices show the same merged
 /// chats, default included; no bridge reads it. Each network chat stays its own room.
@@ -37,14 +41,29 @@ enum MergeStore {
         return all.compactMap { m in
             guard let id = m["id"] as? String, let rooms = m["rooms"] as? [String], rooms.count >= 2 else { return nil }
             let fallback = rooms[0], chosen = m["default"] as? String ?? fallback
-            return ChatMerge(id: id, name: m["name"] as? String ?? "", rooms: rooms, defaultRoom: rooms.contains(chosen) ? chosen : fallback)
+            return ChatMerge(id: id, name: m["name"] as? String ?? "", rooms: rooms, defaultRoom: rooms.contains(chosen) ? chosen : fallback,
+                             alwaysReplyOnDefault: m["always_default"] as? Bool ?? false)
         }
     }
 
     static func json(_ merges: [ChatMerge]) -> String {
-        let all = merges.map { ["id": $0.id, "name": $0.name, "rooms": $0.rooms, "default": $0.defaultRoom] as [String: Any] }
+        let all = merges.map { merge in
+            var record: [String: Any] = ["id": merge.id, "name": merge.name, "rooms": merge.rooms, "default": merge.defaultRoom]
+            if merge.alwaysReplyOnDefault { record["always_default"] = true }
+            return record
+        }
         let data = (try? JSONSerialization.data(withJSONObject: ["merges": all], options: [.sortedKeys])) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
+    }
+
+    static func applyingUpdate(id: String, defaultRoom: String?, alwaysReplyOnDefault: Bool?, to merges: inout [ChatMerge]) throws {
+        let key = id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
+        guard let i = merges.firstIndex(where: { $0.id == key }) else { throw MergeStoreError.noMerge }
+        if let defaultRoom {
+            guard merges[i].rooms.contains(defaultRoom) else { throw MergeStoreError.notInMerge }
+            merges[i].defaultRoom = defaultRoom
+        }
+        if let alwaysReplyOnDefault { merges[i].alwaysReplyOnDefault = alwaysReplyOnDefault }
     }
 
     /// The chats with each merge's rooms folded into one chat (`ChatMerge.chatId`) where at least
@@ -79,6 +98,8 @@ enum MergeStore {
             row.hasCustomNumberName = false
             row.mergeRooms = chats.map { MergedRoom(id: $0.id, network: $0.network, numberLabel: $0.numberLabel, receiver: $0.receiver) }
             let present = chats.map(\.id)
+            row.mergeDefault = present.contains(merge.defaultRoom) ? merge.defaultRoom : ""
+            row.mergeAlways = merge.alwaysReplyOnDefault
             row.opens = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (present.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
             for i in members { out[i].foldedInto = merge.id }
             out.insert(row, at: members.min()!)
@@ -165,6 +186,18 @@ extension MatrixAccount {
         return made.chatId
     }
 
+    public func updateMerge(_ id: String, defaultRoom: String? = nil, alwaysReplyOnDefault: Bool? = nil) async throws {
+        try await changeMerges { all in
+            do {
+                try MergeStore.applyingUpdate(id: id, defaultRoom: defaultRoom, alwaysReplyOnDefault: alwaysReplyOnDefault, to: &all)
+            } catch MergeStoreError.noMerge {
+                throw MatrixCoreError.noMerge
+            } catch MergeStoreError.notInMerge {
+                throw MatrixCoreError.notInMerge
+            }
+        }
+    }
+
     /// Takes a merge apart: its rooms show as their own chats again. `id` is the merge's id or its chat's.
     public func unmerge(_ id: String) async throws {
         let key = id.hasPrefix(MergeStore.prefix) ? String(id.dropFirst(MergeStore.prefix.count)) : id
@@ -185,12 +218,12 @@ extension MatrixAccount {
         rooms = MergeStore.fold(rooms, merges)
     }
 
-    private func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) -> Void) async throws {
+    private func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) throws -> Void) async throws {
         try await mergeStates.serially {
             // the store's merges, else the server's: a new device must not start from none.
             var all = self.mergeStates.merges(stored: MergeStore.merges(json: try await self.accountDataForChange(MergeStore.type)))
             let before = all
-            change(&all)
+            try change(&all)
             guard all != before else { return }
             self.mergeStates.wrote(all)
             self.notify(.rooms)

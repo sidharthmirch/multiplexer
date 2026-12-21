@@ -56,6 +56,8 @@ public struct RoomSummary: Equatable, Sendable {
     public var mergeId: String? = nil
     /// A merged chat's rooms with their networks, in the merge's order; empty for any other chat.
     public var mergeRooms: [MergedRoom] = []
+    public var mergeDefault = ""
+    public var mergeAlways = false
     /// The room a merged chat opens (`MergeStore.fold`); nil for any other chat.
     public var opens: String? = nil
     /// A room shown inside a merged chat (this merge's id): it is in no list of its own.

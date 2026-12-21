@@ -23,7 +23,7 @@ use SettingsScreen, Profile from "./settings.contract"
 use InfoPage, MemberPage, EditGroupSheet, CustomNameSheet, NumberNameSheet, AddMemberSheet from "./info.contract"
 use ScheduledBar, ScheduledScreen, LaterSheet, laterProblem, weekdayOf from "./send-later.contract"
 use BookmarksScreen, BookmarkMenu from "./bookmarks.contract"
-use MergeSheet from "./merge.contract"
+use MergeSheet, EditMergeSheet from "./merge.contract"
 use GifSheet from "./gif.contract"
 use CameraScreen from "./camera.contract"
 use LoginHelp from "./login-help.contract"
@@ -315,6 +315,7 @@ routes nav
     spaceChats "/spaces/chats"
     remind "/remind/:id"
     merge "/merge"
+    editMerge "/merge/edit"
 
 // a group chat names who wrote the last message; a one-to-one chat does not.
 fn preview(r: Room): string = r.lastIsOwn ? (r.lastStatus != "" ? r.lastMessage : `You: ${r.lastMessage}`) : (r.isDirect or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
@@ -960,8 +961,10 @@ component Multiplexer
   // as Messages does, Send clears the composer at once and scrolls to the end, even from far up.
   action post
     if composerReady
-      // an edit that changed nothing just ends.
-      if editing != ""
+      if replyRoom != "" and editing == "" and composer.replyTo == ""
+        if not sendViaBusy and replyVia != none
+          sendVia(replyRoom, replyLabel)
+      else if editing != ""
         if editText.trim() != "" and editText.trim() != editOld
           observe("message.edit.requested")
           send edited = editMessage(openRoom, editing, editText.trim())
@@ -1868,6 +1871,9 @@ component Multiplexer
             bodyLabel="Message", verb="Send", saveLabel="Schedule", note=laterNote, picked=laterWhen, saving=laterSaving,
             refused=laterRefused, choices=false, monday=false, choose=pickLater, pick=pickLater, close=closeLater, save=saveLater)
         // Merge Chats' sheet (merge.contract).
+        if e.name == "editMerge"
+          EditMergeSheet(appearance=appearance, route=`${e.id}`, chats=editMergeChoices, defaultRoom=mergeDefault, defaultChanged=mergeDefaultChanged, always=mergeAlways,
+            saving=pending(mergeEdited), chooseDefault=chooseMergeDefault, toggleAlways=toggleMergeAlways, close=closeMergeSheet, save=saveMergeEdit)
         if e.name == "merge"
           MergeSheet(appearance=appearance, route=`${e.id}`, chats=mergeCandidates, picked=mergePicked, name=mergeName, defaultRoom=mergeDefault,
             query=mergeQuery, saving=pending(merged), typeName=typeMergeName, typeQuery=typeMergeQuery, toggle=toggleMergePick,
@@ -2012,7 +2018,7 @@ component Multiplexer
             media=chatMedia.items, mediaLoaded=(chatMedia.room == openRoom), moreMedia=allMedia, pinned=openPinned, archived=openArchived, lowPriority=openLowPriority,
             muted=openMuted, unread=(openUnread > 0), close=closeInfo, archive=archiveOpen, moveLowPriority=lowPriorityOpen,
             pin=togglePinOpen, read=readOpen, mute=toggleMuteOpen, reminder=openReminderAt, remind=remindOpen,
-            clearReminder=clearOpenReminder, merged=(openMerge != none), unmerge=unmergeOpen, now=shown, offset=time.utcOffset, askDelete=askDeleteOpen, deleteChat=deleteOpen, edit=editGroup,
+            clearReminder=clearOpenReminder, merged=(openMerge != none), editMerge=editMergeOpen, unmerge=unmergeOpen, now=shown, offset=time.utcOffset, askDelete=askDeleteOpen, deleteChat=deleteOpen, edit=editGroup,
             customize=customize, numberLabel=openNumberLabel, editNumber=editNumber, addMember=addMember, seeMembers=seeAllMembers, seeMedia=seeAllMedia, open=showInfoMedia,
             searching=chatSearching, returned=chatSearchClosed, search=openChatSearch, closeSearch=closeChatSearch,
             bookmarkCount=chatBookmarks.length, bookmarks=openChatBookmarks, expiry=chatExpiry, chooseExpiry=chooseExpiry,
@@ -2419,6 +2425,9 @@ component Multiplexer
               else if composer.replyTo != "" and not holdingSentDraft
                 ComposerNote(title=(thread.group ? `Replying to ${composer.replyName}` : "Replying"), body=composer.replyBody, cancel=cancelReply, cancelLabel="Cancel Reply",
                   locked=(not composerReady), identifier="reply-bar", cancelIdentifier="cancel-reply")
+              if replyRoom != "" and replyVia == none and editing == "" and composer.replyTo == "" and sendViaList.room == openRoom
+                text "Default network unavailable. Switch tabs or change Always Reply in Edit Merge."
+                  font="-exact-footnote" color="-exact-label" text-align="center" padding="8px 14px" border-radius=18 backgroundMaterial="glass" role="status" testId="always-reply-unavailable"
               // "+" on the left, the field, and the voice button or Send on the right, each its own glass,
               // as Beeper has them. While recording or as a draft: X replaces "+", Stop or Send replaces
               // voice; the capsule holds only the waveform. The photos and files picked sit above the text.
@@ -2498,7 +2507,7 @@ component Multiplexer
                       button appearance="none" press=post backgroundMaterial="glass" -exact-tint-color=appearance.tint
                         border-radius=16 -exact-press-opacity=1 width=32 height=32 retainFocus=true testId="send"
                         display="flex" align-items="center" justify-content="center"
-                        disabled=(not composerReady or (editing != "" ? editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or holdingSentDraft or pending(sentMedia))))
+                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or holdingSentDraft or pending(sentMedia))))
                         aria-label=(editing != "" ? "Save Edit" : "Send")
                         image (editing != "" ? "symbol:checkmark" : "symbol:send") font-size="min(-exact-body, 16px)" color=appearance.onTint
                 // the voice slot: the voice button, Stop while recording, the draft's Send; each liquid glass.

@@ -212,6 +212,7 @@ public enum MatrixCoreError: Error, Equatable {
     case invalidSpaceName
     /// A merge needs two chats or more.
     case mergeNeedsTwo
+    case noMerge, notInMerge
     case timedOut(String)
     case sendFailed(String)
     /// The message is not a photo, or not in the open chat.
