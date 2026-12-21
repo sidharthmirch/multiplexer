@@ -480,7 +480,10 @@ component Multiplexer
   mutation keptDraft as shape Reply
   derive canSignIn = server.trim() != "" and user.trim() != "" and password != "" and not pending(signedIn)
   derive refusal = match signedIn { case some(r) => r.ok ? "" : r.error, case none => "" }
-  derive roomsShown = roomList.owner == session.userId
+  // Keep the controls while a new choice loads, but only show rows or an empty state
+  // for that choice. A refresh of the same list keeps its rows.
+  derive roomsLoaded = roomList.owner == session.userId
+  derive roomsShown = roomsLoaded and roomList.filter == filter and roomList.network == network and roomList.community == community and roomList.label == labelFilter
   derive shown = time.epochAtZero + now
   // the chat stays open under its photo viewer, so the open room is the stack's, not the top's.
   derive openRoom = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => r.params.id, case none => "" }
@@ -764,6 +767,7 @@ component Multiplexer
       observe("auth.sign_in.completed")
       password = ""
       nav = go(nav, path("home"))
+      activeLabel = ""
       network = ""
       community = ""
       chatList = "inbox"
@@ -1270,6 +1274,7 @@ component Multiplexer
     nav = push(nav, path("inboxes"))
   action chooseNetwork(n: string)
     observe("inbox.network.selected")
+    activeLabel = ""
     network = n
     community = ""
     if top(nav).name == "inboxes"
@@ -1294,6 +1299,7 @@ component Multiplexer
   // the filter sheet's Inbox, Archive and Low Priority rows: that list on every network.
   // a community's row: its chats in the list shown, as a network's row.
   action chooseCommunity(id: string)
+    activeLabel = ""
     community = id
     network = ""
     if top(nav).name == "inboxes"
@@ -1558,12 +1564,12 @@ component Multiplexer
                 SearchBar(desktop=composerSurface.desktop, query=searchQuery, kind=searchKind, scope="", type=typeSearch, submit=submitSearch, close=closeSearch,
                   focused=searchFocused, focus=searchFocus, blur=searchBlur, largeText=viewport.accessibilityTextSize,
                   reduced=viewport.prefersReducedMotion)
-              else if roomsShown and selecting
+              else if roomsLoaded and selecting
                 SelectBar(compact=compactHeight, count=chosenIds.length, archived=chosenArchived, lowPriority=chosenLowPriority, unread=chosenUnread, muted=chosenMuted, pinned=chosenPinned,
                   change=changeChosen, delete=askDeleteChosen, labelChats=labelSelected, canMerge=(chosenRooms.filter(r => r.merge == "").length >= 2),
                   merge=mergeChosen, largeText=viewport.accessibilityTextSize, busy=pending(changedChats), desktop=composerSurface.desktop,
                   dark=viewport.prefersColorScheme == "dark")
-              else if roomsShown
+              else if roomsLoaded
                 BottomBar(compact=compactHeight, desktop=composerSurface.desktop, filter=filter, tint=appearance.tint, onTint=appearance.onTint, choose=chooseFilter, top=toInbox, archive=toArchive, list=(labelFilter == "" ? chatList : "label"), network=network,
                   communityName=(community != "" ? scopeName : ""), communityPicture=(match shownCommunity { case some(c) => c.avatar, case none => "" }),
                   sheet=openInboxes, search=openSearch, largeText=viewport.accessibilityTextSize,

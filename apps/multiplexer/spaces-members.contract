@@ -30,6 +30,7 @@ members Multiplexer
       send spaceCreated = createSpace(spaceName.trim(), spacePictures)
   action newSpaceDone
     if top(nav).name == "newSpace" and `${top(nav).id}` == spaceVisit
+      activeLabel = ""
       community = match spaceCreated { case some(s) => s.id, case none => "" }
       network = ""
       chatList = "inbox"
