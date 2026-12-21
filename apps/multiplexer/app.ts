@@ -800,24 +800,35 @@ const sources: Sources = {
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
     const thread = threadOf(shown, roomId, isDirect, roomName, utcOffset, network, false, opening);
-    // the chat's links' kept previews join their messages (cards); the module says when a fetch
-    // adds one (topic links). Fetching is links-members.contract's, for the rows on screen.
-    const links = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''))];
-    if (links.length === 0) return thread;
-    native.watch('links');
-    const previews = (await native.later({ op: 'linkPreviews', known: links, fetch: [] })) as { items: Card[] };
+    // the chat's links' kept previews join their messages (cards). Fetching and updates are
+    // links-members.contract's, so a completed preview updates cards without reloading the chat.
+    const unknown = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== '' && cards.get(u)?.state !== 'ready'))];
+    if (unknown.length === 0) return thread;
+    const previews = (await native.later({ op: 'linkPreviews', known: unknown, fetch: [] })) as { items: Card[] };
     if (store !== snapshotStore) throw new Error('session changed');
     for (const c of previews.items) cards.set(c.url, c);
     return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
   },
-  // link previews (R11): a fetch on the phone of the links on screen that have no kept preview
-  // yet; their previews join their messages in loadMessages (cards).
-  loadLinkPreviews: async ([fetch], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
-    if (fetch.length === 0 || !native?.available) return { items: [] };
+  // link previews (R11): `fetch`, the links on screen, are fetched on the phone when no preview is
+  // kept; `known`, the loaded messages' links without a ready card (the view's), answer their ready
+  // previews, so a card fetched on screen stays after it scrolls away and a completed fetch updates rows
+  // without reloading the chat. Nothing here outlives the call (Exact 3 gives each call a fresh
+  // realm): `cards` only spares native lookups, and an off-screen link is checked until it is known.
+  loadLinkPreviews: async ([roomId, fetch, known], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
+    if (!native?.available || roomId === '') return { items: [] };
+    const visible = [...new Set(fetch.filter((u) => u !== ''))];
+    const links = [...new Set([...known, ...visible].filter((u) => u !== ''))];
+    const readyItems = () => links.map((u) => cards.get(u)).filter((c): c is Card => c?.state === 'ready');
+    const missingVisible = visible.filter((u) => cards.get(u)?.state !== 'ready');
+    const offscreen = links.filter((u) => !cards.has(u) && !visible.includes(u));
+    const asked = [...missingVisible, ...offscreen];
+    if (asked.length === 0) return { items: readyItems() };
     native.watch('links');
-    const answer = (await native.later({ op: 'linkPreviews', known: fetch, fetch })) as Result<'loadLinkPreviews'>;
+    const store = snapshotStore;
+    const answer = (await native.later({ op: 'linkPreviews', known: asked, fetch: missingVisible })) as Result<'loadLinkPreviews'>;
+    if (store !== snapshotStore) throw new Error('session changed');
     for (const c of answer.items) cards.set(c.url, c);
-    return answer;
+    return { items: readyItems() };
   },
   clearChatNotifications: async ([owner, roomId, visible, , reading], _store, _storage, native): Promise<Result<'clearChatNotifications'>> => {
     if (!native?.available) return { count: 0 };
