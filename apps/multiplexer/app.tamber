@@ -73,6 +73,7 @@ icons
   icon.bolt-slash = icon(sf "bolt.slash.fill", svg "icons/bolt-slash.svg")
   // the filter sheet's Requests row, as Beeper draws it.
   icon.person-badge-plus = icon(sf "person.badge.plus", svg "icons/person-badge-plus.svg")
+  icon.phone = icon(sf "phone", svg "icons/phone.svg")
   icon.camera-flip = icon(sf "arrow.triangle.2.circlepath.camera", svg "icons/camera-flip.svg")
   // the inbox title menu's Merge Chats.
   icon.merge = icon(sf "arrow.triangle.merge", svg "icons/merge.svg")

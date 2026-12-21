@@ -74,7 +74,9 @@ enum MergeStore {
             row.reminderAt = chats.compactMap(\.reminderAt).min()
             row.isOneToOne = true
             row.mergeId = merge.id
-            row.mergeRooms = chats.map { MergedRoom(id: $0.id, network: $0.network) }
+            row.receiver = ""
+            row.numberLabel = ""
+            row.mergeRooms = chats.map { MergedRoom(id: $0.id, network: $0.network, numberLabel: $0.numberLabel) }
             let present = chats.map(\.id)
             row.opens = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (present.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
             for i in members { out[i].foldedInto = merge.id }
@@ -88,11 +90,16 @@ enum MergeStore {
 public struct MergedRoom: Equatable, Sendable {
     public var id: String
     public var network: String
+    public var numberLabel = ""
 }
 
 extension RoomSummary {
     /// Every network the chat is on: a merged chat's, else its own.
-    public var networks: [String] { mergeRooms.isEmpty ? [network] : mergeRooms.map(\.network) }
+    public var networks: [String] {
+        guard !mergeRooms.isEmpty else { return [network] }
+        var seen = Set<String>()
+        return mergeRooms.map(\.network).filter { seen.insert($0).inserted }
+    }
     /// The room the chat opens: a merged chat's choice (`MergeStore.fold`), else itself.
     public var opensRoom: String { opens ?? id }
 }

@@ -197,6 +197,8 @@ component InfoPage
     deleteChat: action
     edit: action
     customize: action
+    numberLabel: string
+    editNumber: action
     addMember: action
     addToSpace: action
     seeMembers: action
@@ -251,6 +253,10 @@ component InfoPage
         button press=customize popovertarget="info-edit" popovertargetaction="hide" testId="customize"
           image "symbol:person"
           text "Customize for Me"
+        if numberLabel != ""
+          button press=editNumber popovertarget="info-edit" popovertargetaction="hide" testId="name-number"
+            image "symbol:icon.phone"
+            text "Name This Number…"
       // the info page's own actions, in Beeper's order; Jump to Date is not here (the SDK has none).
       // the message expiry's choices, as WhatsApp offers them (the menu is not inside the list).
       column id="info-expiry" popover="auto" role="menu"
@@ -304,6 +310,8 @@ component InfoPage
               if loaded
                 text infoSubtitle(info.network, info.isOneToOne, info.memberCount) font="-exact-subheadline" color="-exact-secondary-label"
                   text-align="center" testId="info-subtitle"
+              if numberLabel != ""
+                text numberLabel font="-exact-footnote" color="-exact-secondary-label"
               if info.customName != ""
                 text `Everyone else sees “${info.roomName}”` font="-exact-footnote" color="-exact-tertiary-label" text-align="center"
                   testId="info-room-name"
@@ -593,6 +601,34 @@ component CustomNameSheet
         section
           button press=reset destructive=true disabled=saving testId="custom-reset"
             text "Use the Chat’s Own Name"
+
+component NumberNameSheet
+  props
+    appearance: Appearance
+    route: string
+    label: string
+    draft: string
+    saving: bool
+    refused: bool
+    type: action
+    reset: action
+    close: action
+    save: action
+  view
+    InfoSheet(appearance=appearance, route=route, title="Name This Number", done="Save", canSave=(draft.trim() != "" and draft.trim() != label), saving=saving,
+      close=close, save=save)
+      section
+        header
+          text "Name"
+        input value=draft input=type placeholder=label disabled=saving aria-label="Your Name for the Number"
+          autocapitalize="words" enterkeyhint="done" testId="number-name"
+        footer
+          text (refused ? "That name didn’t save. Try again." : "Only you see this name. It applies to every chat on this WhatsApp number.")
+            color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="number-footer"
+      if label != ""
+        section
+          button press=reset destructive=true disabled=saving testId="number-reset"
+            text "Use Number Instead"
 
 // Add Member: someone's Matrix ID (@name:server), invited to the chat.
 component AddMemberSheet
