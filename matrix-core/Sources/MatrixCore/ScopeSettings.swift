@@ -34,14 +34,32 @@ public struct ScopeSettings: Sendable {
         }
     }
 
-    func changing(kind: String, id: String, inbox: Inbox) throws -> String {
+    func changing(kind: String, id: String, inbox: Inbox?) throws -> String {
         guard var root = try JSONSerialization.jsonObject(with: data) as? Object,
               var group = (root[kind] ?? Object()) as? Object,
               var entry = (group[id] ?? Object()) as? Object else { throw CocoaError(.propertyListReadCorrupt) }
-        entry["inbox"] = inbox.rawValue
-        group[id] = entry
-        root[kind] = group
+        entry["inbox"] = inbox?.rawValue
+        group[id] = entry.isEmpty ? nil : entry
+        root[kind] = group.isEmpty ? nil : group
         return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
+    }
+
+    // Number rules stay keyed by receiver on disk. Only room IDs cross the UI boundary.
+    public func inboxOverrides(for rooms: [RoomSummary]) -> [[String: String]] {
+        var result: [[String: String]] = []
+        for kind in ["network", "space", "label"] {
+            for (id, rule) in rules[kind] ?? [:] {
+                if let mode = rule.inbox { result.append(["kind": kind, "id": id, "mode": mode.rawValue]) }
+            }
+        }
+        if let numbers = rules["number"] {
+            for room in rooms where !room.receiver.isEmpty {
+                if let mode = numbers["whatsapp:" + room.receiver]?.inbox {
+                    result.append(["kind": "number", "id": room.id, "mode": mode.rawValue])
+                }
+            }
+        }
+        return result
     }
 
     static func resolve(_ room: RoomSummary, settings: ScopeSettings, labelsOf: [String], spacesOf: [String])
@@ -107,8 +125,9 @@ extension MatrixAccount {
     }
 
     public func setScope(kind: String, id: String, inbox: String) async throws {
+        let mode = ScopeSettings.Inbox(rawValue: inbox)
         guard ["network", "label", "space", "number"].contains(kind), !id.isEmpty,
-              let mode = ScopeSettings.Inbox(rawValue: inbox) else { throw CocoaError(.coderInvalidValue) }
+              inbox == "default" || mode != nil else { throw CocoaError(.coderInvalidValue) }
         try await chats.serially {
             // The UI knows a room ID, never the private receiver or its mutable display name.
             let key: String

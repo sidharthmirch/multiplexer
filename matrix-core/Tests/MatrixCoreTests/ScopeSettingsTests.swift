@@ -24,10 +24,24 @@ final class ScopeSettingsTests: XCTestCase {
         XCTAssertEqual(answer.mute, .muted)
     }
 
+    func testDefaultClearsOnlyInboxAndKeepsReceiversPrivate() throws {
+        let settings = try ScopeSettings(json: """
+        {"number":{"whatsapp:123":{"inbox":"none"}},"network":{"whatsapp":{"inbox":"dms","mute":"muted","future":1}}}
+        """)
+        var chat = room("chat", "whatsapp")
+        chat.receiver = "123"
+        XCTAssertEqual(settings.inboxOverrides(for: [chat]).filter { $0["kind"] == "number" },
+                       [["kind": "number", "id": "chat", "mode": "none"]])
+        let cleared = try ScopeSettings(json: settings.changing(kind: "number", id: "whatsapp:123", inbox: nil))
+        XCTAssertEqual(ScopeSettings.resolve(chat, settings: cleared, labelsOf: [], spacesOf: []).inbox, .dms)
+        XCTAssertEqual(try cleared.changing(kind: "network", id: "whatsapp", inbox: nil),
+                       #"{"network":{"whatsapp":{"future":1,"mute":"muted"}}}"#)
+    }
+
     func testChangesBeforeSyncKeepBothEditsAndReleaseOnEcho() throws {
         let state = ScopeStates()
         let empty = try ScopeSettings(json: nil)
-        let first = try empty.changing(kind: "network", id: "signal", inbox: .none)
+        let first = try empty.changing(kind: "network", id: "signal", inbox: ScopeSettings.Inbox.none)
         state.wrote(try ScopeSettings(json: first))
         let second = try state.value(stored: empty).changing(kind: "label", id: "work", inbox: .all)
         let latest = try ScopeSettings(json: second)

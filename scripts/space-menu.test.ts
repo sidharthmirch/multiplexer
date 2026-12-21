@@ -5,10 +5,13 @@ import { join } from 'node:path';
 const read = (path: string) => readFileSync(join(import.meta.dir, '..', path), 'utf8');
 const source = read('matrix-core/Sources/MatrixCore/Communities.swift');
 
-test('only owned spaces expose the menu beside the filter button', () => {
+test('every space has inbox choices while only owners see edit actions', () => {
   const sheet = read('apps/multiplexer/sheet.contract');
-  expect(sheet).toContain('if c.isMine\n        column id=`space-menu-');
-  expect(sheet).toContain('if c.isMine\n              button popovertarget=`space-menu-');
+  expect(sheet).toContain('for c in communities key=c.id\n      column id=`space-menu-');
+  expect(sheet).toContain('button popovertarget=`space-menu-');
+  expect(sheet).toMatch(/ScopeChoices\(kind="space".*\n        if c.isMine\n          button press=editSpace/);
+  expect(sheet).toContain('for mode in ["default", "all", "none", "dms"]');
+  expect(sheet).toContain('if mode == current\n          image "symbol:checkmark"');
   expect(read('apps/multiplexer/modules/apple/Matrix.swift')).toContain('"isMine": c.isMine');
 });
 

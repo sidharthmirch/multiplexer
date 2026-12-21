@@ -69,6 +69,7 @@ type SignInAnswer = { ok: boolean; problem: string; detail: string };
 type RoomsAnswer = {
   rooms: (Omit<Result<'loadRoomsByRecency'>['rooms'][number], 'initials'> & { oneToOne: boolean; nameBeforeContacts?: string })[];
   pinned: string[];
+  inboxOverrides: Result<'loadRoomsByRecency'>['inboxOverrides'];
   networks: Result<'loadRoomsByRecency'>['networks'];
   communities: Result<'loadRoomsByRecency'>['communities'];
   unread: number;
@@ -587,7 +588,7 @@ const sources: Sources = {
   // One answer per account and menu filter. The view picks the list and scope.
   loadRoomsByRecency: async ([userId, filter], _store, storage, native): Promise<Result<'loadRoomsByRecency'>> => {
     if (userId === '' || !native?.available) {
-      return { cached: false, owner: userId, filter, rooms: [], pinned: [], networks: [], communities: [], unread: 0,
+      return { cached: false, owner: userId, filter, rooms: [], pinned: [], networks: [], communities: [], inboxOverrides: [], unread: 0,
         archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
     }
     native.watch('rooms'); // Matrix.swift says when a room's last message or the list changes
@@ -605,7 +606,7 @@ const sources: Sources = {
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
         for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
-        return { ...saved, cached: true };
+        return { ...saved, inboxOverrides: saved.inboxOverrides ?? [], cached: true };
       }
     }
     const answer = (await native.later({ op: 'rooms', filter })) as RoomsAnswer;
@@ -638,7 +639,7 @@ const sources: Sources = {
     // a newer native answer may finish its batches first.
     if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
     const result = {
-      cached: false, owner: userId, filter, networks: answer.networks, communities: answer.communities, unread: answer.unread,
+      cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [], networks: answer.networks, communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
       rooms,
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),

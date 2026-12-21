@@ -192,7 +192,8 @@ final class Matrix: ExactModule {
                     let rooms = inbox.chats
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
                     reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures", spaces: spaces[$0.id] ?? [], inboxHidden: hidden.contains($0.id)) },
-                       "pinned": inbox.pinned.map(\.id), "unread": inbox.unreadChats,
+                       "pinned": inbox.pinned.map(\.id), "inboxOverrides": settings?.inboxOverrides(for: rooms) ?? [],
+                       "unread": rooms.filter { !hidden.contains($0.id) && $0.list == .inbox && $0.isLoudlyUnread }.count,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
                        "networks": inbox.networks.map { ["network": $0.network, "unread": $0.unread] },

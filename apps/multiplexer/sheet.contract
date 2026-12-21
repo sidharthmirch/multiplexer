@@ -85,6 +85,7 @@ component InboxSheet
     createLabel: action
     renameLabel: action
     deleteLabel: action
+    overrides: InboxOverride[]
     networks: NetworkCount[]
     communities: CommunityCount[]
     community: string
@@ -114,7 +115,7 @@ component InboxSheet
   view
     for c in communities key=c.id
       column id=`space-menu-${c.id}` popover="auto" role="menu"
-        ScopeChoices(kind="space", scopeId=c.id, menu=`space-menu-${c.id}`, changeScope=changeScope)
+        ScopeChoices(kind="space", scopeId=c.id, current=scopeMode(overrides, "space", c.id), menu=`space-menu-${c.id}`, changeScope=changeScope)
         if c.isMine
           button press=editSpace(c.id, false) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-rename-${c.id}`
             text "Rename…"
@@ -124,10 +125,10 @@ component InboxSheet
             text "Remove Chats…"
     for n in networks key=n.network
       column id=`network-menu-${n.network}` popover="auto" role="menu"
-        ScopeChoices(kind="network", scopeId=n.network, menu=`network-menu-${n.network}`, changeScope=changeScope)
+        ScopeChoices(kind="network", scopeId=n.network, current=scopeMode(overrides, "network", n.network), menu=`network-menu-${n.network}`, changeScope=changeScope)
     for l in labels key=l.id
       column id=`label-menu-${l.id}` popover="auto" role="menu"
-        ScopeChoices(kind="label", scopeId=l.id, menu=`label-menu-${l.id}`, changeScope=changeScope)
+        ScopeChoices(kind="label", scopeId=l.id, current=scopeMode(overrides, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope)
         button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-rename-${l.id}`
           image "symbol:pencil"
           text "Rename Label"
@@ -175,13 +176,23 @@ component InboxSheet
         SheetRow(rounded=false, picture="symbol:add", logo=false, name="New Space", unread=0, noun="", chosen=false,
           value="new", choose=newSpace, largeText=largeText, identifier="inboxes-new-space")
 
+shape InboxOverride
+  kind: string
+  id: string
+  mode: string
+
+fn scopeMode(overrides: InboxOverride[], kind: string, id: string): string = match first(overrides.filter(o => o.kind == kind and o.id == id)) { case some(o) => o.mode, case none => "default" }
+
 component ScopeChoices
   props
     kind: string
+    current: string
     scopeId: string
     menu: string
     changeScope: action
   view
-    for mode in ["all", "none", "dms"] key=mode
+    for mode in ["default", "all", "none", "dms"] key=mode
       button press=changeScope(kind, scopeId, mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
-        text (mode == "all" ? "Show in Inbox · All" : mode == "none" ? "Show in Inbox · None" : "Show in Inbox · Only DMs")
+        if mode == current
+          image "symbol:checkmark"
+        text (mode == "default" ? "Show in Inbox · Default" : mode == "all" ? "Show in Inbox · All" : mode == "none" ? "Show in Inbox · None" : "Show in Inbox · Only DMs")

@@ -11,6 +11,8 @@ test('the number-name sheet shows reset only for a custom number name', () => {
   const contract = (name: string) => readFileSync(join(import.meta.dir, '../apps/multiplexer', name + '.contract'), 'utf8');
   const sheet = contract('info').split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
   expect(sheet).toMatch(/if hasCustomNumberName\s+section\s+button press=reset [^\r\n]*testId="number-reset"/);
+  expect(sheet).toContain('text "Remove Custom Name"');
+  expect(sheet).toMatch(/InfoSheetFrame\([\s\S]*column id="number-inbox"[\s\S]*list id="info-sheet"/);
   const app = contract('app');
   expect(app).toContain('case some(r) => r.hasCustomNumberName, case none => false');
   expect(app).toMatch(/NumberNameSheet\([^)]*hasCustomNumberName=openHasCustomNumberName[^)]*reset=resetNumberName/);

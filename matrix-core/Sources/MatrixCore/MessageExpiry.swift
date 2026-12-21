@@ -18,13 +18,16 @@ public struct MessageExpiry: Equatable, Sendable {
     static func offeredChoices(in state: Data) throws -> [Int]? {
         guard let events = try JSONSerialization.jsonObject(with: state) as? [[String: Any]] else { return nil }
         for event in events where event["type"] as? String == MatrixAccount.expiryFeatures {
-            guard let content = event["content"] as? [String: Any],
-                  let offered = content["disappearing_timer"] as? [String: Any],
-                  (offered["types"] as? [String] ?? []).contains("after_send") else { continue }
-            let choices = (offered["timers"] as? [NSNumber] ?? []).map(\.intValue).filter { $0 > 0 }.sorted()
-            if !choices.isEmpty { return choices }
+            if let content = event["content"] as? [String: Any], let timers = choices(from: content) { return timers }
         }
         return nil
+    }
+
+    static func choices(from content: [String: Any]) -> [Int]? {
+        guard let offered = content["disappearing_timer"] as? [String: Any],
+              (offered["types"] as? [String] ?? []).contains("after_send") else { return nil }
+        let choices = (offered["timers"] as? [NSNumber] ?? []).map(\.intValue).filter { $0 > 0 }.sorted()
+        return choices.isEmpty ? nil : choices
     }
 }
 
@@ -42,8 +45,18 @@ extension MatrixAccount {
     /// network the bridge gives no timers).
     public func messageExpiry(roomId: String) async throws -> MessageExpiry? {
         let session = try client.session()
-        guard let state = try await roomState(roomId: roomId, session: session),
-              let choices = try MessageExpiry.offeredChoices(in: state) else { return nil }
+        let kind = roomKinds.kind(roomId)
+        let choices: [Int]?
+        if kind == .direct || kind == .group {
+            guard let state = try await roomState(roomId: roomId, session: session) else { return nil }
+            choices = try MessageExpiry.offeredChoices(in: state)
+        } else {
+            // Avoid downloading every membership event in a large unbridged room.
+            guard let data = try await roomState(roomId: roomId, type: Self.expiryFeatures, session: session),
+                  let content = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            choices = MessageExpiry.choices(from: content)
+        }
+        guard let choices else { return nil }
         let timerState = try await roomState(roomId: roomId, type: Self.expiryTimer, session: session)
         let current = try timerState.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let timer = current?["type"] as? String == "after_send" ? ((current?["timer"] as? NSNumber)?.intValue ?? 0) : 0

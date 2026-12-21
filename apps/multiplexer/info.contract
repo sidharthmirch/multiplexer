@@ -524,6 +524,23 @@ component InfoSheet
     save: action
   slot
   view
+    InfoSheetFrame(appearance=appearance, route=route, title=title, done=done, canSave=canSave, saving=saving, close=close, save=save)
+      list id="info-sheet" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+        children
+
+component InfoSheetFrame
+  props
+    appearance: Appearance
+    route: string
+    title: string
+    // the button that saves: "Save", "Invite".
+    done: string
+    canSave: bool
+    saving: bool
+    close: action
+    save: action
+  slot
+  view
     column navigationKey=route navigationPresentation="modal" navigationScroll="info-sheet" position="absolute" inset=0
       display="flex" flex-direction="column" testId="info-sheet"
       header display="flex" align-items="center"
@@ -532,8 +549,7 @@ component InfoSheet
         text title role="heading" aria-level=1 flex=1
         button press=save disabled=(not canSave or saving) buttonStyle="filled" color=((not canSave or saving) ? "-exact-label" : appearance.onTint) testId="info-sheet-save"
           text done
-      list id="info-sheet" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
-        children
+      children
 
 // Edit Group Info: a new name, and a new picture when the chat lets you change it, for everyone
 // in the chat and on its network.
@@ -605,6 +621,7 @@ component CustomNameSheet
 
 component NumberNameSheet
   props
+    current: string
     roomId: string
     changeScope: action
     appearance: Appearance
@@ -619,27 +636,28 @@ component NumberNameSheet
     close: action
     save: action
   view
-    column id="number-inbox" popover="auto" role="menu"
-      ScopeChoices(kind="number", scopeId=roomId, menu="number-inbox", changeScope=changeScope)
-    InfoSheet(appearance=appearance, route=route, title="Name This Number", done="Save", canSave=(draft.trim() != "" and draft.trim() != label), saving=saving,
+    InfoSheetFrame(appearance=appearance, route=route, title="Name This Number", done="Save", canSave=(draft.trim() != "" and draft.trim() != label), saving=saving,
       close=close, save=save)
-      section
-        header
-          text "Name"
-        input value=draft input=type placeholder=label disabled=saving aria-label="Your Name for the Number"
-          autocapitalize="words" enterkeyhint="done" testId="number-name"
-        footer
-          text (refused ? "That name didn’t save. Try again." : "Only you see this name. It applies to every chat on this WhatsApp number.")
-            color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="number-footer"
-      section
-        button popovertarget="number-inbox" testId="number-show-in-inbox"
-          text "Show in Inbox"
-        footer
-          text "Applies to direct chats on this number."
-      if hasCustomNumberName
+      column id="number-inbox" popover="auto" role="menu"
+        ScopeChoices(kind="number", scopeId=roomId, current=current, menu="number-inbox", changeScope=changeScope)
+      list id="info-sheet" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
         section
-          button press=reset destructive=true disabled=saving testId="number-reset"
-            text "Use Number Instead"
+          header
+            text "Name"
+          input value=draft input=type placeholder=label disabled=saving aria-label="Your Name for the Number"
+            autocapitalize="words" enterkeyhint="done" testId="number-name"
+          footer
+            text (refused ? "That name didn’t save. Try again." : "Only you see this name. It applies to every chat on this WhatsApp number.")
+              color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="number-footer"
+        section
+          button popovertarget="number-inbox" testId="number-show-in-inbox"
+            text "Show in Inbox"
+          footer
+            text "Applies to direct chats on this number."
+        if hasCustomNumberName
+          section
+            button press=reset destructive=true disabled=saving testId="number-reset"
+              text "Remove Custom Name"
 
 // Add Member: someone's Matrix ID (@name:server), invited to the chat.
 component AddMemberSheet

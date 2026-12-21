@@ -385,12 +385,17 @@ test('number edits send only the room ID and trimmed name, including reset', asy
 test('scope choices send only the inbox field and preserve native visibility on rows', async () => {
   const calls: unknown[] = [];
   const native = { available: true, watch() {}, async later(request: { op: string }) {
-    if (request.op === 'rooms') return { rooms: [{ id: 'chat', name: 'Chat', inboxHidden: true }], pinned: [], networks: [], communities: [] };
+    if (request.op === 'rooms') return { rooms: [{ id: 'chat', name: 'Chat', inboxHidden: true }], pinned: [], networks: [], communities: [],
+      inboxOverrides: [{ kind: 'number', id: 'chat', mode: 'none' }] };
     calls.push(request);
     return { ok: true };
   } };
   const params = [{} as never, {} as never, native as never] as const;
   await answer('setScope', ['number', 'chat', 'inbox', 'none'], ...params);
   expect(calls).toEqual([{ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'none' }]);
-  expect((await answer('loadRoomsByRecency', ['owner', 'all'], ...params)).rooms[0].inboxHidden).toBe(true);
+  const list = await answer('loadRoomsByRecency', ['owner', 'all'], ...params);
+  expect(list.rooms[0].inboxHidden).toBe(true);
+  expect(list.inboxOverrides).toEqual([{ kind: 'number', id: 'chat', mode: 'none' }]);
+  await answer('setScope', ['number', 'chat', 'inbox', 'default'], ...params);
+  expect(calls[1]).toEqual({ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'default' });
 });
