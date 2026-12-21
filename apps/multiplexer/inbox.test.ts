@@ -240,18 +240,21 @@ test('notification choices use the mute field for every scope', async () => {
   const info = await Bun.file(new URL('./info.contract', import.meta.url)).text();
   const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
   expect(app).toContain('setScope(kind, id, field, value)');
+  const scopeChoices = sheet.split('component ScopeChoices')[1];
+  expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)');
+  expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)');
+  expect(scopeChoices).not.toContain('image "symbol:checkmark"');
+  expect(scopeChoices).not.toContain('Inherit');
   const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
   expect(number).not.toContain('popover');
   expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
   expect(number).toContain('press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute)');
   expect(number).toMatch(/if mode == currentMute\s+image "symbol:checkmark"/);
+  expect(number.match(/image "symbol:checkmark"/g)).toHaveLength(2);
+  expect(number).not.toContain('Inherit');
   expect(app).toContain('currentMute=scopeMute(roomList.inboxOverrides, "number", openRoom)');
   expect(sheet).toMatch(/shape InboxOverride\s+kind: string\s+id: string\s+mode: string\s+mute: string/);
   expect(sheet).toMatch(/fn scopeMute[^\n]+o\.kind == kind and o\.id == id[^\n]+case some\(o\) => o\.mute, case none => "inherit"/);
-  expect(sheet).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)');
-  expect(sheet).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)');
-  expect(sheet).toMatch(/if mode == current\s+image "symbol:checkmark" aria-hidden=true/);
-  expect(sheet).toMatch(/if mode == currentMute\s+image "symbol:checkmark" aria-hidden=true/);
   for (const [kind, id] of Object.entries({ network: 'n.network', label: 'l.id', space: 'c.id' })) {
     expect(sheet).toContain(`currentMute=scopeMute(overrides, "${kind}", ${id})`);
   }

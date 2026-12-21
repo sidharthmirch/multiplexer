@@ -190,12 +190,8 @@ component ScopeChoices
     for mode in ["default", "all", "none", "dms"] key=mode
       button role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)
         popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
-        if mode == current
-          image "symbol:checkmark" aria-hidden=true
         text (mode == "default" ? "Inbox: Default" : mode == "all" ? "Inbox: All" : mode == "none" ? "Inbox: None" : "Inbox: DMs")
     for mode in ["inherit", "muted", "unmuted"] key=mode
       button role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)
         popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
-        if mode == currentMute
-          image "symbol:checkmark" aria-hidden=true
         text (mode == "inherit" ? "Mute: Default" : mode == "muted" ? "Mute: On" : "Mute: Off")
