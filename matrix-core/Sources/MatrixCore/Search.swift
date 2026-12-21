@@ -510,6 +510,10 @@ extension FoundMessage {
             if let shown, !shown.isEmpty { name = shown }
             picture = url ?? ""
         }
+        if sender != me, chat.channelSenders.contains(sender) {
+            name = ""
+            picture = ""
+        }
         self.init(chat: chat, eventId: eventId, sender: sender, senderName: name, isOwn: sender == me,
                   body: body, timestamp: timestamp, kind: kind, links: SearchIndex.links(in: body),
                   image: image, video: video, file: file, audio: audio, senderPicture: picture)

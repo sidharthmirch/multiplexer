@@ -229,7 +229,9 @@ public final class MatrixAccount: @unchecked Sendable {
             case .remote(let timestamp, let sender, let isOwn, let profile, let content):
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: isOwn, profile: profile, content: content)
                 // the latest event may have no profile even though the room member has a name.
-                if !isOwn, !summary.isDirect, !summary.lastMessage.isEmpty,
+                if !isOwn, summary.channelSenders.contains(sender) {
+                    summary.lastSenderName = ""
+                } else if !isOwn, !summary.isDirect, !summary.lastMessage.isEmpty,
                    summary.lastSenderName == sender || summary.lastSenderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     summary.fillPreviewSender(sender: sender, memberName: try? await room.memberDisplayName(userId: sender))
                 }
@@ -283,6 +285,12 @@ public final class MatrixAccount: @unchecked Sendable {
                            done: { [weak self] in self?.notify(.rooms) })
         roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk,
                       fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
+                      // An opening can share the inbox's in-flight lookup. Refresh its bylines too.
+                      resolved: { [weak self] id, kind in
+                          guard kind == .group, let self, let live = self.lock.withLock({ self.readyTimelines[id] }),
+                                !live.items.channelSenders().isEmpty else { return }
+                          self.notify(.room(id))
+                      },
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
@@ -403,7 +411,15 @@ public final class MatrixAccount: @unchecked Sendable {
         let timeline = try await target.timeline()
         let items = TimelineItems(me: (try? client.userId()) ?? "")
         items.deliveries = deliveries
-        items.serviceMembers = Set((try? await target.roomInfo())?.serviceMembers ?? [])
+        let services = (try? await target.roomInfo())?.serviceMembers ?? []
+        items.serviceMembers = Set(services)
+        if !services.isEmpty {
+            let direct = await target.isDirect()
+            // The bridge state can arrive after the timeline opens.
+            items.channelSenders = { [roomKinds] in
+                RoomNetwork.channelSenders(serviceMembers: services, isDirect: direct, groupPortal: roomKinds.kind(roomId) == .group)
+            }
+        }
         items.since = await chatMarks().cleared[roomId] ?? 0
         let handle = await timeline.addListener(listener: items)
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
@@ -1021,6 +1037,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var deliveries: Deliveries?
     /// The room's bridge service members, which never count as readers; set once, as the chat opens.
     var serviceMembers: Set<String> = []
+    var channelSenders: () -> Set<String> = { [] }
     private let lock = NSLock()
     private var items: [TimelineItem] = []
     /// The time of the chat's newest message when it was deleted (`ChatMarks.cleared`): messages
@@ -1143,7 +1160,8 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
 
     func snapshot() -> (messages: [Message], resets: Int, reachesCut: Bool) {
         lock.withLock {
-            let messages = chatMessages(items, me: me, names: names, deliveries: deliveries, serviceMembers: serviceMembers).filter { $0.timestamp > cut }.map { message in
+            let messages = chatMessages(items, me: me, names: names, deliveries: deliveries, serviceMembers: serviceMembers,
+                                        channelSenders: channelSenders()).filter { $0.timestamp > cut }.map { message in
                 var message = message
                 message.presentationId = echoes.presentationId(item: message.id, event: message.eventId)
                 message.isDelivered = isDelivered(message)
@@ -1349,7 +1367,7 @@ func preview(_ type: MessageType) -> String {
 
 /// A sender's display name, or their id until their profile loads.
 private func displayName(_ sender: String, _ profile: ProfileDetails) -> String {
-    if case .ready(let displayName, _, _, _, _) = profile, let displayName { return displayName }
+    if case .ready(let displayName, _, _, _, _) = profile, let displayName, !displayName.isEmpty { return displayName }
     return sender
 }
 

@@ -318,7 +318,7 @@ routes nav
     editMerge "/merge/edit"
 
 // a group chat names who wrote the last message; a one-to-one chat does not.
-fn preview(r: Room): string = r.lastIsOwn ? (r.lastStatus != "" ? r.lastMessage : `You: ${r.lastMessage}`) : (r.isDirect or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
+fn preview(r: Room): string = r.lastIsOwn ? (r.lastStatus != "" ? r.lastMessage : `You: ${r.lastMessage}`) : (r.isDirect or r.lastSender == "" or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
 // an unread chat that is not muted: its name is bolder and its time in the accent.
 fn loud(r: Room): bool = (r.unread > 0 or r.markedUnread) and not r.muted
 // the inbox's unread count counts it (matrixcore's isInInbox and isLoudlyUnread): in the inbox,
@@ -1927,7 +1927,7 @@ component Multiplexer
                     padding-top=(sampleUnderGlass ? 162 : 8) padding-bottom=(sampleUnderGlass ? 100 : 8)
                     for m in sampleLines key=m.id
                       column align-items=(m.own ? "flex-end" : "flex-start") padding="2px 12px 8px"
-                        if not m.own and not r.isDirect
+                        if not m.own and not r.isDirect and r.lastSender != ""
                           text r.lastSender font="-exact-caption1" color="-exact-secondary-label" padding="0 12px 4px"
                         view max-width=(viewport.accessibilityTextSize ? "90%" : "78%")
                           Balloon(appearance=appearance, body=m.body, outgoing=m.own, tail=true, dimmed=false, identifier=m.id)
@@ -2113,7 +2113,7 @@ component Multiplexer
                             padding-bottom=(m.endsRun and m.balloon and (thread.group or not m.isOwn) ? 6.65 : 0)
                             transform-origin="0% 80%"
                             animation=(entering and m.presentationId == lastKey ? (crossfadeDots ? "replaceTyping 230ms ease-out both" : "incoming 250ms cubic-bezier(.2,.8,.25,1) both") : "none")
-                            if thread.group and not m.isOwn and m.endsRun
+                            if thread.group and not m.isOwn and m.senderName != "" and m.endsRun
                               view position="absolute" left=0 bottom=(m.balloon ? 6.65 : 0)
                                 // a tap on the sender's picture opens their page, as the members' list's does.
                                 button appearance="none" press=openMember(m.sender) id=`member-${m.sender}` border-radius=18
@@ -2371,7 +2371,7 @@ component Multiplexer
                           transition=(viewport.prefersReducedMotion or m.id == replyTargetId ? "none" : "opacity 155ms 55ms ease-out")
                           if i == 0 or (match replyRows.at(i - 1) { case some(p) => separateTimes(p.time, m.time, time.utcOffset), case none => false })
                             DayHeader(time=m.time, now=shown, offset=time.utcOffset, identifier=`reply-time-${m.id}`)
-                          if thread.group and not m.isOwn
+                          if thread.group and not m.isOwn and m.senderName != ""
                             text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding="0 14px 2px"
                               overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           column max-width="80%" min-width=0 align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2

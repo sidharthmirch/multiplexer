@@ -11,6 +11,8 @@ public struct RoomSummary: Equatable, Sendable {
     public var isDirect: Bool
     /// The newest message as one line ("" when the room has none): its text, or its kind ("Photo").
     public var lastMessage: String
+    // Native only. Channel posts keep their event sender but have no sender byline.
+    var channelSenders: Set<String> = []
     public var lastSenderName: String
     public var lastIsOwn: Bool
     /// Milliseconds since 1970; 0 when the room has no message.

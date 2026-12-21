@@ -78,3 +78,13 @@ test('inbox sync cannot reissue a global query, and an empty field only requests
   await Promise.all([search('', 'chats'), search('', 'people'), search('', '')]);
   expect(requests).toEqual(['chats']);
 });
+
+test('channel search uses the chat identity without a sender prefix', () => {
+  const results = answer([hit({ isDirect: false, chatName: 'News', senderName: '', senderPicture: '' })]);
+  results.chats.push({ id: '!news:example.org', name: 'News', lastMessage: 'Post', lastSender: '', isDirect: false,
+    lastIsOwn: false, lastTime: 1, network: 'whatsapp', unread: 0, muted: false, markedUnread: false, mentions: 0, avatar: '' });
+  const global = searchFound(results, 'harbour', initials);
+  expect(global.chats[0].preview).toBe('Post');
+  expect(global.messages[0].sender).toBe('');
+  expect(searchFound(results, 'harbour', initials, true).messages[0]).toMatchObject({ sender: 'News', senderAvatar: 'app:/chat.jpg' });
+});

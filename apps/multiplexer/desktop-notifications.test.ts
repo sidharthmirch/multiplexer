@@ -196,3 +196,8 @@ for (const change of changes) {
     })).toBe(1);
   });
 }
+
+test('channel notifications have no sender prefix or dangling colon', () => {
+  expect(baseline().update(snapshot([incoming({ name: 'News', isDirect: false, lastSender: '' })]))[0])
+    .toMatchObject({ title: 'News', body: 'hello' });
+});

@@ -89,13 +89,13 @@ export const searchFound = (answer: SearchAnswer, query: string, initials: (name
     loud: (c.unread > 0 || c.markedUnread) && !c.muted,
     // the inbox's preview: yours says so, a group names who wrote it.
     preview: c.lastMessage === '' ? '' : c.lastIsOwn ? `You: ${c.lastMessage}`
-      : c.isDirect || c.lastSender === c.name ? c.lastMessage : `${c.lastSender}: ${c.lastMessage}`,
+      : c.isDirect || !c.lastSender || c.lastSender === c.name ? c.lastMessage : `${c.lastSender}: ${c.lastMessage}`,
   });
   const message = (h: Hit): Found['messages'][number] => ({
     id: `${h.room}/${h.event}`, room: h.room, event: h.event, chatName: h.chatName, avatar: h.avatar, initials: initials(h.chatName),
     network: h.network, time: h.time, kind: h.kind, picture: h.picture, seconds: h.seconds, isVoice: h.isVoice,
-    fileName: h.fileName, fileSize: h.fileSize, senderAvatar: h.senderPicture, senderInitials: initials(h.senderName),
-    sender: h.isOwn ? 'You' : inChat ? h.senderName : h.isDirect || h.senderName === h.chatName ? '' : h.senderName,
+    fileName: h.fileName, fileSize: h.fileSize, senderAvatar: h.senderName ? h.senderPicture : h.avatar, senderInitials: initials(h.senderName || h.chatName),
+    sender: h.isOwn ? 'You' : inChat ? h.senderName || h.chatName : h.isDirect || h.senderName === h.chatName ? '' : h.senderName,
     snippet: h.body !== '' ? snippetOf(h.body, words) : [{ id: '0', text: kindText(h), hit: false }],
     // the link with a word searched for, else its first.
     link: h.links.find((l) => words.some((w) => fold(l).includes(w))) ?? h.links[0] ?? '',

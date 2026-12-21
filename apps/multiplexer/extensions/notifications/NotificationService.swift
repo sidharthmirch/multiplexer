@@ -66,6 +66,11 @@ final class NotificationService: UNNotificationServiceExtension {
                     finish(content, outcome: "shown quiet, an old message")
                     return
                 }
+                // A channel post has no person to donate as a communication intent.
+                if shown.senderName.isEmpty {
+                    finish(content, outcome: "shown without sender")
+                    return
+                }
                 // text is already ready if the optional image or system intent takes too long.
                 lock.withLock { fallback = content.copy() as? UNNotificationContent }
                 let avatar = await MatrixPush.senderAvatar(session: fetched.session, url: shown.senderAvatarUrl)
