@@ -1660,7 +1660,7 @@ component Multiplexer
         if e.name == "labelPick"
           LabelPicker(route=`${e.id}`, labels=labelsShown, rooms=labelRooms, chatCount=labelChatCount, loaded=(labelList.owner == session.userId),
             loadFailed=(failed(labelList) and not pending(labelList)), retry=retryLabels,
-            saving=pending(labelAssigned), refreshing=pending(labelList), problem=labelAssignError, toggle=toggleLabel, create=newLabel, close=closeLabelPicker)
+            saving=pending(labelAssigned), problem=labelAssignError, toggle=toggleLabel, create=newLabel, close=closeLabelPicker)
         // Send Later's list, and its time sheet for the composer's text or a waiting message.
         if e.name == "scheduled"
           ScheduledScreen(route=`${e.id}`, messages=scheduledShown, loaded=(scheduledList.owner == session.userId),

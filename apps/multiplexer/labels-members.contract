@@ -66,7 +66,7 @@ members Multiplexer
       labelAssigned = none
       nav = push(nav, path("labelPick"))
   action toggleLabel(id: string)
-    if not pending(labelAssigned) and not pending(labelList) and not failed(labelList)
+    if not pending(labelAssigned) and not failed(labelList)
       let members = match first(labelsShown.filter(l => l.id == id)) { case some(l) => l.rooms, case none => [] }
       observe("label.assign.requested")
       send labelAssigned = assignLabel(id, labelRooms, labelRooms.filter(r => members.includes(r)).length != labelRooms.length)

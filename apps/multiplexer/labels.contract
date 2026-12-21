@@ -51,7 +51,6 @@ component LabelPicker
     chatCount: number
     loaded: bool
     loadFailed: bool
-    refreshing: bool
     saving: bool
     problem: string
     toggle: action
@@ -84,7 +83,7 @@ component LabelPicker
             text "No Labels Yet" font-weight=600 testId="labels-empty"
             text "Create a label, then choose it here to group these chats." color="-exact-secondary-label"
           for l in labels key=l.id
-            LabelChoice(label=l, rooms=rooms, saving=(saving or refreshing or loadFailed), choose=toggle)
+            LabelChoice(label=l, rooms=rooms, saving=(saving or loadFailed), choose=toggle)
           footer
             text (problem != "" ? problem : "Changes save as you choose. A chat can have more than one label.")
               color=(problem != "" ? "-exact-system-red" : "-exact-secondary-label") testId="labels-note"
