@@ -450,16 +450,14 @@ test('notification choices use the mute field for every scope', async () => {
   const scopeChoices = sheet.split('component ScopeChoices')[1];
   expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)');
   expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)');
-  expect(scopeChoices).toMatch(/if mode == current\s+image "symbol:checkmark" aria-hidden=true/);
-  expect(scopeChoices).toMatch(/if mode == currentMute\s+image "symbol:checkmark" aria-hidden=true/);
+  expect(scopeChoices).not.toContain('image "symbol:checkmark"');
+  expect(scopeChoices).not.toContain('Inherit');
   const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
   expect(number).not.toContain('popover');
   expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
   expect(number).toContain('press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute)');
-  for (const choices of [sheet.split('component ScopeChoices')[1], number]) {
-    expect(choices.match(/image "symbol:checkmark"/g)).toHaveLength(2);
-    expect(choices).not.toContain('Inherit');
-  }
+  expect(number.match(/image "symbol:checkmark"/g)).toHaveLength(2);
+  expect(number).not.toContain('Inherit');
   for (const kind of ['network', 'number', 'label', 'space']) {
     if (kind !== 'number') expect(sheet).toContain('ScopeChoices(kind="' + kind + '"');
     for (const value of ['inherit', 'muted', 'unmuted']) {
