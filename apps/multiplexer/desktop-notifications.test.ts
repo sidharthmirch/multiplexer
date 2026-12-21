@@ -5,7 +5,7 @@ const now = 1_800_000_000_000;
 const room = (changes: Partial<DesktopNotificationRoom> = {}): DesktopNotificationRoom => ({
   id: '!a:example.org', name: 'Alex', isDirect: true, lastMessage: 'old message',
   lastSender: 'Alex', lastIsOwn: false, lastTime: now - 1000, unread: 4,
-  listed: true, muted: false, mentions: 0, merge: '', open: '!a:example.org', mergeRooms: [], ...changes,
+  inboxHidden: false, listed: true, muted: false, mentions: 0, merge: '', open: '!a:example.org', mergeRooms: [], ...changes,
 });
 const snapshot = (rooms: DesktopNotificationRoom[], changes: Partial<DesktopNotificationSnapshot> = {}): DesktopNotificationSnapshot => ({
   userId: '@me:example.org', rooms, openRoom: '', foreground: true, visible: true,

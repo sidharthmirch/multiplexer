@@ -179,11 +179,19 @@ final class Matrix: ExactModule {
                     for space in communities {
                         for id in space.rooms { spaces[id, default: []].append(space.id) }
                     }
+                    let settings = try? await account.scopeSettings()
+                    let hidden: Set<String>
+                    if let settings {
+                        let labels: [ChatLabel] = settings.usesLabels ? ((try? await account.labels()) ?? []) : []
+                        hidden = ScopeSettings.hiddenFromInbox(all.chats, settings: settings, labels: labels, spaces: spaces)
+                    } else {
+                        hidden = []
+                    }
                     let community = communities.first { $0.id == chosen }
                     let inbox = community != nil ? all.on(community: community) : all.on(network: network.isEmpty ? nil : network)
                     let rooms = inbox.chats
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures", spaces: spaces[$0.id] ?? []) },
+                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures", spaces: spaces[$0.id] ?? [], inboxHidden: hidden.contains($0.id)) },
                        "pinned": inbox.pinned.map(\.id), "unread": inbox.unreadChats,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
@@ -191,6 +199,13 @@ final class Matrix: ExactModule {
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread, "isMine": c.isMine,
                             "avatar": cached(c.avatarName, topic: "rooms/pictures") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
+                case "scope":
+                    let account = try await signedIn()
+                    guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
+                    guard request["field"] as? String == "inbox" else { throw ExactNativeRefusal("unknown scope field") }
+                    try await account.setScope(kind: request["kind"] as? String ?? "", id: request["id"] as? String ?? "",
+                                               inbox: request["value"] as? String ?? "")
+                    reply.send(["ok": true])
                 case "labels", "label":
                     reply.send(try await labelRequest(request))
                 case "listShown":
@@ -736,8 +751,8 @@ final class Matrix: ExactModule {
 
     /// A chat as app.ts takes it; `listed`: the list shows it. Its picture, once downloaded,
     /// tells `topic`.
-    @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = []) -> [String: Any] {
-        ["spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
+    @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = [], inboxHidden: Bool = false) -> [String: Any] {
+        ["inboxHidden": inboxHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
          "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",

@@ -28,6 +28,7 @@ shape Room
   unread: number
   network: string
   listed: bool
+  inboxHidden: bool
   markedUnread: bool
   muted: bool
   mentions: number

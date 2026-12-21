@@ -34,7 +34,7 @@ type Scope = { network?: string; spaceId?: string; chatList?: string; label?: st
 
 // by recency. `passes`: the filters besides All that keep the chat, as MatrixCore's passes() says.
 const chat = (id: string, passes: Filter[], more = {}) =>
-  ({ id, numberLabel: '', name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [], archived: false, lowPriority: false, ...more });
+  ({ id, inboxHidden: false, numberLabel: '', name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [], archived: false, lowPriority: false, ...more });
 const chats = [
   chat('pin-group', ['groups'], { networks: ['whatsapp'], spaces: [] }),
   chat('new', ['unread', 'unanswered', 'people']),
@@ -42,7 +42,8 @@ const chats = [
   chat('side', [], { folded: true }),
   chat('team', ['unread', 'unanswered', 'groups'], { networks: ['whatsapp'], spaces: [] }),
   chat('pin-read', ['people']),
-  chat('old', ['unread', 'unanswered', 'people'], { archived: true }),
+  chat('old', ['unread', 'unanswered', 'people'], { archived: true, inboxHidden: true }),
+  chat('hidden', [], { inboxHidden: true, networks: ['quiet'], spaces: ['quiet'] }),
   chat('low', ['unread', 'unanswered', 'groups'], { lowPriority: true }),
 ];
 // not the order by recency.
@@ -87,3 +88,11 @@ for (const filter of filters) {
     expect(await inbox(filter, { chatList: 'lowPriority' })).toEqual({ grid: [], rows: passing(['low']) });
   });
 }
+
+test('inboxHidden suppresses only unscoped Inbox rows', async () => {
+  expect((await inbox('all')).rows).not.toContain('hidden');
+  for (const scope of [{ network: 'quiet' }, { spaceId: 'quiet' }, { label: ['hidden'] }]) {
+    expect((await inbox('all', scope)).rows).toEqual(['hidden']);
+  }
+  expect((await inbox('all', { chatList: 'archive' })).rows).toEqual(['old']);
+});

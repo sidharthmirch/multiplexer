@@ -104,6 +104,7 @@ component InboxSheet
     newSpace: action
     editSpace: action
     manageChats: action
+    changeScope: action
     // messages waiting on the server, and the list of them (Send Later).
     scheduled: number
     openScheduled: action
@@ -112,16 +113,21 @@ component InboxSheet
     largeText: bool
   view
     for c in communities key=c.id
-      if c.isMine
-        column id=`space-menu-${c.id}` popover="auto" role="menu"
+      column id=`space-menu-${c.id}` popover="auto" role="menu"
+        ScopeChoices(kind="space", scopeId=c.id, menu=`space-menu-${c.id}`, changeScope=changeScope)
+        if c.isMine
           button press=editSpace(c.id, false) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-rename-${c.id}`
             text "Rename…"
           button press=editSpace(c.id, true) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-picture-${c.id}`
             text "Change Picture…"
           button press=manageChats(c.id) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-remove-${c.id}`
             text "Remove Chats…"
+    for n in networks key=n.network
+      column id=`network-menu-${n.network}` popover="auto" role="menu"
+        ScopeChoices(kind="network", scopeId=n.network, menu=`network-menu-${n.network}`, changeScope=changeScope)
     for l in labels key=l.id
       column id=`label-menu-${l.id}` popover="auto" role="menu"
+        ScopeChoices(kind="label", scopeId=l.id, menu=`label-menu-${l.id}`, changeScope=changeScope)
         button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-rename-${l.id}`
           image "symbol:pencil"
           text "Rename Label"
@@ -153,8 +159,9 @@ component InboxSheet
         SheetRow(rounded=false, picture="symbol:icon.arrow-down-circle", logo=false, name="Low Priority", unread=lowPriorityUnread, noun="unread",
           chosen=(list == "lowPriority"), value="lowPriority", choose=chooseList, largeText=largeText, identifier="inboxes-low-priority")
         for n in networks key=n.network
-          SheetRow(rounded=false, picture=`assets/networks/${n.network}.svg`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
-            chosen=(chosen == n.network), value=n.network, choose=choose, largeText=largeText, identifier=`inboxes-${n.network}`)
+          view contextPopover=`network-menu-${n.network}`
+            SheetRow(rounded=false, picture=`assets/networks/${n.network}.svg`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
+              chosen=(chosen == n.network), value=n.network, choose=choose, largeText=largeText, identifier=`inboxes-${n.network}`)
         // the communities after the networks, by name, as Beeper lists WhatsApp's; one with no
         // picture shows the people symbol. The gear, New Space and Edit come under the rows.
         for c in communities key=c.id
@@ -163,8 +170,18 @@ component InboxSheet
               SheetRow(picture=(c.avatar != "" ? c.avatar : "symbol:people"), logo=(c.avatar != ""), rounded=true, name=c.name,
                 unread=c.unread, noun="unread", chosen=(community == c.id), value=c.id, choose=chooseCommunity, largeText=largeText,
                 identifier=`inboxes-community-${c.id}`)
-            if c.isMine
-              button popovertarget=`space-menu-${c.id}` width=44 height=44 aria-label=`Edit ${c.name}` testId=`space-menu-button-${c.id}`
-                image "symbol:ellipsis"
+            button popovertarget=`space-menu-${c.id}` width=44 height=44 aria-label=`Options for ${c.name}` testId=`space-menu-button-${c.id}`
+              image "symbol:ellipsis"
         SheetRow(rounded=false, picture="symbol:add", logo=false, name="New Space", unread=0, noun="", chosen=false,
           value="new", choose=newSpace, largeText=largeText, identifier="inboxes-new-space")
+
+component ScopeChoices
+  props
+    kind: string
+    scopeId: string
+    menu: string
+    changeScope: action
+  view
+    for mode in ["all", "none", "dms"] key=mode
+      button press=changeScope(kind, scopeId, mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
+        text (mode == "all" ? "Show in Inbox · All" : mode == "none" ? "Show in Inbox · None" : "Show in Inbox · Only DMs")

@@ -596,7 +596,7 @@ const sources: Sources = {
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
       if (saved && saved.owner === userId && saved.filter === filter &&
           Array.isArray(saved.rooms) && Array.isArray(saved.rooms[0]?.spaces) &&
-          saved.rooms.every(room => typeof room?.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
+          saved.rooms.every(room => typeof room?.inboxHidden === 'boolean' && typeof room.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
             room.mergeRooms.every(tab => typeof tab?.numberLabel === 'string')) &&
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string') &&
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
@@ -688,6 +688,10 @@ const sources: Sources = {
   // Later's; a time not ahead is refused with problem "past".
   remindChat: async ([roomId, when], _store, _storage, native): Promise<Result<'remindChat'>> =>
     (await native!.later({ op: 'chat', roomId, action: 'remind', when })) as { ok: boolean; at: number; problem: string },
+  setScope: async ([kind, id, field, value], _store, _storage, native): Promise<Result<'setScope'>> => {
+    await native!.later({ op: 'scope', kind, id, field, value });
+    return { ok: true };
+  },
   changeChat: async ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => {
     await native!.later({ op: 'chat', roomId, action });
     return { ok: true };

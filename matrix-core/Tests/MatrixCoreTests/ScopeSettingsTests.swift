@@ -1,0 +1,94 @@
+@testable import MatrixCore
+import XCTest
+
+final class ScopeSettingsTests: XCTestCase {
+    private func room(_ id: String, _ network: String = "signal") -> RoomSummary {
+        var room = RoomSummary(id: id, name: id, isDirect: false, lastMessage: "", lastSenderName: "",
+                               lastIsOwn: false, lastTimestamp: 0)
+        room.network = network
+        return room
+    }
+
+    func testRoundTripPreservesMuteAndUnknownKeys() throws {
+        let original = try ScopeSettings(json: """
+        {"future":[1,true],"network":{"signal":{"inbox":"none","mute":"muted","color":"blue"},"other":{"new":2}}}
+        """)
+        let json = try original.changing(kind: "network", id: "signal", inbox: .dms)
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary)
+        XCTAssertEqual(root["future"] as? NSArray, [1, true] as NSArray)
+        let network = try XCTUnwrap(root["network"] as? NSDictionary)
+        XCTAssertEqual(network["other"] as? [String: Int], ["new": 2])
+        XCTAssertEqual(network["signal"] as? [String: String], ["inbox": "dms", "mute": "muted", "color": "blue"])
+        let answer = ScopeSettings.resolve(room("a"), settings: try ScopeSettings(json: json), labelsOf: [], spacesOf: [])
+        XCTAssertEqual(answer.inbox, .dms)
+        XCTAssertEqual(answer.mute, .muted)
+    }
+
+    func testChangesBeforeSyncKeepBothEditsAndReleaseOnEcho() throws {
+        let state = ScopeStates()
+        let empty = try ScopeSettings(json: nil)
+        let first = try empty.changing(kind: "network", id: "signal", inbox: .none)
+        state.wrote(try ScopeSettings(json: first))
+        let second = try state.value(stored: empty).changing(kind: "label", id: "work", inbox: .all)
+        let latest = try ScopeSettings(json: second)
+        XCTAssertEqual(ScopeSettings.resolve(room("a"), settings: latest, labelsOf: [], spacesOf: []).inbox, .none)
+        XCTAssertEqual(ScopeSettings.resolve(room("a"), settings: latest, labelsOf: ["work"], spacesOf: []).inbox, .all)
+        state.wrote(latest)
+        _ = state.value(stored: try ScopeSettings(json: """
+        {"network": {"signal": {"inbox": "none"}}, "label": {"work": {"inbox": "all"}}}
+        """))
+        XCTAssertFalse(state.value(stored: empty).usesLabels)
+    }
+
+    func testTiersAndIndependentTies() throws {
+        let settings = try ScopeSettings(json: """
+        {"network":{"whatsapp":{"inbox":"all","mute":"muted"}},
+         "space":{"home":{"inbox":"dms","mute":"unmuted"}},
+         "label":{"work":{"inbox":"none","mute":"muted"},"friends":{"inbox":"all"}},
+         "number":{"whatsapp:123":{"inbox":"none"}}}
+        """)
+        var chat = room("a", "whatsapp")
+        chat.isOneToOne = true
+        func resolve(_ labels: [String], _ spaces: [String]) -> (inbox: ScopeSettings.Inbox, mute: ScopeSettings.Mute?) {
+            ScopeSettings.resolve(chat, settings: settings, labelsOf: labels, spacesOf: spaces)
+        }
+        XCTAssertEqual(resolve([], []).inbox, .all)
+        XCTAssertEqual(resolve(["work"], []).inbox, .none)
+        XCTAssertEqual(resolve(["work"], ["home"]).inbox, .dms)
+        XCTAssertEqual(resolve(["work", "friends"], ["home"]).inbox, .all)
+        chat.receiver = "123"
+        XCTAssertEqual(resolve(["friends"], ["home"]).inbox, .none)
+        XCTAssertEqual(resolve(["work"], ["home"]).mute, .unmuted)
+    }
+
+    func testDMsPinsAndDeletedMemberships() throws {
+        let settings = try ScopeSettings(json: """
+        {"network":{"signal":{"inbox":"dms"},"matrix":{"inbox":"none"}},
+         "label":{"gone":{"inbox":"none"}},"space":{"gone":{"inbox":"none"}}}
+        """)
+        var direct = room("dm")
+        direct.isOneToOne = true
+        var pin = room("pin", "matrix")
+        pin.isPinned = true
+        let rooms = [direct, pin, room("group"), room("unrelated", "other"), room("hidden", "matrix")]
+        XCTAssertEqual(ScopeSettings.hiddenFromInbox(rooms, settings: settings, labels: [], spaces: [:]), ["group", "hidden"])
+    }
+
+    func testMergeUnionsEveryTier() throws {
+        var left = room("left", "whatsapp")
+        left.isOneToOne = true
+        left.receiver = "123"
+        let merge = ChatMerge(id: "pair", name: "", rooms: ["left", "right"], defaultRoom: "left")
+        let rooms = MergeStore.fold([left, room("right")], [merge])
+        func hidden(_ json: String) throws -> Bool {
+            ScopeSettings.hiddenFromInbox(rooms, settings: try ScopeSettings(json: json),
+                labels: [ChatLabel(id: "work", name: "Work", roomIds: ["right"])],
+                spaces: ["left": ["home"]]).contains(merge.chatId)
+        }
+        XCTAssertTrue(try hidden(#"{"network":{"signal":{"inbox":"none"}}}"#))
+        XCTAssertFalse(try hidden(#"{"network":{"signal":{"inbox":"none"},"whatsapp":{"inbox":"all"}}}"#))
+        XCTAssertTrue(try hidden(#"{"label":{"work":{"inbox":"none"}}}"#))
+        XCTAssertTrue(try hidden(#"{"space":{"home":{"inbox":"none"}}}"#))
+        XCTAssertTrue(try hidden(#"{"number":{"whatsapp:123":{"inbox":"none"}},"label":{"work":{"inbox":"all"}}}"#))
+    }
+}
