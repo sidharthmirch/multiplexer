@@ -7,6 +7,13 @@ import MatrixRustSDK
 /// does not sync a bridge's own state (`m.bridge`), so a room's network comes from those users
 /// (`matrix-core/NOTES.md`, "A chat's network").
 enum RoomNetwork {
+    /// WhatsApp posts newsletters as a service member. Require a confirmed group portal:
+    /// the same bot also speaks for itself in its management DM.
+    static func channelSenders(serviceMembers: [String], isDirect: Bool, groupPortal: Bool) -> Set<String> {
+        guard !isDirect, groupPortal else { return [] }
+        return Set(serviceMembers.filter { network(ofBridgeUser: $0) == "whatsapp" })
+    }
+
     /// A room no bridge serves.
     static let matrix = "matrix"
 

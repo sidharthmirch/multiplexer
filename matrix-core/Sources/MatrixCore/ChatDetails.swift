@@ -91,7 +91,7 @@ final class MemberNames: @unchecked Sendable {
 /// A receipt that is a bridge's status event's own is no reading (`Deliveries.isReport`), and a
 /// bridge's service member (its bot) is never a reader: its events move its receipt, not a person's.
 func chatMessages(_ items: [TimelineItem], me: String, names: MemberNames, deliveries: Deliveries? = nil,
-                  serviceMembers: Set<String> = []) -> [Message] {
+                  serviceMembers: Set<String> = [], channelSenders: Set<String> = []) -> [Message] {
     let isReading = { (user: String, receipt: Receipt) in
         !serviceMembers.contains(user) && !(deliveries?.isReport(user, receipt.timestamp) ?? false)
     }
@@ -102,7 +102,11 @@ func chatMessages(_ items: [TimelineItem], me: String, names: MemberNames, deliv
     var messages: [Message] = [], receipts: [[String: Receipt]] = []
     for item in items {
         guard let event = item.asEvent() else { continue }
-        if let message = Message(event, id: item.uniqueId().id, me: me, names: names) {
+        if var message = Message(event, id: item.uniqueId().id, me: me, names: names) {
+            if !message.isOwn, channelSenders.contains(event.sender) {
+                message.senderName = ""
+                message.senderPicture = ""
+            }
             messages.append(message)
             receipts.append(event.readReceipts.filter { $0.key != me && $0.key != event.sender && isReading($0.key, $0.value) })
         } else if let last = messages.last {

@@ -18,7 +18,7 @@ final class NewestMessages: @unchecked Sendable {
         func fill(_ summary: inout RoomSummary) {
             summary.lastTimestamp = timestamp
             summary.lastMessage = preview
-            summary.lastSenderName = senderName
+            summary.lastSenderName = !isOwn && summary.channelSenders.contains(sender) ? "" : senderName
             summary.lastIsOwn = isOwn
         }
     }

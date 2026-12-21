@@ -37,6 +37,7 @@ struct Scan {
         let room = self, me = "me"
         for id in ids {${source('NewestMessages').split('for id in ids {')[1].split('/// The ids of')[0]}
 struct RoomSummary {
+    var channelSenders: Set<String> = []
     var lastTimestamp: UInt64 = 0
     var lastMessage = "", lastSenderName = ""
     var lastIsOwn = false

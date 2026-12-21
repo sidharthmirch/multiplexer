@@ -87,6 +87,7 @@ extension RoomSummary {
         let service = UInt64(info.serviceMembers.count)
         let people = info.activeMembersCount > service ? info.activeMembersCount - service : 0
         let kind = kinds.kind(id)
+        channelSenders = RoomNetwork.channelSenders(serviceMembers: info.serviceMembers, isDirect: isDirect, groupPortal: kind == .group)
         isOneToOne = Self.isOneToOne(people: people, isDirect: isDirect, bridged: service > 0, kind: kind)
         isPinned = pins.isPinned(id, onServer: info.isFavourite)
         return kind == nil && Self.needsKind(people: people, isDirect: isDirect, bridged: service > 0)

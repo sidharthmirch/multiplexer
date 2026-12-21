@@ -11,7 +11,7 @@ const frameworks = join(platformPath, 'Developer/Library/Frameworks');
 const libraries = join(platformPath, 'Developer/usr/lib');
 const hasXCTest = platformPath !== '' && existsSync(join(frameworks, 'XCTest.framework/XCTest'));
 
-test.skipIf(!hasXCTest)('MatrixCore mute, scope, and expiry XCTest cases run offline', () => {
+test.skipIf(!hasXCTest)('MatrixCore mute, scope, expiry and channel sender XCTest cases run offline', () => {
   const core = resolve(import.meta.dir, '../matrix-core');
   const directory = mkdtempSync(join(tmpdir(), 'mux-matrix-core-pure-'));
   try {
@@ -27,7 +27,7 @@ test.skipIf(!hasXCTest)('MatrixCore mute, scope, and expiry XCTest cases run off
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
 
     const runner = join(directory, 'main.swift');
-    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests'];
+    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests'];
     writeFileSync(runner, `
 import XCTest
 

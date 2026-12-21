@@ -131,7 +131,7 @@ extension RoomSummary {
     mutating func fillDeleted(_ newest: Message) {
         guard newest.isDeleted, newest.timestamp >= lastTimestamp else { return }
         lastMessage = "Message deleted"
-        lastSenderName = newest.senderName
+        lastSenderName = !newest.isOwn && channelSenders.contains(newest.sender) ? "" : newest.senderName
         lastIsOwn = newest.isOwn
     }
 }

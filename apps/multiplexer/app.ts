@@ -116,7 +116,8 @@ async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage) {
 }
 const reminderNotice = (r: ReminderChat) => ({
   title: `Reply to ${r.name}`,
-  body: r.lastMessage === '' ? 'You asked to be reminded.' : `${r.lastIsOwn ? 'You' : r.lastSender}: ${r.lastMessage}`,
+  body: r.lastMessage === '' ? 'You asked to be reminded.'
+    : !r.lastIsOwn && !r.lastSender ? r.lastMessage : `${r.lastIsOwn ? 'You' : r.lastSender}: ${r.lastMessage}`,
   tag: reminderTag(r.id), data: r.id, showTrigger: r.reminder,
 });
 
@@ -431,7 +432,7 @@ const MESSAGE_BATCH = 40;
 
 function threadMeta(answer: MessagesAnswer, isDirect: boolean, roomName: string) {
   // a bridged one-to-one chat is often not marked direct, but it is named after the other person.
-  const group = !isDirect && answer.messages.some((m) => !m.isOwn && m.senderName !== roomName);
+  const group = !isDirect && answer.messages.some((m) => !m.isOwn && m.senderName !== '' && m.senderName !== roomName);
   // a reply from someone else or an upload in progress doesn't supersede an outgoing receipt.
   const confirmed = answer.messages.findLast(m => m.isOwn && m.state === 'sent');
   // the read marker stays at the last message the other person has seen.
@@ -451,7 +452,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   const readBreak = m === lastRead && !!continues;
   const endsRun = !continues || readBreak || !!after?.reply.event;
   // a group chat names the sender above the first message of each run.
-  const showName = group && !m.isOwn && (startsGroup || before.sender !== m.sender);
+  const showName = group && !m.isOwn && m.senderName !== '' && (startsGroup || before.sender !== m.sender);
   const isVideo = m.video.duration !== undefined;
   const isAudio = m.audio.duration !== undefined;
   // a video and a sticker show their picture where a photo shows its own.
@@ -488,7 +489,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
 }
 
 /** The chat's screen from the native side's answer (or its copy). */
-function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
+export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
   cached: boolean, opening = false): Result<'loadMessages'> {
   const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
   const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
@@ -608,6 +609,7 @@ const sources: Sources = {
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
         for (const room of saved.rooms) {
+          room.lastSender = typeof room.lastSender === 'string' ? room.lastSender : '';
           room.hasCustomNumberName = room.hasCustomNumberName === true;
           room.mergeDefault = typeof room.mergeDefault === 'string' ? room.mergeDefault : '';
           room.mergeAlways = room.mergeAlways === true;

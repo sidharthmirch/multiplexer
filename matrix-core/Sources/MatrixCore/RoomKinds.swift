@@ -148,7 +148,8 @@ final class RoomKinds: @unchecked Sendable {
     /// Asks the server for each room's kind not known yet, one request per room at a time.
     /// Failed lookups can be retried by a later ask; `done` runs after each batch of eight successes and the remainder.
     func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [],
-             fetch: @escaping @Sendable (String) async -> BridgedChat?, done: @escaping @Sendable () -> Void) {
+             fetch: @escaping @Sendable (String) async -> BridgedChat?,
+             resolved: @escaping @Sendable (String, BridgedKind) -> Void = { _, _ in }, done: @escaping @Sendable () -> Void) {
         lock.withLock {
             guard !stopped else { return }
             let todo = roomIds.filter {
@@ -179,7 +180,10 @@ final class RoomKinds: @unchecked Sendable {
                             self.inFlight.remove(id)
                         }
                         if Task.isCancelled { continue }
-                        if chat != nil { pending += 1 }
+                        if let chat {
+                            resolved(id, chat.kind)
+                            pending += 1
+                        }
                         if pending == 8 {
                             self.save()
                             done()

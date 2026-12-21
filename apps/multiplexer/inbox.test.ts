@@ -5,7 +5,7 @@ mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const { answer } = await import('./app');
+const { answer, threadOf } = await import('./app');
 
 test('opening and leaving the sample inbox never touches a store or the native account', async () => {
   const unexpected = () => { throw new Error('the sample accessed an account or store'); };
@@ -129,6 +129,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   await answer('currentSession', [], ...params);
   const legacy = await inbox();
   expect(legacy.cached).toBe(true);
+  expect(legacy.rooms[0].lastSender).toBe('');
   expect(legacy.connectionNotice).toBe('');
   expect(legacy.networks[0].disconnected).toBe(false);
   expect(legacy.rooms[0].numberLabel).toBe('Work');
@@ -466,4 +467,22 @@ test('notification choices use the mute field for every scope', async () => {
       expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
     }
   }
+});
+
+test('channel posts omit the byline without hiding group members or changing sender identity', async () => {
+  const contract = await Bun.file(import.meta.dir + '/app.contract').text();
+  const expression = contract.match(/^fn preview\(r: Room\): string = (.+)$/m)![1];
+  const preview = new Function('r', 'return ' + expression.replaceAll(' or ', ' || '));
+  expect(preview({ lastSender: '', name: 'News', lastMessage: 'Post' })).toBe('Post');
+  expect(preview({ lastSender: 'Sam', name: 'News', lastMessage: 'Post' })).toBe('Sam: Post');
+
+  const post = { id: 'a', sender: '@whatsappbot:example.org', senderName: '', isOwn: false,
+    time: 1, body: 'Post', video: {}, audio: {}, file: {}, reply: {}, readers: [] };
+  const rows = (messages: typeof post[]) => threadOf({ messages, firstUnread: '', atStart: true, settling: false } as never,
+    '!news:example.org', false, 'News', 0, 'whatsapp', true);
+  expect(rows([post]).group).toBe(false);
+  const mixed = rows([post, { ...post, id: 'b', sender: '@sid:example.org', senderName: 'Sid' }]);
+  expect(mixed.group).toBe(true);
+  expect(mixed.messages[0].sender).toBe(post.sender);
+  expect(mixed.messages.map(m => m.showName)).toEqual([false, true]);
 });

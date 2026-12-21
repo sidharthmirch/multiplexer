@@ -90,9 +90,11 @@ extension PushContent {
         // a bridge's bot is a service member: a bridged chat with one person has two other members.
         let service = UInt64(room.serviceMembers.count)
         let people = room.joinedMembersCount > service ? room.joinedMembersCount - service : 0
+        let channel = RoomNetwork.channelSenders(serviceMembers: room.serviceMembers, isDirect: room.isDirect,
+                                                 groupPortal: kind == .group).contains(sender)
         self.init(roomId: roomId, eventId: eventId,
                   chatName: customName ?? room.displayName,
-                  senderName: item.senderInfo.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? sender,
+                  senderName: channel ? "" : item.senderInfo.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? sender,
                   senderId: sender, senderAvatarUrl: item.senderInfo.avatarUrl ?? "",
                   otherRecipientCount: Int(people > 2 ? people - 2 : 0),
                   body: body,
