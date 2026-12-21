@@ -91,6 +91,7 @@ interface SimState {
   liveChat: boolean;
   threadShown: boolean;
   threadAtStart: boolean;
+  threadCapped: boolean;
   threadSettling: boolean;
   pendingThread: boolean;
   failedThread: boolean;
@@ -121,6 +122,7 @@ function makeState(overrides: Partial<SimState> = {}): SimState {
     liveChat: true,
     threadShown: true,
     threadAtStart: false,
+    threadCapped: false,
     threadSettling: false,
     pendingThread: false,
     failedThread: false,
@@ -153,6 +155,7 @@ function envOf(s: SimState): Record<string, unknown> {
     liveChat: s.liveChat,
     threadShown: s.threadShown,
     thread_atStart: s.threadAtStart,
+    thread_capped: s.threadCapped,
     thread_settling: s.threadSettling,
     pending_thread: s.pendingThread,
     failed_thread: s.failedThread,

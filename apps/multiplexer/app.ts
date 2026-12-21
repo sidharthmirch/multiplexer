@@ -134,6 +134,9 @@ const shortName = (name: string, oneToOne: boolean): string =>
   (oneToOne ? name.trim().split(/\s+/)[0] : '') || name;
 type MessagesAnswer = {
   atStart: boolean;
+  // the oldest messages are left out so the answer stays under the native bridge's 1 MiB limit: the
+  // chat is not at its start and asks for no older ones. Absent in older answers and kept copies.
+  capped?: boolean;
   // more is on its way (the rest of the chat's first screen, or its "New" line further back): the
   // native side says so on the chat's topic when it is in.
   settling: boolean;
@@ -377,7 +380,7 @@ async function keptThread(native: Native, store: string, roomId: string): Promis
 function keepThread(native: Native, store: string, roomId: string, answer: MessagesAnswer) {
   // paging through history should not expand every future launch.
   const recent = answer.messages.length > 2 * MESSAGE_COUNT
-    ? { ...answer, atStart: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
+    ? { ...answer, atStart: false, capped: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
   rememberThread(roomId, recent);
   saveSnapshot(native, store, roomId, recent);
 }
@@ -493,7 +496,7 @@ export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boole
   cached: boolean, opening = false): Result<'loadMessages'> {
   const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
   const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
-  return { room: roomId, atStart: answer.atStart, group, firstUnread: answer.firstUnread,
+  return { room: roomId, atStart: answer.atStart, capped: answer.capped === true, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages: focusReceipts(withReplyThreads(rows), group) };
 }
 
@@ -523,7 +526,7 @@ async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: b
     guard();
   }
   const messages = focusReceipts(threaded, group);
-  return { room: roomId, atStart: answer.atStart, group, firstUnread: answer.firstUnread,
+  return { room: roomId, atStart: answer.atStart, capped: answer.capped === true, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages };
 }
 
@@ -894,7 +897,7 @@ const sources: Sources = {
   loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen], _store, _storage, native) => {
     if (roomId === '' || !native?.available) {
       showingLive.delete(screen);
-      return { room: roomId, atStart: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
+      return { room: roomId, atStart: true, capped: false, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
     }
     native.watch(`thread:${roomId}`);
     const store = snapshotStore;

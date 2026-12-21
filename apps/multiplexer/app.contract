@@ -198,10 +198,12 @@ shape Photo
 // room is the chat the messages belong to, so a chat never shows another's. atStart:
 // the chat shows the room's first message, so there is nothing older to load. group: others'
 // messages show their sender's name and picture. firstUnread: the first message after this
-// account's read receipt ("" for none), where the "New" line goes.
+// account's read receipt ("" for none), where the "New" line goes. capped: the oldest messages are
+// left out to bound the answer, so there is no start in view and no older ones are asked for.
 shape Thread
   room: string
   atStart: bool
+  capped: bool
   group: bool
   firstUnread: string
   openAtUnread: bool
@@ -1390,7 +1392,7 @@ component Multiplexer
   // reach the top of what is loaded, and older messages added above then move the line out of view.
   // nor while the opening fill still runs (settling), nor during a jump to a found message, which
   // pages back by itself.
-  derive canLoadOlder = (liveChat and not thread.atStart and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
+  derive canLoadOlder = (liveChat and not thread.atStart and not thread.capped and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
     (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
   action loadOlder
     if canLoadOlder and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
@@ -2091,7 +2093,7 @@ component Multiplexer
                       column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="1px 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 8 : 1)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
-                          OlderLine(atStart=thread.atStart, failed=olderRetry, retry=retryOlder)
+                          OlderLine(atStart=thread.atStart, capped=thread.capped, failed=olderRetry, retry=retryOlder)
                         else if m.id == "~typing"
                           TypingBubble(still=viewport.prefersReducedMotion)
                         else

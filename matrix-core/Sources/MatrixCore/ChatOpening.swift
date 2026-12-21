@@ -12,6 +12,9 @@ public struct ChatOpening: Sendable {
     public var settling: Bool
     /// Edit and delete time windows (seconds) from `com.beeper.room_features`, nil until known.
     public var limits: RoomLimits? = nil
+    /// The oldest messages are left out to bound the answer (MessageWindow.swift): the chat is not
+    /// at its start, and it asks for no older ones.
+    public var capped: Bool = false
 }
 
 extension MatrixAccount {
@@ -34,15 +37,15 @@ extension MatrixAccount {
         if !early { await live.waitForFill() }
         if live.isFilling {
             let firstUnread = try? await firstUnread(roomId: roomId, pageBack: false, timeout: timeout)
-            let messages = try await messagesNow(roomId: roomId, limit: limit, timeout: timeout)
-            return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: false, settling: true,
-                               limits: roomKinds.limits(roomId))
+            let now = try await messagesNow(roomId: roomId, limit: limit, timeout: timeout, windowed: true)
+            return ChatOpening(messages: now.messages, firstUnread: MessageWindow.firstUnread(firstUnread ?? nil, in: now.messages, capped: now.capped),
+                               atStart: false, settling: true, limits: roomKinds.limits(roomId), capped: now.capped)
         }
         // first, as it may page the chat back to it: the messages then hold it.
         let firstUnread = try? await firstUnread(roomId: roomId, timeout: timeout)
         await live.waitForFill()
-        let page = await pageNow(live, roomId: roomId, limit: limit)
-        return ChatOpening(messages: page.messages, firstUnread: firstUnread ?? nil, atStart: page.atStart, settling: false,
-                           limits: roomKinds.limits(roomId))
+        let page = await pageNow(live, roomId: roomId, limit: limit, windowed: true)
+        return ChatOpening(messages: page.messages, firstUnread: MessageWindow.firstUnread(firstUnread ?? nil, in: page.messages, capped: page.capped),
+                           atStart: page.atStart, settling: false, limits: roomKinds.limits(roomId), capped: page.capped)
     }
 }
