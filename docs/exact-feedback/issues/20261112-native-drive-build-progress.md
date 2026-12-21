@@ -52,3 +52,10 @@ The app was already running on the simulator. The next agent drive printed
 only the toolchain selection for over three minutes. The process list showed
 a quiet build of the JavaScript bake helper. Announcing this stage on a cold
 cache would distinguish compilation from waiting for the simulator.
+
+## Simulator build (2026-12-20)
+
+After the launch parts line, the build produced no output for over a minute
+while two Swift compilers were running. The final report attributed 140.5
+seconds to the arms stage. Naming that stage at the start would make it clear
+that the app still needs to be packaged and installed.

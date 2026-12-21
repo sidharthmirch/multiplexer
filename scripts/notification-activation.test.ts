@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -72,17 +72,71 @@ let anotherAccount = NotificationActivation.userInfo(raw, userId: "@other:exampl
 let anotherRoom = NotificationActivation.userInfo(["room_id": "!other:example.org", "event_id": "$other"], userId: account)
 var malformed = info
 malformed["exact"] = ["extension": "notifications", "event": "notificationclick", "args": "not json"]
+let chat = ChatNotifications(userId: account, roomId: room, store: "current")!
+let scoped = raw.merging(["mux_session": NotificationScope.identifier(store: "current")]) { _, value in value }
+let old = NotificationScope.identifier(store: "previous")
 let delivered = [notice("first", info), notice("second", info), notice("another-account", anotherAccount),
-                 notice("another-room", anotherRoom), notice("unscoped", raw), notice("malformed", malformed)]
-precondition(ChatNotifications.identifiers(delivered, userId: account, roomId: room) == ["first", "second"],
+                 notice("another-room", anotherRoom), notice("unscoped", raw), notice("malformed", malformed),
+                 notice("fallback", scoped), notice("stale", info.merging(["mux_session": old]) { _, value in value }),
+                 notice("stale-raw", raw.merging(["mux_session": old]) { _, value in value }),
+                 notice("conflict", scoped.merging(anotherAccount) { _, value in value }),
+                 notice("navigate", scoped.merging(["navigate": "/other"]) { _, value in value }),
+                 notice("empty", scoped.merging(["event_id": ""]) { _, value in value }),
+                 notice("invalid", scoped.merging(malformed) { _, value in value })]
+precondition(delivered.filter(chat.matches).map(\.identifier) == ["first", "second", "fallback"],
              "opening a chat must clear every matching system identifier and retain other accounts and rooms")
-precondition(ChatNotifications.identifiers(delivered, userId: "", roomId: room).isEmpty)
-precondition(ChatNotifications.identifiers(delivered, userId: account, roomId: "").isEmpty)
+precondition(ChatNotifications(userId: "", roomId: room, store: "current") == nil)
+precondition(ChatNotifications(userId: account, roomId: "", store: "current") == nil)
+precondition(ChatNotifications(userId: account, roomId: room, store: "") == nil)
+// a push can finish in the foreground after we have already removed the delivered ones.
+func notification(_ request: UNNotificationRequest) throws -> UNNotification {
+    let encoder = NSKeyedArchiver(requiringSecureCoding: true)
+    encoder.encode(request, forKey: "request")
+    encoder.encode(Date(), forKey: "date")
+    encoder.finishEncoding()
+    let decoder = try NSKeyedUnarchiver(forReadingFrom: encoder.encodedData)
+    return UNNotification(coder: decoder)!
+}
+let center = UNUserNotificationCenter.current()
+center.delegate = presenter
+func presentation(_ request: UNNotificationRequest) throws -> UNNotificationPresentationOptions {
+    var result: UNNotificationPresentationOptions?
+    center.delegate!.userNotificationCenter!(center, willPresent: try notification(request)) { result = $0 }
+    return result!
+}
+let baseline = try presentation(notice("baseline", info))
+precondition(baseline.contains(.list) && baseline.contains(.banner))
+MainActor.assumeIsolated { ForegroundChat.show(chat, in: center) }
+for request in delivered {
+    let options = try presentation(request)
+    precondition(options == (chat.matches(request) ? [] : baseline), "incorrect presentation of \(request.identifier)")
+}
+// a different conversation's tap still goes through the host even with the filter installed.
+let responseEncoder = NSKeyedArchiver(requiringSecureCoding: true)
+responseEncoder.encode(try notification(notice("tap", anotherRoom)), forKey: "notification")
+responseEncoder.encode(UNNotificationDefaultActionIdentifier, forKey: "actionIdentifier")
+responseEncoder.finishEncoding()
+let responseDecoder = try NSKeyedUnarchiver(forReadingFrom: responseEncoder.encodedData)
+let response = UNNotificationResponse(coder: responseDecoder)!
+var completed = 0
+center.delegate!.userNotificationCenter!(center, didReceive: response) { completed += 1 }
+precondition(completed == 1 && app.sessions[0].events.count == 2)
+precondition(app.sessions[0].events[1].2.contains("!other:example.org"))
+MainActor.assumeIsolated { ForegroundChat.show(nil, in: center) }
+let after = try presentation(notice("after", info))
+precondition(center.delegate === presenter && after == baseline)
 print("native notification activation passed")
 `);
-    const binary = join(directory, 'check');
+    const bundle = join(directory, 'Fixture.app/Contents');
+    mkdirSync(join(bundle, 'MacOS'), { recursive: true });
+    writeFileSync(join(bundle, 'Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict>
+      <key>CFBundleIdentifier</key><string>org.example.activation-fixture</string>
+      <key>CFBundleExecutable</key><string>check</string>
+    </dict></plist>`);
+    const binary = join(bundle, 'MacOS/check');
     const compile = Bun.spawnSync(['xcrun', 'swiftc', receiver,
       resolve(import.meta.dir, '../apps/multiplexer/extensions/notifications/NotificationActivation.swift'),
+      resolve(import.meta.dir, '../apps/multiplexer/modules/apple/NotificationScope.swift'),
       resolve(import.meta.dir, '../apps/multiplexer/modules/apple/ChatNotifications.swift'),
       join(directory, 'main.swift'), '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());

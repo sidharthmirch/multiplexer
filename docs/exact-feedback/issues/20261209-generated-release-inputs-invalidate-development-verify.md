@@ -33,3 +33,8 @@ back the welcome screen in both the installed app and the agent. Checking the
 content of authored inputs would catch a restore to an older timestamp.
 
 A second session on 2026-12-17 reproduced the first-drive failure on `79621e7ce` after recording an installed development build. The first light-appearance drive rejected generated `out/app.hbc` and its companion outputs as stale. Repeating the same drive without editing sources worked. This cost about forty seconds.
+
+On 2026-12-20, the first verification after a successful simulator build with
+`--no-install` reported “the build is older than its sources” for a generated
+`out/module.rs`. The automatic rebuild took about twelve seconds and reused
+the compiled modules.

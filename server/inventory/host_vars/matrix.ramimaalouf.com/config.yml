@@ -173,7 +173,26 @@ matrix_sygnal_apps:
     team_id: 3V2UU7RRK9
     topic: com.ramimaalouf.multiplexer
     platform: sandbox
+
+# the pinned synapse image imports this module before starting the pushers.
+# include its digest in homeserver.yaml to trigger a restart on code changes.
+matrix_synapse_modules:
+  - module: mux_push.MuxPush
+    config:
+      app_ids:
+        - com.ramimaalouf.multiplexer.ios
+        - com.ramimaalouf.multiplexer.ios.dev
+      source_sha256: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/../mux_push.py', rstrip=false) | hash('sha256') }}"
+matrix_synapse_container_additional_volumes:
+  - src: "{{ matrix_synapse_ext_path }}/mux_push.py"
+    dst: "{{ matrix_synapse_in_container_python_packages_path }}/mux_push.py"
+    options: ro
 aux_file_definitions_custom:
+  - src: "{{ inventory_dir }}/../mux_push.py"
+    dest: "{{ matrix_synapse_ext_path }}/mux_push.py"
+    mode: '0644'
+    owner: root
+    group: root
   - dest: "{{ matrix_sygnal_data_path }}/apns-production-key.p8"
     content: "{{ multiplexer_apns_production_key_p8_base64 | b64decode }}"
     mode: '0600'

@@ -1005,9 +1005,14 @@ const sources: Sources = {
     }
     return { items: answer.items.filter((c) => c.state === 'ready') };
   },
-  clearChatNotifications: async ([owner, roomId, visible], _store, _storage, native): Promise<Result<'clearChatNotifications'>> => {
-    if (!owner || !roomId || !visible || !native?.available) return { count: 0 };
-    return await native.later({ op: 'clearChatNotifications', owner, roomId }) as Result<'clearChatNotifications'>;
+  clearChatNotifications: async ([owner, roomId, visible, , reading], _store, _storage, native): Promise<Result<'clearChatNotifications'>> => {
+    if (!native?.available) return { count: 0 };
+    if (owner && roomId && visible) {
+      native.watch('chat-notifications');
+      return await native.later({ op: 'clearChatNotifications', owner, roomId, reading }) as Result<'clearChatNotifications'>;
+    }
+    // stop filtering foreground pushes when the conversation leaves the screen.
+    return await native.later({ op: 'clearChatNotifications' }) as Result<'clearChatNotifications'>;
   },
   // the view asks when the reader has seen the chat's newest message; loading a chat reads nothing.
   markRead: async ([roomId], _store, _storage, native): Promise<Result<'markRead'>> => {

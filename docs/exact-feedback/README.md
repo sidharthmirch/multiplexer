@@ -142,7 +142,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 114 | A plain list button sizes to its content instead of its cell, overflowing at large text sizes. | About 5 min | P3 | [a-plain-list-button-sizes-to](issues/20261103-a-plain-list-button-sizes-to.md) |
 | 115 | A members name collision does not name the file declaring the state. | About 3 min | P3 | [a-members-name-collision-does-not](issues/20261103-a-members-name-collision-does-not.md) |
 | 116 | The local run log retains a password argument that terminal output masks. Seen again on 2026-11-07 and 2026-11-18. | Found in under a minute | P1 | [the-local-run-log-retains-a](issues/20261103-the-local-run-log-retains-a.md) |
-| 117 | An app cannot receive remote push: remote taps need a private activation entry and delivered remote cleanup needs a native bridge (2026-11-14); no token callback or source, no `aps-environment` for an app, and the archive check refuses `registerForRemoteNotifications` (also blocks an install-link archive, 2026-11-07; app modules had no development flag to keep it out; local fix `8e547ca606`, 2026-11-07). | About 30 min, a run-time workaround, and no TestFlight | P2 | [an-app-cannot-receive-remote-push](issues/20261103-an-app-cannot-receive-remote-push.md) |
+| 117 | Foreground presentation also needs a native delegate adapter (2026-12-20). An app cannot receive remote push: remote taps need a private activation entry and delivered remote cleanup needs a native bridge (2026-11-14); no token callback or source, no `aps-environment` for an app, and the archive check refuses `registerForRemoteNotifications` (also blocks an install-link archive, 2026-11-07; app modules had no development flag to keep it out; local fix `8e547ca606`, 2026-11-07). | About 30 min, a run-time workaround, and no TestFlight | P2 | [an-app-cannot-receive-remote-push](issues/20261103-an-app-cannot-receive-remote-push.md) |
 | 118 | An app cannot add its own app extension (a notification service extension) or declare an App Group, a Keychain group or `aps-environment`; on the Simulator the entitlements section has no room to grow. Reconfirmed 2026-11-12: an ordinary rebuild replaces the separately packaged push-capable app; a build/package/install wrapper is needed; preview share also skips extension packaging. | About 90 min, and a script after every build | P2 | [an-app-cannot-add-its-own](issues/20261103-an-app-cannot-add-its-own.md) |
 | 119 | A `derive` whose expression goes on to a second line is refused ("expected a section, found an indented block") with no word of the one-line rule. | About 2 min | P3 | [a-derive-s-expression-cannot-go](issues/20261104-a-derive-s-expression-cannot-go.md) |
 | 120 | Content placed inside a `glassGroup` row took the glass away from its round glass buttons; no doc says what a glass group does with a child that is not glass. | About 5 min | P3 | [content-placed-inside-a-glass-group](issues/20261104-content-placed-inside-a-glass-group.md) |
@@ -221,13 +221,14 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 188 | A simulator CLI launch can block the image workers opening capture assets, leaving remote thumbnails blank. | About seven minutes | P2 | [simulator capture asset path](issues/20261207-simulator-capture-asset-path.md) |
 | 189 | A windowed iOS list with a fixed header and scrolling pins needs an independently measured header and a synthetic first row. | About ten minutes | P3 | [windowed list header](issues/20261209-windowed-list-header.md) |
 | 190 | Observe includes full URLs and route parameters in navigation metrics. | Two exporter filters and a payload regression test | P1 | [private route values](issues/20261209-observe-private-route-values.md) |
-| 191 | Generated outputs invalidate development builds. Restoring sources with older timestamps can also leave the previous fixture in verification (2026-12-17). | One repeated iOS verify run and a 40 s drive retry | P3 | [build freshness](issues/20261209-generated-release-inputs-invalidate-development-verify.md) |
+| 191 | Generated outputs invalidate development builds. Restoring sources with older timestamps can also leave the previous fixture in verification (2026-12-17). | One repeated iOS verify run, a 40 s drive retry and another 12 s rebuild on 2026-12-20 | P3 | [build freshness](issues/20261209-generated-release-inputs-invalidate-development-verify.md) |
 | 192 | A mismatched installed clipboard package produces an origin schema error (reproduced 2026-12-12). | About two minutes | P3 | [package mismatch](issues/20261211-native-package-schema-mismatch.md) |
 | 193 | Pressable padding around a focused field needs its own focus retention. | About a minute | P3 | [composer focus](issues/20261212-chat-recipe-omits-focus-retention-on.md) |
 | 194 | A migrated controls screen passes the iOS build and launches into a menu error. | About 12 min | P1 | [apple-migration-accepts-menu-controls-that](issues/20261212-apple-migration-accepts-menu-controls-that.md) |
 | 195 | A fullscreen transition does not make the image zoomable. A native pinch needs a separate test driver. | About two minutes of lookup and a native view | P3 | [fullscreen photo](issues/20261212-a-fullscreen-photo-needs-a-native.md) |
 | 196 | The context preview example omits how to stop watching data on dismissal. | About a minute reading the popover reference and iOS host | P3 | [context preview dismissal](issues/20261213-the-context-preview-example-omits-dismissal.md) |
 | 197 | The motion recipe omits when an in-page shared element scrolls its destination into view. | About a minute reading the iOS host | P3 | [shared element scrolling](issues/20261216-shared-element-scroll.md) |
+| 198 | Two overlapping Contract builds exited 1 without diagnostics in JSON errors-only mode. | About ten seconds plus diagnosis | P3 | [silent contract checks](issues/20261220-contract-build-can-exit-without-a.md) |
 
 2026-12-12 added interrupted-drag evidence to 151 and a copied build directory reproduction to 30.
 
@@ -290,7 +291,7 @@ it must keep `!/.exact/diary/`.
 |---|---|---|---|
 | data entry tests need native package mocks and type declarations (2026-12-16) | about 2 min | P3 | [data tests](issues/20261113-native-package-data-tests.md) |
 | bottom-anchored flights need displayed geometry calibration | recording and iteration | P3 | [keyboard geometry](issues/20261113-frame-omits-keyboard-toolbar-lift.md) |
-| native build stages remain quiet in two simulator builds and repeated archive builds (2026-12-12) | several minutes | P3 | [build progress](issues/20261112-native-drive-build-progress.md) |
+| native build stages remain quiet during simulator and archive builds (2026-12-20) | several minutes, including 140.5 seconds in the latest simulator build's arms stage | P3 | [build progress](issues/20261112-native-drive-build-progress.md) |
 | members resource cannot name root shape | about 1 min | P3 | [shape ownership](issues/20261103-a-members-file-s-rules-leave.md) |
 
 ## Send field width findings (2026-11-13)
@@ -308,6 +309,8 @@ it must keep `!/.exact/diary/`.
 | a temporary native trace rebuilds vendor bindings | several minutes | P2 | [native rebuild](issues/20261027-module-swift-recompiles-vendor-bindings.md) |
 
 ## Sent to the Exact team
+
+Conversation notifications and curved sends, 2026-12-20. Receipt `051df8cf-895b-46f4-ba95-80cb06f5328e` covers the approved [notification diary](../../apps/multiplexer/.exact/diary/sent/2026-12-20-notification-delivery.md) and [send animation diary](../../apps/multiplexer/.exact/diary/sent/2026-12-20-send-curve.md). The isolated submission contained zero logged commands and zero attachments. The other 22 diaries stayed local.
 
 Send and receipt motion, 2026-12-17. Receipt `dadad053-6e28-4d53-82c5-abd85cddc5bf` covers only the [approved diary](../../apps/multiplexer/.exact/diary/sent/2026-12-17-receipt-motion.md). The isolated request contained zero commands and zero attachments. Hashes of the other 22 diaries, command log and command cursor matched afterward.
 

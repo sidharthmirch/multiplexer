@@ -27,6 +27,17 @@ final class NotificationService: UNNotificationServiceExtension {
         let roomId = info["room_id"] as? String ?? "", eventId = info["event_id"] as? String ?? ""
         // capture identity before sdk work so offline and expired banners can still open their chat.
         let session = try? Self.readSession()
+        // an in-flight push can outlive sign-out. never attribute it to the next
+        // account, even when both accounts belong to the same room.
+        if let session, let marker = info["mux_session"],
+           marker as? String != NotificationScope.identifier(store: session.stored.store) {
+            content.userInfo = NotificationActivation.userInfo(info, userId: nil)
+            content.badge = nil
+            content.sound = nil
+            content.interruptionLevel = .passive
+            contentHandler(content)
+            return
+        }
         content.userInfo = NotificationActivation.userInfo(info, userId: session?.stored.session.userId)
         // one chat's notifications group together.
         if !roomId.isEmpty { content.threadIdentifier = roomId }

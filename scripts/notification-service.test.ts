@@ -61,6 +61,7 @@ final class Delivery {
             SessionKeychain.stored = StoredSession()
             let service = NotificationService(), delivery = Delivery(), content = UNMutableNotificationContent()
             content.userInfo = ["room_id": "!room:example.org", "event_id": "$event", "unread_count": 3]
+            if !expired { content.userInfo["mux_session"] = NotificationScope.identifier(store: "store") }
             service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil),
                                withContentHandler: delivery.append)
             if expired { service.serviceExtensionTimeWillExpire() }
@@ -78,6 +79,17 @@ final class Delivery {
             try await Task.sleep(nanoseconds: 50_000_000)
             precondition(delivery.values.count == 1, "expiration delivered twice")
         }
+        let stale = UNMutableNotificationContent(), staleDelivery = Delivery()
+        stale.userInfo = ["room_id": "!room:example.org", "event_id": "$event", "unread_count": 9,
+                          "mux_session": "previous-session"]
+        let previous = NotificationService()
+        previous.didReceive(UNNotificationRequest(identifier: "stale", content: stale, trigger: nil),
+                            withContentHandler: staleDelivery.append)
+        previous.serviceExtensionTimeWillExpire()
+        precondition(staleDelivery.values.count == 1)
+        let fallback = staleDelivery.values[0]
+        precondition(fallback.userInfo["exact"] == nil, "an old push was assigned to the new account")
+        precondition(fallback.badge == nil && fallback.interruptionLevel == .passive)
         SessionKeychain.stored = nil
         let service = NotificationService(), delivery = Delivery(), content = UNMutableNotificationContent()
         content.userInfo = ["room_id": "!room:example.org", "event_id": "$event", "exact": ["navigate": "/unsafe"], "navigate": "/unsafe"]
@@ -92,6 +104,7 @@ final class Delivery {
     const binary = join(app, 'MacOS/check');
     const compile = Bun.spawnSync(['xcrun', 'swiftc', '-parse-as-library', '-swift-version', '5',
       join(directory, 'NotificationService.swift'), join(directory, 'Fixture.swift'),
+      join(root, 'apps/multiplexer/modules/apple/NotificationScope.swift'),
       join(root, 'apps/multiplexer/extensions/notifications/NotificationActivation.swift'),
       join(root, 'apps/multiplexer/extensions/notifications/NotificationAge.swift'), '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());

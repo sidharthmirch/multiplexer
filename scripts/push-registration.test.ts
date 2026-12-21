@@ -18,14 +18,13 @@ test('native push registration preserves the old route and current session throu
   const directory = mkdtempSync(join(tmpdir(), 'mux-push-regression-'));
   try {
     writeFileSync(join(directory, 'PushRegistration.swift'), source);
+    const push = readFileSync(join(root, 'matrix-core/Sources/MatrixCore/Push.swift'), 'utf8');
+    const pusher = push.slice(push.indexOf('public struct Pusher:'), push.indexOf('extension MatrixAccount {', push.indexOf('public struct Pusher:')));
     writeFileSync(join(directory, 'Fixture.swift'), `
 import Foundation
 struct Session { var userId = "@test1"; var deviceId = "device"; var accessToken = "old" }
 struct StoredSession { var session = Session(); var store = "store"; var pushkey: String? = "old-key"; var pusherAppId: String? = "app" }
-struct Pusher {
-    var appId: String; var pushkey: String; var url: String; var appDisplayName: String; var deviceDisplayName: String
-    static func pushkey(apnsToken: Data) -> String { "new-key" }
-}
+${pusher}
 final class Keychain { var value: StoredSession? = StoredSession(); func read() throws -> StoredSession? { value }; func write(_ value: StoredSession) throws { self.value = value } }
 enum Problem: Error { case offline }
 @MainActor enum PushToken {
@@ -39,7 +38,8 @@ func moduleLog(_ line: String) {}
     func savedSession() throws -> Session { Session() }
     var operations: [String] = []; var failsSet = false; var failsDelete = false
     var duringSet: () -> Void = {}
-    func setPusher(_ pusher: Pusher) async throws { operations.append("set"); duringSet(); if failsSet { throw Problem.offline } }
+    var payload = ""
+    func setPusher(_ pusher: Pusher) async throws { operations.append("set"); payload = pusher.defaultPayload; duringSet(); if failsSet { throw Problem.offline } }
     func deletePusher(appId: String, pushkey: String) async throws { operations.append("delete"); if failsDelete { throw Problem.offline } }
 }
 @MainActor final class Matrix {
@@ -60,7 +60,18 @@ func moduleLog(_ line: String) {}
         _ = try await refreshed.registerPush()
         precondition(refreshed.account.operations == ["set", "delete"], "replacement must precede removal")
         precondition(refreshed.keychain.value?.session.accessToken == "refreshed", "registration overwrote a refreshed session")
-        precondition(refreshed.keychain.value?.pushkey == "new-key")
+        precondition(refreshed.keychain.value?.pushkey == Pusher.pushkey(apnsToken: Data([1])))
+        var raw = try JSONSerialization.jsonObject(with: Data(refreshed.account.payload.utf8)) as! [String: Any]
+        let scope = raw.removeValue(forKey: "mux_session") as? String
+        precondition(scope == NotificationScope.identifier(store: "store"), "raw fallback cannot be matched to its session")
+        let expected = try JSONSerialization.jsonObject(with: Data(Pusher.apnsPayload.utf8)) as! NSDictionary
+        precondition((raw as NSDictionary) == expected)
+        let next = Matrix()
+        next.keychain.value?.store = "second-store"
+        _ = try await next.registerPush()
+        let nextRaw = try JSONSerialization.jsonObject(with: Data(next.account.payload.utf8)) as! [String: Any]
+        precondition(nextRaw["mux_session"] as? String == NotificationScope.identifier(store: "second-store"))
+        precondition(nextRaw["mux_session"] as? String != scope)
 
         let changedWhileWaiting = Matrix()
         PushToken.requestBody = { changedWhileWaiting.keychain.value?.session.deviceId = "new-device"; return Data([1]) }
@@ -87,6 +98,7 @@ func moduleLog(_ line: String) {}
 `);
     const binary = join(directory, 'regression');
     const compile = Bun.spawnSync(['xcrun', 'swiftc', '-parse-as-library', '-D', 'PUSH_REGISTRATION_TEST',
+      join(root, 'apps/multiplexer/modules/apple/NotificationScope.swift'),
       join(directory, 'PushRegistration.swift'), join(directory, 'Fixture.swift'), '-o', binary]);
     expect(compile.stderr.toString()).not.toContain('error:');
     expect(compile.exitCode).toBe(0);

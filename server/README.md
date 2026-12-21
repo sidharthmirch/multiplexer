@@ -108,6 +108,46 @@ The real account ID and Universal Clipboard password lookup command are in
   user `matrix`), as for the other secrets. A new key: replace the Keychain items, run
   `setup.sh`, then install.
 
+### Suppressing bridge setup and imported history
+
+[mux_push.py](mux_push.py) filters outgoing HTTP pushes for the two Mux app IDs.
+It leaves the timeline, unread state, Matrix push rules, other clients and
+badge-only updates unchanged. The [pinned bridge](https://github.com/mautrix/go/blob/744963f88e51/bridgev2/portalbackfill.go#L609)
+imports history into Synapse as ordinary messages with their original timestamps.
+By the time Sygnal receives an event ID, it cannot tell when the message was sent.
+
+For Instagram, LinkedIn and WhatsApp the filter checks the local bridge account,
+room creator and `m.bridge` state. It skips the bot's initial invite in the first
+minute and messages from that bridge's users dated more than a minute before
+the room was created. The minute protects a new incoming message that caused
+room creation. History inside that minute can still alert, and a first message
+delayed longer than a minute before creation can be missed. Push retries do not
+age a message into history. The filter also recognizes the bridge's two explicit
+success notices for Matrix-initiated chats. Help and failure notices still pass.
+
+Synapse 1.164.0 has no public callback for filtering a single HTTP push.
+The module uses its [pusher factory](https://github.com/element-hq/synapse/blob/v1.164.0/synapse/push/pusher.py)
+before pushers start. On another version it leaves delivery unchanged. Recheck
+the factory, module load order, Python mount path and bridge namespaces before
+changing the version guard and test dependency. Room lookup failures forward
+the push. The module logs neither message content nor identifiers.
+
+Run `uv run server/test_mux_push.py -v` locally. It exercises the pinned Synapse
+pusher against a recording gateway with synthetic events. For a scheduled
+rollout on the existing deployment, run the following from the configured Mac.
+Keep both install tags together so the module is on disk when Synapse restarts.
+The inventory includes the module digest to pick up code-only updates.
+
+```sh
+./server/playbook.sh --tags=install-synapse,install-aux,restart-group --extra-vars=group=synapse
+./server/playbook.sh --tags=self-check
+```
+
+Check that Synapse loaded `mux_push.MuxPush` without a filter warning, then verify
+a fresh push with the designated test accounts. To roll back, restore the prior
+inventory module, bind mount and auxiliary file entries and repeat both commands.
+The unused file may stay on disk. Existing devices need no pusher re-registration.
+
 ## Network
 
 The infrastructure and firewall observations below describe the maintainer's

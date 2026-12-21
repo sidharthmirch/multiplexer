@@ -103,3 +103,13 @@ system identifiers. Inspecting the native implementation took about two minutes.
 uses a native delivered-notification query, matches its account-scoped destination, and
 removes only matching identifiers. A documented group or metadata-based removal operation
 would avoid this additional native bridge.
+
+## Evidence (2026-12-20) for foreground delivery
+
+At `79621e7`, a remote push arriving after the visible conversation's
+delivered-notification query still requested both a banner and a list entry.
+The host's `willPresent` callback makes that choice without checking the
+visible destination. Inspecting the delegate took about two minutes.
+A native wrapper can pass taps and other destinations through to the host.
+A foreground presentation filter scoped to the active session would avoid
+replacing the system delegate to handle a conversation already on screen.

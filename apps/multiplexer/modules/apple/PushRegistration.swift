@@ -50,8 +50,13 @@ extension Matrix {
         }
         guard let stored = try keychain.read(), stored.store == owner.store,
               stored.session.deviceId == owner.session.deviceId else { return false }
-        let pusher = Pusher(appId: PushToken.appId, pushkey: Pusher.pushkey(apnsToken: token), url: Self.pushGateway,
+        var pusher = Pusher(appId: PushToken.appId, pushkey: Pusher.pushkey(apnsToken: token), url: Self.pushGateway,
                             appDisplayName: "Mux", deviceDisplayName: context.agent ? "Mux test" : "Mux")
+        // the gateway includes this even when ios skips the notification extension.
+        guard var payload = try JSONSerialization.jsonObject(with: Data(pusher.defaultPayload.utf8)) as? [String: Any]
+        else { return false }
+        payload["mux_session"] = NotificationScope.identifier(store: stored.store)
+        pusher.defaultPayload = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
         // keep the old route until the replacement is accepted. a failed set stays retryable.
         try await account.setPusher(pusher)
         // sign out, another sign-in or an sdk token refresh can run while the network waits.

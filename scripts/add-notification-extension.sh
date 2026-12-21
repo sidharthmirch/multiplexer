@@ -71,7 +71,7 @@ cat > "$ext_ent" <<EOF
 EOF
 
 # compile, unless these very inputs were compiled before (the bindings alone take about a minute).
-sources=("$modules"/sdk-*.swift "$modules"/core-*.swift "$app_dir"/extensions/notifications/*.swift)
+sources=("$modules"/sdk-*.swift "$modules"/core-*.swift "$modules/NotificationScope.swift" "$app_dir"/extensions/notifications/*.swift)
 key="$( { cat "${sources[@]}" "$ext_ent" "$root/scripts/add-notification-extension.sh"; echo "$triple"; shasum -a 256 "$ffi/libmatrix_sdk_ffi.a"; } | shasum -a 256 | cut -c1-16)"
 binary="$work/$name-$key"
 if [ ! -x "$binary" ]; then

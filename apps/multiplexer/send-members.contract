@@ -56,7 +56,8 @@ members Multiplexer
     slowSend = true
   derive flightNarrowed = flightPhase >= 3 ? flightNarrow : 0
   derive flightMotion = flightPhase >= 3 ? "translate -exact-spring(232, 28, 1), opacity 145ms ease-out, height 210ms ease-out" : "none"
-  derive narrowMotion = flightPhase >= 3 ? "translate 255ms cubic-bezier(.32,.08,.18,1)" : "none"
+  // close the field before the bubble opens back out from its trailing edge.
+  derive narrowMotion = flightPhase >= 3 ? "translate 200ms cubic-bezier(.54,0,.58,1)" : "none"
 
   action beginSendFlight(id: string, voice: bool)
     let pageFrame = frame("conversation")
@@ -96,7 +97,8 @@ members Multiplexer
     fieldX = pill.x
     fieldRight = pill.x + pill.width
     draftHeight = pill.height
-    flightScale = voice ? 0.95 : 0.88 + 0.09 * min(1, max(0, (pill.height - 48) / 100))
+    // a short draft tucks farther to the right. keep multiline text readable.
+    flightScale = voice ? 0.95 : 0.7 + 0.2 * min(1, max(0, (pill.height - 48) / 100))
     if not flies
       sentAway = id
     else if not replying and atTranscriptEnd
@@ -188,7 +190,8 @@ members Multiplexer
           flightRowHeight = start + (container.height - start) * t * (2 - t)
           if lastReplyKey == flightId
             scrollIntoView("reply-list", flightId, offset=1000000, behavior="instant")
-        if flightVoice and elapsed < 35
+        // let the horizontal motion lead the climb so the text rounds the corner.
+        if elapsed < (flightVoice ? 35 : 55)
           flightRise = 0
         else if targetAt == 0 or max(bottom - flierBottom - flightRise, flierBottom + flightRise - bottom) > 0.5
           flightRise = bottom - flierBottom
