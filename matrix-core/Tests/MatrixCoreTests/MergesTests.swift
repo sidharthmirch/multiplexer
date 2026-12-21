@@ -25,6 +25,60 @@ final class MergesTests: XCTestCase {
                        "a default not in the merge is its first room")
     }
 
+    func testAlwaysDefaultEncoding() {
+        var merge = ChatMerge(id: "m", name: "Ana", rooms: ["a", "b"], defaultRoom: "a")
+        let old = #"{"merges":[{"default":"a","id":"m","name":"Ana","rooms":["a","b"]}]}"#
+        XCTAssertEqual(MergeStore.json([merge]), old)
+        XCTAssertEqual(MergeStore.merges(json: old), [merge])
+        merge.alwaysReplyOnDefault = true
+        let json = MergeStore.json([merge])
+        XCTAssertTrue(json.contains(#""always_default":true"#))
+        XCTAssertEqual(MergeStore.merges(json: json), [merge])
+    }
+
+    func testAlwaysDefaultDoesNotChangeOpeningTab() throws {
+        let rooms = [chat("a", "signal", last: 1, own: true, unread: 0), chat("b", "matrix", last: 2, own: false, unread: 1)]
+        for always in [false, true] {
+            var merge = ChatMerge(id: "m", name: "", rooms: ["a", "b", "c"], defaultRoom: "a", alwaysReplyOnDefault: always)
+            let row = try XCTUnwrap(MergeStore.fold(rooms, [merge]).first)
+            XCTAssertEqual(row.opensRoom, "b")
+            XCTAssertEqual(row.mergeDefault, "a")
+            XCTAssertEqual(row.mergeAlways, always)
+            var answered = rooms
+            answered[1].lastIsOwn = true
+            XCTAssertEqual(MergeStore.fold(answered, [merge]).first?.opensRoom, "a")
+            merge.defaultRoom = "c"
+            let missing = try XCTUnwrap(MergeStore.fold(answered, [merge]).first)
+            XCTAssertEqual(missing.opensRoom, "b")
+            XCTAssertEqual(missing.mergeDefault, "")
+            XCTAssertEqual(missing.mergeAlways, always)
+            var stored = [merge]
+            try MergeStore.applyingUpdate(id: "m", defaultRoom: nil, alwaysReplyOnDefault: !always, to: &stored)
+            XCTAssertEqual(MergeStore.merges(json: MergeStore.json(stored)).first?.defaultRoom, "c")
+        }
+    }
+
+    func testUpdateMerge() throws {
+        var expected = ChatMerge(id: "m", name: "Ana", rooms: ["a", "b"], defaultRoom: "a")
+        var all = [expected]
+        try MergeStore.applyingUpdate(id: "merge:m", defaultRoom: "b", alwaysReplyOnDefault: nil, to: &all)
+        expected.defaultRoom = "b"
+        XCTAssertEqual(all, [expected])
+        try MergeStore.applyingUpdate(id: "m", defaultRoom: nil, alwaysReplyOnDefault: true, to: &all)
+        expected.alwaysReplyOnDefault = true
+        XCTAssertEqual(all, [expected])
+        all[0].defaultRoom = "gone"
+        try MergeStore.applyingUpdate(id: "m", defaultRoom: "b", alwaysReplyOnDefault: nil, to: &all)
+        XCTAssertEqual(all, [expected])
+        XCTAssertThrowsError(try MergeStore.applyingUpdate(id: "unknown", defaultRoom: "a", alwaysReplyOnDefault: nil, to: &all)) {
+            XCTAssertEqual($0 as? MergeStoreError, .noMerge)
+        }
+        XCTAssertThrowsError(try MergeStore.applyingUpdate(id: "m", defaultRoom: "other", alwaysReplyOnDefault: false, to: &all)) {
+            XCTAssertEqual($0 as? MergeStoreError, .notInMerge)
+        }
+        XCTAssertEqual(all, [expected])
+    }
+
     func testOnlyAnInheritedMergeNameNeedsThePreContactName() {
         var lead = chat("w", "whatsapp", last: 10, own: false, unread: 0)
         lead.nameBeforeContacts = "Original"

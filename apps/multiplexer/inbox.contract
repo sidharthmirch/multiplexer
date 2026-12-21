@@ -42,6 +42,8 @@ shape Room
   open: string
   merge: string
   mergeRooms: MergeTab[]
+  mergeDefault: string
+  mergeAlways: bool
 
 // a row reads as unread: unread messages, or marked unread by hand (its swipe offers Read).
 fn rowUnread(r: Room): bool = r.unread > 0 or r.markedUnread

@@ -6,6 +6,7 @@ members Multiplexer
   state mergePicked: string[] = []
   state mergeName = ""
   state mergeDefault = ""
+  state mergeDefaultChanged = false
   state mergeQuery = ""
   mutation merged as shape MergeReply refreshes roomList then afterMerge
   // the chats a merge may take: not merged, those picked first, then the newest first; the search keeps those whose name holds it.
@@ -44,6 +45,7 @@ members Multiplexer
       mergeDefault = match first(next) { case some(f) => f, case none => "" }
   action chooseMergeDefault(id: string)
     mergeDefault = id
+    mergeDefaultChanged = true
   action closeMergeSheet
     nav = back(nav)
   action saveMerge
@@ -66,3 +68,31 @@ members Multiplexer
   action unmergeOpen
     observe("conversation.merge_change.requested")
     send merged = unmergeChat(openChatId)
+
+  state mergeEditing = ""
+  state mergeAlways = false
+  mutation mergeEdited as shape MergeReply refreshes roomList then afterMergeEdit
+  derive editMergeChoices = roomList.rooms.filter(r => openChatId == mergeEditing and mergeTabs.map(t => t.id).includes(r.id)).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
+  action editMergeOpen
+    match openMerge
+      case some(m)
+        mergeEditing = openChatId
+        mergeDefault = m.mergeDefault != "" ? m.mergeDefault : m.open
+        mergeDefaultChanged = false
+        mergeAlways = m.mergeAlways
+        nav = push(nav, path("editMerge"))
+      case none
+        haptic("error")
+  action toggleMergeAlways(on: bool)
+    mergeAlways = on
+  action saveMergeEdit
+    observe("conversation.merge_change.requested")
+    send mergeEdited = editMerge(mergeEditing, mergeDefaultChanged ? mergeDefault : "", mergeAlways)
+  action afterMergeEdit
+    match mergeEdited
+      case some(r)
+        haptic(r.ok ? "success" : "error")
+        if r.ok and r.id == mergeEditing and top(nav).name == "editMerge"
+          nav = back(nav)
+      case none
+        haptic("error")

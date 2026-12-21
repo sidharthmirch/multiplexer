@@ -102,6 +102,8 @@ public struct RoomSummary: Equatable, Sendable {
     public var mergeId: String? = nil
     /// A merged chat's rooms with their networks, in the merge's order; empty for any other chat.
     public var mergeRooms: [MergedRoom] = []
+    public var mergeDefault = ""
+    public var mergeAlways = false
     /// The room a merged chat opens (`MergeStore.fold`); nil for any other chat.
     public var opens: String? = nil
     /// A room shown inside a merged chat (this merge's id): it is in no list of its own.
@@ -287,6 +289,7 @@ public enum MatrixCoreError: Error, Equatable {
     case invalidSpaceName
     /// A merge needs two chats or more.
     case mergeNeedsTwo
+    case noMerge, notInMerge
     case timedOut(String)
     case sendFailed(String)
     /// The message is not a photo, or not in the open chat.

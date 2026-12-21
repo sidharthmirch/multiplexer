@@ -67,7 +67,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'saveSnapshot') disk.set(roomId, text);
       if (op === 'rooms') {
         requests++;
-        return { rooms: [{ id: 'chat', numberLabel: 'Work', hasCustomNumberName: true, mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+        return { rooms: [{ id: 'chat', numberLabel: 'Work', hasCustomNumberName: true, mergeDefault: 'side', mergeAlways: true, mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -80,7 +80,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   const inbox = (filter = 'all') => answer('loadRoomsByRecency', ['returning', filter, '', '', ''], ...params);
   const chat = () => answer('loadMessages', ['chat', true, 'First Last', 0, 'matrix', 'thread'], ...params);
   await answer('currentSession', [], ...params);
-  expect((await inbox()).rooms[0].name).toBe('Device Contact');
+  expect((await inbox()).rooms[0]).toMatchObject({ name: 'Device Contact', mergeDefault: 'side', mergeAlways: true });
   expect(disk.get('')).not.toContain('Device Contact');
   expect((await chat()).openAtUnread).toBe(true);
   expect((await chat()).openAtUnread).toBe(false);
@@ -91,6 +91,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(requests).toBe(1);
   expect(first.rooms[0].numberLabel).toBe('Work');
   expect(first.rooms[0].hasCustomNumberName).toBe(true);
+  expect(first.rooms[0]).toMatchObject({ mergeDefault: 'side', mergeAlways: true });
   expect(first.pinned[0].numberLabel).toBe('Work');
   expect(disk.get('')).not.toContain('receiver');
   expect(first.rooms[0].lastMessage).toBe('hello');
@@ -111,12 +112,13 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   const saved = JSON.parse(disk.get('')!);
   // Snapshots written before the flag still warm the inbox while the live room data loads.
   await answer('signOut', [], ...params);
-  disk.set('', JSON.stringify({ ...saved, rooms: [{ ...saved.rooms[0], hasCustomNumberName: undefined }] }));
+  disk.set('', JSON.stringify({ ...saved, rooms: [{ ...saved.rooms[0], hasCustomNumberName: undefined, mergeDefault: undefined, mergeAlways: undefined }] }));
   await answer('currentSession', [], ...params);
   const legacy = await inbox();
   expect(legacy.cached).toBe(true);
   expect(legacy.rooms[0].numberLabel).toBe('Work');
   expect(legacy.rooms[0].hasCustomNumberName).toBe(false);
+  expect(legacy.rooms[0]).toMatchObject({ mergeDefault: '', mergeAlways: false });
   expect(requests).toBe(2);
   // Legacy snapshots stay valid while live room data loads.
   for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },

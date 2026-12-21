@@ -16,6 +16,9 @@ members Multiplexer
   derive mergeTabs = match openMerge { case some(m) => m.mergeRooms, case none => [] }
   resource sendViaList = loadSendViaChoices(openRoom, mergeTabs) as shape SendViaList else empty()
   derive sendViaChoices = openMerge != none and sendViaList.room == openRoom ? sendViaList.choices.filter(c => c.id != openRoom and mergeTabs.map(t => t.id).includes(c.id)) : []
+  derive replyRoom = match openMerge { case some(m) => (m.mergeAlways and m.mergeDefault != "" and m.mergeDefault != openRoom ? m.mergeDefault : ""), case none => "" }
+  derive replyVia = first(sendViaChoices.filter(c => c.id == replyRoom))
+  derive replyLabel = match replyVia { case some(c) => c.label, case none => "" }
   derive sendViaTargetIds = sendViaChoices.map(c => c.id)
   mutation scheduledSend as shape Scheduled refreshes scheduledList then afterSend
   mutation rescheduled as shape Scheduled refreshes scheduledList then afterMove
