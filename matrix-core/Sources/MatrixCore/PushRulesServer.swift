@@ -68,6 +68,7 @@ struct PushRulesServer {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension MatrixAccount {
     func groupMutes(_ rooms: [RoomSummary], settings: ScopeSettings,
                     current: GroupMute.Snapshot) async throws -> GroupMute.Desired {
@@ -119,3 +120,4 @@ extension MatrixAccount {
         }
     }
 }
+#endif

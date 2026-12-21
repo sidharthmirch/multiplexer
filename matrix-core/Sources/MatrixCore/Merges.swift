@@ -140,6 +140,7 @@ final class MergeStates: @unchecked Sendable {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension MatrixAccount {
     /// The account's merged chats: those this device just wrote until the store has them.
     public func merges() async -> [ChatMerge] {
@@ -203,3 +204,4 @@ extension MatrixAccount {
         }
     }
 }
+#endif

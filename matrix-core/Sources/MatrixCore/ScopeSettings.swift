@@ -156,6 +156,7 @@ final class ScopeStates: @unchecked Sendable {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension MatrixAccount {
     public func scopeSettings() async throws -> ScopeSettings {
         let stored = try await client.accountData(eventType: ScopeSettings.type)
@@ -192,3 +193,4 @@ extension MatrixAccount {
         }
     }
 }
+#endif
