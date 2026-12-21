@@ -415,6 +415,31 @@ test('scope choices send only the inbox field and preserve native visibility on 
   expect(calls[1]).toEqual({ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'default' });
 });
 
+test('label and network popover wrappers stretch across the filter sheet', async () => {
+  const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
+  for (const menu of ['label', 'network']) {
+    const wrapper = sheet.split('\n').find(line => line.includes('view contextPopover=`' + menu + '-menu-'));
+    expect(wrapper).toContain('display="flex"');
+    expect(wrapper).toContain('flex-direction="column"');
+    expect(wrapper).toContain('width="100%"');
+  }
+});
+
+test('the filter sheet footer keeps Settings and New Space outside the scroll', async () => {
+  const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  const inbox = sheet.split('component InboxSheet\n')[1].split('\nshape InboxOverride')[0];
+  const scrollStart = inbox.search(/^    scroll id="inboxes" /m);
+  expect(scrollStart).toBeGreaterThanOrEqual(0);
+  const [scroll, footer] = inbox.slice(scrollStart).split(/\n(?= {4}\S)/);
+  expect(footer).toMatch(/^    row /);
+  expect(footer).toContain('press=openSettings aria-label="Settings" testId="inboxes-settings"');
+  expect(footer).toContain('press=newSpace("new") aria-label="New Space" testId="inboxes-new-space"');
+  expect(scroll).not.toContain('inboxes-settings');
+  expect(scroll).not.toContain('inboxes-new-space');
+  expect(app).toContain('openSettings=showSettings');
+});
+
 test('notification choices use the mute field for every scope', async () => {
   const calls: unknown[] = [];
   const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };

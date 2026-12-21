@@ -1415,9 +1415,9 @@ component Multiplexer
     toTop()
   // the up-down button opens the filter sheet; a row chooses a network ("": every network) and
   // closes it.
-  // the title's menu: Settings; Select Chats and Merge Chats come later.
+  // Settings from the filter sheet replaces it in the stack.
   action showSettings
-    nav = push(nav, path("settings"))
+    nav = push((top(nav).name == "inboxes" ? back(nav) : nav), path("settings"))
   action chooseSpeed(s: number)
     observe("settings.playback_speed.changed")
     voiceSpeed = s
@@ -1965,7 +1965,7 @@ component Multiplexer
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
             InboxSheet(scopeFailed=(failed(scopeChanged) and not pending(scopeChanged)), overrides=roomList.inboxOverrides, changeScope=changeScope, labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
               renameLabel=renameLabel, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=community, chooseCommunity=chooseCommunity,
-              requests=requestsShown.length, openRequests=openRequests, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
+              requests=requestsShown.length, openRequests=openRequests, openSettings=showSettings, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=network, choose=chooseNetwork,
               chooseList=chooseList, reminders=roomList.reminders, scheduled=scheduledShown.length, openScheduled=chooseSendLater, openBookmarks=chooseBookmarks,
               largeText=viewport.accessibilityTextSize)
