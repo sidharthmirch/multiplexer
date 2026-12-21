@@ -27,15 +27,14 @@ test('bridge cache, number labels, merges and native room payload without the SD
     const record = apple.split('private func roomRecord')[1].split('\n    }')[0];
     expect(record).not.toContain('receiver');
     const conversations = source('Conversations');
-    const convAccount = conversations.split('public struct ConversationContact')[0];
-    const whoamiAndCache = 'struct ConversationSource' + conversations.split('struct ConversationSource')[1].split('struct ConversationResolved')[0];
+    const convCore = conversations.split('extension MatrixAccount')[0];
     writeFileSync(file, `
 ${source('RoomKinds').split('extension MatrixAccount')[0]}
+public struct SavedSession${source('MatrixCore').split('public struct SavedSession')[1].split('public struct RoomSummary')[0]}
 public struct RoomSummary${source('MatrixCore').split('public struct RoomSummary')[1].split('public struct Message:')[0]}
 ${source('Merges').split('final class MergeStates')[0]}
 enum CustomNames${source('ChatInfo').split('enum CustomNames')[1].split('final class ChatInfoStates')[0]}
-${convAccount}
-${whoamiAndCache}
+${convCore}
 ${source('ChatNumbers').split('extension MatrixAccount')[0]}
 
 struct MatrixAccount {
@@ -223,7 +222,8 @@ struct Payload {
 }
 `);
     const binary = join(dir, 'checks');
-    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', file, '-o', binary]);
+    const bridgeConnections = join(import.meta.dir, '../matrix-core/Sources/MatrixCore/BridgeConnections.swift');
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', file, bridgeConnections, '-o', binary]);
     expect(compile.exitCode, compile.stderr.toString()).toBe(0);
     const run = Bun.spawnSync([binary, join(dir, 'cache.json')], { timeout: 5000 });
     expect(run.exitCode, run.stderr.toString()).toBe(0);
