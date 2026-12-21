@@ -8,6 +8,8 @@ import MatrixRustSDK
 /// (`com.beeper.room_features`, `disappearing_timer`), and keeps the chat's timer in a room
 /// state event (`com.beeper.disappearing_timer`); a new one from here goes to the network.
 public struct MessageExpiry: Equatable, Sendable {
+    static let featuresEventType = "com.beeper.room_features"
+
     /// In milliseconds; 0 when messages stay.
     public var timer: Int
     /// The timers the network takes, in milliseconds, shortest first.
@@ -17,7 +19,7 @@ public struct MessageExpiry: Equatable, Sendable {
     /// as the feature event's state key.
     static func offeredChoices(in state: Data) throws -> [Int]? {
         guard let events = try JSONSerialization.jsonObject(with: state) as? [[String: Any]] else { return nil }
-        for event in events where event["type"] as? String == MatrixAccount.expiryFeatures {
+        for event in events where event["type"] as? String == featuresEventType {
             if let content = event["content"] as? [String: Any], let timers = choices(from: content) { return timers }
         }
         return nil
@@ -37,8 +39,9 @@ public enum MessageExpiryError: Error, Equatable {
     case notOffered
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension MatrixAccount {
-    static let expiryFeatures = "com.beeper.room_features"
+    static let expiryFeatures = MessageExpiry.featuresEventType
     static let expiryTimer = "com.beeper.disappearing_timer"
 
     /// The chat's message expiry; nil when its network has none (a plain Matrix chat, or a
@@ -91,3 +94,4 @@ private func roomState(roomId: String, type: String? = nil, session: Session) as
     default: throw URLError(.badServerResponse)
     }
 }
+#endif

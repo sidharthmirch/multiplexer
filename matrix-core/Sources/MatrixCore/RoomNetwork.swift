@@ -33,9 +33,11 @@ enum RoomNetwork {
         return matrix
     }
 
+    #if !MATRIX_CORE_PURE_TESTS
     static func of(_ info: RoomInfo, ownUserId: String) -> String {
         of(serviceMembers: info.serviceMembers, heroes: info.heroes.map(\.userId), ownUserId: ownUserId)
     }
+    #endif
 
     /// The network of a bridge's bot (`@whatsappbot:server`) or ghost (`@whatsapp_123:server`).
     static func network(ofBridgeUser userId: String) -> String? {

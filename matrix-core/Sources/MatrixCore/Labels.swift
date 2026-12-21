@@ -249,6 +249,7 @@ final class LabelStates: @unchecked Sendable {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension MatrixAccount {
     public func labels() async throws -> [ChatLabel] {
         try await startSync(timeout: 30)
@@ -339,3 +340,4 @@ func labelSnapshotRequest(session: SavedSession) throws -> URLRequest {
     request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
     return request
 }
+#endif
