@@ -11,7 +11,7 @@ const frameworks = join(platformPath, 'Developer/Library/Frameworks');
 const libraries = join(platformPath, 'Developer/usr/lib');
 const hasXCTest = platformPath !== '' && existsSync(join(frameworks, 'XCTest.framework/XCTest'));
 
-test.skipIf(!hasXCTest)('MatrixCore mute, scope, and expiry XCTest cases run offline', () => {
+test.skipIf(!hasXCTest)('MatrixCore mute, scope, expiry, and message window XCTest cases run offline', () => {
   const core = resolve(import.meta.dir, '../matrix-core');
   const directory = mkdtempSync(join(tmpdir(), 'mux-matrix-core-pure-'));
   try {
@@ -20,14 +20,14 @@ test.skipIf(!hasXCTest)('MatrixCore mute, scope, and expiry XCTest cases run off
     // The Exact build compiles the bindings in the same module, so canImport alone
     // cannot tell the production build from this offline build.
     const sources = ['RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'Labels', 'GroupMute',
-      'ScopeSettings', 'PushRulesServer', 'MessageExpiry']
+      'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
     const compile = Bun.spawnSync([...swiftc, '-D', 'MATRIX_CORE_PURE_TESTS', '-module-name', 'MatrixCore',
       '-emit-module', '-emit-library', '-enable-testing', ...sources, '-o', join(directory, 'libMatrixCore.dylib')]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
 
     const runner = join(directory, 'main.swift');
-    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests'];
+    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'MessageWindowTests'];
     writeFileSync(runner, `
 import XCTest
 

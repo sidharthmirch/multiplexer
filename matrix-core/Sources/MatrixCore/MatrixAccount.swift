@@ -344,19 +344,22 @@ public final class MatrixAccount: @unchecked Sendable {
     public func messages(roomId: String, limit: Int, timeout: TimeInterval = 30) async throws -> [Message] {
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
         await live.waitForFill()
-        return try await messagesNow(roomId: roomId, limit: limit, timeout: timeout)
+        return try await messagesNow(roomId: roomId, limit: limit, timeout: timeout).messages
     }
 
     /// The messages the chat shows now, while its opening may still fill (`opening`).
-    func messagesNow(roomId: String, limit: Int, timeout: TimeInterval) async throws -> [Message] {
+    func messagesNow(roomId: String, limit: Int, timeout: TimeInterval, windowed: Bool = false) async throws -> (messages: [Message], capped: Bool) {
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
-        return await pageNow(live, roomId: roomId, limit: limit).messages
+        let page = await pageNow(live, roomId: roomId, limit: limit, windowed: windowed)
+        return (page.messages, page.capped)
     }
 
-    func pageNow(_ live: LiveTimeline, roomId: String, limit: Int) async -> (messages: [Message], atStart: Bool) {
+    /// `windowed`: the app's chat screen, whose answer is bounded (MessageWindow.swift); the
+    /// public `messages` (the command line's) is not.
+    func pageNow(_ live: LiveTimeline, roomId: String, limit: Int, windowed: Bool = false) async -> (messages: [Message], atStart: Bool, capped: Bool) {
         // a chat deleted here or on another device shows only what came after.
         live.items.since = await chatMarks().cleared[roomId] ?? 0
-        let shown = live.page(limit: limit)
+        let shown = live.page(limit: limit, windowed: windowed)
         // a quote's sender or a reader whose name no message carries: from the room's members.
         lookUpNames(roomId, live.items.names)
         return shown
@@ -779,6 +782,9 @@ final class LiveTimeline: @unchecked Sendable {
     private let lock = NSLock()
     /// The oldest message the chat shows; older ones are loaded but not shown yet.
     private var firstShown: String?
+    /// The oldest message of the bounded answer (MessageWindow.swift), kept so the messages that
+    /// come after do not move it. A timeline reset that drops it starts the window again.
+    private var windowFloor: String?
     /// The items' reset count when a page back reached the room's first event: a reset since (a
     /// sync with a gap leaves only the newest events) makes the start unknown again.
     private var startAtReset: Int?
@@ -807,11 +813,17 @@ final class LiveTimeline: @unchecked Sendable {
         return lock.withLock { shown(items.messages(), limit: limit) }
     }
 
-    func page(limit: Int) -> (messages: [Message], atStart: Bool) {
+    /// The messages shown. `windowed` bounds them (MessageWindow.swift): the oldest go, `capped` says
+    /// so, and the chat is then not at its start.
+    func page(limit: Int, windowed: Bool = false) -> (messages: [Message], atStart: Bool, capped: Bool) {
         fetchQuoted()
-        return lock.withLock {
+        return lock.withLock { () -> (messages: [Message], atStart: Bool, capped: Bool) in
             let snapshot = items.snapshot()
-            return (shown(snapshot.messages, limit: limit), atStart(snapshot))
+            let all = shown(snapshot.messages, limit: limit)
+            guard windowed else { return (all, atStart(snapshot), false) }
+            let window = MessageWindow.trim(all, floorId: windowFloor)
+            windowFloor = window.newFloor
+            return (window.rows, window.capped ? false : atStart(snapshot), window.capped)
         }
     }
 

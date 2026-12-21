@@ -348,12 +348,15 @@ component VideoPlayer
 component OlderLine
   props
     atStart: bool
+    capped: bool
     failed: bool
     retry: action
   view
     row align-self="stretch" justify-content="center" padding="8px 0 12px" testId="older-line"
       if atStart
         text "Start of the chat" font="-exact-footnote" color="-exact-secondary-label" testId="chat-start"
+      else if capped
+        text "Older messages hidden" font="-exact-footnote" color="-exact-secondary-label" testId="older-hidden"
       else if failed
         row align-items="center" justify-content="center" flex-wrap="wrap" gap=8
           text "Couldn’t load older messages." font="-exact-footnote" color="-exact-secondary-label"

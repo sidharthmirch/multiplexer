@@ -360,7 +360,8 @@ final class Matrix: ExactModule {
                     let opening = try await account.opening(roomId: roomId, limit: request["limit"] as? Int ?? 20,
                                                             early: request["early"] as? Bool ?? true)
                     let messages = opening.messages
-                    var payload: [String: Any] = ["atStart": opening.atStart, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
+                    // capped: the oldest messages are left out to keep the answer under Exact's 1 MiB limit (MessageWindow.swift).
+                    var payload: [String: Any] = ["atStart": opening.atStart, "capped": opening.capped, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
                                 "messages": messages.map {
                         ["id": $0.id, "presentationId": $0.presentationId, "event": $0.eventId, "sender": $0.sender, "senderName": $0.senderName, "body": $0.body,
                          "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
