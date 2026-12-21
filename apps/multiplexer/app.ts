@@ -7,7 +7,7 @@ import { sampleInbox } from './sample.ts';
 import { searchFound, type SearchAnswer } from './search.ts';
 import { infoSources } from './info.ts';
 import { appLinkSources } from './app-links.ts';
-import { deleteUntil, editUntil } from './limits.ts';
+import { deleteUntil, editUntil, type RoomLimits } from './limits.ts';
 import { linkOf, noLink } from './links.ts';
 
 // a link's kept preview (details.contract's LinkPreview); state "" while there is none.
@@ -129,6 +129,8 @@ type MessagesAnswer = {
   settling: boolean;
   // the first message after this account's read receipt, or "".
   firstUnread: string;
+  // optional edit/delete time limits from com.beeper.room_features, in seconds; absent in older kept copies.
+  limits?: RoomLimits;
   messages: {
     // event: its event id once the server has it, else "".
     id: string; presentationId?: string; event: string; sender: string; senderName: string; body: string; time: number; isOwn: boolean; state: string;
@@ -424,7 +426,7 @@ function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roo
         ...(media || m.waitingForKey || m.isDeleted ? noLink : linkOf(runsOf(m.body))),
         waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
         isDeleted: m.isDeleted, isEditable: m.isEditable,
-        editUntil: editUntil(network, m.time), deleteUntil: deleteUntil(network, m.time),
+        editUntil: editUntil(network, m.time, answer.limits?.edit), deleteUntil: deleteUntil(network, m.time, answer.limits?.delete),
         replyOwn: m.reply.isOwn ?? false,
         hasReply: (m.reply.body ?? '') !== '',
         replyName: m.reply.isOwn ? 'You' : (m.reply.senderName ?? ''),

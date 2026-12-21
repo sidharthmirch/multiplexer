@@ -10,6 +10,8 @@ public struct ChatOpening: Sendable {
     public var firstUnread: String?
     public var atStart: Bool
     public var settling: Bool
+    /// Edit and delete time windows (seconds) from `com.beeper.room_features`, nil until known.
+    public var limits: RoomLimits? = nil
 }
 
 extension MatrixAccount {
@@ -20,6 +22,11 @@ extension MatrixAccount {
     /// still fills. Without them it passes false, and the answer waits for the full first screen: a
     /// new device's first diff holds only the newest message, which showed alone, then jumped up.
     public func opening(roomId: String, limit: Int, early: Bool = true, timeout: TimeInterval = 30) async throws -> ChatOpening {
+        if roomKinds.limits(roomId) == nil {
+            roomKinds.ask([roomId], limits: [roomId],
+                          fetch: { [weak self] id in await self?.openingFeatures(roomId: id) },
+                          done: { [weak self] in self?.notify(.room(roomId)) })
+        }
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
         // a timeline reset (a sync with a gap, as a new device's first sync or a return after a long
         // time away has) leaves only the newest messages: the chat fills its first screen again.
@@ -28,12 +35,14 @@ extension MatrixAccount {
         if live.isFilling {
             let firstUnread = try? await firstUnread(roomId: roomId, pageBack: false, timeout: timeout)
             let messages = try await messagesNow(roomId: roomId, limit: limit, timeout: timeout)
-            return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: false, settling: true)
+            return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: false, settling: true,
+                               limits: roomKinds.limits(roomId))
         }
         // first, as it may page the chat back to it: the messages then hold it.
         let firstUnread = try? await firstUnread(roomId: roomId, timeout: timeout)
         let messages = try await messages(roomId: roomId, limit: limit, timeout: timeout)
         let atStart = try await isAtStart(roomId: roomId, timeout: timeout)
-        return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: atStart, settling: false)
+        return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: atStart, settling: false,
+                           limits: roomKinds.limits(roomId))
     }
 }
