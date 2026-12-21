@@ -186,6 +186,7 @@ component InfoPage
     mute: action
     // a merged chat (Merge Chats), and Unmerge, which shows its rooms as their own chats again.
     merged: bool
+    editMerge: action
     unmerge: action
     // the chat's reminder (ms since 1970; 0 for none), Remind Me's time sheet, and Clear Reminder.
     reminder: number
@@ -289,6 +290,9 @@ component InfoPage
             image "symbol:icon.alarm"
             text "Remind Me…"
         if merged
+          button press=editMerge popovertarget="info-more" popovertargetaction="hide" testId="info-more-edit-merge"
+            image "symbol:pencil"
+            text "Edit Merge…"
           button press=unmerge popovertarget="info-more" popovertargetaction="hide" testId="info-more-unmerge"
             image "symbol:icon.merge"
             text "Unmerge"

@@ -605,7 +605,11 @@ const sources: Sources = {
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string') &&
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
-        for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
+        for (const room of saved.rooms) {
+          room.hasCustomNumberName = room.hasCustomNumberName === true;
+          room.mergeDefault = typeof room.mergeDefault === 'string' ? room.mergeDefault : '';
+          room.mergeAlways = room.mergeAlways === true;
+        }
         return { ...saved, inboxOverrides: (saved.inboxOverrides ?? []).map(o => ({ ...o, mute: o.mute ?? "inherit" })), cached: true };
       }
     }
@@ -690,6 +694,8 @@ const sources: Sources = {
     (await native!.later({ op: 'merge', name, rooms, defaultRoom })) as { ok: boolean; id: string },
   unmergeChat: async ([id], _store, _storage, native): Promise<Result<'unmergeChat'>> =>
     (await native!.later({ op: 'unmerge', id })) as { ok: boolean; id: string },
+  editMerge: async ([id, defaultRoom, always], _store, _storage, native): Promise<Result<'editMerge'>> =>
+    (await native!.later({ op: 'editMerge', id, defaultRoom, always })) as { ok: boolean; id: string },
   // Remind Me (B7, B20): when is "tomorrow", "monday" or a picked time without a zone, as Send
   // Later's; a time not ahead is refused with problem "past".
   remindChat: async ([roomId, when], _store, _storage, native): Promise<Result<'remindChat'>> =>

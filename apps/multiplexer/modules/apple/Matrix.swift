@@ -230,13 +230,18 @@ final class Matrix: ExactModule {
                         if request["op"] as? String == "pin" { try await account.pin(roomId: roomId) } else { try await account.unpin(roomId: roomId) }
                     }
                     reply.send(["ok": true])
-                case "merge", "unmerge":
+                case "merge", "unmerge", "editMerge":
                     // Merge Chats (MatrixCore's Merges.swift): kept in the account's data.
                     let account = try await signedIn()
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
                     if request["op"] as? String == "merge" {
                         let id = try await account.merge(rooms: request["rooms"] as? [String] ?? [], name: request["name"] as? String ?? "",
                                                          defaultRoom: request["defaultRoom"] as? String ?? "")
+                        reply.send(["ok": true, "id": id])
+                    } else if request["op"] as? String == "editMerge" {
+                        let id = request["id"] as? String ?? ""
+                        try await account.updateMerge(id, defaultRoom: request["defaultRoom"] as? String,
+                                                      alwaysReplyOnDefault: request["always"] as? Bool)
                         reply.send(["ok": true, "id": id])
                     } else {
                         try await account.unmerge(request["id"] as? String ?? "")
@@ -789,6 +794,7 @@ final class Matrix: ExactModule {
          "archived": room.isArchived, "reminder": Double(room.reminderAt ?? 0),
          // Merge Chats: every network, the room a merged chat opens, its merge (a folded room's too) and its rooms.
          "networks": room.networks, "open": room.opensRoom, "merge": room.mergeId ?? "",
+         "mergeDefault": room.mergeDefault, "mergeAlways": room.mergeAlways,
          "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network, "numberLabel": $0.numberLabel] },
          "avatar": cached(room.avatarName, topic: topic) { _ = try await account.avatarFile(roomId: room.id, directory: self.media) }]
     }

@@ -88,3 +88,45 @@ component MergeSheet
                 image "symbol:checkmark" color="AccentColor" aria-hidden=true
           footer
             text "Pick two or more chats with the same person."
+
+component EditMergeSheet
+  props
+    appearance: Appearance
+    route: string
+    chats: MergeCandidate[]
+    defaultRoom: string
+    always: bool
+    saving: bool
+    chooseDefault: action
+    toggleAlways: action
+    close: action
+    save: action
+  derive cannotSave = saving or not chats.map(c => c.id).includes(defaultRoom)
+  view
+    column navigationKey=route navigationPresentation="modal" navigationScroll="edit-merge-sheet" position="absolute" inset=0
+      display="flex" flex-direction="column" testId="edit-merge-sheet"
+      header display="flex" align-items="center"
+        button id="back" press=close testId="edit-merge-cancel"
+          text "Cancel"
+        text "Edit Merge" role="heading" aria-level=1 flex=1
+        button press=save disabled=cannotSave buttonStyle="filled" color=(cannotSave ? "-exact-label" : appearance.onTint) testId="edit-merge-save"
+          text "Save"
+      list id="edit-merge-sheet" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+        section role="radiogroup" aria-label="Default Network"
+          header
+            text "Default Network"
+          for c in chats key=c.id
+            button role="radio" aria-checked=(c.id == defaultRoom) press=chooseDefault(c.id) testId=`edit-merge-default-${c.id}`
+              display="flex" flex-direction="row" align-items="center" gap=10
+              image `assets/networks/${c.network}.svg` width=22 height=22 aria-hidden=true
+              text `${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}: ${c.name}` flex=1 min-width=0 line-clamp=2
+              if c.id == defaultRoom
+                image "symbol:checkmark" color="AccentColor" aria-hidden=true
+          footer
+            text "Chosen when you wrote last, or when the chat opens."
+        section
+          row
+            text "Always Reply on Default Network" flex=1 min-width=0
+            input type="checkbox" switch checked=always change=toggleAlways aria-label="Always Reply on Default Network" testId="edit-merge-always"
+          footer
+            text "Send uses the default network from any tab. Replies, edits and voice stay on the tab you're in. Send via still sends once elsewhere."
