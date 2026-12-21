@@ -36,19 +36,21 @@ enum ChatNumbers {
         var taken: [String: Int] = [:]
         for value in customLabels.values { taken[value.lowercased(), default: 0] += 1 }
         for value in profileLabels.values { taken[value.lowercased(), default: 0] += 1 }
-        var labels: [String: String] = [:]
+        var labels: [String: (text: String, isCustom: Bool)] = [:]
         for number in numbers {
             let suffix = suffixes[number] ?? ""
             if let custom = customLabels[number] {
-                labels[number] = custom
+                labels[number] = (custom, true)
             } else if let profile = profileLabels[number] {
-                labels[number] = (taken[profile.lowercased()] ?? 0) > 1 ? "\(profile) \(suffix)" : profile
+                labels[number] = ((taken[profile.lowercased()] ?? 0) > 1 ? "\(profile) \(suffix)" : profile, false)
             } else {
-                labels[number] = "WhatsApp \(suffix)"
+                labels[number] = ("WhatsApp \(suffix)", false)
             }
         }
         for i in rooms.indices where rooms[i].network == "whatsapp" && rooms[i].isOneToOne {
-            rooms[i].numberLabel = labels[rooms[i].receiver] ?? ""
+            let label = labels[rooms[i].receiver]
+            rooms[i].numberLabel = label?.text ?? ""
+            rooms[i].hasCustomNumberName = label?.isCustom ?? false
         }
     }
 }
