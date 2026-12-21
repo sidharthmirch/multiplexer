@@ -412,6 +412,10 @@ component Multiplexer
   state chatList = "inbox" persist
   // the chat held down in the list: its menu and preview are of it.
   state aimed = ""
+  // whether the held chat's preview loads and watches: from the press until its menu has gone, so
+  // the hidden preview stops watching. It outlasts the menu's closing animation, which still shows it.
+  state peeking = false
+  state menuOpen = false
   // the message a new reply answers, kept in view once the keyboard and the reply bar are up:
   // a swipe can start a reply low on the screen, where the keyboard would cover it.
   state revealing = ""
@@ -594,11 +598,15 @@ component Multiplexer
   derive aimedNetwork = match aimedRoom { case some(r) => r.network, case none => "matrix" }
   // a merged chat's preview is the room it opens.
   derive aimedOpen = match aimedRoom { case some(r) => r.open, case none => aimed }
-  resource peek = loadMessages(aimedOpen, aimedIsDirect, aimedRoomName, time.utcOffset, aimedNetwork, "peek") as shape Thread else empty()
-  derive peekShown = peek.room == aimedOpen and aimed != ""
+  derive peekRoom = peeking ? aimedOpen : ""
+  resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? aimedNetwork : "matrix"), "peek") as shape Thread else empty()
+  derive peekShown = peek.room == peekRoom and peekRoom != ""
   // a preview shown from the chat's kept copy asks for the live answer at once, as the chat does.
-  task freshenPeek when peekShown and peek.cached key=aimedOpen
+  task freshenPeek when peekShown and peek.cached key=peekRoom
     after(1, reloadPeek)
+  // the menu has closed, or the press ended before it opened.
+  task settlePeek when peeking and not menuOpen key=aimed
+    after(1500, stopPeeking)
   // the chat is in front, not behind its photo viewer, and the app is too.
   // a chat's kept copy is not what is new on it: reading waits for the live answer (it comes at once).
   derive liveChat = top(nav).name == "room" and threadShown and not thread.cached and page.visibilityState == "visible"
@@ -685,6 +693,7 @@ component Multiplexer
     nav = back(nav)
     composerFocus = false
     held = ""
+    peeking = false
     panel = false
     tooLarge = ""
     if not sheet
@@ -792,6 +801,9 @@ component Multiplexer
     observe("auth.sign_out.requested")
     send signedOut = signOut()
     nav = go(nav, path("home"))
+    aimed = ""
+    peeking = false
+    menuOpen = false
     composers = []
     unsaved = ""
   action repairPush
@@ -822,7 +834,8 @@ component Multiplexer
   action reloadThread
     refresh thread
   action reloadPeek
-    refresh peek
+    if peekRoom != ""
+      refresh peek
   // while an edit is under way the field holds its text; the draft waits.
   action editDraft(v: string)
     if composerReady
@@ -1311,6 +1324,16 @@ component Multiplexer
     haptic("selection")
   action aim(id: string)
     aimed = id
+    // while choosing chats, a long press opens no menu.
+    peeking = not selecting
+  action chatMenuToggle(e: ToggleEvent)
+    let nowOpen = e.newState == "open"
+    menuOpen = nowOpen
+    if nowOpen
+      peeking = true
+  action stopPeeking
+    if not menuOpen
+      peeking = false
   // a merged chat opens the room it chose (Merge Chats).
   action openChat(id: string)
     prepareNavigation()
@@ -1354,6 +1377,7 @@ component Multiplexer
     nav = back(nav)
     composerFocus = false
     held = ""
+    peeking = false
     panel = false
     tooLarge = ""
     editing = ""
@@ -1570,7 +1594,7 @@ component Multiplexer
                   dark=viewport.prefersColorScheme == "dark")
               // a chat's long-press menu, from its row or its pinned picture: a preview of its last
               // messages (a tap opens the chat), then its actions.
-              column id="chat-menu" popover="auto" role="menu"
+              column id="chat-menu" popover="auto" role="menu" toggle=chatMenuToggle
                 button contextPreview=true press=openChat(aimed) popovertarget="chat-menu" popovertargetaction="hide"
                   aria-label=`Open ${aimedName}` testId="chat-preview" width=(viewport.width - 32) height=min(440, viewport.height * 0.55)
                   display="flex" flex-direction="column" justify-content="flex-end" overflow="hidden" padding="12px 0"
