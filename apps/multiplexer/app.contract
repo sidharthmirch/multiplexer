@@ -1421,7 +1421,7 @@ component Multiplexer
                 row padding="6px 12px 4px" justify-content="space-between" align-items="center" flex-shrink=0
                   InboxHeader(title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
                     count=chosenIds.length, done=stopSelecting, busy=pending(changedChats), problem=selectionProblem,
-                    select=startSelecting, settings=showSettings, merge=openMergeSheet, largeText=viewport.accessibilityTextSize,
+                    select=startSelecting, settings=showSettings, merge=openMergeSheet, newConversation=openNewConversation, largeText=viewport.accessibilityTextSize,
                     underStatusBar=false, scrolled=false, pulled=false, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark", desktop=true)
                   if not selecting
                     button press=openNewConversation aria-label="New conversation" title="New conversation" testId="new-conversation-open" flex-shrink=0
@@ -1430,7 +1430,7 @@ component Multiplexer
               if not composerSurface.desktop and not searching and not (roomsShown and (listedRooms.length > 0 or gridShown))
                 InboxHeader(title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
                   count=chosenIds.length, done=stopSelecting, busy=pending(changedChats), problem=selectionProblem,
-                  select=startSelecting, settings=showSettings, merge=openMergeSheet, largeText=viewport.accessibilityTextSize,
+                  select=startSelecting, settings=showSettings, merge=openMergeSheet, newConversation=openNewConversation, largeText=viewport.accessibilityTextSize,
                   underStatusBar=false, scrolled=false, pulled=false, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark", desktop=false)
               // the list stays under the search, covered, so closing the search finds it where it was.
               if roomsShown
@@ -1533,7 +1533,7 @@ component Multiplexer
                     column position="absolute" top=-62 left=0 right=0 z-index=2 resize=measuredInboxHeader
                       InboxHeader(title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
                         count=chosenIds.length, done=stopSelecting, busy=pending(changedChats), problem=selectionProblem,
-                        select=startSelecting, settings=showSettings, merge=openMergeSheet, largeText=viewport.accessibilityTextSize,
+                        select=startSelecting, settings=showSettings, merge=openMergeSheet, newConversation=openNewConversation, largeText=viewport.accessibilityTextSize,
                         underStatusBar=true, scrolled=roomsScrolled, pulled=roomsPulled, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark", desktop=false)
                   // in front of the list, the same light only over the content's top edge, where the header's
                   // cover for the list's first separator would read as a line during a pull.

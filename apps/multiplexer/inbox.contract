@@ -250,6 +250,7 @@ component InboxHeader
     select: action
     settings: action
     merge: action
+    newConversation: action
     largeText: bool
     desktop: bool
     // the list and its overlaid header extend under the status bar.
@@ -294,7 +295,7 @@ component InboxHeader
       if selecting
         SelectTitle(count=count, done=done, busy=busy)
       else
-        TitleMenu(title=title, select=select, settings=settings, merge=merge, largeText=largeText, desktop=desktop)
+        TitleMenu(title=title, select=select, settings=settings, merge=merge, newConversation=newConversation, largeText=largeText, desktop=desktop)
       if selecting and problem != ""
         text problem role="alert" font="-exact-footnote" color="-exact-system-red" padding="4px 16px 8px" testId="select-error"
 
@@ -305,16 +306,21 @@ component TitleMenu
     settings: action
     // Merge Chats' sheet (merge.contract).
     merge: action
+    newConversation: action
     largeText: bool
     desktop: bool
   view
-    row padding=(desktop ? 0 : "2px 16px 6px") align-items="center" testId="title-bar"
+    row padding=(desktop ? 0 : "2px 16px 6px") align-items="center" gap=(desktop ? 0 : 8) testId="title-bar"
       button popovertarget="title-menu" appearance="none" aria-label=`${title}, menu` testId="title-button"
-        display="flex" align-items="center" gap=6 max-width="100%" min-width=0 min-height=(desktop ? 36 : 44)
+        display="flex" align-items="center" gap=6 flex-shrink=1 max-width="100%" min-width=0 min-height=(desktop ? 36 : 44)
         text title role="heading" aria-level=1 font=(desktop ? "-exact-headline" : "-exact-title3") font-weight=700 color="-exact-label"
-          min-width=0 line-clamp=(desktop ? 1 : 0) testId="title"
+          min-width=0 overflow-wrap=(desktop ? "normal" : "break-word") line-clamp=(desktop ? 1 : 0) testId="title"
         image "symbol:icon.chevron-down" font=(largeText ? "-exact-headline" : "-exact-subheadline") font-weight=600 color="-exact-label"
-          aria-hidden=true
+          flex-shrink=0 aria-hidden=true
+      if not desktop
+        button appearance="none" press=newConversation aria-label="New Chat" testId="new-conversation-open"
+          min-width=44 min-height=44 flex-shrink=0 margin-left="auto" display="flex" align-items="center" justify-content="center"
+          image "symbol:compose" font-size="min(-exact-title3, 24px)" color="-exact-label" aria-hidden=true
       // a row with no press is a break between sections on iOS, so the greyed rows name one,
       // which a disabled row never runs.
       column id="title-menu" popover="auto" role="menu"
