@@ -380,7 +380,7 @@ test('cached rows pick up a preview filled after the first batch without asking 
   await answer('currentSession', [], ...params);
   let yields = 0;
   g.scheduler = { yield: async () => {
-    if (++yields === 2) await answer('loadLinkPreviews', ['!cached:server', [url]], ...params);
+    if (++yields === 2) await answer('loadLinkPreviews', ['!cached:server', [url], [url]], ...params);
   } };
   const thread = await answer('loadMessages', ['!cached:server', false, 'Cached', 0, 'matrix', 'thread'], ...params);
   expect(thread.cached).toBe(true);
