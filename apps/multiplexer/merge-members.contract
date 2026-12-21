@@ -1,6 +1,6 @@
 // Merge Chats' state and actions (merge.contract): the sheet's picks, the merge, the chat bar's
 // network tabs and Unmerge.
-use MergeReply, MergeCandidate from "./merge.contract"
+use MergeReply, MergeCandidate, MergeSuggestionList from "./merge.contract"
 
 members Multiplexer
   state mergePicked: string[] = []
@@ -8,7 +8,11 @@ members Multiplexer
   state mergeDefault = ""
   state mergeDefaultChanged = false
   state mergeQuery = ""
-  mutation merged as shape MergeReply refreshes roomList then afterMerge
+  // read only while the sheet is open, from the rooms MatrixCore already has.
+  resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge") as shape MergeSuggestionList else empty()
+  mutation merged as shape MergeReply refreshes roomList, mergeSuggestionList then afterMerge
+  // those whose chats are all still unmerged.
+  derive mergeSuggestionsShown = mergeSuggestionList.owner == session.userId ? mergeSuggestionList.suggestions.filter(s => s.rooms.filter(id => roomList.rooms.filter(r => r.id == id and r.merge == "").length > 0).length == s.rooms.length) : []
   // the chats a merge may take: not merged, those picked first, then the newest first; the search keeps those whose name holds it.
   derive mergeShown = roomList.rooms.filter(r => r.merge == "" and (mergePicked.includes(r.id) or mergeQuery.trim() == "" or r.name.toLowerCase().includes(mergeQuery.trim().toLowerCase())))
   derive mergeCandidates = mergeShown.filter(r => mergePicked.includes(r.id)).concat(mergeShown.filter(r => not mergePicked.includes(r.id))).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
@@ -31,6 +35,15 @@ members Multiplexer
     selecting = false
     selectedChats = []
     nav = push(nav, path("merge"))
+  // a suggestion fills the sheet: its chats picked, the newest naming the merge and its default. The merge waits for Merge.
+  action pickMergeSuggestion(id: string)
+    match first(mergeSuggestionsShown.filter(s => s.defaultRoom == id))
+      case some(s)
+        mergePicked = s.rooms
+        mergeName = s.name
+        mergeDefault = s.defaultRoom
+      case none
+        haptic("error")
   action typeMergeName(v: string)
     mergeName = v
   action typeMergeQuery(v: string)

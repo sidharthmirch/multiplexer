@@ -244,6 +244,12 @@ final class Matrix: ExactModule {
                         if request["op"] as? String == "pin" { try await account.pin(roomId: roomId) } else { try await account.unpin(roomId: roomId) }
                     }
                     reply.send(["ok": true])
+                case "mergeSuggestions":
+                    // Merge Chats' suggestions (MatrixCore's Merges.swift): read from the loaded rooms; nothing is changed.
+                    let account = try await signedIn()
+                    reply.send(["suggestions": await account.mergeSuggestions().map {
+                        ["name": $0.name, "defaultRoom": $0.defaultRoom, "rooms": $0.rooms] as [String: Any]
+                    }])
                 case "merge", "unmerge", "editMerge":
                     // Merge Chats (MatrixCore's Merges.swift): kept in the account's data.
                     let account = try await signedIn()
