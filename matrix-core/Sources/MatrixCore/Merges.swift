@@ -84,6 +84,60 @@ enum MergeStore {
     }
 }
 
+/// Chats that look like one person's on two or more networks, offered to Merge Chats (no state: each
+/// call reads the rooms as they are).
+public struct MergeSuggestion: Equatable, Sendable {
+    public var name: String
+    public var defaultRoom: String
+    public var rooms: [String]
+
+    public init(name: String, defaultRoom: String, rooms: [String]) {
+        self.name = name
+        self.defaultRoom = defaultRoom
+        self.rooms = rooms
+    }
+}
+
+/// Which unmerged one-to-one chats share a phone number (`PhoneNumber.same`) on at least two networks.
+enum MergeSuggestions {
+    /// A group's rooms newest first; its newest names it and is its default. Groups newest first.
+    static func suggest(_ rooms: [RoomSummary]) -> [MergeSuggestion] {
+        let eligible = rooms.filter { $0.isOneToOne && $0.mergeId == nil && $0.foldedInto == nil && !$0.isHidden && !$0.phones.isEmpty }
+            .sorted { ($0.lastTimestamp, $1.id) > ($1.lastTimestamp, $0.id) }
+        var parent = Array(eligible.indices)
+        func root(_ i: Int) -> Int {
+            var i = i
+            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
+            return i
+        }
+        // the last 7 digits file a room; only a number that is the same one joins rooms.
+        var byKey: [String: [Int]] = [:]
+        for (i, room) in eligible.enumerated() {
+            for key in Set(room.phones.compactMap(PhoneNumber.key)) { byKey[key, default: []].append(i) }
+        }
+        for members in byKey.values {
+            for (n, i) in members.enumerated() {
+                for j in members[(n + 1)...] where eligible[i].phones.contains(where: { a in eligible[j].phones.contains { PhoneNumber.same(a, $0) } }) {
+                    parent[root(i)] = root(j)
+                }
+            }
+        }
+        var groups: [Int: [RoomSummary]] = [:]
+        for (i, room) in eligible.enumerated() { groups[root(i), default: []].append(room) }
+        return groups.values.compactMap { group in
+            guard Set(group.map(\.network)).count >= 2, let newest = group.first else { return nil }
+            return MergeSuggestion(name: newest.name, defaultRoom: newest.id, rooms: group.map(\.id))
+        }.sorted { a, b in
+            let (x, y) = (newest(a, in: eligible), newest(b, in: eligible))
+            return x != y ? x > y : a.defaultRoom < b.defaultRoom
+        }
+    }
+
+    private static func newest(_ s: MergeSuggestion, in rooms: [RoomSummary]) -> UInt64 {
+        rooms.first { $0.id == s.defaultRoom }?.lastTimestamp ?? 0
+    }
+}
+
 /// A room of a merged chat, and its network.
 public struct MergedRoom: Equatable, Sendable {
     public var id: String
@@ -166,6 +220,12 @@ extension MatrixAccount {
         guard chatId.hasPrefix(MergeStore.prefix) else { return [chatId] }
         let key = String(chatId.dropFirst(MergeStore.prefix.count))
         return await merges().first { $0.id == key }?.rooms ?? []
+    }
+
+    /// Chats on two or more networks that share a phone number, from the rooms already loaded (after
+    /// contact names and merges: a merged or deleted chat is not offered). No request is made.
+    public func mergeSuggestions() async -> [MergeSuggestion] {
+        MergeSuggestions.suggest((try? await roomsForSearch()) ?? [])
     }
 
     /// Each merge's rooms folded into one chat (`MergeStore.fold`).

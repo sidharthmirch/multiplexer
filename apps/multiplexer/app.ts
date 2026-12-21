@@ -578,6 +578,19 @@ const sources: Sources = {
     const result = await native.later({ op: 'labels' }) as { labels: Result<'loadLabels'>['labels'] };
     return { owner: userId, labels: result.labels };
   },
+  // Merge Chats' suggestions, read only while its sheet is open; any failure is no suggestion.
+  loadMergeSuggestions: async ([userId, active], _store, _storage, native): Promise<Result<'loadMergeSuggestions'>> => {
+    if (userId === '' || !active || !native?.available) return { owner: userId, suggestions: [] };
+    native.watch('rooms');
+    try {
+      const { suggestions } = await native.later({ op: 'mergeSuggestions' }) as { suggestions?: unknown };
+      return { owner: userId, suggestions: (Array.isArray(suggestions) ? suggestions : []).flatMap(s =>
+        typeof s?.name === 'string' && typeof s.defaultRoom === 'string' && Array.isArray(s.rooms) && s.rooms.length >= 2 &&
+          s.rooms.every((id: unknown) => typeof id === 'string') ? [{ name: s.name, defaultRoom: s.defaultRoom, rooms: s.rooms }] : []) };
+    } catch {
+      return { owner: userId, suggestions: [] };
+    }
+  },
   editLabel: async ([id, name], _store, _storage, native): Promise<Result<'editLabel'>> =>
     await native!.later({ op: 'label', action: id === '' ? 'create' : 'rename', id, name }) as Result<'editLabel'>,
   assignLabel: async ([id, rooms, included], _store, _storage, native): Promise<Result<'assignLabel'>> =>

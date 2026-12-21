@@ -1697,8 +1697,8 @@ component Multiplexer
             refused=laterRefused, choices=false, monday=false, choose=pickLater, pick=pickLater, close=closeLater, save=saveLater)
         // Merge Chats' sheet (merge.contract).
         if e.name == "merge"
-          MergeSheet(appearance=appearance, route=`${e.id}`, chats=mergeCandidates, picked=mergePicked, name=mergeName, defaultRoom=mergeDefault,
-            query=mergeQuery, saving=pending(merged), typeName=typeMergeName, typeQuery=typeMergeQuery, toggle=toggleMergePick,
+          MergeSheet(appearance=appearance, route=`${e.id}`, chats=mergeCandidates, suggestions=mergeSuggestionsShown, picked=mergePicked, name=mergeName, defaultRoom=mergeDefault,
+            query=mergeQuery, saving=pending(merged), pickSuggestion=pickMergeSuggestion, typeName=typeMergeName, typeQuery=typeMergeQuery, toggle=toggleMergePick,
             chooseDefault=chooseMergeDefault, close=closeMergeSheet, save=saveMerge)
         // Remind Me's time: Send Later's set times, or one picked.
         if e.name == "remind"
