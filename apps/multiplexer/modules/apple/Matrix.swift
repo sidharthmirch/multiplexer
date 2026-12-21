@@ -100,12 +100,12 @@ final class Matrix: ExactModule {
     @MainActor lazy var downloads = MediaDownloads(cache: context.cache)
     @MainActor func didClearMedia() {
         shownThumbnails = shownThumbnails.filter { $0.value.hasPrefix("app:/tmp/") }
-        failedDownloads.removeAll()
+        fetches.forgetFailures()
     }
     // downloaded pictures, videos and audio, separate from upload staging.
     var media: URL { context.cache.appendingPathComponent("matrix-media", isDirectory: true) }
-    /// Thumbnails on their way, and ones that failed (not tried again until the next launch).
-    private var downloading: Set<String> = [], failedDownloads: Set<String> = []
+    /// Thumbnails on their way, and ones that failed.
+    @MainActor private lazy var fetches = FileFetches()
     /// Each photo's last thumbnail shown, by room and message: a photo this device sent keeps it
     /// while the server's copy, under a new name, comes from the cache.
     private var shownThumbnails: [String: String] = [:]
@@ -165,7 +165,7 @@ final class Matrix: ExactModule {
                     #else
                     let active = true, visible = true
                     #endif
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms") },
+                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms:pictures") },
                                 "unread": inbox.unreadChats, "active": active, "visible": visible,
                                 "now": UInt64(Date().timeIntervalSince1970 * 1000)])
                 case "rooms":
@@ -191,14 +191,14 @@ final class Matrix: ExactModule {
                     let inbox = community != nil ? all.on(community: community) : all.on(network: network.isEmpty ? nil : network)
                     let rooms = inbox.chats
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms") },
+                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms:pictures") },
                        "pinned": inbox.pinned.map(\.id), "unread": inbox.unreadChats,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
                        "networks": inbox.networks.map { ["network": $0.network, "unread": $0.unread] },
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread,
-                            "avatar": cached(c.avatarName, topic: "rooms") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
+                            "avatar": cached(c.avatarName, topic: "rooms:pictures") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
                 case "labels", "label":
                     reply.send(try await labelRequest(request))
                 case "listShown":
@@ -281,7 +281,7 @@ final class Matrix: ExactModule {
                     let requests = try await account.requests()
                     reply.send(["requests": requests.map { r in
                         ["id": r.id, "name": r.name, "isDirect": r.isDirect, "inviterId": r.inviterId, "inviterName": r.inviterName,
-                         "avatar": cached(r.avatarName, topic: "rooms") { _ = try await account.avatarFile(roomId: r.id, directory: self.media) }] }])
+                         "avatar": cached(r.avatarName, topic: "rooms:pictures") { _ = try await account.avatarFile(roomId: r.id, directory: self.media) }] }])
                 case "answerRequest":
                     // Accept joins the chat; Decline refuses the invite. A drive answers only a test user's.
                     let roomId = request["roomId"] as? String ?? "", account = try await signedIn()
@@ -976,20 +976,13 @@ final class Matrix: ExactModule {
         cached(name, topic: topic(change), origin: origin, fetch: fetch)
     }
 
-    /// The same, telling app.ts's sources that watch `topic` (`rooms`, `thread:<room id>`, `search`, `info:<room id>`).
+    /// One fetch per file wakes every source waiting for it.
     @MainActor func cached(_ name: String, topic: String, origin: MediaOrigin? = nil, fetch: @escaping () async throws -> Void) -> String {
         guard !name.isEmpty else { return "" }
         if FileManager.default.fileExists(atPath: media.appendingPathComponent(name).path) { return "app:/cache/matrix-media/\(name)" }
-        guard !failedDownloads.contains(name), downloading.insert(name).inserted else { return "" }
-        Task { @MainActor in
-            do {
-                try await fetch()
-                downloads.downloaded(media.appendingPathComponent(name), origin: origin)
-                changed(topic: topic)
-            } catch {
-                failedDownloads.insert(name)
-            }
-            downloading.remove(name)
+        fetches.ask(name, topic: topic, fetch: fetch) { [self] topics in
+            downloads.downloaded(media.appendingPathComponent(name), origin: origin)
+            for topic in topics { changed(topic: topic) }
         }
         return ""
     }
@@ -1012,7 +1005,7 @@ final class Matrix: ExactModule {
                 guard let self else { return }
                 let topics = changedTopics
                 changedTopics = []
-                topics.forEach(context.changed)
+                FileFetches.uncovered(topics).forEach(context.changed)
             }
         }
         changedTopics.insert(topic)
