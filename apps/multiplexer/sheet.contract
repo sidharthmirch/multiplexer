@@ -103,6 +103,7 @@ component InboxSheet
     newSpace: action
     overrides: InboxOverride[]
     changeScope: action
+    scopeFailed: bool
     // messages waiting on the server, and the list of them (Send Later).
     scheduled: number
     openScheduled: action
@@ -128,6 +129,8 @@ component InboxSheet
     // up and down only, as the chat list (R01).
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
+        if scopeFailed
+          text "Settings didn’t finish syncing. Choose the option again to retry." color="-exact-system-red"
         SheetRow(rounded=false, picture="symbol:icon.tray", logo=false, name="Inbox", unread=unread, noun="unread", chosen=(list == "inbox" and chosen == "" and community == ""),
           value="inbox", choose=chooseList, largeText=largeText, identifier="inboxes-inbox")
         SheetRow(rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
@@ -182,7 +185,10 @@ component ScopeChoices
     changeScope: action
   view
     for mode in ["default", "all", "none", "dms"] key=mode
-      button press=changeScope(kind, scopeId, mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
+      button press=changeScope(kind, scopeId, "inbox", mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
         if mode == current
           image "symbol:checkmark"
         text (mode == "default" ? "Inbox: Default" : mode == "all" ? "Inbox: All" : mode == "none" ? "Inbox: None" : "Inbox: DMs")
+    for mode in ["inherit", "muted", "unmuted"] key=mode
+      button press=changeScope(kind, scopeId, "mute", mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
+        text (mode == "inherit" ? "Mute: Default" : mode == "muted" ? "Mute: On" : "Mute: Off")

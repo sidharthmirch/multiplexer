@@ -1273,8 +1273,8 @@ component Multiplexer
     haptic("selection")
   action openInboxes
     nav = push(nav, path("inboxes"))
-  action changeScope(kind: string, id: string, value: string)
-    send scopeChanged = setScope(kind, id, "inbox", value)
+  action changeScope(kind: string, id: string, field: string, value: string)
+    send scopeChanged = setScope(kind, id, field, value)
   action chooseNetwork(n: string)
     observe("inbox.network.selected")
     network = n
@@ -1792,7 +1792,7 @@ component Multiplexer
         if e.name == "inboxes"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
-            InboxSheet(overrides=roomList.inboxOverrides, changeScope=changeScope, labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
+            InboxSheet(overrides=roomList.inboxOverrides, scopeFailed=(failed(scopeChanged) and not pending(scopeChanged)), changeScope=changeScope, labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
               renameLabel=renameLabel, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=community, chooseCommunity=chooseCommunity,
               requests=requestsShown.length, openRequests=openRequests, newSpace=openNewSpace, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=network, choose=chooseNetwork,
@@ -1867,7 +1867,7 @@ component Multiplexer
           EditGroupSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=infoDraft, picked=(match first(infoPicked) { case some(f) => f.path, case none => "" }),
             saving=infoSaving, refused=groupRefused, type=typeInfoName, choose=choosePicture, pick=picturePicked, close=back, save=saveGroup)
         if e.name == "numberName"
-          NumberNameSheet(changeScope=changeScope, roomId=openRoom, appearance=appearance, route=`${e.id}`, label=openNumberLabel, hasCustomNumberName=openHasCustomNumberName, draft=customDraft, saving=infoSaving, refused=numberRefused,
+          NumberNameSheet(scopeFailed=(failed(scopeChanged) and not pending(scopeChanged)), changeScope=changeScope, roomId=openRoom, appearance=appearance, route=`${e.id}`, label=openNumberLabel, hasCustomNumberName=openHasCustomNumberName, draft=customDraft, saving=infoSaving, refused=numberRefused,
             type=typeCustomName, reset=resetNumberName, close=back, save=saveNumberName, current=scopeMode(roomList.inboxOverrides, "number", openRoom))
         if e.name == "customName"
           CustomNameSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=customDraft, saving=infoSaving, refused=customRefused, type=typeCustomName,

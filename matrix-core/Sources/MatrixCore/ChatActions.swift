@@ -21,6 +21,11 @@ extension MatrixAccount {
         let me = try client.userId()
         try await expecting(.muted, roomId, true) {
             let settings = await self.notificationSettings()
+            let server = PushRulesServer(session: try self.savedSession())
+            let exception = GroupMute.unmute(roomId).id
+            if try await server.snapshot().overrides.contains(where: { $0.id == exception }) {
+                try await server.apply([.delete(exception)])
+            }
             // the mute first: setting it removes the room's other rules, and a mention rule alone
             // would already read as muted.
             try await settings.setRoomNotificationMode(roomId: roomId, mode: .mute)
@@ -35,7 +40,7 @@ extension MatrixAccount {
 
     /// Unmutes a chat, muted here or elsewhere (a bridge mutes a chat muted on its network with a
     /// room rule that leaves mentions, which the sdk calls mentions only): the room's own rules go,
-    /// so it follows the account's default again. An archived chat stays archived until its next
+    /// so it follows the default unless a group needs an explicit exception. An archived chat stays archived until its next
     /// message.
     public func unmute(roomId: String, timeout: TimeInterval = 30) async throws {
         let target = try await room(roomId, timeout: timeout)
@@ -53,6 +58,19 @@ extension MatrixAccount {
                 try await settings.setRoomNotificationMode(roomId: roomId, mode: .allMessages)
             } else {
                 try await settings.restoreDefaultRoomNotificationMode(roomId: roomId)
+            }
+            let scopes = try await self.scopeSettings()
+            if scopes.hasMutes {
+                let group = try await self.groupMutes(self.roomsForSearch(), settings: scopes, current: .init())
+                if group.muted.contains(roomId) {
+                    let server = PushRulesServer(session: try self.savedSession())
+                    let rules = try await server.snapshot().overrides
+                    try await server.apply(GroupMute.explicitUnmute(roomId, current: rules))
+                } else {
+                    // Removing a bridge mute can expose a higher-tier unmute
+                    // that needs a room exception above a muted network.
+                    try await self.applyGroupMutes(scopes)
+                }
             }
         }
     }
@@ -163,7 +181,16 @@ extension MatrixAccount {
     /// Whether each chat is muted, then whether it is archived or deleted now: a mark holds only
     /// until a newer message, unless the chat is muted and that message is not our own.
     func fillChatStates(_ rooms: inout [RoomSummary]) async {
-        let quiet = await quietRooms()
+        var quiet = await quietRooms()
+        if let scopes = try? await scopeSettings(), scopes.hasMutes {
+            var merged = rooms
+            await fillMerges(&merged)
+            let stored = try? await client.accountData(eventType: "m.push_rules")
+            let snapshot = stored.flatMap { try? GroupMute.Snapshot(data: Data($0.utf8)) } ?? .init()
+            if let group = try? await groupMutes(merged, settings: scopes, current: snapshot) {
+                quiet.formUnion(group.muted)
+            }
+        }
         let marks = await chatMarks()
         var returned = false
         for i in rooms.indices {
@@ -207,7 +234,7 @@ extension MatrixAccount {
     }
 
     /// The push rule that keeps a muted chat's mentions; the room's own rules, so unmuting removes it.
-    static func mentionRule(_ roomId: String) -> String { "com.ramimaalouf.multiplexer.mention.\(roomId)" }
+    static func mentionRule(_ roomId: String) -> String { "com.ramimaalouf.multiplexer.mention.\(GroupMute.component(roomId))" }
 
     /// Shows `value` at once, writes it, and forgets it again if the server refused.
     private func expecting(_ field: ChatStates.Field, _ roomId: String, _ value: Bool,

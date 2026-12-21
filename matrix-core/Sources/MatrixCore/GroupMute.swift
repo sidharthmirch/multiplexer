@@ -1,0 +1,203 @@
+import Foundation
+
+enum GroupMute {
+    static let prefix = "com.ramimaalouf.multiplexer.group."
+    static let anchor = prefix + "anchor"
+    static let netAnchor = prefix + "net.anchor"
+    static let unmutePrefix = "com.ramimaalouf.multiplexer.unmute."
+
+    // Synapse rejects both slash characters even if URL escaped. Leave ordinary
+    // room IDs readable and reserve ~ for a collision-free encoded component.
+    static func component(_ value: String) -> String {
+        if !value.isEmpty && !value.hasPrefix("~") && !value.contains("/") && !value.contains("\\") {
+            return value
+        }
+        return "~" + value.utf8.map { String(format: "%02x", $0) }.joined()
+    }
+
+    typealias Object = [String: Any]
+    struct Rule: Equatable {
+        let id: String
+        let body: NSDictionary
+        var enabled: Bool
+
+        init(_ id: String, _ conditions: [Object], _ actions: [Any], enabled: Bool = true) {
+            self.id = id
+            body = ["conditions": conditions, "actions": actions]
+            self.enabled = enabled
+        }
+
+        var owned: Bool { id.hasPrefix(prefix) }
+        var isDefault: Bool { id.hasPrefix(".") }
+    }
+
+    struct Snapshot {
+        var overrides: [Rule] = []
+        var rooms: [String: ScopeSettings.Mute] = [:]
+        var explicit: [String: ScopeSettings.Mute] = [:]
+
+        init() {}
+        init(data: Data) throws {
+            guard let root = try JSONSerialization.jsonObject(with: data) as? Object,
+                  let global = root["global"] as? Object, let list = global["override"] as? [Object],
+                  let roomRules = global["room"] as? [Object] else { throw URLError(.cannotParseResponse) }
+            for (index, item) in (list + roomRules).enumerated() {
+                guard let id = item["rule_id"] as? String, let actions = item["actions"] as? [Any],
+                      let enabled = item["enabled"] as? Bool else { throw URLError(.cannotParseResponse) }
+                let mode: ScopeSettings.Mute = actions.contains { $0 as? String == "notify" } ? .unmuted : .muted
+                if index < list.count {
+                    let conditions = item["conditions"] as? [Object] ?? []
+                    let rule = Rule(id, conditions, actions, enabled: enabled)
+                    overrides.append(rule)
+                    if enabled, !rule.owned, !rule.isDefault, conditions.count == 1,
+                       let match = conditions.first, match["key"] as? String == "room_id",
+                       let room = (match["value"] ?? match["pattern"]) as? String,
+                       explicit[room] == nil {
+                        explicit[room] = mode
+                    }
+                } else if enabled {
+                    rooms[id] = mode
+                }
+            }
+        }
+
+        var unmuted: Set<String> {
+            Set(overrides.filter { $0.enabled && $0.id.hasPrefix(unmutePrefix) }.map(\.id))
+        }
+    }
+
+    static func roomMatch(_ id: String) -> Object {
+        // Exact equality, including literal glob characters. Keep these separate
+        // from the SDK's event_match room notification modes.
+        ["kind": "event_property_is", "key": "room_id", "value": id]
+    }
+
+    static func unmute(_ id: String) -> Rule {
+        Rule(unmutePrefix + component(id), [roomMatch(id)], ["notify"])
+    }
+
+    struct Desired {
+        var rooms: [Rule] = []
+        var networks: [Rule] = []
+        var muted = Set<String>()
+    }
+
+    static func desired(_ rooms: [RoomSummary], settings: ScopeSettings, labels: [ChatLabel],
+                        spaces: [String: [String]], user: String, current: Snapshot) -> Desired {
+        var result = Desired()
+        let mention: Object = ["kind": "event_property_contains", "key": "content.m\\.mentions.user_ids", "value": user]
+        let highlight: Object = ["set_tweak": "highlight", "value": true]
+        let networks = settings.mutedNetworks
+        let server = user.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
+        let exceptions = current.unmuted
+        for bridge in RoomNetwork.words where networks.contains(bridge.network) {
+            for word in bridge.words {
+                let sender: Object = ["kind": "event_match", "key": "sender", "pattern": "@\(word)_*:\(server)"]
+                result.networks.append(Rule(prefix + "net.mention." + component(word), [sender, mention], [highlight]))
+                result.networks.append(Rule(prefix + "net." + component(word), [sender], []))
+            }
+        }
+        for room in rooms where room.foldedInto == nil {
+            let ids = room.mergeRooms.isEmpty ? [room.id] : room.mergeRooms.map(\.id)
+            let memberships = ([room.id] + ids).flatMap { spaces[$0] ?? [] }
+            let mode = ScopeSettings.resolve(room, settings: settings, labelsOf: labels.filter { $0.contains(room) }.map(\.id),
+                                             spacesOf: memberships).mute
+            for id in ids {
+                let network = room.mergeRooms.first { $0.id == id }?.network ?? room.network
+                let covered = network != RoomNetwork.matrix && networks.contains(network)
+                let explicit = current.rooms[id]
+                let outcome = explicit ?? mode
+                if (current.explicit[id] ?? outcome) == .muted && !exceptions.contains(unmutePrefix + component(id)) {
+                    result.muted.insert(id)
+                }
+                // Room-kind rules (including bridge mutes) run below overrides.
+                // Mirror any exception to a sender rule above the network tier.
+                let key = component(id)
+                if outcome == .muted && !covered && mode != nil {
+                    result.rooms.append(Rule(prefix + "mention." + key, [roomMatch(id), mention], [highlight]))
+                    result.rooms.append(Rule(prefix + "room." + key, [roomMatch(id)], []))
+                } else if outcome == .unmuted && covered {
+                    result.rooms.append(Rule(prefix + "room." + key, [roomMatch(id)], ["notify"]))
+                }
+            }
+        }
+        return result
+    }
+
+    enum Position: Equatable { case after(String), before(String) }
+    enum Operation: Equatable {
+        case put(Rule, Position)
+        case enable(String, Bool)
+        case delete(String)
+    }
+
+    // Never use the master rule, which precedes user overrides. If the server
+    // rejects a default as a reference, propagate the error instead of silently
+    // retrying an unpositioned PUT.
+    static func firstDefault(_ rules: [Rule]) -> String {
+        rules.first { $0.isDefault && $0.id != ".m.rule.master" }?.id ?? ".m.rule.suppress_notices"
+    }
+
+    static func explicitUnmute(_ id: String, current: [Rule]) -> [Operation] {
+        let rule = unmute(id)
+        let users = current.filter { !$0.isDefault }
+        if let first = users.first, first.id == rule.id, first.body == rule.body {
+            return first.enabled ? [] : [.enable(rule.id, true)]
+        }
+        let next = users.first { $0.id != rule.id }
+        var ops: [Operation] = []
+        let old = users.first { $0.id == rule.id }
+        ops.append(.put(rule, .before(next?.id ?? firstDefault(current))))
+        if old?.enabled == false { ops.append(.enable(rule.id, true)) }
+        return ops
+    }
+
+    static func clearGroupMutes(_ rules: [Rule]) -> [Operation] {
+        rules.filter(\.owned).reversed().map { .delete($0.id) }
+    }
+
+    static func plan(_ desired: Desired, current: [Rule]) -> [Operation] {
+        guard !desired.rooms.isEmpty || !desired.networks.isEmpty else { return clearGroupMutes(current) }
+        // Anchors cannot match an event even between creation and disabling.
+        let impossible: Object = ["kind": "event_match", "key": "room_id", "pattern": "invalid"]
+        let top = Rule(anchor, [impossible], [], enabled: false)
+        let net = Rule(netAnchor, [impossible], [], enabled: false)
+        let wanted = Set(([top, net] + desired.rooms + desired.networks).map(\.id))
+        var list = current.filter { !$0.isDefault }
+        var ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
+        list.removeAll { $0.owned && !wanted.contains($0.id) }
+
+        func ensure(_ rule: Rule, after parent: String?, before boundary: String? = nil) {
+            let old = list.firstIndex { $0.id == rule.id }
+            let start = parent.flatMap { p in list.firstIndex { $0.id == p } }.map { $0 + 1 } ?? 0
+            let end = boundary.flatMap { b in list.firstIndex { $0.id == b } } ?? list.count
+            let enabled = old.map { list[$0].enabled } ?? true
+            if old.map({ $0 < start || $0 >= end || list[$0].body != rule.body }) ?? true {
+                if let old { list.remove(at: old) }
+                if let parent, let i = list.firstIndex(where: { $0.id == parent }) {
+                    ops.append(.put(rule, .after(parent)))
+                    list.insert(rule, at: i + 1)
+                } else {
+                    ops.append(.put(rule, .before(list.first?.id ?? firstDefault(current))))
+                    list.insert(rule, at: 0)
+                }
+            }
+            if enabled != rule.enabled { ops.append(.enable(rule.id, rule.enabled)) }
+        }
+        ensure(top, after: list.last { !$0.owned }?.id)
+        ensure(net, after: anchor)
+        // Repeated inserts after the same parent reverse insertion order.
+        // Independent pairs can stay in any order, even after room recency changes.
+        func tier(_ rules: [Rule], _ parent: String, _ boundary: String?) {
+            var sibling: String?
+            for rule in rules.reversed() {
+                let mention = rule.id.hasPrefix(prefix + "mention.") || rule.id.hasPrefix(prefix + "net.mention.")
+                ensure(rule, after: parent, before: mention ? sibling : boundary)
+                sibling = rule.id
+            }
+        }
+        tier(desired.rooms, anchor, netAnchor)
+        tier(desired.networks, netAnchor, nil)
+        return ops
+    }
+}

@@ -13,7 +13,7 @@ test('the number-name sheet shows reset only for a custom number name', () => {
   expect(sheet).toMatch(/if hasCustomNumberName\s+section\s+button press=reset [^\r\n]*testId="number-reset"/);
   const app = contract('app');
   expect(app).toContain('case some(r) => r.hasCustomNumberName, case none => false');
-  expect(app).toMatch(/NumberNameSheet\([^)]*hasCustomNumberName=openHasCustomNumberName[^)]*reset=resetNumberName/);
+  expect(app).toMatch(/NumberNameSheet\([\s\S]*?hasCustomNumberName=openHasCustomNumberName[\s\S]*?reset=resetNumberName/);
   const actions = contract('info-members');
   expect(actions).toMatch(/action editNumber\s+customDraft = openHasCustomNumberName \? openNumberLabel : ""/);
   expect(actions).toMatch(/action resetNumberName\s+infoAsked = true\s+send numberNamed = nameNumber\(openRoom, ""\)/);

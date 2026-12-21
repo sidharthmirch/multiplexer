@@ -223,3 +223,26 @@ test('scope choices send only the inbox field and preserve native visibility on 
   expect(calls).toEqual([{ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'none' }]);
   expect((await answer('loadRoomsByRecency', ['owner', 'all'], ...params)).rooms[0].inboxHidden).toBe(true);
 });
+
+test('notification choices use the mute field for every scope', async () => {
+  const calls: unknown[] = [];
+  const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };
+  const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
+  const info = await Bun.file(new URL('./info.contract', import.meta.url)).text();
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  expect(app).toContain('setScope(kind, id, field, value)');
+  expect(sheet).toContain('changeScope(kind, scopeId, "mute", mode)');
+  expect(sheet).toContain('changeScope(kind, scopeId, "inbox", mode)');
+  const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
+  expect(number).not.toContain('popover');
+  expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
+  expect(number).toContain('press=changeScope("number", roomId, "mute", mode)');
+  for (const kind of ['network', 'number', 'label', 'space']) {
+    if (kind !== 'number') expect(sheet).toContain('ScopeChoices(kind="' + kind + '"');
+    for (const value of ['inherit', 'muted', 'unmuted']) {
+      expect(sheet).toContain('"' + value + '"');
+      await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);
+      expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
+    }
+  }
+});
