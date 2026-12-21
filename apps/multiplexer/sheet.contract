@@ -102,6 +102,7 @@ component InboxSheet
     // the chats this account is invited to, and the list of them (Requests).
     requests: number
     openRequests: action
+    openSettings: action
     newSpace: action
     editSpace: action
     manageChats: action
@@ -167,7 +168,7 @@ component InboxSheet
             SheetRow(rounded=false, picture=`assets/networks/${n.network}.svg`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
               chosen=(chosen == n.network), value=n.network, choose=choose, largeText=largeText, identifier=`inboxes-${n.network}`)
         // the communities after the networks, by name, as Beeper lists WhatsApp's; one with no
-        // picture shows the people symbol. The gear, New Space and Edit come under the rows.
+        // picture shows the people symbol.
         for c in communities key=c.id
           row align-items="center"
             column flex=1 min-width=0
@@ -176,8 +177,16 @@ component InboxSheet
                 identifier=`inboxes-community-${c.id}`)
             button popovertarget=`space-menu-${c.id}` width=44 height=44 aria-label=`Options for ${c.name}` testId=`space-menu-button-${c.id}`
               image "symbol:ellipsis"
-        SheetRow(rounded=false, picture="symbol:add", logo=false, name="New Space", unread=0, noun="", chosen=false,
-          value="new", choose=newSpace, largeText=largeText, identifier="inboxes-new-space")
+    row flex-shrink=0 flex-direction=(largeText ? "column" : "row") gap=4 padding="4px 10px"
+      border-top="1px solid -exact-separator" padding-bottom="calc(4px + env(safe-area-inset-bottom))"
+      button appearance="none" press=openSettings aria-label="Settings" testId="inboxes-settings"
+        display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
+        image "symbol:settings" font-size=22 color="-exact-label" aria-hidden=true
+        text "Settings" font="-exact-body" color="-exact-label"
+      button appearance="none" press=newSpace("new") aria-label="New Space" testId="inboxes-new-space"
+        display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
+        image "symbol:add" font-size=22 color="-exact-label" aria-hidden=true
+        text "New Space" font="-exact-body" color="-exact-label"
 
 shape InboxOverride
   kind: string
