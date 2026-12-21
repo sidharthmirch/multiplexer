@@ -400,6 +400,16 @@ test('scope choices send only the inbox field and preserve native visibility on 
   expect(calls[1]).toEqual({ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'default' });
 });
 
+test('label and network popover wrappers stretch across the filter sheet', async () => {
+  const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
+  for (const menu of ['label', 'network']) {
+    const wrapper = sheet.split('\n').find(line => line.includes('view contextPopover=`' + menu + '-menu-'));
+    expect(wrapper).toContain('display="flex"');
+    expect(wrapper).toContain('flex-direction="column"');
+    expect(wrapper).toContain('width="100%"');
+  }
+});
+
 test('notification choices use the mute field for every scope', async () => {
   const calls: unknown[] = [];
   const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };
