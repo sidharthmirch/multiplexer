@@ -16,6 +16,7 @@ shape Room
   // the chat's own name, which everyone sees; name is yours when you gave it one (B20).
   roomName: string
   numberLabel: string
+  hasCustomNumberName: bool
   isDirect: bool
   lastMessage: string
   lastSender: string

@@ -79,6 +79,7 @@ public struct RoomSummary: Equatable, Sendable {
     // Native only. The UI gets just the masked or user-provided label.
     var receiver = ""
     public var numberLabel = ""
+    public var hasCustomNumberName = false
     /// Pinned (`MatrixAccount.pin`): it shows above the list, not in it.
     public var isPinned: Bool = false
     /// The pin's place among the pinned chats, from 0 to 1; nil when it has none.

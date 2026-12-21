@@ -761,7 +761,8 @@ final class Matrix: ExactModule {
     /// A chat as app.ts takes it; `listed`: the list shows it. Its picture, once downloaded,
     /// tells `topic`.
     @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = [], inboxHidden: Bool = false) -> [String: Any] {
-        ["inboxHidden": inboxHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
+        ["inboxHidden": inboxHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel,
+         "hasCustomNumberName": room.hasCustomNumberName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
          "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",

@@ -76,3 +76,10 @@ checkout took seconds and let the isolated compiler check pass with zero errors.
 The same cache permission error recurred on 2026-12-20 at `94b8671` in another
 restricted app worktree. `EXACT2` located the framework, and a worktree-local
 `CARGO_BUILD_TARGET_DIR` let the full contract build and type check pass.
+
+## Evidence (2026-12-20, Windows)
+
+`EXACT2` let the launcher find the local framework, while the declared package paths
+still pointed outside the isolated worktree. The prebuilt Contract compiler reported
+that `@exact/clipboard` was declared and not installed. Copying the framework packages
+into the worktree's `node_modules` let Contract build and type generation pass.

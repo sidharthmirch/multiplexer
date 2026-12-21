@@ -162,7 +162,7 @@ members Multiplexer
     infoAsked = false
     nav = push(nav, path("editInfo", openRoom))
   action editNumber
-    customDraft = openNumberLabel.startsWith("WhatsApp ··") or openNumberLabel.startsWith("WhatsApp #") ? "" : openNumberLabel
+    customDraft = openHasCustomNumberName ? openNumberLabel : ""
     infoAsked = false
     nav = push(nav, path("numberName", openRoom))
   action customize

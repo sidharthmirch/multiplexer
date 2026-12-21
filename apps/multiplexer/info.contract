@@ -610,6 +610,7 @@ component NumberNameSheet
     appearance: Appearance
     route: string
     label: string
+    hasCustomNumberName: bool
     draft: string
     saving: bool
     refused: bool
@@ -635,7 +636,7 @@ component NumberNameSheet
           text "Show in Inbox"
         footer
           text "Applies to direct chats on this number."
-      if label != ""
+      if hasCustomNumberName
         section
           button press=reset destructive=true disabled=saving testId="number-reset"
             text "Use Number Instead"
