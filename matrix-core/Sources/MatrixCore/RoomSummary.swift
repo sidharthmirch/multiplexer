@@ -15,6 +15,12 @@ public struct RoomSummary: Equatable, Sendable {
     var channelSenders: Set<String> = []
     public var lastSenderName: String
     public var lastIsOwn: Bool
+    /// What the newest message is, for a small icon before its line: `photo`, `video`, `voice`,
+    /// `audio`, `file`, `location`, `sticker` or `poll`; "" for text and anything else.
+    public var lastKind: String = ""
+    /// The newest message sender's picture as a media url (`MatrixAccount.pictureFile`); "" when
+    /// unknown. It comes with the latest event: no extra request. Native only.
+    public var lastSenderPicture: String = ""
     /// Milliseconds since 1970; 0 when the room has no message.
     public var lastTimestamp: UInt64
     /// The receipt of an own newest message: "sent" (the server has it), "delivered" (its open chat
@@ -64,4 +70,21 @@ public struct RoomSummary: Equatable, Sendable {
     public var opens: String? = nil
     /// A room shown inside a merged chat (this merge's id): it is in no list of its own.
     public var foldedInto: String? = nil
+}
+
+extension RoomSummary {
+    /// Shows a message as the newest: its line, kind and sender (and the sender's picture, if the
+    /// event carried it); every field the preview shows is replaced together.
+    mutating func showLast(message: String, kind: String, senderName: String, senderPicture: String, isOwn: Bool) {
+        lastMessage = message
+        lastKind = kind
+        lastSenderName = senderName
+        lastSenderPicture = senderPicture
+        lastIsOwn = isOwn
+    }
+
+    /// Shows "Message deleted" as the newest: it has no kind, and no picture of its sender.
+    mutating func showDeleted(senderName: String, isOwn: Bool) {
+        showLast(message: "Message deleted", kind: "", senderName: senderName, senderPicture: "", isOwn: isOwn)
+    }
 }

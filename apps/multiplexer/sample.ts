@@ -50,7 +50,7 @@ export function sampleInbox(active: boolean, now: number): Result<'sampleInbox'>
     const lastIsOwn = lines.length % 2 === 0;
     inbox.rooms.push({
       id, name, roomName: name, numberLabel: '', hasCustomNumberName: false, isDirect: !sender, lastMessage: lines[lines.length - 1],
-      lastSender: lastIsOwn ? 'You' : sender ?? name, lastIsOwn, lastStatus: lastIsOwn ? 'seen' : '',
+      lastSender: lastIsOwn ? 'You' : sender ?? name, lastIsOwn, lastStatus: lastIsOwn ? 'seen' : '', lastKind: '', lastSenderAvatar: '',
       lastTime, avatar: '', initials: name.split(' ').slice(0, 2).map(word => word[0]).join('').toUpperCase(),
       unread: unread ?? 0, network, spaces: [], inboxHidden: false, listed: true, markedUnread: false, muted: false, mentions: 0,
       lowPriority: false, archived: false, reminder: 0, networks: [network], open: id, merge: '', mergeRooms: [], mergeDefault: '', mergeAlways: false,

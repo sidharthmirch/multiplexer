@@ -616,6 +616,8 @@ const sources: Sources = {
           room.hasCustomNumberName = room.hasCustomNumberName === true;
           room.mergeDefault = typeof room.mergeDefault === 'string' ? room.mergeDefault : '';
           room.mergeAlways = room.mergeAlways === true;
+          room.lastKind = typeof room.lastKind === 'string' ? room.lastKind : '';
+          room.lastSenderAvatar = typeof room.lastSenderAvatar === 'string' ? room.lastSenderAvatar : '';
         }
         return { ...saved, connectionNotice: '',
           networks: (saved.networks ?? []).map(n => ({ ...n, disconnected: n.disconnected === true })),

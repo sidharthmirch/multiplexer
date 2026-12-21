@@ -130,9 +130,7 @@ extension RoomSummary {
     /// resolved time so the deletion alone does not move the chat.
     mutating func fillDeleted(_ newest: Message) {
         guard newest.isDeleted, newest.timestamp >= lastTimestamp else { return }
-        lastMessage = "Message deleted"
-        lastSenderName = !newest.isOwn && channelSenders.contains(newest.sender) ? "" : newest.senderName
-        lastIsOwn = newest.isOwn
+        showDeleted(senderName: !newest.isOwn && channelSenders.contains(newest.sender) ? "" : newest.senderName, isOwn: newest.isOwn)
     }
 }
 
