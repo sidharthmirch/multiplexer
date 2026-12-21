@@ -9,8 +9,9 @@ struct PushRulesServer {
     static func endpoint(_ base: URL, id: String? = nil, position: GroupMute.Position? = nil,
                          enabled: Bool = false) throws -> URL {
         guard var url = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         func escape(_ text: String) -> String {
-            text.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~")))!
+            text.addingPercentEncoding(withAllowedCharacters: unreserved)!
         }
         if !url.percentEncodedPath.hasSuffix("/") { url.percentEncodedPath += "/" }
         url.percentEncodedPath += "_matrix/client/v3/pushrules/"
@@ -29,7 +30,8 @@ struct PushRulesServer {
         let method: String
         let status: Int
         var errorDescription: String? {
-            "Notification rules could not finish syncing (\(method), HTTP \(status)). Retry the change."
+            if status == 401 { return "Your session has expired. Sign in again to sync notification rules." }
+            return "Notification rules could not finish syncing (\(method), HTTP \(status)). Retry the change."
         }
     }
 
