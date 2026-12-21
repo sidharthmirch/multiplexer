@@ -607,6 +607,7 @@ component NumberNameSheet
   props
     roomId: string
     changeScope: action
+    scopeFailed: bool
     appearance: Appearance
     route: string
     label: string
@@ -632,9 +633,9 @@ component NumberNameSheet
             color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="number-footer"
       section
         button popovertarget="number-inbox" testId="number-show-in-inbox"
-          text "Show in Inbox"
+          text "Show in Inbox and Notifications"
         footer
-          text "Applies to direct chats on this number."
+          text (scopeFailed ? "Settings didn’t finish syncing. Choose the option again to retry." : "Applies to direct chats on this number.")
       if label != ""
         section
           button press=reset destructive=true disabled=saving testId="number-reset"

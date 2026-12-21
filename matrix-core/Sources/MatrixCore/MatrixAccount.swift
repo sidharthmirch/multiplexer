@@ -273,10 +273,10 @@ public final class MatrixAccount: @unchecked Sendable {
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
+        await fillNumbers(&rooms)
         await fillChatStates(&rooms)
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
-        await fillNumbers(&rooms)
         await fillMerges(&rooms)
         lock.withLock { lastRooms = rooms }
         return rooms
