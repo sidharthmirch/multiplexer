@@ -133,7 +133,7 @@ component InboxSheet
         SheetRow(rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
           value="archive", choose=chooseList, largeText=largeText, identifier="inboxes-archive")
         for l in labels key=l.id
-          view contextPopover=`label-menu-${l.id}`
+          view contextPopover=`label-menu-${l.id}` display="flex" flex-direction="column" width="100%"
             SheetRow(rounded=false, picture="symbol:icon.tag", logo=false, name=l.name, unread=l.unread, noun="unread", chosen=(activeLabel == l.id),
               value=l.id, choose=chooseLabel, largeText=largeText, identifier=`label-filter-${l.id}`)
         SheetRow(rounded=false, picture="symbol:add", logo=false, name="Create Label", unread=0, noun="", chosen=false,
@@ -150,7 +150,7 @@ component InboxSheet
         SheetRow(rounded=false, picture="symbol:icon.arrow-down-circle", logo=false, name="Low Priority", unread=lowPriorityUnread, noun="unread",
           chosen=(list == "lowPriority"), value="lowPriority", choose=chooseList, largeText=largeText, identifier="inboxes-low-priority")
         for n in networks key=n.network
-          view contextPopover=`network-menu-${n.network}`
+          view contextPopover=`network-menu-${n.network}` display="flex" flex-direction="column" width="100%"
             SheetRow(rounded=false, picture=`assets/networks/${n.network}.svg`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
               chosen=(chosen == n.network), value=n.network, choose=choose, largeText=largeText, identifier=`inboxes-${n.network}`)
         // the communities after the networks, by name, as Beeper lists WhatsApp's; one with no
