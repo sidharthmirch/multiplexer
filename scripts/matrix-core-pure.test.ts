@@ -1,17 +1,20 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-test.skipIf(process.platform !== 'darwin')('MatrixCore mute, scope, and expiry XCTest cases run offline', () => {
+const platform = process.platform === 'darwin' && Bun.which('xcrun')
+  ? Bun.spawnSync(['xcrun', '--show-sdk-platform-path', '--sdk', 'macosx'])
+  : null;
+const platformPath = platform?.exitCode === 0 ? platform.stdout.toString().trim() : '';
+const frameworks = join(platformPath, 'Developer/Library/Frameworks');
+const libraries = join(platformPath, 'Developer/usr/lib');
+const hasXCTest = platformPath !== '' && existsSync(join(frameworks, 'XCTest.framework/XCTest'));
+
+test.skipIf(!hasXCTest)('MatrixCore mute, scope, and expiry XCTest cases run offline', () => {
   const core = resolve(import.meta.dir, '../matrix-core');
   const directory = mkdtempSync(join(tmpdir(), 'mux-matrix-core-pure-'));
   try {
-    const platform = Bun.spawnSync(['xcrun', '--sdk', 'macosx', '--show-sdk-platform-path']);
-    if (platform.exitCode !== 0) throw new Error(platform.stderr.toString());
-    const developer = join(platform.stdout.toString().trim(), 'Developer');
-    const frameworks = join(developer, 'Library/Frameworks');
-    const libraries = join(developer, 'usr/lib');
     const swiftc = ['xcrun', '--sdk', 'macosx', 'swiftc', '-module-cache-path', join(directory, 'cache')];
 
     // The Exact build compiles the bindings in the same module, so canImport alone
