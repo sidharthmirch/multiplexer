@@ -3,7 +3,6 @@ use Appearance from "./appearance.contract"
 // picture, name and network, four buttons (Search, Archive or Unpin, Low Priority, More), the
 // chat's newest photos and videos, and its members; Edit renames the group or gives it a name
 // only you see. The state and actions are info-members.contract's.
-use ScopeChoices from "./sheet.contract"
 use Face from "./bubble.contract"
 use networkName from "./network.contract"
 use deleteMessage from "./inbox.contract"
@@ -640,8 +639,6 @@ component NumberNameSheet
   view
     InfoSheetFrame(appearance=appearance, route=route, title="Name This Number", done="Save", canSave=(draft.trim() != "" and draft.trim() != label), saving=saving,
       close=close, save=save)
-      column id="number-inbox" popover="auto" role="menu"
-        ScopeChoices(kind="number", scopeId=roomId, current=current, currentMute=currentMute, menu="number-inbox", changeScope=changeScope)
       list id="info-sheet" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
         section
           header
@@ -652,8 +649,21 @@ component NumberNameSheet
             text (refused ? "That name didn’t save. Try again." : "Only you see this name. It applies to every chat on this WhatsApp number.")
               color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="number-footer"
         section
-          button popovertarget="number-inbox" testId="number-show-in-inbox"
+          header
             text "Show in Inbox"
+          for mode in ["default", "all", "none", "dms"] key=mode
+            button press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current) testId=`number-inbox-${mode}`
+              text (mode == "default" ? "Default" : mode == "all" ? "All" : mode == "none" ? "None" : "Only DMs")
+              if mode == current
+                image "symbol:checkmark" aria-hidden=true
+        section
+          header
+            text "Notifications"
+          for mode in ["inherit", "muted", "unmuted"] key=mode
+            button press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute) testId=`number-inbox-${mode}`
+              text (mode == "inherit" ? "Default" : mode == "muted" ? "Mute" : "Unmute")
+              if mode == currentMute
+                image "symbol:checkmark" aria-hidden=true
           footer
             text (scopeFailed ? "Settings didn’t finish syncing. Choose the option again to retry." : "Applies to direct chats on this number.")
         if hasCustomNumberName

@@ -1937,7 +1937,7 @@ component Multiplexer
                         position="absolute" right=2 bottom=2 border-radius=22 width=44 height=44 retainFocus=true aria-label="Send sample reply" testId="sample-send"
                         display="flex" align-items="center" justify-content="center"
                         image "symbol:send" font-size="min(-exact-body, 22px)" color=appearance.onFill opacity=(sampleBody.trim() == "" ? 0.45 : 1)
-                ChatBar(desktop=composerSurface.desktop, name=r.name, numberLabel=r.numberLabel, picture=r.avatar, initials=r.initials, network=r.network,
+                ChatBar(sendViaToast="", desktop=composerSurface.desktop, name=r.name, numberLabel=r.numberLabel, picture=r.avatar, initials=r.initials, network=r.network,
                   unread=sampleOthers, back=back, pinned=samplePins.includes(r.id), pin=pinExample(r.id), muted=r.muted, mute=muteExample,
                   markUnread=unreadExample, info=explainSample, covered=false, focused=false, close=letGo, tabs=[], shown=r.id, switchTo=openExample,
                   largeText=viewport.accessibilityTextSize, solid=viewport.prefersReducedTransparency, dark=(viewport.prefersColorScheme == "dark"))
@@ -2537,10 +2537,7 @@ component Multiplexer
                 reduced=viewport.prefersReducedMotion)
             if jumpMissed != "" and jumpMissed == openRoom
               JumpNote(largeText=viewport.accessibilityTextSize)
-            if sendViaToast != ""
-              row position="absolute" top=(viewport.accessibilityTextSize ? 124 : 108) left=16 right=16 justify-content="center" pointer-events="none" z-index=20
-                text sendViaToast font="-exact-footnote" color="-exact-label" text-align="center" padding="8px 14px" border-radius=18 backgroundMaterial="glass" role="status" testId="send-via-toast"
-            ChatBar(desktop=composerSurface.desktop, numberLabel=openNumberLabel, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
+            ChatBar(sendViaToast=sendViaToast, desktop=composerSurface.desktop, numberLabel=openNumberLabel, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=back, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
               markUnread=markUnreadOpen, info=openInfo, covered=(held != ""), focused=replying, close=cancelReply,

@@ -55,6 +55,7 @@ struct ScheduledMessage {
     func bookmarks() async -> [Bookmark] { populated && !offline ? [Bookmark()] : [] }
     func scheduledMessages() async throws -> [ScheduledMessage] { populated ? [ScheduledMessage()] : [] }
 
+    func refreshGroupMutes(kind: String, deletedLabel: String? = nil) async throws { fatalError() }
     func createLabel(name: String) async throws -> String { fatalError() }
     func renameLabel(id: String, name: String) async throws { fatalError() }
     func deleteLabel(id: String) async throws { fatalError() }

@@ -409,8 +409,16 @@ test('notification choices use the mute field for every scope', async () => {
   expect(app).toContain('setScope(kind, id, field, value)');
   expect(sheet).toContain('changeScope(kind, scopeId, "mute", mode)');
   expect(sheet).toContain('changeScope(kind, scopeId, "inbox", mode)');
+  const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
+  expect(number).not.toContain('popover');
+  expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
+  expect(number).toContain('press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute)');
+  for (const choices of [sheet.split('component ScopeChoices')[1], number]) {
+    expect(choices.match(/image "symbol:checkmark"/g)).toHaveLength(2);
+    expect(choices).not.toContain('Inherit');
+  }
   for (const kind of ['network', 'number', 'label', 'space']) {
-    expect(sheet + info).toContain('ScopeChoices(kind="' + kind + '"');
+    if (kind !== 'number') expect(sheet).toContain('ScopeChoices(kind="' + kind + '"');
     for (const value of ['inherit', 'muted', 'unmuted']) {
       expect(sheet).toContain('"' + value + '"');
       await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);

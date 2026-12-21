@@ -9,6 +9,7 @@ mock.module('@exact/notifications', () => ({
 }));
 const { answer } = await import('./app.ts');
 
+const chatContract = await Bun.file(new URL('./chat.contract', import.meta.url)).text();
 const appContract = await Bun.file(new URL('./app.contract', import.meta.url)).text();
 const sendLaterMembers = await Bun.file(new URL('./send-later-members.contract', import.meta.url)).text();
 
@@ -333,7 +334,10 @@ test.each(['text', 'media'] as const)('successful Send Via clears its source and
   expect(scope.composers).toEqual([otherDraft, { ...draft, text: '', attachments: [] }]);
   expect(scope).toMatchObject({ nav: 'room:!wa', openRoom: '!wa', mediaVisit: '', unsaved: '!wa', sendViaToast: 'Sent via Private' });
   expect(appContract).toMatch(/task hideSendViaToast[^\n]*\n    after\(2000, clearSendViaToast\)/);
-  expect(appContract).toMatch(/text sendViaToast[^\n]*role="status" testId="send-via-toast"/);
+  expect(appContract).toContain('ChatBar(sendViaToast=sendViaToast,');
+  expect(chatContract.match(/SendViaToast\(sendViaToast=sendViaToast\)/g)).toHaveLength(2);
+  expect(chatContract).toContain('top="100%" margin-top=8');
+  expect(chatContract).toMatch(/text sendViaToast[^\n]*role="status" testId="send-via-toast"/);
   action('clearSendViaToast')();
   expect(scope.sendViaToast).toBe('');
 });

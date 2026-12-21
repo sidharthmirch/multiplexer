@@ -12,10 +12,10 @@ test('the number-name sheet shows reset only for a custom number name', () => {
   const sheet = contract('info').split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
   expect(sheet).toMatch(/if hasCustomNumberName\s+section\s+button press=reset [^\r\n]*testId="number-reset"/);
   expect(sheet).toContain('text "Remove Custom Name"');
-  expect(sheet).toMatch(/InfoSheetFrame\([\s\S]*column id="number-inbox"[\s\S]*list id="info-sheet"/);
+  expect(sheet).toMatch(/InfoSheetFrame\([\s\S]*list id="info-sheet"[\s\S]*text "Show in Inbox"[\s\S]*text "Notifications"/);
   const app = contract('app');
   expect(app).toContain('case some(r) => r.hasCustomNumberName, case none => false');
-  expect(app).toMatch(/NumberNameSheet\([^)]*hasCustomNumberName=openHasCustomNumberName[^)]*reset=resetNumberName/);
+  expect(app).toMatch(/NumberNameSheet\([^\n]*hasCustomNumberName=openHasCustomNumberName[^)]*reset=resetNumberName/);
   const actions = contract('info-members');
   expect(actions).toMatch(/action editNumber\s+customDraft = openHasCustomNumberName \? openNumberLabel : ""/);
   expect(actions).toMatch(/action resetNumberName\s+infoAsked = true\s+send numberNamed = nameNumber\(openRoom, ""\)/);

@@ -201,9 +201,9 @@ component ScopeChoices
       button press=changeScope(kind, scopeId, "inbox", mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
         if mode == current
           image "symbol:checkmark"
-        text (mode == "default" ? "Show in Inbox · Default" : mode == "all" ? "Show in Inbox · All" : mode == "none" ? "Show in Inbox · None" : "Show in Inbox · Only DMs")
+        text (mode == "default" ? "Inbox: Default" : mode == "all" ? "Inbox: All" : mode == "none" ? "Inbox: None" : "Inbox: DMs")
     for mode in ["inherit", "muted", "unmuted"] key=mode
       button press=changeScope(kind, scopeId, "mute", mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
         if mode == currentMute
           image "symbol:checkmark"
-        text (mode == "inherit" ? "Notifications · Default" : mode == "muted" ? "Notifications · Mute" : "Notifications · Unmute")
+        text (mode == "inherit" ? "Mute: Default" : mode == "muted" ? "Mute: On" : "Mute: Off")
