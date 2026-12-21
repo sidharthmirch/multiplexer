@@ -23,17 +23,17 @@ members Multiplexer
   derive roomVisit = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => `${r.id}/${openRoom}`, case none => "" }
   derive firstKey = match thread.messages.at(0) { case some(m) => m.presentationId, case none => "" }
   derive olderVisible = olderVisit != "" and olderVisit == roomVisit
-  derive olderFailed = failed(older) and not pending(older) and olderAsked == roomVisit
+  derive olderFailed = olderAsked == roomVisit and not pending(older) and (failed(older) or (failed(thread) and not pending(thread)))
   derive olderStalled = olderEmptyVisit == roomVisit and olderEmpty >= 3
   derive olderRetry = olderFailed or olderStalled
   derive olderInJump = jumpRoom == openRoom and (jumpEvent != "" or jumpedTo != "")
   task keepLoading when canLoadOlder and olderVisible and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
     after(250, loadOlder)
-  task olderLanded when olderFirst != "" and olderAsked == roomVisit and threadShown and not olderInJump and firstKey != olderFirst
-    after(1, keepPlace, wait=scrollend)
+  task olderLanded when olderFirst != "" and olderAsked == roomVisit and threadShown and not pending(older) and not olderFailed and not olderInJump and firstKey != olderFirst
+    after(1, keepPlace, wait=scrollend, max=1000)
   task olderNoMore when olderFirst != "" and olderAsked == roomVisit and threadShown and not pending(older) and not failed(older) and not pending(thread) and not failed(thread) and firstKey == olderFirst
     after(1, noteOlderEmpty)
-  task olderLoadFailed when olderFirst != "" and olderAsked == roomVisit and failed(older) and not pending(older)
+  task olderLoadFailed when olderFirst != "" and olderAsked == roomVisit and olderFailed
     after(1, clearOlderFirst)
   derive shownVideo = top(nav).name == "video" ? top(nav).params.message : ""
   derive shownVideoMessage = first(thread.messages.filter(m => m.id == shownVideo))
