@@ -192,7 +192,7 @@ public final class MatrixAccount: @unchecked Sendable {
         var unkinded: [String] = []
         for room in joined {
             let info = try? await room.roomInfo()
-            var summary = RoomSummary(id: room.id(), name: room.displayName() ?? room.id(), isDirect: await room.isDirect(),
+            var summary = RoomSummary(id: room.id(), name: "", isDirect: await room.isDirect(),
                                       lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0,
                                       avatarName: room.avatarUrl().map(avatarFileName) ?? "",
                                       unreadCount: Int(info?.numUnreadMessages ?? 0),
@@ -202,11 +202,13 @@ public final class MatrixAccount: @unchecked Sendable {
                 summary.fillActions(info, chats: chats)
                 if summary.isOneToOne {
                     summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
-                    summary.phones = ContactBook.numberIn(userId: summary.counterpart).map { [$0] } ?? []
+                    summary.phones = PhoneNumber.inBridgeIdentifier(summary.counterpart).map { [$0] } ?? []
                 }
 
                 summary.avatarName = await roomAvatar(room, info: info, oneToOne: summary.isOneToOne).map(avatarFileName) ?? ""
             }
+            summary.name = RoomName.display(room.displayName(), roomId: summary.id, oneToOne: summary.isOneToOne,
+                                            counterpart: summary.counterpart, canonicalAlias: info?.canonicalAlias)
             switch await room.latestEvent() {
             case .remote(let timestamp, let sender, let isOwn, let profile, let content):
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: isOwn, profile: profile, content: content)

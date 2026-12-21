@@ -52,54 +52,6 @@ struct BridgePerson: Equatable, Sendable {
     var room: String
 }
 
-/// conservative number matching: exact digits and north american national forms.
-enum PhoneNumber {
-    /// the number's digits, and whether they begin with a country code ("+" or "00").
-    static func parse(_ text: String) -> (digits: String, international: Bool) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let digits = trimmed.filter(\.isASCII).filter(\.isNumber)
-        if trimmed.hasPrefix("+") { return (digits, true) }
-        if digits.hasPrefix("00") { return (String(digits.dropFirst(2)), true) }
-        return (digits, false)
-    }
-
-    /// the fewest digits accepted as a full phone number.
-    static let shortest = 7
-
-    /// full numbers match exactly; ten-digit national numbers also match their +1 form.
-    static func same(_ a: String, _ b: String) -> Bool {
-        let (x, y) = (parse(a), parse(b))
-        if x.international && y.international { return x.digits.count >= shortest && x.digits == y.digits }
-        if x.digits == y.digits { return x.digits.count >= shortest }
-        // ten-digit north american national numbers have an unambiguous country code.
-        let national = x.international ? y : x
-        let global = x.international ? x : y
-        return global.international && !national.international && national.digits.count == 10
-            && global.digits == "1" + national.digits
-    }
-
-    /// where an index files a number: its last 7 digits; nil for a shorter one.
-    static func key(_ text: String) -> String? {
-        let digits = parse(text).digits
-        return digits.count >= shortest ? String(digits.suffix(shortest)) : nil
-    }
-
-    /// text that is only a phone number: digits with spaces, "+", "-", ".", "(" and ")", and at
-    /// least `least` digits.
-    static func looksLikeNumber(_ text: String, least: Int = 4) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.allSatisfy({ $0.isASCII && ($0.isNumber || " +-.()".contains($0)) }) else { return false }
-        return trimmed.filter(\.isNumber).count >= least
-    }
-
-    /// the number the bridges resolve: "+" and its digits when it has a country code; else its
-    /// digits as the address book has them.
-    static func dialable(_ text: String) -> String {
-        let (digits, international) = parse(text)
-        return international ? "+" + digits : text.filter(\.isASCII).filter(\.isNumber)
-    }
-}
-
 /// the address book and the bridges' contacts, for one account.
 final class ContactBook: @unchecked Sendable {
     /// how long a bridge's contact list is kept before it is asked again.
@@ -164,24 +116,15 @@ final class ContactBook: @unchecked Sendable {
         for room in rooms where room.isOneToOne || byRoom[room.id] != nil {
             if let person = byRoom[room.id] ?? (room.counterpart.isEmpty ? nil : byUser[room.counterpart]) {
                 let contact = person.phones.lazy.compactMap(index.contact).first
-                let name = contact?.name ?? person.name
-                if !name.isEmpty { linked[room.id] = (name, person.phones) }
-            } else if let number = numberIn(userId: room.counterpart), let contact = index.contact(number), !contact.name.isEmpty {
-                linked[room.id] = (contact.name, [number])
+                if let name = RoomName.visible(contact?.name) ?? RoomName.visible(person.name) {
+                    linked[room.id] = (name, person.phones)
+                }
+            } else if let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
+                      let name = RoomName.visible(index.contact(number)?.name) {
+                linked[room.id] = (name, [number])
             }
         }
         return linked
-    }
-
-    /// the phone number in a bridge user's id ("@whatsapp_14155550101:server" is +14155550101);
-    /// nil for an id with none ("@whatsapp_lid-…", a uuid).
-    static func numberIn(userId: String) -> String? {
-        guard userId.hasPrefix("@whatsapp_") || userId.hasPrefix("@signal_"), let colon = userId.firstIndex(of: ":") else { return nil }
-        let local = userId[userId.index(after: userId.startIndex)..<colon]
-        guard let underscore = local.lastIndex(of: "_") else { return nil }
-        let digits = local[local.index(after: underscore)...]
-        guard digits.count >= 8, digits.count <= 15, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-        return "+" + digits
     }
 
     // mark: searching
