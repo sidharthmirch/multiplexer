@@ -21,7 +21,7 @@ extension Matrix {
                     "memberCount": info.memberCount, "canRename": info.canRename,
                     "canChangePicture": info.canChangePicture, "canInvite": info.canInvite,
                     "pictureUrl": info.pictureUrl,
-                    "picture": cached(MatrixAccount.largePictureName(info.pictureUrl), then: .info(roomId)) {
+                    "picture": cached(MatrixAccount.largePictureName(info.pictureUrl), topic: "info:\(roomId)/picture") {
                         _ = try await account.chatPicture(roomId: roomId, directory: self.media) }]
         case "chatMembers":
             // the first `limit` by name, each with their picture, and how many there are.
@@ -32,7 +32,7 @@ extension Matrix {
             return ["total": all.count, "members": selected.prefix(int(request["limit"])).map { member in
                 ["id": member.userId, "name": member.name, "isOwn": member.isOwn,
                  "pictureUrl": userId.isEmpty ? "" : member.pictureUrl,
-                 "picture": cached(member.pictureName, then: .info(roomId)) {
+                 "picture": cached(member.pictureName, topic: "info:\(roomId)/members") {
                      _ = try await account.pictureFile(url: member.pictureUrl, directory: self.media) }]
             }]
         case "memberIdentifiers":
@@ -53,7 +53,7 @@ extension Matrix {
                 ["id": item.id, "isVideo": item.isVideo, "time": Double(item.timestamp), "senderName": item.senderName,
                  "isOwn": item.isOwn, "caption": item.caption, "width": item.width, "height": item.height,
                  "duration": item.duration,
-                 "image": cached(item.thumbnailName, then: .info(roomId), origin: MediaOrigin(room: roomId, own: item.isOwn, kind: .images)) {
+                 "image": cached(item.thumbnailName, topic: "info:\(roomId)/media", origin: MediaOrigin(room: roomId, own: item.isOwn, kind: .images)) {
                      if item.isVideo {
                          _ = try await account.videoPoster(roomId: roomId, messageId: item.id, directory: self.media)
                      } else {
