@@ -57,7 +57,7 @@ extension RoomSummary {
     public var isLoudlyUnread: Bool { (isUnread && !isMuted) || unreadMentions > 0 }
 
     /// Whether `list` shows this chat under `filter`. A pinned chat leaves the inbox's list only
-    /// when nothing is filtered: with a filter on, the pinned chats do not show above it.
+    /// when nothing is filtered. The app uses `scopedInbox` instead, and keeps pins above every filter.
     public func matches(_ filter: RoomFilter, in list: ChatList = .inbox) -> Bool {
         guard self.list == list else { return false }
         return filter == .all ? list != .inbox || !isPinned : passes(filter)
@@ -95,7 +95,7 @@ extension RoomSummary {
 
 extension MatrixAccount {
     /// The chats after the first sync, the list showing `list` under `filter`. The pinned chats
-    /// in the inbox come whatever the filter; the view shows them only in the inbox under `.all`.
+    /// in the inbox come whatever the filter; the app shows them above the inbox under every filter.
     public func inbox(filter: RoomFilter = .all, list: ChatList = .inbox, timeout: TimeInterval = 30) async throws -> Inbox {
         let all = try await rooms(timeout: timeout)
         return Inbox(chats: all, listed: Set(all.filter { $0.matches(filter, in: list) }.map(\.id)),
