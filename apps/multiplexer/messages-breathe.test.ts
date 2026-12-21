@@ -59,10 +59,13 @@ function makeMessages(count: number) {
 }
 
 test('loadMessages yields across 420 messages while preserving order, runs, links, replies, and snapshot cap', async () => {
-  let yields = 0;
+  const batches = [0];
+  let previewsReturned = false;
+  let yieldedAfterPreviews = false;
   g.scheduler = {
     yield: async () => {
-      yields++;
+      batches.push(0);
+      if (previewsReturned) yieldedAfterPreviews = true;
       await Promise.resolve();
     },
   };
@@ -70,6 +73,11 @@ test('loadMessages yields across 420 messages while preserving order, runs, link
   let messageCalls = 0;
   const saved: { store: string; roomId: string; text: string }[] = [];
   const raw = makeMessages(420);
+  // Only row construction reads progress. Keep it out of snapshot serialization.
+  for (const m of raw) Object.defineProperty(m, 'progress', {
+    enumerable: false,
+    get() { batches[batches.length - 1]++; return -1; },
+  });
   const native = {
     available: true,
     watch: () => {},
@@ -85,6 +93,7 @@ test('loadMessages yields across 420 messages while preserving order, runs, link
         return { atStart: false, settling: false, firstUnread: '', messages: raw };
       }
       if (req.op === 'linkPreviews') {
+        previewsReturned = true;
         return {
           items: [{ url: 'https://example.com/item/0', title: 'Item 0', image: '', width: 0, height: 0, state: 'ready' }],
         };
@@ -98,7 +107,9 @@ test('loadMessages yields across 420 messages while preserving order, runs, link
   const thread = await answer('loadMessages', ['!harbour:server', false, 'Harbour Club', 0, 'matrix', 'thread'], ...params);
 
   expect(messageCalls).toBe(1);
-  expect(yields).toBeGreaterThanOrEqual(Math.floor(420 / 40));
+  expect(batches.reduce((sum, n) => sum + n, 0)).toBe(420);
+  expect(Math.max(...batches)).toBeLessThanOrEqual(40);
+  expect(yieldedAfterPreviews).toBe(true);
   expect(thread.messages).toHaveLength(420);
   expect(thread.messages.map((m) => m.id)).toEqual(raw.map((m) => m.id));
 
@@ -345,4 +356,53 @@ test('cached-snapshot path yields across a large snapshot and aborts without cac
   expect(keptCalls).toBe(0);
 
   await answer('signOut', [], ...params);
+});
+
+test('cached rows pick up a preview filled after the first batch without asking for kept cards', async () => {
+  const url = 'https://example.com/mid-build';
+  const messages = makeMessages(41);
+  for (const m of messages) m.body = 'plain';
+  messages[0].body = url;
+  const native = {
+    available: true,
+    watch: () => {},
+    call: ({ op }: { op: string }) => {
+      if (op === 'keptLinkPreviews') throw new Error('all previews already known');
+      return { userId: '@me:server', store: 'cached-links' };
+    },
+    later: async ({ op }: { op: string }) => {
+      if (op === 'readSnapshot') return { text: JSON.stringify({ messages, atStart: true }) };
+      if (op === 'linkPreviews') return { items: [{ url, title: 'Loaded mid-build' }] };
+      return {};
+    },
+  };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('currentSession', [], ...params);
+  let yields = 0;
+  g.scheduler = { yield: async () => {
+    if (++yields === 2) await answer('loadLinkPreviews', [[url]], ...params);
+  } };
+  const thread = await answer('loadMessages', ['!cached:server', false, 'Cached', 0, 'matrix', 'thread'], ...params);
+  expect(thread.cached).toBe(true);
+  expect(thread.messages[0].card.title).toBe('Loaded mid-build');
+  await answer('signOut', [], ...params);
+});
+
+test('a room switch aborts row construction at a rejected yield and the next room loads', async () => {
+  const native = {
+    available: true,
+    watch: () => {},
+    later: async ({ op }: { op: string }) => op === 'messages'
+      ? { messages: makeMessages(81), atStart: true, firstUnread: '', settling: false }
+      : { items: [] },
+  };
+  const load = (room: string) => answer('loadMessages', [room, false, 'Room', 0, 'matrix', 'thread'],
+    {} as never, {} as never, native as never);
+  const abort = new DOMException('room switched', 'AbortError');
+  let yields = 0;
+  g.scheduler = { yield: async () => {
+    if (++yields === 3) throw abort;
+  } };
+  await expect(load('!before:server')).rejects.toBe(abort);
+  expect((await load('!after:server')).room).toBe('!after:server');
 });
