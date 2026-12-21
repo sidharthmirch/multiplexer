@@ -605,6 +605,7 @@ component CustomNameSheet
 component NumberNameSheet
   props
     current: string
+    currentMute: string
     roomId: string
     changeScope: action
     scopeFailed: bool
@@ -642,8 +643,10 @@ component NumberNameSheet
         header
           text "Notifications"
         for mode in ["inherit", "muted", "unmuted"] key=mode
-          button press=changeScope("number", roomId, "mute", mode) testId=`number-inbox-${mode}`
+          button press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute) testId=`number-inbox-${mode}`
             text (mode == "inherit" ? "Default" : mode == "muted" ? "Mute" : "Unmute")
+            if mode == currentMute
+              image "symbol:checkmark" aria-hidden=true
         footer
           text (scopeFailed ? "Settings didn’t finish syncing. Choose the option again to retry." : "Applies to direct chats on this number.")
       if hasCustomNumberName

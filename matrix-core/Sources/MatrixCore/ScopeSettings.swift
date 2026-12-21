@@ -41,16 +41,17 @@ public struct ScopeSettings: Sendable {
     // Number rules stay keyed by receiver on disk. Only room IDs cross the UI boundary.
     public func inboxOverrides(for rooms: [RoomSummary]) -> [[String: String]] {
         var result: [[String: String]] = []
+        func append(_ kind: String, _ id: String, _ rule: Rule) {
+            guard rule.inbox != nil || rule.mute != nil else { return }
+            result.append(["kind": kind, "id": id, "mode": rule.inbox?.rawValue ?? "default",
+                           "mute": rule.mute?.rawValue ?? "inherit"])
+        }
         for kind in ["network", "space", "label"] {
-            for (id, rule) in rules[kind] ?? [:] {
-                if let mode = rule.inbox { result.append(["kind": kind, "id": id, "mode": mode.rawValue]) }
-            }
+            for (id, rule) in rules[kind] ?? [:] { append(kind, id, rule) }
         }
         if let numbers = rules["number"] {
             for room in rooms where !room.receiver.isEmpty {
-                if let mode = numbers["whatsapp:" + room.receiver]?.inbox {
-                    result.append(["kind": "number", "id": room.id, "mode": mode.rawValue])
-                }
+                if let rule = numbers["whatsapp:" + room.receiver] { append("number", room.id, rule) }
             }
         }
         return result

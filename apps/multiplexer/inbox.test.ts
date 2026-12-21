@@ -68,6 +68,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'rooms') {
         requests++;
         return { rooms: [{ id: 'chat', numberLabel: 'Work', hasCustomNumberName: true, inboxHidden: false, mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+          inboxOverrides: [{ kind: 'number', id: 'chat', mode: 'default', mute: 'unmuted' }],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -80,7 +81,9 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   const inbox = (filter = 'all') => answer('loadRoomsByRecency', ['returning', filter, '', '', ''], ...params);
   const chat = () => answer('loadMessages', ['chat', true, 'First Last', 0, 'matrix', 'thread'], ...params);
   await answer('currentSession', [], ...params);
-  expect((await inbox()).rooms[0].name).toBe('Device Contact');
+  const fresh = await inbox();
+  expect(fresh.rooms[0].name).toBe('Device Contact');
+  expect(fresh.inboxOverrides).toEqual([{ kind: 'number', id: 'chat', mode: 'default', mute: 'unmuted' }]);
   expect(disk.get('')).not.toContain('Device Contact');
   expect((await chat()).openAtUnread).toBe(true);
   expect((await chat()).openAtUnread).toBe(false);
@@ -95,6 +98,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(disk.get('')).not.toContain('receiver');
   expect(first.rooms[0].lastMessage).toBe('hello');
   expect(first.cached).toBe(true);
+  expect(first.inboxOverrides).toEqual(fresh.inboxOverrides);
   expect(first.rooms[0].name).toBe('First Last');
   expect(first.pinned[0].initials).toBe('FL');
   const kept = await chat();
@@ -109,14 +113,19 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect((await inbox()).cached).toBe(false);
   expect(requests).toBe(2);
   const saved = JSON.parse(disk.get('')!);
-  // Snapshots written before the flag still warm the inbox while the live room data loads.
+  // Older snapshots still warm the inbox while the live room data loads.
   await answer('signOut', [], ...params);
-  disk.set('', JSON.stringify({ ...saved, rooms: [{ ...saved.rooms[0], hasCustomNumberName: undefined }] }));
+  disk.set('', JSON.stringify({
+    ...saved,
+    rooms: [{ ...saved.rooms[0], hasCustomNumberName: undefined }],
+    inboxOverrides: [{ kind: 'number', id: 'chat', mode: 'none' }],
+  }));
   await answer('currentSession', [], ...params);
   const legacy = await inbox();
   expect(legacy.cached).toBe(true);
   expect(legacy.rooms[0].numberLabel).toBe('Work');
   expect(legacy.rooms[0].hasCustomNumberName).toBe(false);
+  expect(legacy.inboxOverrides).toEqual([{ kind: 'number', id: 'chat', mode: 'none', mute: 'inherit' }]);
   expect(requests).toBe(2);
   for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], inboxHidden: undefined }] },
     { ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
@@ -236,9 +245,16 @@ test('notification choices use the mute field for every scope', async () => {
   const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
   expect(number).not.toContain('popover');
   expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
-  expect(number).toContain('press=changeScope("number", roomId, "mute", mode)');
+  expect(number).toContain('press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute)');
+  expect(number).toMatch(/if mode == currentMute\s+image "symbol:checkmark"/);
+  expect(app).toContain('currentMute=scopeMute(roomList.inboxOverrides, "number", openRoom)');
+  expect(sheet).toMatch(/shape InboxOverride\s+kind: string\s+id: string\s+mode: string\s+mute: string/);
+  expect(sheet).toMatch(/fn scopeMute[^\n]+o\.kind == kind and o\.id == id[^\n]+case some\(o\) => o\.mute, case none => "inherit"/);
+  expect(sheet).toMatch(/press=changeScope\(kind, scopeId, "mute", mode\)[^\n]+\s+if mode == currentMute\s+image "symbol:checkmark"/);
+  for (const [kind, id] of Object.entries({ network: 'n.network', label: 'l.id', space: 'c.id' })) {
+    expect(sheet).toContain(`currentMute=scopeMute(overrides, "${kind}", ${id})`);
+  }
   for (const kind of ['network', 'number', 'label', 'space']) {
-    if (kind !== 'number') expect(sheet).toContain('ScopeChoices(kind="' + kind + '"');
     for (const value of ['inherit', 'muted', 'unmuted']) {
       expect(sheet).toContain('"' + value + '"');
       await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);

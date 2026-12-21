@@ -113,13 +113,13 @@ component InboxSheet
   view
     for c in communities key=c.id
       column id=`space-menu-${c.id}` popover="auto" role="menu"
-        ScopeChoices(kind="space", scopeId=c.id, current=scopeMode(overrides, "space", c.id), menu=`space-menu-${c.id}`, changeScope=changeScope)
+        ScopeChoices(kind="space", scopeId=c.id, current=scopeMode(overrides, "space", c.id), currentMute=scopeMute(overrides, "space", c.id), menu=`space-menu-${c.id}`, changeScope=changeScope)
     for n in networks key=n.network
       column id=`network-menu-${n.network}` popover="auto" role="menu"
-        ScopeChoices(kind="network", scopeId=n.network, current=scopeMode(overrides, "network", n.network), menu=`network-menu-${n.network}`, changeScope=changeScope)
+        ScopeChoices(kind="network", scopeId=n.network, current=scopeMode(overrides, "network", n.network), currentMute=scopeMute(overrides, "network", n.network), menu=`network-menu-${n.network}`, changeScope=changeScope)
     for l in labels key=l.id
       column id=`label-menu-${l.id}` popover="auto" role="menu"
-        ScopeChoices(kind="label", scopeId=l.id, current=scopeMode(overrides, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope)
+        ScopeChoices(kind="label", scopeId=l.id, current=scopeMode(overrides, "label", l.id), currentMute=scopeMute(overrides, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope)
         button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-rename-${l.id}`
           image "symbol:pencil"
           text "Rename Label"
@@ -173,13 +173,16 @@ shape InboxOverride
   kind: string
   id: string
   mode: string
+  mute: string
 
 fn scopeMode(overrides: InboxOverride[], kind: string, id: string): string = match first(overrides.filter(o => o.kind == kind and o.id == id)) { case some(o) => o.mode, case none => "default" }
+fn scopeMute(overrides: InboxOverride[], kind: string, id: string): string = match first(overrides.filter(o => o.kind == kind and o.id == id)) { case some(o) => o.mute, case none => "inherit" }
 
 component ScopeChoices
   props
     kind: string
     current: string
+    currentMute: string
     scopeId: string
     menu: string
     changeScope: action
@@ -191,4 +194,6 @@ component ScopeChoices
         text (mode == "default" ? "Inbox: Default" : mode == "all" ? "Inbox: All" : mode == "none" ? "Inbox: None" : "Inbox: DMs")
     for mode in ["inherit", "muted", "unmuted"] key=mode
       button press=changeScope(kind, scopeId, "mute", mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
+        if mode == currentMute
+          image "symbol:checkmark"
         text (mode == "inherit" ? "Mute: Default" : mode == "muted" ? "Mute: On" : "Mute: Off")

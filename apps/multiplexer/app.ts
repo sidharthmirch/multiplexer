@@ -523,7 +523,10 @@ const sources: Sources = {
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
         for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
-        return { ...saved, inboxOverrides: Array.isArray(saved.inboxOverrides) ? saved.inboxOverrides : [], cached: true };
+        const inboxOverrides = Array.isArray(saved.inboxOverrides)
+          ? saved.inboxOverrides.map(override => ({ ...override, mute: override.mute ?? 'inherit' }))
+          : [];
+        return { ...saved, inboxOverrides, cached: true };
       }
     }
     const answer = (await native.later({ op: 'rooms', filter, network, community, list: '', label })) as RoomsAnswer;
