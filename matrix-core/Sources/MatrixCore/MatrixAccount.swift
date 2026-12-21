@@ -1301,9 +1301,36 @@ extension RoomSummary {
     mutating func fillLast(timestamp: Timestamp, sender: String, isOwn: Bool, profile: ProfileDetails, content: TimelineItemContent) {
         lastTimestamp = timestamp
         guard let preview = preview(content) else { return }
-        lastMessage = preview
-        lastSenderName = displayName(sender, profile)
-        lastIsOwn = isOwn
+        // the latest event already carries the sender's profile: its picture costs no request.
+        var picture = ""
+        if case .ready(_, _, let avatarUrl?, _, _) = profile { picture = avatarUrl }
+        showLast(message: preview, kind: previewKind(for: content), senderName: displayName(sender, profile),
+                 senderPicture: picture, isOwn: isOwn)
+    }
+}
+
+/// What a newest message is, for the icon before its line (`RoomSummary.lastKind`): "" for text and
+/// for an event that shows no kind. It follows `preview(_:)`.
+func previewKind(for content: TimelineItemContent) -> String {
+    guard case .msgLike(let like) = content else { return "" }
+    switch like.kind {
+    case .message(let message): return previewKind(for: message.msgType)
+    case .sticker: return "sticker"
+    case .poll: return "poll"
+    case .liveLocation: return "location"
+    case .redacted, .unableToDecrypt, .other: return ""
+    }
+}
+
+/// What a message of this type is; "" for text.
+func previewKind(for type: MessageType) -> String {
+    switch type {
+    case .image, .gallery: return "photo"
+    case .video: return "video"
+    case .audio(let content): return content.voice == nil ? "audio" : "voice"
+    case .file: return "file"
+    case .location: return "location"
+    default: return ""
     }
 }
 

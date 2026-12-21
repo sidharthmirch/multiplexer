@@ -319,6 +319,8 @@ routes nav
 
 // a group chat names who wrote the last message; a one-to-one chat does not.
 fn preview(r: Room): string = r.lastIsOwn ? (r.lastStatus != "" ? r.lastMessage : `You: ${r.lastMessage}`) : (r.isDirect or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
+// the small icon before a preview's line for a media message; "" for text, a place or a poll.
+fn previewSymbol(kind: string): string = kind == "photo" or kind == "sticker" ? "symbol:icon.photos" : (kind == "video" ? "symbol:icon.video" : (kind == "voice" or kind == "audio" ? "symbol:icon.waveform" : (kind == "file" ? "symbol:icon.folder" : "")))
 // an unread chat that is not muted: its name is bolder and its time in the accent.
 fn loud(r: Room): bool = (r.unread > 0 or r.markedUnread) and not r.muted
 // the inbox's unread count counts it (matrixcore's isInInbox and isLoudlyUnread): in the inbox,
@@ -2748,6 +2750,13 @@ component RoomFace
             if r.lastIsOwn and r.lastStatus != "" and r.lastMessage != ""
               ReceiptMark(network=r.network, level=(r.lastStatus == "seen" ? 3 : (r.lastStatus == "delivered" ? 2 : 1)), size=0.95,
                 label=(r.lastStatus == "seen" ? "Seen" : (r.lastStatus == "delivered" ? "Delivered" : "Sent")), identifier=`receipt-${r.id}`)
+            // a group's other sender's picture, then the media kind's icon, before the line.
+            if not r.isDirect and not r.lastIsOwn and r.lastSenderAvatar != "" and r.lastMessage != ""
+              image r.lastSenderAvatar width=16 height=16 border-radius=8 object-fit="cover" aria-hidden=true flex-shrink=0
+                testId=`preview-sender-${r.id}`
+            if previewSymbol(r.lastKind) != "" and r.lastMessage != ""
+              image previewSymbol(r.lastKind) width="0.95em" height="0.95em" aria-hidden=true flex-shrink=0
+                color="-exact-secondary-label" testId=`preview-kind-${r.id}`
             text (r.lastMessage != "" ? preview(r) : "") font=(desktop ? "-exact-footnote" : "-exact-subheadline")
               color="-exact-secondary-label" line-clamp=(desktop and not largeText ? 1 : 2)
               min-height=(desktop and not largeText ? "1.3em" : "2.6em") flex=1 min-width=0 overflow-wrap="break-word" testId=`room-preview-${r.id}`
