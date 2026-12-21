@@ -108,6 +108,13 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   await answer('currentSession', [], ...params);
   expect((await inbox('unread')).cached).toBe(false);
   expect(requests).toBe(3);
+  // Old snapshots without isMine on communities must be discarded.
+  const saved = JSON.parse(disk.get('')!);
+  await answer('signOut', [], ...params);
+  disk.set('', JSON.stringify({ ...saved, communities: [{ id: 'space', name: 'Old', avatar: '', unread: 0 }] }));
+  await answer('currentSession', [], ...params);
+  expect((await inbox()).cached).toBe(false);
+  expect(requests).toBe(4);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
@@ -177,4 +184,25 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
   expect(writes).toHaveLength(2);
   expect(JSON.parse(writes[1]).messages).toHaveLength(40);
   await answer('signOut', [], ...params);
+});
+test('space edits send only changed fields and always discard the compressed upload', async () => {
+  const calls: unknown[] = [], removed: string[] = [];
+  const storage = { fs: {
+    mkdir: async () => {},
+    compressImage: async () => ({ path: 'tmp.jpg', type: 'image/jpeg', width: 100, height: 90 }),
+    rm: async (path: string) => removed.push(path),
+  } };
+  const native = { later: async (request: { op: string }) => {
+    calls.push(request);
+    if (request.op === 'setPicture') throw new Error('upload failed');
+  } };
+  const edit = (name: string, pictures: unknown[]) => answer('editSpace',
+    ['space', 'Friends', name, pictures as never], {} as never, storage as never, native as never);
+  await edit('Friends', []);
+  expect(calls).toEqual([]);
+  await edit(' Family ', []);
+  expect(calls.splice(0)).toEqual([{ op: 'rename', roomId: 'space', name: 'Family' }]);
+  await expect(edit('Friends', [{ path: 'original' }])).rejects.toThrow('upload failed');
+  expect(calls).toEqual([{ op: 'setPicture', roomId: 'space', path: 'tmp.jpg', mimetype: 'image/jpeg', width: 100, height: 90 }]);
+  expect(removed).toEqual(['tmp.jpg']);
 });

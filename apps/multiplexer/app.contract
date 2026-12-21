@@ -29,7 +29,7 @@ use CameraScreen from "./camera.contract"
 use LoginHelp from "./login-help.contract"
 use Welcome from "./welcome.contract"
 use RequestsScreen from "./requests.contract"
-use NewSpaceSheet, AddToSpaceSheet from "./spaces.contract"
+use RemoveFromSpaceSheet, NewSpaceSheet, AddToSpaceSheet from "./spaces.contract"
 
 // Send grows into the field's end as typing starts, and leaves as it empties; the network's logo
 // at the field's start fades with the voice button, as Beeper's.
@@ -313,6 +313,8 @@ routes nav
     requests "/requests"
     newSpace "/spaces/new"
     addSpace "/spaces/add"
+    editSpace "/spaces/edit"
+    spaceChats "/spaces/chats"
     remind "/remind/:id"
     merge "/merge"
 
@@ -1667,9 +1669,16 @@ component Multiplexer
             busy=pending(scheduledChanged), refused=laterRefused, now=shown, offset=time.utcOffset, close=back,
             sendNow=sendScheduledNow, change=changeLaterTime, cancel=cancelScheduled)
         if e.name == "newSpace"
-          NewSpaceSheet(appearance=appearance, route=`${e.id}`, name=spaceName, picture=spacePicture, saving=pending(spaceCreated),
+          NewSpaceSheet(title="New Space", done="Create", original="", avatar="", appearance=appearance, route=`${e.id}`, name=spaceName, picture=spacePicture, saving=pending(spaceCreated),
             refused=(spaceAsked and failed(spaceCreated)), type=typeSpaceName, choose=chooseSpacePicture, pick=pickSpacePicture,
             close=back, save=saveNewSpace)
+        if e.name == "editSpace"
+          NewSpaceSheet(appearance=appearance, route=`${e.id}`, title=spaceEditTitle, done="Save", original=originalSpaceName,
+            avatar=originalSpaceAvatar, name=spaceName, picture=spacePicture, saving=pending(spaceEdited), refused=failed(spaceEdited),
+            type=typeSpaceName, choose=chooseSpacePicture, pick=pickSpacePicture, close=back, save=saveSpaceEdit)
+        if e.name == "spaceChats"
+          RemoveFromSpaceSheet(route=`${e.id}`, chats=directChats.chats, loaded=(directChats.spaceId == managedSpace),
+            loadFailed=failed(directChats), saving=pending(spaceRemoved), refused=failed(spaceRemoved), close=back, remove=removeSpaceChat)
         if e.name == "addSpace"
           AddToSpaceSheet(route=`${e.id}`, spaces=spaceChoices.spaces, loaded=(spaceChoices.room == spaceRoom),
             saving=pending(spaceAdded), refused=(spaceAddAsked and failed(spaceAdded)), close=back, add=addChatToSpace, create=openNewSpace)
@@ -1787,7 +1796,7 @@ component Multiplexer
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
             InboxSheet(labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
               renameLabel=renameLabel, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=community, chooseCommunity=chooseCommunity,
-              requests=requestsShown.length, openRequests=openRequests, newSpace=openNewSpace, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
+              requests=requestsShown.length, openRequests=openRequests, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=network, choose=chooseNetwork,
               chooseList=chooseList, reminders=roomList.reminders, scheduled=scheduledShown.length, openScheduled=chooseSendLater, openBookmarks=chooseBookmarks,
               largeText=viewport.accessibilityTextSize)

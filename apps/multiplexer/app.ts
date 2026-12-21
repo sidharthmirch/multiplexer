@@ -52,6 +52,11 @@ const readTranscripts = (storage: Storage): Promise<Record<string, Transcript[]>
 
 // the GIFs the grid shows, by slug, so a tap sends the one it shows.
 let spacePictures = 0;
+async function compressSpacePicture(file: { path: string } | undefined, storage: Storage) {
+  if (!file) return;
+  await storage.fs.mkdir('app:/tmp/upload/space').catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
+  return storage.fs.compressImage(file.path, `app:/tmp/upload/space/${++spacePictures}.jpg`, { maxDimension: 1024, maxBytes: 400_000 });
+}
 const shownGifs = new Map<string, KlipyItem>();
 
 // what modules/apple/Matrix.swift answers. a refused sign-in names its problem;
@@ -516,7 +521,8 @@ const sources: Sources = {
       triedInbox = true;
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
       if (saved && saved.owner === userId && saved.filter === filter && saved.network === network &&
-          saved.community === community && saved.label === label && Array.isArray(saved.rooms) && saved.rooms.length) {
+          saved.community === community && saved.label === label && Array.isArray(saved.rooms) && saved.rooms.length &&
+          Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
         return { ...saved, cached: true };
       }
     }
@@ -664,17 +670,33 @@ const sources: Sources = {
     return (await native.later({ op: 'canSendLater', roomId })) as { room: string; can: boolean };
   },
   createSpace: async ([name, pictures], _store, storage, native): Promise<Result<'createSpace'>> => {
-    const file = pictures[0];
-    let picture: { path: string; type: string } | undefined;
-    if (file) {
-      await storage.fs.mkdir('app:/tmp/upload/space').catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
-      picture = await storage.fs.compressImage(file.path, `app:/tmp/upload/space/${++spacePictures}.jpg`, { maxDimension: 1024, maxBytes: 400_000 });
-    }
+    const picture = await compressSpacePicture(pictures[0], storage);
     try {
       return await native!.later({ op: 'createSpace', name, path: picture?.path ?? '', mimetype: picture?.type ?? '' }) as { id: string };
     } finally {
       if (picture) await storage.fs.rm(picture.path).catch(() => {});
     }
+  },
+  editSpace: async ([roomId, original, name, pictures], _store, storage, native): Promise<Result<'editSpace'>> => {
+    const picture = await compressSpacePicture(pictures[0], storage);
+    try {
+      if (name.trim() !== original) await native!.later({ op: 'rename', roomId, name: name.trim() });
+      if (picture) await native!.later({ op: 'setPicture', roomId, path: picture.path, mimetype: picture.type,
+        width: picture.width, height: picture.height });
+      return { ok: true };
+    } finally {
+      if (picture) await storage.fs.rm(picture.path).catch(() => {});
+    }
+  },
+  spaceChats: async ([spaceId], _store, _storage, native): Promise<Result<'spaceChats'>> => {
+    if (!spaceId || !native?.available) return { spaceId, chats: [] };
+    native.watch('rooms');
+    const { chats } = await native.later({ op: 'spaceChats', spaceId }) as { chats: { id: string; name: string }[] };
+    return { spaceId, chats };
+  },
+  removeFromSpace: async ([chatId, spaceId], _store, _storage, native): Promise<Result<'removeFromSpace'>> => {
+    await native!.later({ op: 'removeFromSpace', chatId, spaceId });
+    return { ok: true };
   },
   loadSpaceChoices: async ([roomId], _store, _storage, native): Promise<Result<'loadSpaceChoices'>> => {
     if (roomId === '' || !native?.available) return { room: roomId, spaces: [] };
