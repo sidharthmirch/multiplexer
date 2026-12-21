@@ -447,8 +447,11 @@ test('notification choices use the mute field for every scope', async () => {
   const info = await Bun.file(new URL('./info.contract', import.meta.url)).text();
   const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
   expect(app).toContain('setScope(kind, id, field, value)');
-  expect(sheet).toContain('changeScope(kind, scopeId, "mute", mode)');
-  expect(sheet).toContain('changeScope(kind, scopeId, "inbox", mode)');
+  const scopeChoices = sheet.split('component ScopeChoices')[1];
+  expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)');
+  expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)');
+  expect(scopeChoices).toMatch(/if mode == current\s+image "symbol:checkmark" aria-hidden=true/);
+  expect(scopeChoices).toMatch(/if mode == currentMute\s+image "symbol:checkmark" aria-hidden=true/);
   const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
   expect(number).not.toContain('popover');
   expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
