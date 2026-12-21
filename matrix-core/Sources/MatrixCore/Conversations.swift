@@ -274,19 +274,24 @@ struct ConversationHTTP {
         return ConversationListing(items: found.items.flatMap { $0.who.sources(base: $0.base) }, problem: found.problem)
     }
 
-    func connections(now: Date = Date()) async -> (logins: [BridgeConnection], reachable: Set<String>)? {
+    func connections(now: Date = Date()) async -> BridgeConnectionPoll? {
         let found = await whoamis()
         guard !found.items.isEmpty || found.problem.isEmpty else { return nil }
-        return (found.items.flatMap { $0.who.connections(now: now) }, Set(found.items.map { $0.who.network.network_id }))
+        var networksByBase: [URL: String] = [:]
+        for item in found.items { networksByBase[item.base] = item.who.network.network_id }
+        return BridgeConnectionPoll(logins: found.items.flatMap { $0.who.connections(now: now) },
+                                    networksByBase: networksByBase, failedBases: found.failedBases,
+                                    complete: found.problem.isEmpty)
     }
 
-    private func whoamis() async -> (items: [(base: URL, who: ConversationWhoami)], problem: String) {
+    private func whoamis() async -> (items: [(base: URL, who: ConversationWhoami)], problem: String, failedBases: Set<URL>) {
         struct Discovery: Decodable {
             var bridges: [String]?
             enum CodingKeys: String, CodingKey { case bridges = "fi.mau.bridges" }
         }
         var items: [(URL, ConversationWhoami)] = []
         var problem = ""
+        var failedBases = Set<URL>()
         let home: URL
         let discovery: Discovery
         do {
@@ -297,20 +302,22 @@ struct ConversationHTTP {
             root.path = "/.well-known/matrix/mautrix"
             discovery = try decode(Discovery.self, await request(root.url!, authenticated: false, missingIsEmpty: true))
         } catch {
-            return ([], "Could not discover connected accounts. Matrix is still available. Try again.")
+            return ([], "Could not discover connected accounts. Matrix is still available. Try again.", [])
         }
         for value in Set(discovery.bridges ?? []).sorted() {
+            let base = URL(string: value)
             do {
-                guard let base = URL(string: value) else { throw ConversationError.untrustedEndpoint }
+                guard let base else { throw ConversationError.untrustedEndpoint }
                 try Self.trusted(base, home: home)
                 let who = try decode(ConversationWhoami.self, await request(endpoint(base, "whoami"),
                     query: [URLQueryItem(name: "user_id", value: saved.userId)]))
                 items.append((base, who))
             } catch {
+                if let base { failedBases.insert(base) }
                 problem = "Some connected accounts are unavailable. Available accounts are shown. Try again."
             }
         }
-        return (items, problem)
+        return (items, problem, failedBases)
     }
 
     func whatsappProfileNames() async -> (names: [String: String], complete: Bool)? {

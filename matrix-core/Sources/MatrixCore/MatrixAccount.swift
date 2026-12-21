@@ -291,10 +291,9 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillReminders(&rooms)
         let chatNetworks = Set(rooms.map(\.network)).subtracting(["matrix"])
         if !chatNetworks.isEmpty {
-            bridgeHealth.refresh(fetch: { [weak self] in
-                guard let session = try? self?.savedSession(),
-                      let found = await ConversationHTTP(saved: session).connections() else { return nil }
-                return BridgeConnections.issues(found.logins, reachable: found.reachable, chatNetworks: chatNetworks)
+            bridgeHealth.refresh(chatNetworks: chatNetworks, fetch: { [weak self] in
+                guard let session = try? self?.savedSession() else { return nil }
+                return await ConversationHTTP(saved: session).connections()
             }, done: { [weak self] in self?.notify(.rooms) })
         }
         if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
