@@ -55,11 +55,9 @@ members Multiplexer
     haptic("success")
   // the list of all: the chat opens at the message.
   action openBookmark(room: string, event: string)
+    follow(path("room", room))
     jumpRoom = room
     jumpEvent = event
-    jumpedTo = ""
-    jumpMissed = ""
-    follow(path("room", room))
   // a chat's own list, over its info page: both close to the chat under them, which pages back to
   // the message (jumpWhenOpen).
   action openChatBookmark(room: string, event: string)

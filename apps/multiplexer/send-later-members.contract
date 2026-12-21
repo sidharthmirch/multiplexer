@@ -74,7 +74,7 @@ members Multiplexer
     laterRefused = problem
     if problem == ""
       haptic("success")
-      if laterFor == "" and composer.text.trim() == laterText
+      if laterFor == "" and laterText != "" and composer.text.trim() == laterText
         clearComposer()
       if top(nav).name == "later" or top(nav).name == "laterChange"
         nav = back(nav)
