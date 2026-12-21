@@ -26,7 +26,7 @@ final class GroupMuteTests: XCTestCase {
         """
         let choice = try desired(tie)
         XCTAssertTrue(choice.muted.isEmpty)
-        XCTAssertEqual(choice.rooms.first?.body["actions"] as? [String], ["notify"])
+        XCTAssertEqual(choice.notifications.first?.count, 5)
         XCTAssertEqual(choice.networks.count, 2)
         let number = try ScopeSettings(json: tie).changing(kind: "number", id: "whatsapp:123", field: "mute", value: "muted")
         XCTAssertEqual(try desired(number).muted, [id])
@@ -37,7 +37,7 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertTrue(try desired(tie, current).rooms.isEmpty)
         current.rooms[id] = .unmuted
         XCTAssertTrue(try desired(number, current).muted.isEmpty)
-        current.overrides = [G.unmute(id)]
+        current.overrides = [G.explicitUnmute(id)]
         current.rooms = [:]
         XCTAssertTrue(try desired(number, current).muted.isEmpty)
     }
@@ -61,6 +61,11 @@ final class GroupMuteTests: XCTestCase {
                 rule.enabled = old?.enabled ?? true
                 let index: Int
                 switch position {
+                case .top:
+                    XCTAssertTrue(rules.allSatisfy(\.isDefault))
+                    index = rules.first?.id == ".m.rule.master" ? 1 : 0
+                case .after(let id) where id.hasPrefix("."), .before(let id) where id.hasPrefix("."):
+                    throw URLError(.badServerResponse)
                 case .after(let id): index = try XCTUnwrap(rules.firstIndex { $0.id == id }) + 1
                 case .before(let id): index = try XCTUnwrap(rules.firstIndex { $0.id == id })
                 }
@@ -76,7 +81,7 @@ final class GroupMuteTests: XCTestCase {
 
     func testDisabledAnchorsMentionsAndRecovery() throws {
         let target = try desired(#"{"network":{"signal":{"mute":"muted"}},"label":{"work":{"mute":"muted"}}}"#)
-        let initial = [G.unmute(id), G.Rule("bridge", [], []), G.Rule(".m.rule.message", [], ["notify"])]
+        let initial = [G.Rule("other", [], []), G.Rule("bridge", [], []), G.Rule(".m.rule.message", [], ["notify"])]
         let plan = G.plan(target, current: initial)
         let final = try applying(plan, to: initial)
         XCTAssertEqual(final.map(\.id), [initial[0].id, "bridge", G.anchor, G.prefix + "mention." + id,
@@ -101,12 +106,87 @@ final class GroupMuteTests: XCTestCase {
         reversed.swapAt(3, 4)
         XCTAssertEqual(try applying(G.plan(target, current: reversed), to: reversed), final)
         XCTAssertEqual(try applying(G.clearGroupMutes(final), to: final), initial)
-        XCTAssertTrue(G.explicitUnmute(id, current: final).isEmpty)
-        let defaults = [initial[2]]
-        let fresh = try applying(G.plan(target, current: defaults), to: defaults)
-        let excepted = try applying(G.explicitUnmute(id, current: fresh), to: fresh)
-        XCTAssertEqual(excepted.first, G.unmute(id))
-        XCTAssertTrue(G.plan(target, current: excepted).isEmpty)
+    }
+
+    private var defaults: [G.Rule] {
+        [G.Rule(".m.rule.master", [], [], enabled: false), G.Rule(".m.rule.message", [], ["notify"])]
+    }
+
+    func testCleanAccountPlacement() throws {
+        let target = try desired(#"{"network":{"whatsapp":{"mute":"muted"}}}"#)
+        let ops = G.plan(target, current: defaults)
+        guard case .put(let anchor, .top) = ops.first else { return XCTFail("Expected bare PUT") }
+        XCTAssertEqual(anchor.id, G.anchor)
+        XCTAssertEqual(ops[1], .enable(G.anchor, false))
+        guard case .put(let child, .after(let parent)) = ops[2] else { return XCTFail("Expected after") }
+        XCTAssertEqual(parent, G.anchor)
+        XCTAssertEqual(child.id, G.netAnchor)
+        XCTAssertEqual(ops[3], .enable(G.netAnchor, false))
+        let rules = try applying(ops, to: defaults)
+        XCTAssertFalse(rules[1].enabled)
+        XCTAssertFalse(rules[2].enabled)
+        XCTAssertTrue(G.plan(target, current: rules).isEmpty)
+        let base = try XCTUnwrap(URL(string: "https://example.org"))
+        XCTAssertNil(try PushRulesServer.endpoint(base, id: G.anchor, position: .top).query)
+        XCTAssertEqual(try PushRulesServer.endpoint(base, id: child.id, position: .after(parent)).query, "after=" + parent)
+        XCTAssertTrue(try PushRulesServer.endpoint(base, id: parent, enabled: true).path.hasSuffix("/enabled"))
+    }
+
+    func testNetworkExceptionAndCleanup() throws {
+        let network = #"{"network":{"whatsapp":{"mute":"muted"}}}"#
+        var current = G.Snapshot()
+        let legacy = G.Rule(G.unmutePrefix + id, [G.roomMatch(id)], ["notify"])
+        current.overrides = [legacy] + defaults
+        let target = try desired(network, current)
+        let rules = try applying(G.plan(target, current: current.overrides), to: current.overrides)
+        let exceptions = rules.filter { $0.exceptionRoom == id }
+        guard exceptions.count == 5, rules.count > 6 else { return XCTFail("Missing exception rules") }
+        XCTAssertEqual(Array(rules[1...5]), exceptions)
+        XCTAssertEqual(rules[6].id, G.anchor)
+        let matches = try exceptions.map { try XCTUnwrap(($0.body["conditions"] as? [G.Object])?.last) }
+        XCTAssertEqual(matches.map { $0["value"] as? String }, [user, "m.replace", "m.notice", "m.room.message", "m.room.encrypted"])
+        XCTAssertEqual(matches.map { $0["key"] as? String }, ["content.m\\.mentions.user_ids", "content.m\\.relates_to.rel_type", "content.msgtype", "type", "type"])
+        let actions = try exceptions.map { try XCTUnwrap($0.body["actions"] as? [Any]) }
+        XCTAssertEqual(actions.map(\.count), [3, 0, 0, 2, 2])
+        XCTAssertEqual((actions[0][1] as? G.Object)?["set_tweak"] as? String, "highlight")
+        for i in [0, 3, 4] {
+            XCTAssertEqual(actions[i].first as? String, "notify")
+            XCTAssertEqual((actions[i].last as? G.Object)?["value"] as? String, "default")
+        }
+        var group = room
+        group.isDirect = false
+        let groupTarget = G.desired([group], settings: try ScopeSettings(json: network), labels: [],
+                                    spaces: [:], user: user, current: current)
+        let groupRules = try XCTUnwrap(groupTarget.exceptions.first)
+        for rule in groupRules.suffix(2) {
+            XCTAssertEqual(rule.body["actions"] as? [String], ["notify"])
+        }
+        current.overrides = rules
+        XCTAssertTrue(G.plan(try desired(network, current), current: rules).isEmpty)
+        let other = try desired(#"{"network":{"signal":{"mute":"muted"}}}"#, current)
+        let remaining = try applying(G.plan(other, current: rules), to: rules)
+        XCTAssertFalse(remaining.contains { $0.id.hasPrefix(G.unmutePrefix) })
+        XCTAssertEqual(try applying(G.clearGroupMutes(rules), to: rules), defaults)
+        XCTAssertEqual(try applying(G.plan(.init(), current: [legacy]), to: [legacy]), [])
+    }
+
+    func testLocalExceptionsAndBridgeMute() throws {
+        var current = G.Snapshot()
+        current.overrides = [G.explicitUnmute(id)]
+        for json in [#"{"label":{"work":{"mute":"muted"}}}"#, #"{"space":{"home":{"mute":"muted"}}}"#] {
+            let target = try desired(json, current)
+            XCTAssertTrue(target.rooms.isEmpty)
+            XCTAssertTrue(target.muted.isEmpty)
+            let rules = try applying(G.plan(target, current: defaults), to: defaults)
+            XCTAssertEqual(rules[1], G.explicitUnmute(id))
+            XCTAssertEqual(rules[1].body["actions"] as? [String], [])
+            XCTAssertEqual(try applying(G.plan(.init(), current: rules), to: rules), defaults)
+        }
+        current.overrides = []
+        current.rooms[id] = .muted
+        let target = try desired(#"{"label":{"work":{"mute":"unmuted"}}}"#, current)
+        XCTAssertEqual(target.muted, [id])
+        XCTAssertTrue(target.rooms.isEmpty)
     }
 
     func testRuleAndURLComponents() throws {
@@ -116,6 +196,8 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertFalse(key.contains("\\"))
         XCTAssertNotEqual(key, G.component(key))
         let base = try XCTUnwrap(URL(string: "https://example.org/proxy"))
+        let unicode = try PushRulesServer.endpoint(base, id: "\u{00E9}", position: .before("\u{6771}"))
+        XCTAssertTrue(unicode.absoluteString.hasSuffix("/%C3%A9?before=%E6%9D%B1"))
         let url = try PushRulesServer.endpoint(base, id: "!a?#%:host", position: .after("a+b/c&d"))
         XCTAssertEqual(url.absoluteString, "https://example.org/proxy/_matrix/client/v3/pushrules/global/override/%21a%3F%23%25%3Ahost?after=a%2Bb%2Fc%26d")
     }

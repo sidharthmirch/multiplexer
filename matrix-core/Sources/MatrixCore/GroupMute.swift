@@ -27,7 +27,12 @@ enum GroupMute {
             self.enabled = enabled
         }
 
-        var owned: Bool { id.hasPrefix(prefix) }
+        var owned: Bool { id.hasPrefix(prefix) || id.hasPrefix(unmutePrefix) }
+        var exceptionRoom: String? {
+            guard id.hasPrefix(unmutePrefix), let conditions = body["conditions"] as? [Object],
+                  let room = conditions.first, room["key"] as? String == "room_id" else { return nil }
+            return room["value"] as? String
+        }
         var isDefault: Bool { id.hasPrefix(".") }
     }
 
@@ -62,7 +67,7 @@ enum GroupMute {
         }
 
         var unmuted: Set<String> {
-            Set(overrides.filter { $0.enabled && $0.id.hasPrefix(unmutePrefix) }.map(\.id))
+            Set(overrides.compactMap { $0.enabled ? $0.exceptionRoom : nil })
         }
     }
 
@@ -72,11 +77,34 @@ enum GroupMute {
         ["kind": "event_property_is", "key": "room_id", "value": id]
     }
 
-    static func unmute(_ id: String) -> Rule {
-        Rule(unmutePrefix + component(id), [roomMatch(id)], ["notify"])
+    // Remember an explicit choice across refreshes without matching any event
+    // when omitting the room mute alone lets Matrix defaults take effect.
+    static func explicitUnmute(_ id: String) -> Rule {
+        Rule(unmutePrefix + component(id), [roomMatch(id), impossible], [])
+    }
+
+    static var impossible: Object { ["kind": "event_match", "key": "room_id", "pattern": "invalid"] }
+
+    static func notifications(_ id: String, prefix: String, mention: Object, highlight: Object, dm: Bool) -> [Rule] {
+        let room = roomMatch(id)
+        let key = component(id)
+        let sound: Object = ["set_tweak": "sound", "value": "default"]
+        let actions: [Any] = dm ? ["notify", sound] : ["notify"]
+        func equals(_ key: String, _ value: String) -> Object {
+            ["kind": "event_property_is", "key": key, "value": value]
+        }
+        return [
+            Rule(prefix + "mention." + key, [room, mention], ["notify", highlight, sound]),
+            Rule(prefix + "edit." + key, [room, equals("content.m\\.relates_to.rel_type", "m.replace")], []),
+            Rule(prefix + "notice." + key, [room, equals("content.msgtype", "m.notice")], []),
+            Rule(prefix + "message." + key, [room, equals("type", "m.room.message")], actions),
+            Rule(prefix + "encrypted." + key, [room, equals("type", "m.room.encrypted")], actions),
+        ]
     }
 
     struct Desired {
+        var exceptions: [[Rule]] = []
+        var notifications: [[Rule]] = []
         var rooms: [Rule] = []
         var networks: [Rule] = []
         var muted = Set<String>()
@@ -106,50 +134,35 @@ enum GroupMute {
                 let network = room.mergeRooms.first { $0.id == id }?.network ?? room.network
                 let covered = network != RoomNetwork.matrix && networks.contains(network)
                 let explicit = current.rooms[id]
-                let outcome = explicit ?? mode
-                if (current.explicit[id] ?? outcome) == .muted && !exceptions.contains(unmutePrefix + component(id)) {
+                let excepted = exceptions.contains(id) && (covered || mode == .muted)
+                let outcome: ScopeSettings.Mute? = excepted ? .unmuted : (explicit ?? mode)
+                if (current.explicit[id] ?? outcome) == .muted {
                     result.muted.insert(id)
                 }
                 // Room-kind rules (including bridge mutes) run below overrides.
                 // Mirror any exception to a sender rule above the network tier.
                 let key = component(id)
-                if outcome == .muted && !covered && mode != nil {
+                if excepted && !covered {
+                    result.exceptions.append([explicitUnmute(id)])
+                } else if outcome == .muted && !covered && mode == .muted {
                     result.rooms.append(Rule(prefix + "mention." + key, [roomMatch(id), mention], [highlight]))
                     result.rooms.append(Rule(prefix + "room." + key, [roomMatch(id)], []))
                 } else if outcome == .unmuted && covered {
-                    result.rooms.append(Rule(prefix + "room." + key, [roomMatch(id)], ["notify"]))
+                    let rules = notifications(id, prefix: excepted ? unmutePrefix : prefix + "allow.",
+                                              mention: mention, highlight: highlight, dm: room.isOneToOne || room.isDirect)
+                    if excepted { result.exceptions.append(rules) }
+                    else { result.notifications.append(rules) }
                 }
             }
         }
         return result
     }
 
-    enum Position: Equatable { case after(String), before(String) }
+    enum Position: Equatable { case top, after(String), before(String) }
     enum Operation: Equatable {
         case put(Rule, Position)
         case enable(String, Bool)
         case delete(String)
-    }
-
-    // Never use the master rule, which precedes user overrides. If the server
-    // rejects a default as a reference, propagate the error instead of silently
-    // retrying an unpositioned PUT.
-    static func firstDefault(_ rules: [Rule]) -> String {
-        rules.first { $0.isDefault && $0.id != ".m.rule.master" }?.id ?? ".m.rule.suppress_notices"
-    }
-
-    static func explicitUnmute(_ id: String, current: [Rule]) -> [Operation] {
-        let rule = unmute(id)
-        let users = current.filter { !$0.isDefault }
-        if let first = users.first, first.id == rule.id, first.body == rule.body {
-            return first.enabled ? [] : [.enable(rule.id, true)]
-        }
-        let next = users.first { $0.id != rule.id }
-        var ops: [Operation] = []
-        let old = users.first { $0.id == rule.id }
-        ops.append(.put(rule, .before(next?.id ?? firstDefault(current))))
-        if old?.enabled == false { ops.append(.enable(rule.id, true)) }
-        return ops
     }
 
     static func clearGroupMutes(_ rules: [Rule]) -> [Operation] {
@@ -157,12 +170,12 @@ enum GroupMute {
     }
 
     static func plan(_ desired: Desired, current: [Rule]) -> [Operation] {
-        guard !desired.rooms.isEmpty || !desired.networks.isEmpty else { return clearGroupMutes(current) }
+        let grouped = !desired.rooms.isEmpty || !desired.networks.isEmpty
         // Anchors cannot match an event even between creation and disabling.
-        let impossible: Object = ["kind": "event_match", "key": "room_id", "pattern": "invalid"]
         let top = Rule(anchor, [impossible], [], enabled: false)
         let net = Rule(netAnchor, [impossible], [], enabled: false)
-        let wanted = Set(([top, net] + desired.rooms + desired.networks).map(\.id))
+        let tiers = grouped ? [top, net] + desired.rooms + desired.networks : []
+        let wanted = Set((tiers + desired.exceptions.flatMap { $0 } + desired.notifications.flatMap { $0 }).map(\.id))
         var list = current.filter { !$0.isDefault }
         var ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
         list.removeAll { $0.owned && !wanted.contains($0.id) }
@@ -178,13 +191,23 @@ enum GroupMute {
                     ops.append(.put(rule, .after(parent)))
                     list.insert(rule, at: i + 1)
                 } else {
-                    ops.append(.put(rule, .before(list.first?.id ?? firstDefault(current))))
+                    ops.append(.put(rule, list.first.map { .before($0.id) } ?? .top))
                     list.insert(rule, at: 0)
                 }
             }
             if enabled != rule.enabled { ops.append(.enable(rule.id, rule.enabled)) }
         }
-        ensure(top, after: list.last { !$0.owned }?.id)
+        // Keep each room's exceptions ordered, independent of room recency.
+        func ordered(_ rules: [Rule], after parent: String?, before end: String?) {
+            var boundary = end
+            for rule in rules.reversed() {
+                ensure(rule, after: parent, before: boundary)
+                boundary = rule.id
+            }
+        }
+        for rules in desired.exceptions { ordered(rules, after: nil, before: anchor) }
+        guard grouped else { return ops }
+        ensure(top, after: list.last { !$0.owned || $0.id.hasPrefix(unmutePrefix) }?.id)
         ensure(net, after: anchor)
         // Repeated inserts after the same parent reverse insertion order.
         // Independent pairs can stay in any order, even after room recency changes.
@@ -196,6 +219,7 @@ enum GroupMute {
                 sibling = rule.id
             }
         }
+        for rules in desired.notifications { ordered(rules, after: anchor, before: netAnchor) }
         tier(desired.rooms, anchor, netAnchor)
         tier(desired.networks, netAnchor, nil)
         return ops
