@@ -470,6 +470,7 @@ component Multiplexer
     every(30000, repairPush)
   mutation askedNotifications as shape NotificationStatus
   mutation pinned as shape Reply refreshes roomList
+  mutation scopeChanged as shape Reply queue refreshes roomList
   mutation changedChat as shape Reply queue refreshes roomList
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session
@@ -597,7 +598,7 @@ component Multiplexer
   derive shownPins = network == "" and spaceId == "" ? roomList.pinned : roomList.pinned.filter(p => scopedIds.includes(p.id))
   derive pinnedIds = shownPins.map(p => p.id)
   // Labels span every list, including pins. Inbox moves the scope's pins into the grid under every filter.
-  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
+  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" or network != "" or spaceId != "" or chatList != "inbox" or not r.inboxHidden) and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
   // the name of what the list is narrowed to, for the title and the empty list: the community's,
   // else the network's ("": every chat).
   derive scopeName = match shownCommunity { case some(c) => c.name, case none => (network == "" ? "" : networkName(network)) }
@@ -1417,6 +1418,8 @@ component Multiplexer
     haptic("selection")
   action openInboxes
     nav = push(nav, path("inboxes"))
+  action changeScope(kind: string, id: string, value: string)
+    send scopeChanged = setScope(kind, id, "inbox", value)
   action chooseNetwork(n: string)
     observe("inbox.network.selected")
     activeLabel = ""
@@ -1951,7 +1954,7 @@ component Multiplexer
         if e.name == "inboxes"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
-            InboxSheet(labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
+            InboxSheet(changeScope=changeScope, labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
               renameLabel=renameLabel, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=community, chooseCommunity=chooseCommunity,
               requests=requestsShown.length, openRequests=openRequests, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=network, choose=chooseNetwork,
@@ -2026,7 +2029,7 @@ component Multiplexer
           EditGroupSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=infoDraft, picked=(match first(infoPicked) { case some(f) => f.path, case none => "" }),
             saving=infoSaving, refused=groupRefused, type=typeInfoName, choose=choosePicture, pick=picturePicked, close=back, save=saveGroup)
         if e.name == "numberName"
-          NumberNameSheet(appearance=appearance, route=`${e.id}`, label=openNumberLabel, draft=customDraft, saving=infoSaving, refused=numberRefused,
+          NumberNameSheet(changeScope=changeScope, roomId=openRoom, appearance=appearance, route=`${e.id}`, label=openNumberLabel, draft=customDraft, saving=infoSaving, refused=numberRefused,
             type=typeCustomName, reset=resetNumberName, close=back, save=saveNumberName)
         if e.name == "customName"
           CustomNameSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=customDraft, saving=infoSaving, refused=customRefused, type=typeCustomName,

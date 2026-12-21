@@ -68,7 +68,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'saveSnapshot') disk.set(roomId, text);
       if (op === 'rooms') {
         requests++;
-        return { rooms: [{ id: 'chat', spaces: ['space'], numberLabel: 'Work', mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+        return { rooms: [{ id: 'chat', inboxHidden: false, spaces: ['space'], numberLabel: 'Work', mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -111,7 +111,8 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(requests).toBe(2);
   // Old snapshots may have listed only one network, even under All.
   const saved = JSON.parse(disk.get('')!);
-  for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
+  for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], inboxHidden: undefined }] },
+    { ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
     { ...saved, rooms: [{ ...saved.rooms[0], mergeRooms: [{ id: 'child', network: 'whatsapp' }] }] },
     { ...saved, communities: [{ id: 'space', name: 'Old', avatar: '', unread: 0 }] },
     { ...saved, filter: 'unread' }, { ...saved, owner: 'other' },
@@ -121,7 +122,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
     await answer('currentSession', [], ...params);
     expect((await inbox()).cached).toBe(false);
   }
-  expect(requests).toBe(8);
+  expect(requests).toBe(9);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
@@ -194,7 +195,7 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
 });
 
 test('one unscoped rooms answer serves network, space and overlapping label choices', async () => {
-  const row = { numberLabel: '', listed: true, name: 'Chat', networks: ['signal'], spaces: ['space'], mergeRooms: [] };
+  const row = { numberLabel: '', inboxHidden: false, listed: true, name: 'Chat', networks: ['signal'], spaces: ['space'], mergeRooms: [] };
   const pair = { ...row, id: 'pair', networks: ['signal', 'whatsapp'], mergeRooms: [{ id: 'left', numberLabel: '' }, { id: 'right', numberLabel: '' }], open: 'left' };
   const rooms = [pair, { ...row, id: 'right', listed: false }, { ...row, id: 'single' },
     { ...row, id: 'old', networks: ['whatsapp'], archived: true }, { ...row, id: 'pin', spaces: [] }];
@@ -369,4 +370,17 @@ test('number edits send only the room ID and trimmed name, including reset', asy
     await answer('nameNumber', ['chat', name], {} as never, {} as never, native as never);
   }
   expect(calls).toEqual(['Work', ''].map(name => ({ op: 'nameNumber', roomId: 'chat', name })));
+});
+
+test('scope choices send only the inbox field and preserve native visibility on rows', async () => {
+  const calls: unknown[] = [];
+  const native = { available: true, watch() {}, async later(request: { op: string }) {
+    if (request.op === 'rooms') return { rooms: [{ id: 'chat', name: 'Chat', inboxHidden: true }], pinned: [], networks: [], communities: [] };
+    calls.push(request);
+    return { ok: true };
+  } };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('setScope', ['number', 'chat', 'inbox', 'none'], ...params);
+  expect(calls).toEqual([{ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'none' }]);
+  expect((await answer('loadRoomsByRecency', ['owner', 'all'], ...params)).rooms[0].inboxHidden).toBe(true);
 });

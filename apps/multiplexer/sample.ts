@@ -52,7 +52,7 @@ export function sampleInbox(active: boolean, now: number): Result<'sampleInbox'>
       id, name, roomName: name, numberLabel: '', isDirect: !sender, lastMessage: lines[lines.length - 1],
       lastSender: lastIsOwn ? 'You' : sender ?? name, lastIsOwn, lastStatus: lastIsOwn ? 'seen' : '',
       lastTime, avatar: '', initials: name.split(' ').slice(0, 2).map(word => word[0]).join('').toUpperCase(),
-      unread: unread ?? 0, network, spaces: [], listed: true, markedUnread: false, muted: false, mentions: 0,
+      unread: unread ?? 0, network, spaces: [], inboxHidden: false, listed: true, markedUnread: false, muted: false, mentions: 0,
       lowPriority: false, archived: false, reminder: 0, networks: [network], open: id, merge: '', mergeRooms: [],
     });
     lines.forEach((body, i) => inbox.messages.push({
