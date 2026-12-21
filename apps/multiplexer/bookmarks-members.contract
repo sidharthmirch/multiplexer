@@ -11,6 +11,8 @@ members Multiplexer
   resource bookmarkList = loadBookmarks(session.userId) as shape BookmarkList else empty()
   mutation bookmarked as shape BookmarkReply refreshes bookmarkList
   derive bookmarksLoaded = bookmarkList.owner == session.userId
+  derive bookmarksReady = bookmarksLoaded and not pending(bookmarkList)
+  derive bookmarksLoadFailed = failed(bookmarkList) and not pending(bookmarkList)
   derive bookmarksShown = bookmarksLoaded ? bookmarkList.bookmarks : []
   // the chat open under its info page: its own.
   derive chatBookmarks = bookmarksShown.filter(b => b.room == openRoom)
@@ -18,6 +20,9 @@ members Multiplexer
   // the held message's event, once the server has it: a message on its way cannot be saved yet.
   derive heldEvent = match heldMessage { case some(m) => m.state == "sent" and not m.waitingForKey and not m.isDeleted ? m.event : "", case none => "" }
   derive heldBookmarked = heldEvent != "" and bookmarksShown.filter(b => b.room == openRoom and b.event == heldEvent).length > 0
+
+  action retryBookmarks
+    refresh bookmarkList
 
   // the menu's Bookmark, or Remove Bookmark on a saved message.
   action toggleBookmarkHeld

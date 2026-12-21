@@ -114,12 +114,14 @@ component BookmarksScreen
     route: string
     items: BookmarkItem[]
     loaded: bool
+    loadFailed: bool
     inChat: bool
     now: number
     offset: number
     // the message a long press is on: its menu's Copy needs a text.
     aimedText: string
     close: action
+    retry: action
     open: action
     aim: action
     copy: action
@@ -136,13 +138,18 @@ component BookmarksScreen
         // the empty state.
         text "Bookmarks" role="heading" aria-level=2
       BookmarkMenu(aimedText=aimedText, copy=copy, remove=remove)
-      if items.length == 0
+      if loadFailed
+        column flex-grow=(items.length == 0 ? 1 : 0) flex-shrink=0 justify-content="center" align-items="center" gap=12 padding=24 text-align="center"
+          text "Couldn’t load bookmarks." color="-exact-secondary-label" testId="bookmarks-error"
+          button press=retry buttonStyle="bordered" testId="bookmarks-retry"
+            text "Retry"
+      else if items.length == 0
         if loaded
           EmptyBookmarks(inChat=inChat)
         else
           column flex=1 justify-content="center" align-items="center"
             progress aria-label="Loading bookmarks" testId="bookmarks-loading"
-      else
+      if items.length > 0
         list id="bookmarks" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="bookmarks-list"
           section
             for b in items key=b.event
