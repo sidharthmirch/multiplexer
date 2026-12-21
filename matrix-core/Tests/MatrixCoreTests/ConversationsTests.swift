@@ -28,6 +28,24 @@ final class ConversationsTests: XCTestCase {
         XCTAssertEqual(contact.dm_room_mxid, "!dm:example.org")
     }
 
+    func testWhoamiMasksPhoneNumberLoginNames() throws {
+        let bridge = URL(string: "https://chat.example.org/bridges/wa")!
+        func names(_ json: String) throws -> [String] {
+            let data = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":\#(json)}"#.utf8)
+            return try JSONDecoder().decode(ConversationWhoami.self, from: data).sources(base: bridge).map(\.account.name)
+        }
+        // Shared last digits grow until each is distinct, as in ChatNumbers.
+        XCTAssertEqual(try names(#"[{"id":"1","name":"+14155550101"},{"id":"2","name":"+1 (650) 555-0101","profile":{"name":"Alex"}}]"#),
+                       ["whatsapp: ··55550101", "whatsapp: Alex (··05550101)"])
+        // A number-only login, a plain label, and an id that is a number when nothing else names the login.
+        XCTAssertEqual(try names(#"[{"id":"1","name":"+14155550101"},{"id":"2","name":"Work","profile":{"name":"Alex"}},{"id":"14155559999"},{"id":"123456"}]"#),
+                       ["whatsapp: ··0101", "whatsapp: Alex (Work)", "whatsapp: ··9999", "whatsapp: 123456"])
+        let data = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":[{"id":"1","name":"+14155550101"}]}"#.utf8)
+        let who = try JSONDecoder().decode(ConversationWhoami.self, from: data)
+        XCTAssertEqual(who.logins[0].name, "+14155550101")
+        XCTAssertEqual(who.connections().map(\.label), ["··0101"])
+    }
+
     func testWhoamiDecodesMissingProfileAndNameAndExtractsWhatsappProfileNames() throws {
         let bridge = URL(string: "https://chat.example.org/bridges/wa")!
         let wa = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":[{"id":"111"},{"id":"222","name":"+222"},{"id":"333","profile":{}},{"id":"444","name":"+444","profile":{"name":"  "}},{"id":"555","name":"+555","profile":{"name":"  Personal  "}}]}"#.utf8)

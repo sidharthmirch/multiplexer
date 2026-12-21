@@ -10,13 +10,14 @@ final class BridgeConnectionsTests: XCTestCase {
           {"id":"a","name":" Work ","profile":{"name":" Alex "},"state_event":"CONNECTED","state_ts":400,
            "state":{"state_event":"STOPPED","timestamp":401}},
           {"id":"b","state_event":"STOPPED","state_ts":400},
+          {"id":"e","name":"+14155550101"},
           {"id":"c"},{"id":"d","state":{"state_event":"NEW_EVENT"}}
         ]}
         """#.utf8)
         let who = try JSONDecoder().decode(ConversationWhoami.self, from: data)
         let logins = who.connections(now: now)
-        XCTAssertEqual(logins.map(\.status), [.reconnecting, .disconnected, .ok, .ok])
-        XCTAssertEqual(logins.map(\.label), ["Alex (Work)", "b", "c", "d"])
+        XCTAssertEqual(logins.map(\.status), [.reconnecting, .disconnected, .ok, .ok, .ok])
+        XCTAssertEqual(logins.map(\.label), ["Alex (Work)", "b", "··0101", "c", "d"])
         XCTAssertEqual(logins.first?.network, "whatsapp")
     }
 
