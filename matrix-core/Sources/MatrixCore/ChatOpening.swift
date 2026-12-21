@@ -32,8 +32,8 @@ extension MatrixAccount {
         }
         // first, as it may page the chat back to it: the messages then hold it.
         let firstUnread = try? await firstUnread(roomId: roomId, timeout: timeout)
-        let messages = try await messages(roomId: roomId, limit: limit, timeout: timeout)
-        let atStart = try await isAtStart(roomId: roomId, timeout: timeout)
-        return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: atStart, settling: false)
+        await live.waitForFill()
+        let page = await pageNow(live, roomId: roomId, limit: limit)
+        return ChatOpening(messages: page.messages, firstUnread: firstUnread ?? nil, atStart: page.atStart, settling: false)
     }
 }

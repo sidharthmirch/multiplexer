@@ -272,9 +272,13 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The messages the chat shows now, while its opening may still fill (`opening`).
     func messagesNow(roomId: String, limit: Int, timeout: TimeInterval) async throws -> [Message] {
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
+        return await pageNow(live, roomId: roomId, limit: limit).messages
+    }
+
+    func pageNow(_ live: LiveTimeline, roomId: String, limit: Int) async -> (messages: [Message], atStart: Bool) {
         // a chat deleted here or on another device shows only what came after.
         live.items.since = await chatMarks().cleared[roomId] ?? 0
-        let shown = live.shown(limit: limit)
+        let shown = live.page(limit: limit)
         // a quote's sender or a reader whose name no message carries: from the room's members.
         lookUpNames(roomId, live.items.names)
         return shown
@@ -332,8 +336,8 @@ public final class MatrixAccount: @unchecked Sendable {
         // The timeline hands over what it keeps in its first diff, a moment after the listener; a
         // message there is enough to open on, with no wait for the diffs to go quiet.
         let opened = Date()
-        while items.messages().isEmpty, Date().timeIntervalSince(opened) < 0.2 { try? await Task.sleep(nanoseconds: 10_000_000) }
-        if items.messages().isEmpty { try await live.pageBack(until: 1, quiet: 0.15) }
+        while items.newestForPreview() == nil, Date().timeIntervalSince(opened) < 0.2 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        if items.newestForPreview() == nil { try await live.pageBack(until: 1, quiet: 0.15) }
         live.show(last: limit)
         // from here on, a change is news: a message came, or one was sent, edited or removed.
         items.onChange = { [weak self] in self?.notify(.room(roomId)) }
@@ -681,6 +685,8 @@ final class LiveTimeline: @unchecked Sendable {
     private var pagedToReceipt: String?
     /// The opening's page back to a full first screen, while it runs (`startFill`).
     private var fill: Task<Void, Never>?
+    /// A screen already full without paging. A larger request or a reset needs another count.
+    private var fullAt: (resets: Int, count: Int)?
 
     init(timeline: Timeline, items: TimelineItems, handle: TaskHandle) {
         self.timeline = timeline
@@ -691,9 +697,21 @@ final class LiveTimeline: @unchecked Sendable {
     /// The messages from the first one shown to the newest; the last `limit` if that one
     /// is gone (the timeline was reset).
     func shown(limit: Int) -> [Message] {
-        let all = items.messages(), first = lock.withLock { firstShown }
         fetchQuoted()
-        guard let first, let start = all.firstIndex(where: { $0.id == first }) else { return Array(all.suffix(limit)) }
+        return lock.withLock { shown(items.messages(), limit: limit) }
+    }
+
+    func page(limit: Int) -> (messages: [Message], atStart: Bool) {
+        fetchQuoted()
+        return lock.withLock {
+            let snapshot = items.snapshot()
+            return (shown(snapshot.messages, limit: limit), atStart(snapshot))
+        }
+    }
+
+    // Called with the live timeline locked.
+    private func shown(_ all: [Message], limit: Int) -> [Message] {
+        guard let first = firstShown, let start = all.firstIndex(where: { $0.id == first }) else { return Array(all.suffix(limit)) }
         return Array(all[start...])
     }
 
@@ -713,13 +731,15 @@ final class LiveTimeline: @unchecked Sendable {
 
     /// True once the chat shows its first message, or the first after its delete.
     var atStart: Bool {
-        let all = items.messages(), cut = items.reachesCut
-        let start = reachedStart
-        return lock.withLock {
-            // the first one shown can be from before the delete, which hides it.
-            let hidden = cut && !all.contains { $0.id == firstShown }
-            return (start || cut) && (all.first == nil || all.first?.id == firstShown || hidden)
-        }
+        lock.withLock { atStart(items.snapshot()) }
+    }
+
+    private func atStart(_ snapshot: (messages: [Message], resets: Int, reachesCut: Bool)) -> Bool {
+        guard startAtReset == snapshot.resets || snapshot.reachesCut else { return false }
+        let all = snapshot.messages
+        // the first one shown can be from before the delete, which hides it.
+        let hidden = snapshot.reachesCut && !all.contains { $0.id == firstShown }
+        return all.isEmpty || all.first?.id == firstShown || hidden
     }
 
     func show(last count: Int) {
@@ -734,10 +754,16 @@ final class LiveTimeline: @unchecked Sendable {
     /// first); `done` says whether it brought more messages. Showing older messages and paging to an event wait
     /// for it, so two page-backs never run at once.
     func startFill(to count: Int, done: @escaping @Sendable (Bool) -> Void) {
-        let missing = count - shown(limit: count).count
-        guard missing > 0, !reachedStart, !items.reachesCut else { return }
         lock.withLock {
-            guard fill == nil else { return }
+            let resets = items.resetCount
+            guard startAtReset != resets, fill == nil else { return }
+            if let fullAt, fullAt.resets == resets, fullAt.count >= count { return }
+            let missing = count - shown(items.messages(), limit: count).count
+            guard missing > 0 else {
+                fullAt = (resets, count)
+                return
+            }
+            guard !items.reachesCut else { return }
             fill = Task { [weak self] in
                 guard let self else { return }
                 let before = self.items.messages().count
@@ -975,20 +1001,27 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         message.isOwn && !message.eventId.isEmpty && deliveries?.contains(message.eventId) == true
     }
 
-    func messages() -> [Message] {
+    func messages() -> [Message] { snapshot().messages }
+
+    func snapshot() -> (messages: [Message], resets: Int, reachesCut: Bool) {
         lock.withLock {
-            chatMessages(items, me: me, names: names, deliveries: deliveries, serviceMembers: serviceMembers).filter { $0.timestamp > cut }.map { message in
+            let messages = chatMessages(items, me: me, names: names, deliveries: deliveries, serviceMembers: serviceMembers).filter { $0.timestamp > cut }.map { message in
                 var message = message
                 message.presentationId = echoes.presentationId(item: message.id, event: message.eventId)
                 message.isDelivered = isDelivered(message)
                 return message
             }
+            return (messages, resets, reachesCutLocked)
         }
     }
 
     /// The timeline holds an event from before the chat's delete: nothing older shows.
     var reachesCut: Bool {
-        lock.withLock { cut > 0 && items.contains { ($0.asEvent()?.timestamp ?? .max) <= cut } }
+        lock.withLock { reachesCutLocked }
+    }
+
+    private var reachesCutLocked: Bool {
+        cut > 0 && items.contains { ($0.asEvent()?.timestamp ?? .max) <= cut }
     }
 
     /// Reads the items as they are now.
