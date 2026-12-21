@@ -14,7 +14,7 @@ test('a profile requests its selected sender independently of the member preview
   };
   const result = await infoSources.loadChatMember(['!group:example.org', '@sender:example.org'], {} as never, {} as never, native as never);
   expect(requests).toEqual([{ op: 'chatMembers', roomId: '!group:example.org', userId: '@sender:example.org', limit: 1 }]);
-  expect(watches).toEqual(['info:!group:example.org']);
+  expect(watches).toEqual(['info:!group:example.org', 'info:!group:example.org/members']);
   expect(result.members[0]).toEqual({ id: '@sender:example.org', name: 'Sender Name', picture: 'app:/sender.jpg', pictureUrl: 'mxc://example.org/sender', initials: 'SN', isOwn: false });
 });
 
@@ -68,4 +68,23 @@ test('an unavailable larger picture leaves the local preview in place', async ()
   const native = { available: true, later: async () => { throw new Error('offline'); } };
   const url = 'mxc://example.org/photo';
   expect(await infoSources.loadPortrait([url], {} as never, {} as never, native as never)).toEqual({ url, path: '' });
+});
+
+test('chat info readers watch only the pictures they display', async () => {
+  const watches: string[] = [];
+  const native = {
+    available: true, watch: (topic: string) => watches.push(topic),
+    later: async () => ({ name: 'Chat', members: [], media: [] }),
+  } as never;
+  const args = [{} as never, {} as never, native] as const;
+  const room = '!group:example.org';
+  const base = `info:${room}`;
+  await infoSources.loadChatInfo([room], ...args);
+  expect(watches.splice(0)).toEqual([base, `${base}/picture`, 'rooms']);
+  await infoSources.loadChatMembers([room, 5], ...args);
+  expect(watches.splice(0)).toEqual([base, `${base}/members`]);
+  await infoSources.loadChatMedia([room, 5], ...args);
+  expect(watches.splice(0)).toEqual([base, `${base}/media`]);
+  await infoSources.loadExpiry([room], ...args);
+  expect(watches).toEqual([base]);
 });
