@@ -72,3 +72,10 @@ could mention this override when it reports a compiler cache permission error.
 The compiler then reported a missing declared framework package and suggested
 `bun install --frozen-lockfile`. Cloning the installed packages from the original app
 checkout took seconds and let the isolated compiler check pass with zero errors.
+
+## Evidence (2026-12-20, Windows)
+
+`EXACT2` let the launcher find the local framework, while the declared package paths
+still pointed outside the isolated worktree. The prebuilt Contract compiler reported
+that `@exact/clipboard` was declared and not installed. Copying the framework packages
+into the worktree's `node_modules` let Contract build and type generation pass.

@@ -607,6 +607,7 @@ component NumberNameSheet
     appearance: Appearance
     route: string
     label: string
+    hasCustomNumberName: bool
     draft: string
     saving: bool
     refused: bool
@@ -625,7 +626,7 @@ component NumberNameSheet
         footer
           text (refused ? "That name didn’t save. Try again." : "Only you see this name. It applies to every chat on this WhatsApp number.")
             color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="number-footer"
-      if label != ""
+      if hasCustomNumberName
         section
           button press=reset destructive=true disabled=saving testId="number-reset"
             text "Use Number Instead"

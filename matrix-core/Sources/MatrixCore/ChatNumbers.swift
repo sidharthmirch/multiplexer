@@ -10,7 +10,7 @@ enum ChatNumbers {
         let numbers = Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }
             .map(\.receiver).filter { !$0.isEmpty }).sorted()
         guard numbers.count > 1 else { return }
-        var labels: [String: String] = [:]
+        var labels: [String: (text: String, isCustom: Bool)] = [:]
         for (index, number) in numbers.enumerated() {
             var length = 4
             while length < number.count && numbers.contains(where: { $0 != number && $0.hasSuffix(number.suffix(length)) }) {
@@ -20,10 +20,13 @@ enum ChatNumbers {
             let fallback = length < number.count ? "WhatsApp ··\(number.suffix(length))" : "WhatsApp #\(index + 1)"
             let name = names["whatsapp:" + number] ?? ""
             let digits = name.filter(\.isNumber)
-            labels[number] = name.isEmpty || numbers.contains(where: { digits.contains($0) }) ? fallback : name
+            let isCustom = !name.isEmpty && !numbers.contains(where: { digits.contains($0) })
+            labels[number] = (isCustom ? name : fallback, isCustom)
         }
         for i in rooms.indices where rooms[i].network == "whatsapp" && rooms[i].isOneToOne {
-            rooms[i].numberLabel = labels[rooms[i].receiver] ?? ""
+            let label = labels[rooms[i].receiver]
+            rooms[i].numberLabel = label?.text ?? ""
+            rooms[i].hasCustomNumberName = label?.isCustom ?? false
         }
     }
 }

@@ -508,6 +508,7 @@ component Multiplexer
   derive openRoomName = match openRoomInfo { case some(r) => r.roomName, case none => "" }
   derive openIsDirect = match openRoomInfo { case some(r) => r.isDirect, case none => false }
   derive openNumberLabel = match openRoomInfo { case some(r) => r.numberLabel, case none => "" }
+  derive openHasCustomNumberName = match openRoomInfo { case some(r) => r.hasCustomNumberName, case none => false }
   derive openNetwork = match openRoomInfo { case some(r) => r.network, case none => "matrix" }
   derive openPinned = pinnedIds.includes(openChatId)
   derive openMuted = match openChatInfo { case some(r) => r.muted, case none => false }
@@ -1962,7 +1963,7 @@ component Multiplexer
           EditGroupSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=infoDraft, picked=(match first(infoPicked) { case some(f) => f.path, case none => "" }),
             saving=infoSaving, refused=groupRefused, type=typeInfoName, choose=choosePicture, pick=picturePicked, close=back, save=saveGroup)
         if e.name == "numberName"
-          NumberNameSheet(appearance=appearance, route=`${e.id}`, label=openNumberLabel, draft=customDraft, saving=infoSaving, refused=numberRefused,
+          NumberNameSheet(appearance=appearance, route=`${e.id}`, label=openNumberLabel, hasCustomNumberName=openHasCustomNumberName, draft=customDraft, saving=infoSaving, refused=numberRefused,
             type=typeCustomName, reset=resetNumberName, close=back, save=saveNumberName)
         if e.name == "customName"
           CustomNameSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=customDraft, saving=infoSaving, refused=customRefused, type=typeCustomName,
