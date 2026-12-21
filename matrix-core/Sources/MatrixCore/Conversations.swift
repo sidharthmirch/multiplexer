@@ -55,21 +55,41 @@ struct ConversationWhoami: Decodable {
         var id: String
         var name: String?
         var profile: Profile?
+        struct State: Decodable {
+            var state_event: String?
+            var timestamp: Double?
+        }
+        var state_event: String?
+        var state_ts: Double?
+        var state: State?
+
+        var profileName: String { profile?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        var label: String {
+            let loginName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let label = [profileName, loginName].filter { !$0.isEmpty }
+            return label.count > 1 && label[0] != label[1] ? "\(label[0]) (\(label[1]))" : (label.first ?? id)
+        }
     }
     var network: Network
     var logins: [Login]
 
     func sources(base: URL) -> [ConversationSource] {
         logins.map { login in
-            let profileName = login.profile?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let loginName = login.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let label = [profileName, loginName].filter { !$0.isEmpty }
-            let name = label.count > 1 && label[0] != label[1] ? "\(label[0]) (\(label[1]))" : (label.first ?? login.id)
+            let profileName = login.profileName
+            let name = login.label
             // json encodes the pair without ambiguities from separators in either id.
             let id = String(decoding: try! JSONEncoder().encode([base.absoluteString, login.id]), as: UTF8.self)
             return ConversationSource(base: base, login: login.id,
                                       account: ConversationAccount(id: id, name: "\(network.displayname): \(name)", network: network.network_id),
                                       profileName: profileName.isEmpty ? nil : profileName)
+        }
+    }
+
+    func connections(now: Date = Date()) -> [BridgeConnection] {
+        logins.map { login in
+            let status = BridgeConnections.status(event: login.state?.state_event ?? login.state_event,
+                                                  timestamp: login.state?.timestamp ?? login.state_ts, now: now)
+            return BridgeConnection(network: network.network_id, login: login.id, label: login.label, status: status)
         }
     }
 
@@ -250,11 +270,22 @@ struct ConversationHTTP {
     }
 
     func sources() async -> ConversationListing<ConversationSource> {
+        let found = await whoamis()
+        return ConversationListing(items: found.items.flatMap { $0.who.sources(base: $0.base) }, problem: found.problem)
+    }
+
+    func connections(now: Date = Date()) async -> (logins: [BridgeConnection], reachable: Set<String>)? {
+        let found = await whoamis()
+        guard !found.items.isEmpty || found.problem.isEmpty else { return nil }
+        return (found.items.flatMap { $0.who.connections(now: now) }, Set(found.items.map { $0.who.network.network_id }))
+    }
+
+    private func whoamis() async -> (items: [(base: URL, who: ConversationWhoami)], problem: String) {
         struct Discovery: Decodable {
             var bridges: [String]?
             enum CodingKeys: String, CodingKey { case bridges = "fi.mau.bridges" }
         }
-        var sources: [ConversationSource] = []
+        var items: [(URL, ConversationWhoami)] = []
         var problem = ""
         let home: URL
         let discovery: Discovery
@@ -266,7 +297,7 @@ struct ConversationHTTP {
             root.path = "/.well-known/matrix/mautrix"
             discovery = try decode(Discovery.self, await request(root.url!, authenticated: false, missingIsEmpty: true))
         } catch {
-            return ConversationListing(items: [], problem: "Could not discover connected accounts. Matrix is still available. Try again.")
+            return ([], "Could not discover connected accounts. Matrix is still available. Try again.")
         }
         for value in Set(discovery.bridges ?? []).sorted() {
             do {
@@ -274,12 +305,12 @@ struct ConversationHTTP {
                 try Self.trusted(base, home: home)
                 let who = try decode(ConversationWhoami.self, await request(endpoint(base, "whoami"),
                     query: [URLQueryItem(name: "user_id", value: saved.userId)]))
-                sources += who.sources(base: base)
+                items.append((base, who))
             } catch {
                 problem = "Some connected accounts are unavailable. Available accounts are shown. Try again."
             }
         }
-        return ConversationListing(items: sources, problem: problem)
+        return (items, problem)
     }
 
     func whatsappProfileNames() async -> (names: [String: String], complete: Bool)? {

@@ -1,3 +1,4 @@
+import { connectionNotice } from './connections.ts';
 import { withReplyThreads } from './reply-threads.ts';
 import type { Answer, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
 import { ClipboardItem, write } from '@exact/clipboard';
@@ -70,7 +71,8 @@ type RoomsAnswer = {
   rooms: (Omit<Result<'loadRoomsByRecency'>['rooms'][number], 'initials'> & { oneToOne: boolean; nameBeforeContacts?: string })[];
   pinned: string[];
   inboxOverrides: Result<'loadRoomsByRecency'>['inboxOverrides'];
-  networks: Result<'loadRoomsByRecency'>['networks'];
+  networks: { network: string; unread: number; disconnected?: boolean }[];
+  connections?: { network: string; label: string; status: string }[];
   communities: Result<'loadRoomsByRecency'>['communities'];
   unread: number;
   archiveUnread: number;
@@ -588,7 +590,7 @@ const sources: Sources = {
   // One answer per account and menu filter. The view picks the list and scope.
   loadRoomsByRecency: async ([userId, filter], _store, storage, native): Promise<Result<'loadRoomsByRecency'>> => {
     if (userId === '' || !native?.available) {
-      return { cached: false, owner: userId, filter, rooms: [], pinned: [], networks: [], communities: [], inboxOverrides: [], unread: 0,
+      return { cached: false, connectionNotice: '', owner: userId, filter, rooms: [], pinned: [], networks: [], communities: [], inboxOverrides: [], unread: 0,
         archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
     }
     native.watch('rooms'); // Matrix.swift says when a room's last message or the list changes
@@ -606,7 +608,9 @@ const sources: Sources = {
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
         for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
-        return { ...saved, inboxOverrides: (saved.inboxOverrides ?? []).map(o => ({ ...o, mute: o.mute ?? "inherit" })), cached: true };
+        return { ...saved, connectionNotice: '',
+          networks: (saved.networks ?? []).map(n => ({ ...n, disconnected: n.disconnected === true })),
+          inboxOverrides: (saved.inboxOverrides ?? []).map(o => ({ ...o, mute: o.mute ?? "inherit" })), cached: true };
       }
     }
     const answer = (await native.later({ op: 'rooms', filter })) as RoomsAnswer;
@@ -639,7 +643,8 @@ const sources: Sources = {
     // a newer native answer may finish its batches first.
     if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
     const result = {
-      cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [], networks: answer.networks, communities: answer.communities, unread: answer.unread,
+      cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [], connectionNotice: connectionNotice(answer.connections ?? []),
+      networks: answer.networks.map(n => ({ ...n, disconnected: n.disconnected === true })), communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
       rooms,
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),
@@ -657,7 +662,8 @@ const sources: Sources = {
           return name ? { ...pin, name, shortName: shortName(name, true), initials: initials(name) } : pin;
         }),
       };
-      saveSnapshot(native, store, '', safe);
+      saveSnapshot(native, store, '', { ...safe, connectionNotice: '',
+        networks: safe.networks.map(n => ({ ...n, disconnected: false })) });
     }
     return result;
   },

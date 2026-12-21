@@ -70,6 +70,21 @@ final class ConversationsTests: XCTestCase {
         XCTAssertFalse(accounts.problem.isEmpty)
     }
 
+    func testConnectionsDistinguishEmptyDiscoveryFromUnreachableBridges() async throws {
+        let bridges = ("mautrix", 200, #"{"fi.mau.bridges":["https://chat.example.org/a","https://chat.example.org/b"]}"#)
+        let failure = ("whoami", 503, "{}")
+        let discoveryFailed = await http([("mautrix", 503, "{}")]).connections()
+        XCTAssertNil(discoveryFailed)
+        let none = await http([("mautrix", 200, "{}")]).connections()
+        XCTAssertEqual(none?.reachable, [])
+        let failed = await http([bridges, failure, failure]).connections()
+        XCTAssertNil(failed)
+        let empty = ("whoami", 200, #"{"network":{"displayname":"Signal","network_id":"signal"},"logins":[]}"#)
+        let partial = await http([bridges, failure, empty]).connections()
+        XCTAssertEqual(partial?.reachable, ["signal"])
+        XCTAssertEqual(partial?.logins, [])
+    }
+
     func testFailedPeopleRefreshPreservesCacheAndWaitsBeforeRetry() async throws {
         let http = http([
             ("mautrix", 200, #"{"fi.mau.bridges":["https://chat.example.org/bridge"]}"#),
