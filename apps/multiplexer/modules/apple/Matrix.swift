@@ -161,11 +161,7 @@ final class Matrix: ExactModule {
                                 "unread": inbox.unreadChats, "active": active, "visible": visible,
                                 "now": UInt64(Date().timeIntervalSince1970 * 1000)])
                 case "rooms":
-                    // every chat under the filter menu and the filter sheet's network ("": every
-                    // network) or community; `listed` spans inbox, Archive and Low Priority so the
-                    // app can flip the capsule without another rooms round-trip. Labels stay their
-                    // own set. list "" or "*": scoped; a concrete list keeps the old single-list
-                    // answer for older callers.
+                    // The app asks for every scope. Keep narrowed answers for older callers.
                     let started = Date(), account = try await signedIn()
                     let network = request["network"] as? String ?? "", chosen = request["community"] as? String ?? ""
                     let filter = RoomFilter(rawValue: request["filter"] as? String ?? "") ?? .all
@@ -179,11 +175,16 @@ final class Matrix: ExactModule {
                             ? try await account.scopedInbox(filter: filter)
                             : try await account.inbox(filter: filter, list: ChatList(rawValue: listRaw) ?? .inbox))
                     let communities = await account.communities(among: all.chats)
+                    // The space graph already includes parent spaces and merged chats.
+                    var spaces: [String: [String]] = [:]
+                    for space in communities {
+                        for id in space.rooms { spaces[id, default: []].append(space.id) }
+                    }
                     let community = communities.first { $0.id == chosen }
                     let inbox = community != nil ? all.on(community: community) : all.on(network: network.isEmpty ? nil : network)
                     let rooms = inbox.chats
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms") },
+                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms", spaces: spaces[$0.id] ?? []) },
                        "pinned": inbox.pinned.map(\.id), "unread": inbox.unreadChats,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
@@ -736,8 +737,8 @@ final class Matrix: ExactModule {
 
     /// A chat as app.ts takes it; `listed`: the list shows it. Its picture, once downloaded,
     /// tells `topic`.
-    @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String) -> [String: Any] {
-        ["id": room.id, "name": room.name, "roomName": room.roomName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
+    @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = []) -> [String: Any] {
+        ["spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
          "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",

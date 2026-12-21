@@ -85,10 +85,6 @@ shape RoomList
   cached: bool
   owner: string
   filter: string
-  network: string
-  community: string
-  list: string
-  label: string
   rooms: Room[]
   pinned: PinnedChat[]
   networks: NetworkCount[]
@@ -323,6 +319,8 @@ fn loud(r: Room): bool = (r.unread > 0 or r.markedUnread) and not r.muted
 // the inbox's unread count counts it (matrixcore's isInInbox and isLoudlyUnread): in the inbox,
 // unread and not muted, or with a mention.
 fn inboxUnread(r: Room): bool = not r.archived and not r.lowPriority and (loud(r) or r.mentions > 0)
+// A label on any component includes the merged chat, even when its preferred room differs.
+fn hasLabel(r: Room, ids: string[]): bool = ids.includes(r.id) or r.mergeRooms.filter(m => ids.includes(m.id)).length > 0
 // the capsule's list: Archive, Low Priority, Reminders, or the inbox (not archived, not low priority).
 // An archived chat that is also low priority stays in Archive, as MatrixCore's ChatList does.
 fn inChatList(r: Room, list: string): bool = list == "archive" ? r.archived : (list == "lowPriority" ? not r.archived and r.lowPriority : (list == "reminders" ? r.reminder > 0 : not r.archived and not r.lowPriority))
@@ -436,9 +434,8 @@ component Multiplexer
   mutation listShownMark as shape Reply
   task listShownTask when session.userId != "" key=listOnTop
     after(1, markListShown)
-  // chatList is not a key: the native answer spans every capsule list under the filter, and
-  // listedRooms picks among them instantly when the capsule flips (no rooms round-trip).
-  resource roomList = loadRoomsByRecency(session.userId, filter, network, community, labelFilter) as shape RoomList else empty()
+  // The capsule, network, space and label all pick rows from this answer.
+  resource roomList = loadRoomsByRecency(session.userId, filter) as shape RoomList else empty()
   task freshenInbox when roomList.cached and roomList.owner == session.userId key=session.userId
     after(1, reloadRooms)
   resource uploadLimit = loadUploadLimit(session.userId) as shape UploadLimit else empty()
@@ -483,7 +480,8 @@ component Multiplexer
   // Keep the controls while a new choice loads, but only show rows or an empty state
   // for that choice. A refresh of the same list keeps its rows.
   derive roomsLoaded = roomList.owner == session.userId
-  derive roomsShown = roomsLoaded and roomList.filter == filter and roomList.network == network and roomList.community == community and roomList.label == labelFilter
+  derive labelLoadFailed = labelFilter != "" and not labelsLoaded and failed(labelList) and not pending(labelList)
+  derive roomsShown = roomsLoaded and roomList.filter == filter and (labelFilter == "" or labelsLoaded)
   derive shown = time.epochAtZero + now
   // the chat stays open under its photo viewer, so the open room is the stack's, not the top's.
   derive openRoom = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => r.params.id, case none => "" }
@@ -502,7 +500,7 @@ component Multiplexer
   derive openRoomName = match openRoomInfo { case some(r) => r.roomName, case none => "" }
   derive openIsDirect = match openRoomInfo { case some(r) => r.isDirect, case none => false }
   derive openNetwork = match openRoomInfo { case some(r) => r.network, case none => "matrix" }
-  derive openPinned = roomList.pinned.map(p => p.id).includes(openChatId)
+  derive openPinned = pinnedIds.includes(openChatId)
   derive openMuted = match openChatInfo { case some(r) => r.muted, case none => false }
   // Back's count: the inbox's unread chats on every network (the filter sheet's Inbox row), but this one.
   derive otherUnread = max(0, roomList.unread - (match openChatInfo { case some(r) => inboxUnread(r) ? 1 : 0, case none => 0 }))
@@ -571,25 +569,29 @@ component Multiplexer
   derive threadShown = thread.room == openRoom
   // a chat marked unread by hand counts one: reading it takes the mark away.
   derive openUnread = match openRoomInfo { case some(r) => r.unread + (r.markedUnread ? 1 : 0), case none => 0 }
-  // under the filter/network/label; the capsule (or a label) picks which of those rows show.
-  // inbox+all: pinned chats leave the rows for the grid above, as MatrixCore's matches() does.
-  derive pinnedIds = roomList.pinned.map(p => p.id)
-  derive listedRooms = roomList.rooms.filter(r => r.listed and (labelFilter != "" or (inChatList(r, chatList) and (chatList != "inbox" or filter != "all" or not pinnedIds.includes(r.id)))))
-  // the filter sheet's community, while the list knows it (a space left on another device is not).
+  // A space left on another device falls back to every chat.
   derive shownCommunity = first(roomList.communities.filter(c => c.id == community))
+  derive spaceId = match shownCommunity { case some(c) => c.id, case none => "" }
+  derive labelRoomIds = match first(labelsShown.filter(l => l.id == labelFilter)) { case some(l) => l.rooms, case none => [] }
+  derive scopedRooms = network == "" and spaceId == "" ? roomList.rooms : roomList.rooms.filter(r => spaceId != "" ? r.spaces.includes(spaceId) : r.networks.includes(network))
+  derive scopedIds = scopedRooms.map(r => r.id)
+  derive shownPins = network == "" and spaceId == "" ? roomList.pinned : roomList.pinned.filter(p => scopedIds.includes(p.id))
+  derive pinnedIds = shownPins.map(p => p.id)
+  // Labels span every list, including pins. Only Inbox under All moves pins into the grid.
+  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or filter != "all" or not pinnedIds.includes(r.id)))))
   // the name of what the list is narrowed to, for the title and the empty list: the community's,
   // else the network's ("": every chat).
   derive scopeName = match shownCommunity { case some(c) => c.name, case none => (network == "" ? "" : networkName(network)) }
   // the first collection item reserves the header's measured space and holds the pinned grid.
   derive inboxRows = [none].concat(listedRooms.map(r => some(r)))
-  derive gridShown = labelFilter == "" and filter == "all" and chatList == "inbox" and roomList.pinned.length > 0
+  derive gridShown = labelFilter == "" and filter == "all" and chatList == "inbox" and shownPins.length > 0
   // the held chat's last messages, for its menu's preview. loading them reads nothing: only the
   // chat screen marks a chat read.
   derive aimedRoom = first(roomList.rooms.filter(r => r.id == aimed))
   derive aimedName = match aimedRoom { case some(r) => r.name, case none => "" }
   derive aimedRoomName = match aimedRoom { case some(r) => r.roomName, case none => "" }
   derive aimedIsDirect = match aimedRoom { case some(r) => r.isDirect, case none => false }
-  derive aimedPinned = roomList.pinned.map(p => p.id).includes(aimed)
+  derive aimedPinned = pinnedIds.includes(aimed)
   derive aimedUnread = match aimedRoom { case some(r) => r.unread > 0 or r.markedUnread, case none => false }
   derive aimedMuted = match aimedRoom { case some(r) => r.muted, case none => false }
   derive aimedLowPriority = match aimedRoom { case some(r) => r.lowPriority, case none => false }
@@ -804,6 +806,11 @@ component Multiplexer
 
   action retrySession
     refresh session
+  action retryInbox
+    if labelLoadFailed
+      retryLabels()
+    if failed(roomList) and not pending(roomList)
+      reloadRooms()
   action reloadRooms
     refresh roomList
   action retryDraft
@@ -1445,7 +1452,7 @@ component Multiplexer
                     EmptyState(symbol="symbol:filter", title=emptyTitle(roomList.filter), message=emptyMessage(roomList.filter))
                       button press=chooseFilter("all") buttonStyle="bordered" testId="show-all"
                         text "Show All Chats"
-                  else if roomList.label != ""
+                  else if labelFilter != ""
                     EmptyState(symbol="symbol:icon.tag", title="No Chats in This Label", message="Hold a chat and choose Label to add it here. Deleted chats stay hidden.")
                       button press=toInbox buttonStyle="bordered" testId="label-show-inbox"
                         text "Show Inbox"
@@ -1453,10 +1460,10 @@ component Multiplexer
                     // an empty Archive, Low Priority or Reminders: the capsule's Inbox is the way back.
                     EmptyState(symbol=(chatList == "archive" ? "symbol:icon.archive" : (chatList == "reminders" ? "symbol:icon.alarm" : "symbol:icon.arrow-down-circle")),
                       title=listEmptyTitle(chatList), message=listEmptyMessage(chatList, scopeName))
-                      if roomList.network != "" or roomList.community != ""
+                      if network != "" or spaceId != ""
                         button press=chooseNetwork("") buttonStyle="bordered" testId="show-every-network"
                           text "Show Every Network"
-                  else if roomList.network == "" and roomList.community == ""
+                  else if network == "" and spaceId == ""
                     EmptyState(symbol="symbol:messages", title="No Chats Yet", message="Chats you join on this account show here.")
                   else
                     EmptyState(symbol="symbol:messages", title=`No ${scopeName} Chats`,
@@ -1490,7 +1497,7 @@ component Multiplexer
                             case none
                               view height=(composerSurface.desktop ? 0 : inboxHeaderHeight)
                               if gridShown
-                                PinnedGrid(rooms=roomList.pinned, open=tapPinned, aim=aim, menu="chat-menu", selecting=selecting,
+                                PinnedGrid(rooms=shownPins, open=tapPinned, aim=aim, menu="chat-menu", selecting=selecting,
                                   chosen=selectedChats, busy=pending(changedChats), desktop=composerSurface.desktop)
                             case some(r)
                               // choosing chats, a tap chooses the row's chat; else it opens it, and a long press holds it.
@@ -1547,10 +1554,10 @@ component Multiplexer
                     overscroll-lights scroller="room-list" seam="top" reduced=(viewport.prefersReducedMotion ? "true" : "false")
                       position="absolute" inset=0 pointer-events="none" testId="overscroll-seam"
               else if not searching
-                if failed(roomList) and not pending(roomList)
+                if labelLoadFailed or (failed(roomList) and not pending(roomList))
                   column flex=1 justify-content="center" align-items="center" gap=12 padding=24
                     text "Couldn’t load your chats." color="-exact-secondary-label" testId="rooms-error"
-                    button press=reloadRooms buttonStyle="bordered" testId="rooms-retry"
+                    button press=retryInbox buttonStyle="bordered" testId="rooms-retry"
                       text "Try Again"
                 else
                   column flex=1 justify-content="center" align-items="center"

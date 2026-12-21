@@ -17,11 +17,11 @@ for (const [action, choice] of [
   });
 }
 
-test('rows and empty states wait for the selected scope, independent of capsule and refresh', () => {
+test('rows and empty states wait for the selected filter and labels, independent of capsule and refresh', () => {
   const gate = contracts.split('  derive roomsShown = ')[1].split('\n')[0];
-  for (const [field, choice] of [['filter', 'filter'], ['network', 'network'], ['community', 'community'], ['label', 'labelFilter']]) {
-    expect(gate).toContain(`roomList.${field} == ${choice}`);
-  }
+  expect(gate).toContain('roomsLoaded');
+  expect(gate).toContain('roomList.filter == filter');
+  expect(gate).toContain('(labelFilter == "" or labelsLoaded)');
   expect(gate).not.toContain('chatList');
   expect(gate).not.toContain('pending');
 });
