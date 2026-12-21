@@ -12,6 +12,23 @@ public struct MessageExpiry: Equatable, Sendable {
     public var timer: Int
     /// The timers the network takes, in milliseconds, shortest first.
     public var choices: [Int]
+
+    /// The first usable timer offer in a full room state response. Bridges can use their ID
+    /// as the feature event's state key.
+    static func offeredChoices(in state: Data) throws -> [Int]? {
+        guard let events = try JSONSerialization.jsonObject(with: state) as? [[String: Any]] else { return nil }
+        for event in events where event["type"] as? String == MatrixAccount.expiryFeatures {
+            if let content = event["content"] as? [String: Any], let timers = choices(from: content) { return timers }
+        }
+        return nil
+    }
+
+    static func choices(from content: [String: Any]) -> [Int]? {
+        guard let offered = content["disappearing_timer"] as? [String: Any],
+              (offered["types"] as? [String] ?? []).contains("after_send") else { return nil }
+        let choices = (offered["timers"] as? [NSNumber] ?? []).map(\.intValue).filter { $0 > 0 }.sorted()
+        return choices.isEmpty ? nil : choices
+    }
 }
 
 /// Why a timer was not set.
@@ -28,12 +45,20 @@ extension MatrixAccount {
     /// network the bridge gives no timers).
     public func messageExpiry(roomId: String) async throws -> MessageExpiry? {
         let session = try client.session()
-        guard let features = try await roomState(roomId: roomId, type: Self.expiryFeatures, session: session),
-              let offered = features["disappearing_timer"] as? [String: Any],
-              (offered["types"] as? [String] ?? []).contains("after_send") else { return nil }
-        let choices = (offered["timers"] as? [NSNumber] ?? []).map(\.intValue).filter { $0 > 0 }.sorted()
-        guard !choices.isEmpty else { return nil }
-        let current = try await roomState(roomId: roomId, type: Self.expiryTimer, session: session)
+        let kind = roomKinds.kind(roomId)
+        let choices: [Int]?
+        if kind == .direct || kind == .group {
+            guard let state = try await roomState(roomId: roomId, session: session) else { return nil }
+            choices = try MessageExpiry.offeredChoices(in: state)
+        } else {
+            // Avoid downloading every membership event in a large unbridged room.
+            guard let data = try await roomState(roomId: roomId, type: Self.expiryFeatures, session: session),
+                  let content = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            choices = MessageExpiry.choices(from: content)
+        }
+        guard let choices else { return nil }
+        let timerState = try await roomState(roomId: roomId, type: Self.expiryTimer, session: session)
+        let current = try timerState.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let timer = current?["type"] as? String == "after_send" ? ((current?["timer"] as? NSNumber)?.intValue ?? 0) : 0
         return MessageExpiry(timer: timer, choices: choices)
     }
@@ -51,16 +76,17 @@ extension MatrixAccount {
     }
 }
 
-/// A room state event's content (`GET .../rooms/{roomId}/state/{type}`); nil when the room has none.
-private func roomState(roomId: String, type: String, session: Session) async throws -> [String: Any]? {
+/// Full room state, or one event's content at the empty state key when a type is given.
+private func roomState(roomId: String, type: String? = nil, session: Session) async throws -> Data? {
     guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
-    let url = base.appendingPathComponent("_matrix/client/v3/rooms").appendingPathComponent(roomId)
-        .appendingPathComponent("state").appendingPathComponent(type)
+    var url = base.appendingPathComponent("_matrix/client/v3/rooms").appendingPathComponent(roomId)
+        .appendingPathComponent("state")
+    if let type { url.appendPathComponent(type) }
     var request = URLRequest(url: url, timeoutInterval: 10)
     request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
     let (data, response) = try await URLSession.shared.data(for: request)
     switch (response as? HTTPURLResponse)?.statusCode {
-    case 200: return try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    case 200: return data
     case 404: return nil
     default: throw URLError(.badServerResponse)
     }
