@@ -13,7 +13,7 @@ extension MatrixAccount {
     /// `replyTo`, a message's id (or the event id a draft keeps), it answers that message.
     @discardableResult
     public func sendAttachment(roomId: String, attachment: Attachment, caption: String? = nil, replyTo: String? = nil,
-                               timeout: TimeInterval = 30) async throws -> String? {
+                               timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         let inReplyTo = live.items.replyEventId(replyTo)
         // the sdk names the media after the file's last path component, so a file whose name is
@@ -46,8 +46,9 @@ extension MatrixAccount {
         }
         let before = Set(live.items.messages().map(\.id))
         try await live.timeline.sendAttachment(params: params, attachment: kind).join()
-        // the caption was the chat's draft: a relaunch does not offer it again.
-        try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)
+        if !keepDraft {
+            try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)
+        }
         // its local echo reaches the timeline on the sdk's own task, a moment after.
         let start = Date()
         repeat {

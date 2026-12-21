@@ -355,6 +355,13 @@ component Multiplexer
   state composers: Composer[] = []
   // the chat whose draft changed since it was last kept in the account's store ("" for none).
   state unsaved = ""
+  state sendViaVisit = ""
+  state sendViaText = ""
+  state sendViaAttachments: Attachment[] = []
+  state sendViaLabel = ""
+  state sendViaProblem = ""
+  state sendViaToast = ""
+  state sendViaToastSerial = 0
   // the message held down: its menu and reactions show over the chat.
   state held = ""
   state heldBody = ""
@@ -467,10 +474,11 @@ component Multiplexer
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session
   mutation sent as shape SentMessage then sentText
-  mutation sentVia as shape SentMessage
+  mutation sentVia as shape SentMessage then afterSendViaText
   resource sendOrigin = sendOrigin(flightId) as shape SendOrigin else empty()
   mutation sentMedia as shape Reply then mediaQueued
-  mutation sentViaMedia as shape Reply
+  mutation sentViaMedia as shape Reply then afterSendViaMedia
+  derive sendViaBusy = pending(sentVia) or pending(sentViaMedia)
   mutation staged as shape Reply queue
   mutation opened as shape OpenedFile then openDownloaded
   mutation retried as shape Reply
@@ -662,6 +670,10 @@ component Multiplexer
     after(600, keepDraftNow)
   task keepDraftHidden when unsaved != "" and page.visibilityState == "hidden"
     after(1, keepDraftNow)
+  task sendViaRefused when sendViaLabel != "" and not sendViaBusy and (sendViaAttachments.length > 0 ? failed(sentViaMedia) : failed(sentVia))
+    after(1, failSendVia)
+  task hideSendViaToast when sendViaToast != "" key=sendViaToastSerial
+    after(2000, clearSendViaToast)
   members "./observe-members.contract"
   members "./appearance-members.contract"
   members "./desktop-members.contract"
@@ -733,6 +745,7 @@ component Multiplexer
     placing = false
     laterText = ""
     mediaVisit = ""
+    sendViaVisit = ""
     // a chat opens at its newest message.
     away = false
     atTranscriptEnd = true
@@ -860,6 +873,12 @@ component Multiplexer
     menuOpen = false
     composers = []
     unsaved = ""
+    sendViaVisit = ""
+    sendViaText = ""
+    sendViaLabel = ""
+    sendViaAttachments = []
+    sendViaToast = ""
+    sendViaProblem = ""
   action repairPush
     if not pending(push)
       refresh push
@@ -901,6 +920,8 @@ component Multiplexer
       if editing != ""
         editText = v
       else
+        if sendViaVisit != "" and v != composer.text
+          sendViaVisit = ""
         composers = withComposer(composers, Composer(composer, text=v))
         unsaved = openRoom
   action desktopDrop(event: DragEvent)
@@ -947,7 +968,7 @@ component Multiplexer
           // the text is the caption: it goes with the last photo or file, the reply with the first.
           observe("message.media.requested")
           mediaVisit = roomVisit
-          send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo)
+          send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, false)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           unsaved = openRoom
           tooLarge = ""
@@ -955,7 +976,7 @@ component Multiplexer
         let sendId = `send-${shown}-${flightSerial + 1}`
         beginSendFlight(sendId, false)
         observe("message.text.requested")
-        send sent = sendMessage(openRoom, composer.text.trim(), composer.replyTo, sendId, session.userId, shown)
+        send sent = sendMessage(openRoom, composer.text.trim(), composer.replyTo, sendId, session.userId, shown, false)
         // from higher up, the chat scrolls once the sent row is in it, and the flight waits for the
         // end (send-members.contract's flightHold); at the end, it moves with the flight.
         let flies = not (viewport.prefersReducedMotion or frame("conversation").unavailable or frame("composer-glass").unavailable)
@@ -966,19 +987,46 @@ component Multiplexer
       // the person put away (a drag down).
       if composerFocus
         focus("composer")
-  // one-shot send to another room of the open merged chat: keeps the visible tab, its draft,
-  // and any active flight untouched, and never sends replies or edits across rooms.
-  action sendVia(targetRoom: string)
-    if composerReady and editing == "" and composer.replyTo == "" and targetRoom != "" and targetRoom != openRoom and sendViaTargetIds.includes(targetRoom)
+  // Keep the source draft until the destination accepts the send into its queue.
+  action sendVia(targetRoom: string, label: string)
+    if canSendVia and not sendViaBusy and sendViaTargetIds.includes(targetRoom)
+      sendViaVisit = roomVisit
+      sendViaText = composer.text
+      sendViaAttachments = composer.attachments
+      sendViaLabel = label
+      sendViaToast = ""
       if composer.attachments.length > 0
-        if not pending(sentViaMedia)
-          observe("message.media.requested")
-          send sentViaMedia = sendMedia(targetRoom, composer.attachments, composer.text.trim(), "")
-      else if composer.text.trim() != "" and not pending(sentVia) and not holdingSentDraft
+        observe("message.media.requested")
+        send sentViaMedia = sendMedia(targetRoom, composer.attachments, composer.text.trim(), "", true)
+      else
         let sendId = `send-${shown}-${flightSerial + 1}`
         flightSerial = flightSerial + 1
         observe("message.text.requested")
-        send sentVia = sendMessage(targetRoom, composer.text.trim(), "", sendId, session.userId, shown)
+        send sentVia = sendMessage(targetRoom, composer.text.trim(), "", sendId, session.userId, shown, true)
+  action afterSendViaText
+    finishSendVia(match sentVia { case some(r) => r.ok, case none => false })
+  action afterSendViaMedia
+    finishSendVia(match sentViaMedia { case some(r) => r.ok, case none => false })
+  action failSendVia
+    finishSendVia(false)
+  action finishSendVia(ok: bool)
+    if sendViaLabel != ""
+      if ok
+        if sendViaVisit != "" and sendViaVisit == roomVisit and composerReady and composer.replyTo == "" and composer.text == sendViaText and composer.attachments == sendViaAttachments
+          composers = withComposer(composers, Composer(composer, text="", attachments=[]))
+          unsaved = openRoom
+        sendViaToast = `Sent via ${sendViaLabel}`
+        sendViaToastSerial = sendViaToastSerial + 1
+      else
+        sendViaProblem = `Couldn’t send via ${sendViaLabel}. Check the destination chat before trying again.`
+        haptic("error")
+        showModal("send-via-refused")
+      sendViaLabel = ""
+      sendViaVisit = ""
+      sendViaText = ""
+      sendViaAttachments = []
+  action clearSendViaToast
+    sendViaToast = ""
   action handOffSend
     let draft = composerOf(composers, flightRoom, savedDraft)
     if flightVoice and recordingRoom == flightRoom and recording == "draft" and draftRecording == sentRecording
@@ -2474,8 +2522,8 @@ component Multiplexer
                 hr
               if canSendVia
                 for c in sendViaChoices key=c.id
-                  button press=sendVia(c.id) popovertarget="send-later-menu" popovertargetaction="hide"
-                    disabled=(composer.attachments.length > 0 ? pending(sentViaMedia) : pending(sentVia))
+                  button press=sendVia(c.id, c.label) popovertarget="send-later-menu" popovertargetaction="hide"
+                    disabled=sendViaBusy
                     testId=`send-via-${c.id}`
                     image "symbol:send"
                     text `Send via ${c.label}`
@@ -2484,6 +2532,9 @@ component Multiplexer
                 reduced=viewport.prefersReducedMotion)
             if jumpMissed != "" and jumpMissed == openRoom
               JumpNote(largeText=viewport.accessibilityTextSize)
+            if sendViaToast != ""
+              row position="absolute" top=(viewport.accessibilityTextSize ? 124 : 108) left=16 right=16 justify-content="center" pointer-events="none" z-index=20
+                text sendViaToast font="-exact-footnote" color="-exact-label" text-align="center" padding="8px 14px" border-radius=18 backgroundMaterial="glass" role="status" testId="send-via-toast"
             ChatBar(desktop=composerSurface.desktop, numberLabel=openNumberLabel, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=back, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
@@ -2586,6 +2637,10 @@ component Multiplexer
       dialog id="later-refused" role="alertdialog" aria-label="Couldn’t Schedule"
         text laterProblem(laterRefused)
         button commandfor="later-refused" command="close" testId="later-refused-ok"
+          text "OK"
+      dialog id="send-via-refused" role="alertdialog" aria-label="Couldn’t Send"
+        text sendViaProblem
+        button commandfor="send-via-refused" command="close"
           text "OK"
       dialog id="about-sample" role="alertdialog" aria-label="Sample conversation"
         text "These chats are fictional. Your replies stay on this device until you leave the sample inbox."

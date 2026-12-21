@@ -389,7 +389,8 @@ final class Matrix: ExactModule {
                     // the message shows in the chat at once; its state says how the sending goes.
                     let replyTo = request["replyTo"] as? String ?? ""
                     let id = try await signedIn().send(roomId: request["roomId"] as? String ?? "", text: request["text"] as? String ?? "",
-                                              replyTo: replyTo.isEmpty ? nil : replyTo, presentationId: request["presentationId"] as? String ?? "")
+                                              replyTo: replyTo.isEmpty ? nil : replyTo, presentationId: request["presentationId"] as? String ?? "",
+                                              keepDraft: request["keepDraft"] as? Bool == true)
                     reply.send(["ok": true, "id": id ?? ""])
                 case "sendMedia":
                     // the photo or file shows in the chat at once; its state and progress say how the upload goes.
@@ -929,7 +930,8 @@ final class Matrix: ExactModule {
         let caption = request["caption"] as? String ?? "", replyTo = request["replyTo"] as? String ?? ""
         let roomId = request["roomId"] as? String ?? ""
         let id = try await signedIn().sendAttachment(roomId: roomId, attachment: attachment,
-                                                     caption: caption.isEmpty ? nil : caption, replyTo: replyTo.isEmpty ? nil : replyTo)
+                                                     caption: caption.isEmpty ? nil : caption, replyTo: replyTo.isEmpty ? nil : replyTo,
+                                                     keepDraft: request["keepDraft"] as? Bool == true)
         // the photo shows in the chat from its own thumbnail at once, before the send queue's copy is read.
         if let id, attachment.kind != .file, let shown = (small?["path"] as? String) ?? (request["path"] as? String) {
             shownThumbnails["\(roomId)/\(id)"] = shown

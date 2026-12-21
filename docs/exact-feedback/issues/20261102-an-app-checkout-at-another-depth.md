@@ -109,3 +109,11 @@ On 2026-12-09 the pinned compiler rejected the installed clipboard package's
 origin declaration. Both used a valid spelling for their own revision. A sibling
 worktree with matching packages built. Aliasing the framework into the same
 layout first failed source identity capture for the child-process manifest.
+
+## 2026-12-20 follow-up
+
+The missing-package diagnostic in a fresh worktree recommended
+`bun install --frozen-lockfile`. System Bun 1.3.12 returned `Unknown lockfile
+version`. Running the same install with the launcher’s pinned Bun 1.4.2
+resolved it in under a minute. The install hint could name the pinned executable
+when the framework has already selected a different Bun.

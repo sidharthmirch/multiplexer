@@ -1062,18 +1062,19 @@ const sources: Sources = {
   loadSendViaChoices: async ([roomId, tabs]): Promise<Result<'loadSendViaChoices'>> =>
     ({ room: roomId, choices: sendViaChoices(tabs, roomId) }),
   // a failure to send shows on the message itself (state "failed"), not as a refusal here.
-  sendMessage: async ([roomId, text, replyTo, presentationId], _store, _storage, native): Promise<Result<'sendMessage'>> => {
-    const answer = await native!.later({ op: 'send', roomId, text, replyTo, presentationId }) as { ok: boolean; id: string };
+  sendMessage: async ([roomId, text, replyTo, presentationId, , , keepDraft], _store, _storage, native): Promise<Result<'sendMessage'>> => {
+    const answer = await native!.later({ op: 'send', roomId, text, replyTo, presentationId, keepDraft }) as { ok: boolean; id: string };
     return { ok: answer.ok, id: answer.id, room: roomId };
   },
   // each photo or file goes in the chat's send queue in order and shows at once; the caption goes
   // with the last one, the reply with the first. A failure shows on the message, as for text.
   // A KLIPY GIF (staged under app:/tmp/gifs) tells KLIPY it was shared once it actually goes.
-  sendMedia: async ([roomId, items, caption, replyTo], _store, storage, native): Promise<Result<'sendMedia'>> => {
+  sendMedia: async ([roomId, items, caption, replyTo, keepDraft], _store, storage, native): Promise<Result<'sendMedia'>> => {
     for (const [i, item] of items.entries()) {
       const ready = await prepared(item.file, item.photo, storage);
-      await native!.later({ op: 'sendMedia', roomId, ...ready,
-        caption: i === items.length - 1 ? caption : '', replyTo: i === 0 ? replyTo : '' });
+      const answer = await native!.later({ op: 'sendMedia', roomId, ...ready, keepDraft,
+        caption: i === items.length - 1 ? caption : '', replyTo: i === 0 ? replyTo : '' }) as { ok: boolean };
+      if (!answer.ok) return { ok: false };
       preparing.delete(`${item.photo}:${item.file.size}:${item.file.path}`);
       if (item.file.path.startsWith('app:/tmp/gifs/') && item.file.name.endsWith('.gif')) {
         const slug = item.file.name.slice(0, -4);

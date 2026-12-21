@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { isDeepStrictEqual } from 'node:util';
 import { sendViaChoices, type SendViaTab } from './send-via.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -30,6 +31,8 @@ function deriveExpr(source: string, name: string): string {
 
 function toJsExpr(expr: string): string {
   return expr
+    .replace(/match (\w+) \{ case some\(r\) => r\.ok, case none => false \}/g, '($1?.ok ?? false)')
+    .replace('composer.attachments == sendViaAttachments', 'isDeepStrictEqual(composer.attachments, sendViaAttachments)')
     .replace(/\bnot\b/g, '!')
     .replace(/\band\b/g, '&&')
     .replace(/\bor\b/g, '||')
@@ -92,15 +95,11 @@ function compileAction(source: string, name: string, scope: Record<string, unkno
       indents.pop();
       out.push('}');
     }
-    const stmt = trimmed
+    const stmt = toJsExpr(trimmed
       .replace(/^send \w+ = /, '')
       .replace(/^let /, 'const ')
-      .replace(/withComposer\(composers, Composer\(.*$/g, 'withComposer(composers, Composer(composer))')
-      .replace(/\bnot\b/g, '!')
-      .replace(/\band\b/g, '&&')
-      .replace(/\bor\b/g, '||')
-      .replace(/==/g, '===')
-      .replace(/!=/g, '!==');
+      .replace(/Composer\(composer, (.*)\)\)$/, (_, fields: string) =>
+        `Composer(composer, { ${fields.replace(/(text|replyTo|attachments)=/g, '$1: ')} }))`));
     if (stmt.startsWith('if ')) {
       out.push(`if (${stmt.slice(3)}) {`);
       indents.push(indent);
@@ -214,17 +213,24 @@ test('loadSendViaChoices source returns choices keyed to openRoom', async () => 
 });
 
 test('hold-Send menu opens in merged chats independently of canLater and hides Send via for replies/edits', () => {
-  expect(appContract).toContain('contextPopover=(canHoldSend ? "send-later-menu" : "")');
+  const popover = appContract.match(/contextmenu=holdSend contextPopover=\(([^\n]+)\)/)?.[1];
+  expect(popover).toBeDefined();
+  const menuFor = new Function('s', `with (s) { return (${toJsExpr(popover!)}); }`);
   expect(appContract).toMatch(/column id="send-later-menu"[\s\S]*?if canLater[\s\S]*?if canLater and canSendVia\s+hr\s+if canSendVia/);
   expect(appContract).toContain('text `Send via ${c.label}`');
 
-  // Encrypted merged chat: canLater is false, menu still opens for Send via.
-  expect(evalDerives({ laterInfo: { room: '!wa', can: false }, composer: { text: 'Hi', replyTo: '', attachments: [] } }))
-    .toMatchObject({ canLater: false, canSendVia: true, canHoldSend: true });
-
-  // Merged chat with attachment: canLater is false, menu still opens for Send via.
-  expect(evalDerives({ laterInfo: { room: '!wa', can: true }, composer: { text: '', replyTo: '', attachments: [{ path: 'a.jpg' }] } }))
-    .toMatchObject({ canLater: false, canSendVia: true, canHoldSend: true });
+  for (const [canSchedule, text, attachments] of [
+    [false, 'Hi', []],
+    [true, '', [{ path: 'a.jpg' }]],
+    [false, 'Caption', [{ path: 'a.jpg' }]],
+  ] as const) {
+    const state = evalDerives({
+      laterInfo: { room: '!wa', can: canSchedule },
+      composer: { text, replyTo: '', attachments: [...attachments] },
+    });
+    expect(state).toMatchObject({ canLater: false, canSendVia: true });
+    expect(menuFor(state)).toBe('send-later-menu');
+  }
 
   // Merged chat with unencrypted text: both sections offered.
   expect(evalDerives({ laterInfo: { room: '!wa', can: true }, composer: { text: 'Hi', replyTo: '', attachments: [] } }))
@@ -245,18 +251,21 @@ test('hold-Send menu opens in merged chats independently of canLater and hides S
     .toMatchObject({ canLater: true, canSendVia: false, canHoldSend: true });
 });
 
-test('sendVia sends one message or attachment to the target room without switching tabs or clearing drafts', () => {
+type Draft = { room: string; text: string; replyTo: string; attachments: unknown[] };
+
+function sendFixture(attachments: unknown[] = []) {
   const sentMessages: unknown[][] = [];
   const sentMediaCalls: unknown[][] = [];
   const edits: unknown[][] = [];
-  const draft = { room: '!wa', text: '  Draft text  ', replyTo: '', attachments: [] as unknown[] };
-  const composers = [draft];
-  const before: Record<string, unknown> = {
+  const modals: string[] = [];
+  const draft: Draft = { room: '!wa', text: '  Draft text  ', replyTo: '', attachments };
+  const otherDraft: Draft = { ...draft, room: '!sig', text: 'Other tab', attachments: [] };
+  const scope = {
     openRoom: '!wa',
     nav: 'room:!wa',
     roomVisit: 'visit-1',
     mediaVisit: '',
-    composers,
+    composers: [draft, otherDraft],
     composer: draft,
     composerReady: true,
     composerFocus: false,
@@ -270,79 +279,157 @@ test('sendVia sends one message or attachment to the target room without switchi
     flightSerial: 4,
     shown: 1000,
     session: { userId: '@me:example.org' },
-    sendViaTargetIds: ['!sig'],
+    get canSendVia() { return evalDerives(this).canSendVia; },
+    get sendViaTargetIds() { return evalDerives(this).sendViaTargetIds; },
+    sendViaVisit: '',
+    sendViaText: '',
+    sendViaAttachments: [] as unknown[],
+    sendViaLabel: '',
+    sendViaToast: '',
+    sendViaToastSerial: 0,
+    sendViaProblem: '',
+    sendViaBusy: false,
     viewport: { prefersReducedMotion: true },
     frame: () => ({ unavailable: true }),
     pending: () => false,
     observe: () => {},
     focus: () => {},
     beginSendFlight: () => { throw new Error('sendVia must not start openRoom flight'); },
-    Composer: (c: typeof draft, ..._rest: unknown[]) => ({ ...c }),
-    withComposer: () => { throw new Error('sendVia must not mutate visible draft'); },
+    Composer: (c: Draft, changes: Partial<Draft>) => ({ ...c, ...changes }),
+    withComposer: (cs: Draft[], next: Draft) => cs.filter(c => c.room !== next.room).concat(next),
+    isDeepStrictEqual,
     sendMessage: (...args: unknown[]) => sentMessages.push(args),
     sendMedia: (...args: unknown[]) => sentMediaCalls.push(args),
     editMessage: (...args: unknown[]) => edits.push(args),
     sent: 'sent',
     sentMedia: 'sentMedia',
-    sentVia: 'sentVia',
-    sentViaMedia: 'sentViaMedia',
+    sentVia: undefined as { ok: boolean } | undefined,
+    sentViaMedia: undefined as { ok: boolean } | undefined,
+    haptic: () => {},
+    showModal: (id: string) => modals.push(id),
+    finishSendVia: (_ok: boolean) => {},
   };
-  const writes: Record<string, unknown> = {};
-  const scope = new Proxy(before, {
-    has: (_, key) => Reflect.has(before, key) || Reflect.has(writes, key),
-    get: (_, key) => Reflect.has(writes, key) ? writes[key] : before[key],
-    set: (_, key, value) => Reflect.set(writes, key, value),
-  });
-  const sendVia = compileAction(appContract, 'sendVia', scope);
+  const action = (name: string) => compileAction(appContract, name, scope);
+  scope.finishSendVia = action('finishSendVia') as typeof scope.finishSendVia;
+  return { scope, action, draft, otherDraft, sentMessages, sentMediaCalls, edits, modals };
+}
 
-  // Text one-shot send goes to !sig with empty replyTo and leaves !wa untouched.
-  sendVia('!sig');
-  expect(sentMessages).toEqual([['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000]]);
-  expect(sentMediaCalls).toEqual([]);
-  expect(writes).toEqual({ flightSerial: 5 });
-  expect(before.openRoom).toBe('!wa');
-  expect(before.nav).toBe('room:!wa');
-  expect(before.composer).toBe(draft);
-  expect(draft.text).toBe('  Draft text  ');
+const file = { file: { path: 'app:/tmp/picked/photo.jpg', name: 'photo.jpg', type: 'image/jpeg', size: 10, width: 0, height: 0 }, photo: false };
 
-  // Attachment one-shot send uses sendMedia with empty replyTo and keeps draft/attachments untouched.
-  const mediaDraft = { room: '!wa', text: '  Caption  ', replyTo: '', attachments: [{ path: 'a.jpg' }] };
-  before.composer = mediaDraft;
-  sendVia('!sig');
-  expect(sentMediaCalls).toEqual([['!sig', [{ path: 'a.jpg' }], 'Caption', '']]);
-  expect(before.openRoom).toBe('!wa');
-  expect(before.mediaVisit).toBe('');
-  expect(mediaDraft).toEqual({ room: '!wa', text: '  Caption  ', replyTo: '', attachments: [{ path: 'a.jpg' }] });
+test.each(['text', 'media'] as const)('successful Send Via clears its source and confirms the chosen label for %s', (kind) => {
+  const media = kind === 'media';
+  const attachments = media ? [file] : [];
+  const { scope, action, draft, otherDraft, sentMessages, sentMediaCalls } = sendFixture(attachments);
+  action('sendVia')('!sig', 'Private');
+  expect(sentMessages).toEqual(media ? [] : [['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
+  expect(sentMediaCalls).toEqual(media ? [['!sig', attachments, 'Draft text', '', true]] : []);
+  expect(scope.composers).toEqual([draft, otherDraft]);
+  expect(scope.sendViaToast).toBe('');
 
-  // Guardrails: cannot target openRoom, non-member room, reply draft, or edit session.
-  sentMessages.length = 0;
-  sentMediaCalls.length = 0;
-  before.composer = draft;
-  sendVia('!wa');
-  sendVia('!other');
-  before.composer = { ...draft, replyTo: '$evt-wa' };
-  sendVia('!sig');
-  before.composer = draft;
-  before.editing = 'msg-1';
-  sendVia('!sig');
+  // Exact compares record and list values structurally.
+  scope.composer = structuredClone(draft);
+  scope.sentVia = scope.sentViaMedia = { ok: true };
+  action(media ? 'afterSendViaMedia' : 'afterSendViaText')();
+  expect(scope.composers).toEqual([otherDraft, { ...draft, text: '', attachments: [] }]);
+  expect(scope).toMatchObject({ nav: 'room:!wa', openRoom: '!wa', mediaVisit: '', unsaved: '!wa', sendViaToast: 'Sent via Private' });
+  expect(appContract).toMatch(/task hideSendViaToast[^\n]*\n    after\(2000, clearSendViaToast\)/);
+  expect(appContract).toMatch(/text sendViaToast[^\n]*role="status" testId="send-via-toast"/);
+  action('clearSendViaToast')();
+  expect(scope.sendViaToast).toBe('');
+});
+
+test.each(['text', 'attachments', 'reply', 'tab'] as const)('successful Send Via preserves the composer after a change to %s', (changed) => {
+  const { scope, action, draft, otherDraft } = sendFixture([file]);
+  action('sendVia')('!sig', 'Signal');
+  const next = { ...draft };
+  if (changed === 'text') next.text = 'New caption';
+  if (changed === 'attachments') next.attachments = [{ ...file, file: { ...file.file, path: 'replacement.jpg' } }];
+  if (changed === 'reply') next.replyTo = '$reply';
+  if (changed === 'tab') {
+    scope.openRoom = '!sig';
+    scope.roomVisit = 'visit-2';
+  }
+  scope.composers = [next, otherDraft];
+  scope.composer = changed === 'tab' ? otherDraft : next;
+  scope.sentViaMedia = { ok: true };
+  action('afterSendViaMedia')();
+  expect(scope.composers).toEqual([next, otherDraft]);
+  expect(scope.unsaved).toBe('');
+  expect(scope.sendViaToast).toBe('Sent via Signal');
+});
+
+test('Send Via leaves a draft edited back to its original text intact', () => {
+  const { scope, action, draft } = sendFixture();
+  action('sendVia')('!sig', 'Signal');
+  action('editDraft')('New draft');
+  scope.composer = scope.composers.find(c => c.room === scope.openRoom)!;
+  action('editDraft')(draft.text);
+  scope.composer = scope.composers.find(c => c.room === scope.openRoom)!;
+  scope.sentVia = { ok: true };
+  action('afterSendViaText')();
+  expect(scope.composers).toContainEqual(draft);
+  expect(scope.sendViaToast).toBe('Sent via Signal');
+});
+
+test.each(['afterSendViaText', 'afterSendViaMedia', 'failSendVia'])('a refusal through %s keeps draft and shows the error', (result) => {
+  const { scope, action, draft, otherDraft, modals } = sendFixture(result === 'afterSendViaText' ? [] : [file]);
+  action('sendVia')('!sig', 'Private');
+  scope.sentVia = scope.sentViaMedia = { ok: false };
+  action(result)();
+  expect(scope.composers).toEqual([draft, otherDraft]);
+  expect(scope.unsaved).toBe('');
+  expect(scope.sendViaToast).toBe('');
+  expect(scope.sendViaProblem).toContain('Couldn’t send via Private.');
+  expect(modals).toEqual(['send-via-refused']);
+  expect(appContract).toMatch(/task sendViaRefused[^\n]*failed\(sentViaMedia\)[^\n]*failed\(sentVia\)[^\n]*\n    after\(1, failSendVia\)/);
+});
+
+test('Send Via rejects stale targets, replies, edits and another in-flight Send Via; default Send uses the visible tab', () => {
+  const { scope, action, draft, sentMessages, sentMediaCalls, edits } = sendFixture();
+  const sendVia = action('sendVia');
+  sendVia('!wa', 'WhatsApp');
+  sendVia('!other', 'Other');
+  scope.composer = { ...draft, replyTo: '$evt-wa' };
+  sendVia('!sig', 'Private');
+  scope.composer = draft;
+  scope.editing = 'msg-1';
+  sendVia('!sig', 'Private');
+  scope.editing = '';
+  scope.sendViaBusy = true;
+  sendVia('!sig', 'Private');
   expect(sentMessages).toEqual([]);
   expect(sentMediaCalls).toEqual([]);
 
-  // Regular post() still targets openRoom for edits and replies.
-  before.editing = 'msg-1';
-  before.editText = 'Updated';
-  before.editOld = 'Original';
-  before.composers = [draft];
-  before.withComposer = (cs: typeof composers, next: typeof draft) => cs.map((c) => c.room === next.room ? next : c);
-  before.Composer = (c: typeof draft, ..._rest: unknown[]) => ({ ...c, text: '', replyTo: '' });
-  const post = compileAction(appContract, 'post', scope);
+  scope.editing = 'msg-1';
+  scope.editText = 'Updated';
+  scope.editOld = 'Original';
+  const post = action('post');
   post();
   expect(edits).toEqual([['!wa', 'msg-1', 'Updated']]);
 
-  before.editing = '';
-  before.composer = { ...draft, replyTo: '$evt-wa' };
-  before.replying = true;
-  before.beginSendFlight = () => {};
+  scope.composer = { ...draft, replyTo: '$evt-wa' };
+  scope.replying = true;
+  scope.beginSendFlight = () => {};
   post();
-  expect(sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-6', '@me:example.org', 1000]]);
+  expect(sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-5', '@me:example.org', 1000, false]]);
+
+  scope.composer = { ...draft, attachments: [file] };
+  post();
+  expect(sentMediaCalls).toEqual([['!wa', [file], 'Draft text', '', false]]);
+});
+
+test('send sources carry the destination draft flag into native calls and report media refusal', async () => {
+  const calls: unknown[] = [];
+  const native = { later: async (request: { op: string }) => {
+    calls.push(request);
+    return { ok: request.op === 'send', id: 'event' };
+  } } as never;
+  await expect(answer('sendMessage', ['!sig', 'hi', '', 'presentation', '@me', 0, true], {} as never, {} as never, native))
+    .resolves.toEqual({ ok: true, id: 'event', room: '!sig' });
+  await expect(answer('sendMedia', ['!sig', [file, file], 'caption', '', true], {} as never, {} as never, native))
+    .resolves.toEqual({ ok: false });
+  expect(calls).toMatchObject([
+    { op: 'send', roomId: '!sig', keepDraft: true },
+    { op: 'sendMedia', roomId: '!sig', keepDraft: true },
+  ]);
 });
