@@ -44,5 +44,5 @@ func preview(_ content: TimelineItemContent) -> String? {
 
 /// The parts of `Message` the staged code reads.
 struct Message {
-    var senderName = "", timestamp: UInt64 = 0, isOwn = false, isDeleted = false
+    var sender = "", senderName = "", timestamp: UInt64 = 0, isOwn = false, isDeleted = false
 }

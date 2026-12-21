@@ -57,6 +57,10 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
   expect(action).toContain('mergePicked = s.rooms');
   expect(action).toContain('mergeName = s.name');
   expect(action).toContain('mergeDefault = s.defaultRoom');
+  // tapping a taken suggestion unpicks it, like the checkbox says; a name the person typed is kept.
+  expect(action).toMatch(/if suggestionTaken\(s, mergePicked\)\n\s+mergePicked = \[\]\n\s+mergeDefault = ""\n\s+if not typed\n\s+mergeName = ""/);
+  expect(action).toContain('let typed = mergeName.trim() != "" and mergeSuggestionsShown.filter(o => o.name == mergeName).length == 0');
+  expect(action).toMatch(/else\n\s+mergePicked = s\.rooms\n\s+mergeDefault = s\.defaultRoom\n\s+if not typed\n\s+mergeName = s\.name/);
   expect(action).not.toMatch(/send |mergeChats|saveMerge/);
   expect(members).toContain('resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge")');
   expect(app).toContain('suggestions=mergeSuggestionsShown');

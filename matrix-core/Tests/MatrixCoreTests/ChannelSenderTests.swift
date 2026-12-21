@@ -12,6 +12,17 @@ final class ChannelSenderTests: XCTestCase {
         XCTAssertTrue(RoomNetwork.channelSenders(serviceMembers: ["@signalbot:example.org"], isDirect: false, groupPortal: true).isEmpty)
     }
 
+    func testAChannelPostShowsNeitherTheBotNorItsPicture() {
+        var summary = RoomSummary(id: "!c:example.org", name: "Channel", isDirect: false, lastMessage: "", lastSenderName: "",
+                                  lastIsOwn: false, lastTimestamp: 0)
+        summary.showLast(message: "Post", kind: "photo", senderName: "Newsletter Bot", senderPicture: "mxc://example.org/bot", isOwn: false)
+        summary.hideChannelSender()
+        XCTAssertEqual(summary.lastSenderName, "")
+        XCTAssertEqual(summary.lastSenderPicture, "")
+        XCTAssertEqual(summary.lastMessage, "Post")
+        XCTAssertEqual(summary.lastKind, "photo")
+    }
+
     func testManagementDMAndUnconfirmedPortalKeepSender() {
         XCTAssertTrue(RoomNetwork.channelSenders(serviceMembers: [bot], isDirect: true, groupPortal: true).isEmpty)
         XCTAssertTrue(RoomNetwork.channelSenders(serviceMembers: [bot], isDirect: false, groupPortal: false).isEmpty)

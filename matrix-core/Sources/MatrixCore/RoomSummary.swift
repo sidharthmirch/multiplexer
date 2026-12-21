@@ -83,6 +83,12 @@ extension RoomSummary {
         lastIsOwn = isOwn
     }
 
+    /// A channel post's sender is the bridge's bot: neither its name nor its picture shows.
+    mutating func hideChannelSender() {
+        lastSenderName = ""
+        lastSenderPicture = ""
+    }
+
     /// Shows "Message deleted" as the newest: it has no kind, and no picture of its sender.
     mutating func showDeleted(senderName: String, isOwn: Bool) {
         showLast(message: "Message deleted", kind: "", senderName: senderName, senderPicture: "", isOwn: isOwn)

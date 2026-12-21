@@ -811,7 +811,7 @@ final class Matrix: ExactModule {
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "lastKind": room.lastKind,
          // a group's other sender only: a direct chat or an own message shows no picture, so none is downloaded.
-         "lastSenderAvatar": (!room.isDirect && !room.lastIsOwn && !room.lastSenderPicture.isEmpty)
+         "lastSenderAvatar": (!room.isOneToOne && !room.lastIsOwn && !room.lastSenderName.isEmpty && !room.lastSenderPicture.isEmpty)
             ? cached(avatarFileName(room.lastSenderPicture), topic: topic) { _ = try await account.pictureFile(url: room.lastSenderPicture, directory: self.media) } : "",
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
          "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",

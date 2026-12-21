@@ -160,4 +160,35 @@ final class PreviewKindTests: XCTestCase {
         XCTAssertEqual(row.lastKind, "")
         XCTAssertEqual(row.lastSenderPicture, "")
     }
+
+    func testAChannelPostShowsNeitherItsBotNorTheBotsPicture() {
+        let bot = "@whatsappbot:s"
+        // a fetched newest message (a post with a picture on the event would otherwise carry it).
+        var fetched = NewestMessages.Found(eventId: "$e", timestamp: 7, sender: bot, senderName: "Bot", isOwn: false, preview: "Post",
+                                           kind: "photo", senderPicture: "mxc://s/bot")
+        var row = room()
+        row.channelSenders = [bot]
+        fetched.fill(&row)
+        XCTAssertEqual(row.lastSenderName, "")
+        XCTAssertEqual(row.lastSenderPicture, "")
+        XCTAssertEqual(row.lastKind, "photo")
+        // a member of the same room keeps both.
+        fetched.sender = "@ann:s"
+        fetched.fill(&row)
+        XCTAssertEqual(row.lastSenderName, "Bot")
+        XCTAssertEqual(row.lastSenderPicture, "mxc://s/bot")
+        // the newest event itself, then the account's channel branch.
+        var latest = room()
+        latest.channelSenders = [bot]
+        latest.fillLast(timestamp: 9, sender: bot, isOwn: false, profile: .ready("Bot", false, "mxc://s/bot", nil, nil), content: message(.image))
+        XCTAssertEqual(latest.lastSenderPicture, "mxc://s/bot")
+        latest.hideChannelSender()
+        XCTAssertEqual(latest.lastSenderName, "")
+        XCTAssertEqual(latest.lastSenderPicture, "")
+        // a deleted channel post shows no sender or picture either.
+        var gone = Message(); gone.sender = bot; gone.senderName = "Bot"; gone.timestamp = 12; gone.isDeleted = true
+        latest.fillDeleted(gone)
+        XCTAssertEqual(latest.lastSenderName, "")
+        XCTAssertEqual(latest.lastSenderPicture, "")
+    }
 }

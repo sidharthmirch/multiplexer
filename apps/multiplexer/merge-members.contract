@@ -1,6 +1,6 @@
 // Merge Chats' state and actions (merge.contract): the sheet's picks, the merge, the chat bar's
 // network tabs and Unmerge.
-use MergeReply, MergeCandidate, MergeSuggestionList from "./merge.contract"
+use MergeReply, MergeCandidate, MergeSuggestionList, suggestionTaken from "./merge.contract"
 
 members Multiplexer
   state mergePicked: string[] = []
@@ -36,12 +36,21 @@ members Multiplexer
     selectedChats = []
     nav = push(nav, path("merge"))
   // a suggestion fills the sheet: its chats picked, the newest naming the merge and its default. The merge waits for Merge.
+  // tapping one already taken clears it (the row is a checkbox). A name the person typed stays; one a suggestion gave is replaced.
   action pickMergeSuggestion(id: string)
     match first(mergeSuggestionsShown.filter(s => s.defaultRoom == id))
       case some(s)
-        mergePicked = s.rooms
-        mergeName = s.name
-        mergeDefault = s.defaultRoom
+        let typed = mergeName.trim() != "" and mergeSuggestionsShown.filter(o => o.name == mergeName).length == 0
+        if suggestionTaken(s, mergePicked)
+          mergePicked = []
+          mergeDefault = ""
+          if not typed
+            mergeName = ""
+        else
+          mergePicked = s.rooms
+          mergeDefault = s.defaultRoom
+          if not typed
+            mergeName = s.name
       case none
         haptic("error")
   action typeMergeName(v: string)

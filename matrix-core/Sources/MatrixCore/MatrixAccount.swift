@@ -230,7 +230,7 @@ public final class MatrixAccount: @unchecked Sendable {
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: isOwn, profile: profile, content: content)
                 // the latest event may have no profile even though the room member has a name.
                 if !isOwn, summary.channelSenders.contains(sender) {
-                    summary.lastSenderName = ""
+                    summary.hideChannelSender()
                 } else if !isOwn, !summary.isDirect, !summary.lastMessage.isEmpty,
                    summary.lastSenderName == sender || summary.lastSenderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     summary.fillPreviewSender(sender: sender, memberName: try? await room.memberDisplayName(userId: sender))
@@ -985,8 +985,21 @@ final class LiveTimeline: @unchecked Sendable {
         }
         try Task.checkCancellation()
         return lock.withLock {
-            let rows = items.messages().map { ($0.id, $0.eventId) }
-            return revealEvent(eventId, in: rows, context: context, firstShown: &firstShown)
+            let all = items.messages()
+            let before = firstShown
+            let rows = all.map { ($0.id, $0.eventId) }
+            guard let id = revealEvent(eventId, in: rows, context: context, firstShown: &firstShown) else { return nil }
+            // the chat's answer is a bounded window (MessageWindow.swift): a message further back than it
+            // keeps is "too far back", and one inside it moves the window's top to the jump so the next
+            // answer does not cut the message out.
+            guard let target = all.firstIndex(where: { $0.id == id }) else { firstShown = before; return nil }
+            let shownAt = firstShown.flatMap { first in all.firstIndex { $0.id == first } } ?? 0
+            let shown = Array(all[shownAt...])
+            let jump = MessageWindow.jump(shown, start: max(0, target - max(0, context) - shownAt),
+                                          target: target - shownAt, floorId: windowFloor)
+            guard jump.fits else { firstShown = before; return nil }
+            windowFloor = jump.floorId
+            return id
         }
     }
 

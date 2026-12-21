@@ -28,6 +28,10 @@ test('bridge cache, number labels, merges and native room payload without the SD
     const apple = readFileSync(join(import.meta.dir, '../apps/multiplexer/modules/apple/Matrix.swift'), 'utf8');
     const record = apple.split('private func roomRecord')[1].split('\n    }')[0];
     expect(record).not.toContain('receiver');
+    // a one-to-one chat, or a post whose sender name is hidden (a channel's bot), shows no sender picture.
+    expect(record).toMatch(/"lastSenderAvatar": \(!room\.isOneToOne && !room\.lastIsOwn && !room\.lastSenderName\.isEmpty && !room\.lastSenderPicture\.isEmpty\)/);
+    expect(readFileSync(join(import.meta.dir, '../apps/multiplexer/app.contract'), 'utf8'))
+      .toContain('if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastSenderAvatar != ""');
     const conversations = source('Conversations');
     const convCore = conversations.split('extension MatrixAccount')[0];
     writeFileSync(file, `
@@ -37,8 +41,10 @@ enum CustomNames${source('ChatInfo').split('enum CustomNames')[1].split('final c
 ${convCore}
 ${source('ChatNumbers').split('extension MatrixAccount')[0]}
 
+func avatarFileName(_ url: String) -> String { url }
 struct MatrixAccount {
     func avatarFile(roomId: String, directory: URL) async throws {}
+    func pictureFile(url: String, directory: URL) async throws {}
 }
 struct Payload {
     var media = FileManager.default.temporaryDirectory

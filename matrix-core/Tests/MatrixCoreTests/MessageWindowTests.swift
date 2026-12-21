@@ -113,6 +113,36 @@ final class MessageWindowTests: XCTestCase {
         XCTAssertEqual(MessageWindow.firstUnread("m100", in: all, capped: false), "m100")
     }
 
+    func testAJumpInsideTheBudgetMovesTheWindowTopToIt() {
+        let all = rows(1_800)
+        // the window holds m1500...m1799; a jump to m1450 (context 10) starts at m1440, within 400 rows.
+        let window = MessageWindow.trim(all)
+        let jump = MessageWindow.jump(all, start: 1_440, target: 1_450, floorId: window.newFloor)
+        XCTAssertTrue(jump.fits)
+        XCTAssertEqual(jump.floorId, "m1440")
+        let shown = MessageWindow.trim(Array(all[1_440...]), floorId: jump.floorId)
+        XCTAssertTrue(shown.rows.contains { $0.id == "m1450" })
+        XCTAssertEqual(shown.rows.first?.id, "m1440")
+        XCTAssertEqual(shown.rows.last, all.last)
+        // a target the window already keeps leaves its top alone.
+        let kept = MessageWindow.jump(all, start: 1_690, target: 1_700, floorId: window.newFloor)
+        XCTAssertTrue(kept.fits)
+        XCTAssertEqual(kept.floorId, "m1500")
+    }
+
+    func testAJumpBeyondTheBudgetIsTooFarBack() {
+        let all = rows(1_800)
+        let window = MessageWindow.trim(all)
+        // 600 rows back is more than the 300 the window trims to: it would be cut out.
+        let far = MessageWindow.jump(all, start: 1_190, target: 1_200, floorId: window.newFloor)
+        XCTAssertFalse(far.fits)
+        XCTAssertEqual(far.floorId, window.newFloor)
+        // the byte budget too: huge rows put a target in reach by count but not by size.
+        let heavy = rows(400, body: String(repeating: "x", count: 60_000))
+        let bytes = MessageWindow.jump(heavy, start: 0, target: 5, floorId: nil)
+        XCTAssertFalse(bytes.fits)
+    }
+
     func testTheEstimateCoversTheSerializedRow() {
         // a typical row's dictionary is about 660 bytes; the estimate is not under it.
         XCTAssertGreaterThanOrEqual(Row(id: "$abc:example.org", body: "hi").windowBytes, 663)

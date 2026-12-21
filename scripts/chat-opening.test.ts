@@ -22,7 +22,11 @@ test('a full chat converts once per settled opening plus the unread lookup', () 
 import Foundation
 ${readFileSync(join(core, 'RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]}
 public struct RoomSummary {}
-public struct Message: Sendable { let id: String }
+public struct Message: Sendable, WindowRow {
+    let id: String
+    public var windowId: String { id }
+    public var windowBytes: Int { MessageWindow.bytes(texts: [id]) }
+}
 struct Timeline {
     func fetchDetailsForEvent(eventId: String) async throws {}
 }
@@ -97,7 +101,7 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 }
 `);
-    execFileSync('swiftc', [fixture, join(core, 'ChatOpening.swift'), '-o', binary]);
+    execFileSync('swiftc', ['-D', 'MATRIX_CORE_PURE_TESTS', fixture, join(core, 'ChatOpening.swift'), join(core, 'MessageWindow.swift'), '-o', binary]);
     const counts = execFileSync(binary, { encoding: 'utf8', timeout: 5000 }).trim().split('\n');
     // messages() and snapshot() calls, separately, for first, settled and unread opens.
     expect(counts).toEqual(['2 1', '0 1', '1 1']);

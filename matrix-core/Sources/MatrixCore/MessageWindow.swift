@@ -34,6 +34,24 @@ public enum MessageWindow {
         return rows.contains { $0.windowId == id } ? id : nil
     }
 
+    /// A jump to the row at `target` of `rows` (the shown rows, oldest first), which shows from the row
+    /// at `start` (the target and its context). `fits` is false when the bounded answer cannot hold
+    /// the target: it is further back than the window keeps, so the jump is "too far back" and moves
+    /// nothing. `floorId` is the window's top to use afterwards: the one it has when that already keeps
+    /// the target, else the jump's start, so the next answer begins there instead of cutting the
+    /// target out.
+    public static func jump<Row: WindowRow>(_ rows: [Row], start: Int, target: Int, floorId: String?,
+                                            maxRows: Int = 400, maxBytes: Int = 800_000, trimRatio: Double = 0.75)
+        -> (fits: Bool, floorId: String?) {
+        guard rows.indices.contains(target), rows.indices.contains(start), start <= target else { return (false, floorId) }
+        let id = rows[target].windowId
+        let now = trim(rows, maxRows: maxRows, maxBytes: maxBytes, trimRatio: trimRatio, floorId: floorId)
+        if now.rows.contains(where: { $0.windowId == id }) { return (true, floorId) }
+        let from = trim(Array(rows[start...]), maxRows: maxRows, maxBytes: maxBytes, trimRatio: trimRatio)
+        guard from.rows.contains(where: { $0.windowId == id }) else { return (false, floorId) }
+        return (true, rows[start].windowId)
+    }
+
     /// `rows` oldest first. `floorId` is the id the window began at last time, or nil.
     /// `capped`: older rows than `rows` exist in the input and are left out.
     public static func trim<Row: WindowRow>(_ messages: [Row], maxRows: Int = 400, maxBytes: Int = 800_000,

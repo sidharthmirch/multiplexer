@@ -33,14 +33,27 @@ struct Scan {
     }
     func memberDisplayName(userId: String) async throws -> String? { nil }
     func preview(_ text: String) -> String { text }
+    func previewKind(for type: String) -> String { "" }
     func scan(_ ids: [String]) async -> NewestMessages.Found? {
         let room = self, me = "me"
         for id in ids {${source('NewestMessages').split('for id in ids {')[1].split('/// The ids of')[0]}
 struct RoomSummary {
     var channelSenders: Set<String> = []
     var lastTimestamp: UInt64 = 0
-    var lastMessage = "", lastSenderName = ""
+    var lastMessage = "", lastSenderName = "", lastKind = "", lastSenderPicture = ""
     var lastIsOwn = false
+}
+extension RoomSummary {
+    mutating func showLast(message: String, kind: String, senderName: String, senderPicture: String, isOwn: Bool) {
+        lastMessage = message
+        lastKind = kind
+        lastSenderName = senderName
+        lastSenderPicture = senderPicture
+        lastIsOwn = isOwn
+    }
+    mutating func showDeleted(senderName: String, isOwn: Bool) {
+        showLast(message: "Message deleted", kind: "", senderName: senderName, senderPicture: "", isOwn: isOwn)
+    }
 }
 
 @main struct Checks {
@@ -63,6 +76,16 @@ struct RoomSummary {
         check([10, 20, 10, 20], [1, 3, 0, 2])
         check([0, 0, 10, 0, 0, 30, 0, 20], [0, 1, 5, 6, 7, 2, 3, 4])
         check([0, 0, 0], [0, 1, 2])
+
+        // A channel post's bot never shows as the sender, nor its picture, even when the event carried one.
+        let post = NewestMessages.Found(eventId: "p", timestamp: 5, sender: "bot", senderName: "Bot", isOwn: false,
+                                        preview: "Post", seen: nil, kind: "photo", senderPicture: "mxc://example.org/bot")
+        var channel = RoomSummary(channelSenders: ["bot"])
+        post.fill(&channel)
+        precondition(channel.lastSenderName == "" && channel.lastSenderPicture == "" && channel.lastKind == "photo")
+        var member = RoomSummary(channelSenders: ["other"])
+        post.fill(&member)
+        precondition(member.lastSenderName == "Bot" && member.lastSenderPicture == "mxc://example.org/bot")
 
         let file = URL(fileURLWithPath: CommandLine.arguments[1])
         let json = #"{"r":{"eventId":"a","timestamp":1,"sender":"s","senderName":"S","isOwn":false,"preview":"old"}}"#
