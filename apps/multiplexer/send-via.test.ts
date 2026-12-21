@@ -437,3 +437,8 @@ test('send sources carry the destination draft flag into native calls and report
     { op: 'sendMedia', roomId: '!sig', keepDraft: true },
   ]);
 });
+
+test('a network named like an Object property is labelled by its own name', () => {
+  const tab = (id: string, network: string) => ({ id, network, numberLabel: '' }) as SendViaTab;
+  expect(sendViaChoices([tab('!a', 'whatsapp'), tab('!b', 'constructor')], '!a').map((c) => c.label)).toEqual(['constructor']);
+});

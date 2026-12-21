@@ -104,3 +104,11 @@ test('loadMessages applies room features limits, partial fallback, missing fallb
   expect(oldCopy.messages[0].editUntil).toBe(sent + 15 * minute);
   expect(oldCopy.messages[0].deleteUntil).toBe(sent + 48 * 60 * minute);
 });
+
+test('a network named like an Object property has no default limit', () => {
+  for (const network of ['constructor', 'toString', '__proto__']) {
+    expect(editUntil(network, sent)).toBe(0);
+    expect(deleteUntil(network, sent)).toBe(0);
+  }
+  expect(editUntil('whatsapp', sent)).toBe(sent + 15 * 60 * second);
+});
