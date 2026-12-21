@@ -67,7 +67,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'saveSnapshot') disk.set(roomId, text);
       if (op === 'rooms') {
         requests++;
-        return { rooms: [{ id: 'chat', numberLabel: 'Work', hasCustomNumberName: true, mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+        return { rooms: [{ id: 'chat', numberLabel: 'Work', hasCustomNumberName: true, inboxHidden: false, mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -118,8 +118,8 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(legacy.rooms[0].numberLabel).toBe('Work');
   expect(legacy.rooms[0].hasCustomNumberName).toBe(false);
   expect(requests).toBe(2);
-  // Legacy snapshots stay valid while live room data loads.
-  for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
+  for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], inboxHidden: undefined }] },
+    { ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
     { ...saved, rooms: [{ ...saved.rooms[0], mergeRooms: [{ id: 'child', network: 'whatsapp' }] }] }]) {
     await answer('signOut', [], ...params);
     disk.set('', JSON.stringify(stale));
@@ -130,7 +130,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   disk.set('', JSON.stringify(saved));
   await answer('currentSession', [], ...params);
   expect((await inbox('unread')).cached).toBe(false);
-  expect(requests).toBe(5);
+  expect(requests).toBe(6);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
@@ -201,6 +201,7 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
   expect(JSON.parse(writes[1]).messages).toHaveLength(40);
   await answer('signOut', [], ...params);
 });
+
 test('number edits send only the room ID and trimmed name, including reset', async () => {
   const calls: unknown[] = [];
   const native = { available: true, later: async (request: unknown) => { calls.push(request); } };
@@ -208,4 +209,17 @@ test('number edits send only the room ID and trimmed name, including reset', asy
     await answer('nameNumber', ['chat', name], {} as never, {} as never, native as never);
   }
   expect(calls).toEqual(['Work', ''].map(name => ({ op: 'nameNumber', roomId: 'chat', name })));
+});
+
+test('scope choices send only the inbox field and preserve native visibility on rows', async () => {
+  const calls: unknown[] = [];
+  const native = { available: true, watch() {}, async later(request: { op: string }) {
+    if (request.op === 'rooms') return { rooms: [{ id: 'chat', name: 'Chat', inboxHidden: true }], pinned: [], networks: [], communities: [] };
+    calls.push(request);
+    return { ok: true };
+  } };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('setScope', ['number', 'chat', 'inbox', 'none'], ...params);
+  expect(calls).toEqual([{ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'none' }]);
+  expect((await answer('loadRoomsByRecency', ['owner', 'all'], ...params)).rooms[0].inboxHidden).toBe(true);
 });

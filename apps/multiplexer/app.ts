@@ -63,6 +63,7 @@ type SignInAnswer = { ok: boolean; problem: string; detail: string };
 type RoomsAnswer = {
   rooms: (Omit<Result<'loadRoomsByRecency'>['rooms'][number], 'initials'> & { oneToOne: boolean; nameBeforeContacts?: string })[];
   pinned: string[];
+  inboxOverrides?: Result<'loadRoomsByRecency'>['inboxOverrides'];
   networks: Result<'loadRoomsByRecency'>['networks'];
   communities: Result<'loadRoomsByRecency'>['communities'];
   unread: number;
@@ -506,7 +507,7 @@ const sources: Sources = {
   // inbox+all: pinned chats leave the rows for the grid (listedRooms).
   loadRoomsByRecency: async ([userId, filter, network, community, label], _store, storage, native): Promise<Result<'loadRoomsByRecency'>> => {
     if (userId === '' || !native?.available) {
-      return { cached: false, owner: userId, filter, network, community, list: '', label, rooms: [], pinned: [], networks: [], communities: [], unread: 0,
+      return { cached: false, owner: userId, filter, network, community, list: '', label, rooms: [], pinned: [], inboxOverrides: [], networks: [], communities: [], unread: 0,
         archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
     }
     native.watch('rooms'); // Matrix.swift says when a room's last message or the list changes
@@ -517,12 +518,12 @@ const sources: Sources = {
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
       if (saved && saved.owner === userId && saved.filter === filter && saved.network === network &&
           saved.community === community && saved.label === label && Array.isArray(saved.rooms) && saved.rooms.length &&
-          saved.rooms.every(room => typeof room?.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
+          saved.rooms.every(room => typeof room?.inboxHidden === 'boolean' && typeof room.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
             room.mergeRooms.every(tab => typeof tab?.numberLabel === 'string')) &&
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
         for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
-        return { ...saved, cached: true };
+        return { ...saved, inboxOverrides: Array.isArray(saved.inboxOverrides) ? saved.inboxOverrides : [], cached: true };
       }
     }
     const answer = (await native.later({ op: 'rooms', filter, network, community, list: '', label })) as RoomsAnswer;
@@ -555,7 +556,7 @@ const sources: Sources = {
     // a newer native answer may finish its batches first.
     if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
     const result = {
-      cached: false, owner: userId, filter, network, community, list: '', label, networks: answer.networks, communities: answer.communities, unread: answer.unread,
+      cached: false, owner: userId, filter, network, community, list: '', label, inboxOverrides: Array.isArray(answer.inboxOverrides) ? answer.inboxOverrides : [], networks: answer.networks, communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
       rooms,
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),
@@ -610,6 +611,10 @@ const sources: Sources = {
   // Later's; a time not ahead is refused with problem "past".
   remindChat: async ([roomId, when], _store, _storage, native): Promise<Result<'remindChat'>> =>
     (await native!.later({ op: 'chat', roomId, action: 'remind', when })) as { ok: boolean; at: number; problem: string },
+  setScope: async ([kind, id, field, value], _store, _storage, native): Promise<Result<'setScope'>> => {
+    await native!.later({ op: 'scope', kind, id, field, value });
+    return { ok: true };
+  },
   changeChat: async ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => {
     await native!.later({ op: 'chat', roomId, action });
     return { ok: true };

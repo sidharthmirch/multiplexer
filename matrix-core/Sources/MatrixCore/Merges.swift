@@ -77,7 +77,7 @@ enum MergeStore {
             row.receiver = ""
             row.numberLabel = ""
             row.hasCustomNumberName = false
-            row.mergeRooms = chats.map { MergedRoom(id: $0.id, network: $0.network, numberLabel: $0.numberLabel) }
+            row.mergeRooms = chats.map { MergedRoom(id: $0.id, network: $0.network, numberLabel: $0.numberLabel, receiver: $0.receiver) }
             let present = chats.map(\.id)
             row.opens = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (present.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
             for i in members { out[i].foldedInto = merge.id }
@@ -92,6 +92,7 @@ public struct MergedRoom: Equatable, Sendable {
     public var id: String
     public var network: String
     public var numberLabel = ""
+    var receiver = "" // native only, for number scope membership
 }
 
 extension RoomSummary {

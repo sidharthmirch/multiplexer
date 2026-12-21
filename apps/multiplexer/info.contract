@@ -604,6 +604,9 @@ component CustomNameSheet
 
 component NumberNameSheet
   props
+    current: string
+    roomId: string
+    changeScope: action
     appearance: Appearance
     route: string
     label: string
@@ -626,6 +629,16 @@ component NumberNameSheet
         footer
           text (refused ? "That name didn’t save. Try again." : "Only you see this name. It applies to every chat on this WhatsApp number.")
             color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="number-footer"
+      section
+        header
+          text "Show in Inbox"
+        for mode in ["default", "all", "none", "dms"] key=mode
+          button press=changeScope("number", roomId, mode) aria-pressed=(mode == current) testId=`number-inbox-${mode}`
+            text (mode == "default" ? "Default" : mode == "all" ? "All" : mode == "none" ? "None" : "Only DMs")
+            if mode == current
+              image "symbol:checkmark" aria-hidden=true
+        footer
+          text "Applies to direct chats on this number."
       if hasCustomNumberName
         section
           button press=reset destructive=true disabled=saving testId="number-reset"

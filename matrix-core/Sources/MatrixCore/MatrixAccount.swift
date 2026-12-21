@@ -25,6 +25,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The account data events read from the server while the store had none (AccountData.swift).
     let serverAccountData = ServerAccountData()
     let mergeStates = MergeStates()
+    let scopeStates = ScopeStates()
     let contactBook = ContactBook()
 
     /// The newest message each chat's preview showed, and the watch on other devices' archives,
