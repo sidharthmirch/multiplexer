@@ -15,7 +15,8 @@ members Multiplexer
   derive labelsShown = labelList.owner == session.userId ? labelList.labels : []
   // keep the choice during loading; a label deleted on another device returns to the list.
   derive labelsLoaded = labelList.owner == session.userId
-  derive labelFilter = labelOwner == session.userId and (not labelsLoaded or labelsShown.filter(l => l.id == activeLabel).length > 0) ? activeLabel : ""
+  // Older versions could save a label alongside a later network or space choice.
+  derive labelFilter = network == "" and community == "" and labelOwner == session.userId and (not labelsLoaded or labelsShown.filter(l => l.id == activeLabel).length > 0) ? activeLabel : ""
   derive activeLabelName = match first(labelsShown.filter(l => l.id == activeLabel)) { case some(l) => l.name, case none => "Label" }
   derive labelEditError = pending(labelEdited) ? "" : (failed(labelEdited) ? "Couldn’t save the label. Check your connection and try again." : (match labelEdited { case some(r) => r.error, case none => "" }))
   derive labelAssignError = pending(labelAssigned) ? "" : (failed(labelAssigned) ? "Couldn’t update every chat’s labels. Some may have changed. Try again." : (match labelAssigned { case some(r) => r.error, case none => "" }))
