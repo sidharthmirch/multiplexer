@@ -178,3 +178,18 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
   expect(JSON.parse(writes[1]).messages).toHaveLength(40);
   await answer('signOut', [], ...params);
 });
+
+test('the filter sheet footer keeps Settings and New Space outside the scroll', async () => {
+  const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  const inbox = sheet.split('component InboxSheet\n')[1];
+  const scrollStart = inbox.search(/^    scroll id="inboxes" /m);
+  expect(scrollStart).toBeGreaterThanOrEqual(0);
+  const [scroll, footer] = inbox.slice(scrollStart).split(/\n(?= {4}\S)/);
+  expect(footer).toMatch(/^    row /);
+  expect(footer).toContain('press=openSettings aria-label="Settings" testId="inboxes-settings"');
+  expect(footer).toContain('press=newSpace("new") aria-label="New Space" testId="inboxes-new-space"');
+  expect(scroll).not.toContain('inboxes-settings');
+  expect(scroll).not.toContain('inboxes-new-space');
+  expect(app).toContain('openSettings=showSettings');
+});
