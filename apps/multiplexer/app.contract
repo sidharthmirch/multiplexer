@@ -1845,12 +1845,12 @@ component Multiplexer
             largeText=viewport.accessibilityTextSize)
         // the saved messages: every chat's (the filter sheet's row), or the open chat's (its info page's).
         if e.name == "bookmarks"
-          BookmarksScreen(route=`${e.id}`, items=bookmarksShown, loaded=bookmarksLoaded, inChat=false, now=shown, offset=time.utcOffset,
-            aimedText=aimedBookmarkText, close=back, open=openBookmark, aim=aimBookmark, copy=copyBookmark, remove=removeAimedBookmark,
+          BookmarksScreen(route=`${e.id}`, items=bookmarksShown, loaded=bookmarksReady, loadFailed=bookmarksLoadFailed, inChat=false, now=shown, offset=time.utcOffset,
+            retry=retryBookmarks, aimedText=aimedBookmarkText, close=back, open=openBookmark, aim=aimBookmark, copy=copyBookmark, remove=removeAimedBookmark,
             removeOne=removeBookmarkOf)
         if e.name == "chatBookmarks"
-          BookmarksScreen(route=`${e.id}`, items=chatBookmarks, loaded=bookmarksLoaded, inChat=true, now=shown, offset=time.utcOffset,
-            aimedText=aimedBookmarkText, close=back, open=openChatBookmark, aim=aimBookmark, copy=copyBookmark, remove=removeAimedBookmark,
+          BookmarksScreen(route=`${e.id}`, items=chatBookmarks, loaded=bookmarksReady, loadFailed=bookmarksLoadFailed, inChat=true, now=shown, offset=time.utcOffset,
+            retry=retryBookmarks, aimedText=aimedBookmarkText, close=back, open=openChatBookmark, aim=aimBookmark, copy=copyBookmark, remove=removeAimedBookmark,
             removeOne=removeBookmarkOf)
         if e.name == "later"
           LaterSheet(appearance=appearance, route=`${e.id}`, title="Send Later", body=composer.text.trim(), bodyLabel="Message", verb="Send", saveLabel="Schedule",
