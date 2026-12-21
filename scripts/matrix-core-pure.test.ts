@@ -19,7 +19,7 @@ test.skipIf(!hasXCTest)('MatrixCore mute, scope, and expiry XCTest cases run off
 
     // The Exact build compiles the bindings in the same module, so canImport alone
     // cannot tell the production build from this offline build.
-    const sources = ['RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'Labels', 'GroupMute',
+    const sources = ['RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'Labels', 'GroupMute',
       'ScopeSettings', 'PushRulesServer', 'MessageExpiry']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
     const compile = Bun.spawnSync([...swiftc, '-D', 'MATRIX_CORE_PURE_TESTS', '-module-name', 'MatrixCore',
@@ -27,7 +27,7 @@ test.skipIf(!hasXCTest)('MatrixCore mute, scope, and expiry XCTest cases run off
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
 
     const runner = join(directory, 'main.swift');
-    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests'];
+    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'MergeSuggestionsTests'];
     writeFileSync(runner, `
 import XCTest
 

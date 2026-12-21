@@ -17,6 +17,22 @@ shape MergeCandidate
   avatar: string
   initials: string
 
+// chats that share a phone number on two or more networks (MatrixCore's MergeSuggestions): the newest
+// names the suggestion and is its default network.
+shape MergeSuggestion
+  name: string
+  defaultRoom: string
+  rooms: string[]
+
+shape MergeSuggestionList
+  owner: string
+  suggestions: MergeSuggestion[]
+
+// the networks a suggestion's chats are on, as the sheet's chats say them.
+fn suggestionNetworks(s: MergeSuggestion, chats: MergeCandidate[]): string = chats.filter(c => s.rooms.includes(c.id)).map(c => networkName(c.network)).join(", ")
+// a suggestion is taken when exactly its chats are picked.
+fn suggestionTaken(s: MergeSuggestion, picked: string[]): bool = picked.length == s.rooms.length and s.rooms.filter(r => picked.includes(r)).length == s.rooms.length
+
 // a merge made or taken apart: its chat's id ("" for an unmerge).
 shape MergeReply
   ok: bool
@@ -28,11 +44,13 @@ component MergeSheet
     appearance: Appearance
     route: string
     chats: MergeCandidate[]
+    suggestions: MergeSuggestion[]
     picked: string[]
     name: string
     defaultRoom: string
     query: string
     saving: bool
+    pickSuggestion: action
     typeName: action
     typeQuery: action
     toggle: action
@@ -56,6 +74,20 @@ component MergeSheet
               testId="merge-name" flex=1 min-width=0
           footer
             text "The name the merged chat shows. Each chat keeps its own on its network."
+        if suggestions.length > 0 and query.trim() == ""
+          section
+            header
+              text "Suggested"
+            for s in suggestions key=s.defaultRoom
+              button role="checkbox" aria-checked=suggestionTaken(s, picked) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`
+                aria-label=`${s.name}, ${suggestionNetworks(s, chats)}`
+                display="flex" flex-direction="row" align-items="center" gap=12
+                text s.name flex=1 min-width=0 line-clamp=1
+                text suggestionNetworks(s, chats) line-clamp=1
+                if suggestionTaken(s, picked)
+                  image "symbol:checkmark" color="AccentColor" aria-hidden=true
+            footer
+              text "Chats that share a phone number on more than one network."
         if chosen.length >= 2
           section role="radiogroup" aria-label="Default Network"
             header
