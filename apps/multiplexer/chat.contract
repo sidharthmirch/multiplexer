@@ -77,7 +77,7 @@ component ChatBar
       // the route's top sits under the status bar (host pad); top=-62 pulls the soft edge into
       // that band so the page's colour is not a hard shelf above the clock. Controls stay where
       // a system bar's would (padding restores the 62).
-      view position="absolute" top=-62 left=0 right=0 pointer-events="none" inert=covered testId="chat-bar"
+      column position="absolute" top=-62 left=0 right=0 pointer-events="none" inert=covered testId="chat-bar"
         // soft edge over the transcript: the home bottom bar's recipe, mirrored (one material,
         // the dark one in dark mode, plus chat.edge-bottom): a little lighter than the bottom's
         // (85%), even through the status bar, then an eased fade (smoothstep stops). Two rules
@@ -105,7 +105,6 @@ component ChatBar
                   text unreadText(unread) font-size=labelSize
           // nothing in the middle until the chat's name is known (the list still loads).
           if name != ""
-            // the title, and a merged chat's networks under it.
             column align-items="center" flex="0 1 auto" min-width=0 margin="0 8px" pointer-events="none"
               // a tap opens the chat's info page; the page zooms out of it (its id) and shrinks back into it.
               button appearance="none" press=info id="chat-title" aria-label=`${name}, Chat Info` display="flex" flex-direction="column"
@@ -124,20 +123,6 @@ component ChatBar
                   text name role="heading" aria-level=1 font-size="min(-exact-headline, 22px)" font-weight=600 text-align="center"
                     line-clamp=(largeText ? 2 : 1)
                     testId="chat-name"
-              // a merged chat: its networks under the name, the one shown chosen; a tap shows that network's chat.
-              if not focused and tabs.length > 1
-                row role="tablist" aria-label="Network" gap=4 margin-top=6 padding=3 border-radius=25 backgroundMaterial="glass"
-                  pointer-events="auto" justify-content="center" max-width="100%" box-sizing="border-box" testId="merge-tabs"
-                  for t in tabs key=t.id
-                    button appearance="none" role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=networkName(t.network)
-                      testId=`merge-tab-${t.network}`
-                      display="flex" flex-direction="row" align-items="center" gap=5 min-height=44 min-width=0 padding="4px 12px" border-radius=22
-                      background-color=(t.id == shown ? "-exact-tertiary-fill" : "transparent")
-                      image `assets/networks/${t.network}.svg` width=(largeText ? 22 : 16) height=(largeText ? 22 : 16) aria-hidden=true
-                      // capped, as the title's; at the accessibility sizes the logos alone, which keep their names.
-                      if not largeText
-                        text networkName(t.network) font="-exact-footnote" font-size="min(-exact-footnote, 17px)" font-weight=(t.id == shown ? 600 : 400)
-                          line-clamp=1 min-width=0 color="-exact-label"
           view flex="1 1 0" display="flex" justify-content="flex-end"
             if focused
               button id="back" press=close buttonStyle="glass" width=44 height=44 flex-shrink=0 pointer-events="auto"
@@ -149,6 +134,21 @@ component ChatBar
                 // three dots alone in the glass, as iOS's bar buttons (not ellipsis.circle, a ring in a ring).
                 // capped as Back's chevron, so the two stay one weight at the accessibility sizes.
                 image "symbol:ellipsis" font-size=labelSize
+        // Give the network capsule the full header width below Back and More.
+        if name != "" and not focused and tabs.length > 1
+          row justify-content="center" margin-top=6 padding="0 12px"
+            row role="tablist" aria-label="Network" gap=4 padding=3 border-radius=25 backgroundMaterial="glass"
+              pointer-events="auto" justify-content="center" max-width="100%" box-sizing="border-box" testId="merge-tabs"
+              for t in tabs key=t.id
+                button appearance="none" role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=networkName(t.network)
+                  testId=`merge-tab-${t.network}`
+                  display="flex" flex-direction="row" align-items="center" justify-content="center" gap=5 min-height=44 min-width=44 padding="4px 8px" border-radius=22
+                  background-color=(t.id == shown ? "-exact-tertiary-fill" : "transparent")
+                  image `assets/networks/${t.network}.svg` width=(largeText ? 22 : 16) height=(largeText ? 22 : 16) aria-hidden=true
+                  // capped, as the title's; at the accessibility sizes the logos alone, which keep their names.
+                  if not largeText
+                    text networkName(t.network) font="-exact-footnote" font-size="min(-exact-footnote, 17px)" font-weight=(t.id == shown ? 600 : 400)
+                      line-clamp=1 min-width=0 color="-exact-label"
     // the inbox's actions that suit an open chat, in Beeper's order; the chat's info page adds the rest.
     column id="chat-actions" popover="auto" role="menu" pointer-events="auto"
       button press=pin popovertarget="chat-actions" popovertargetaction="hide" testId="chat-pin"
