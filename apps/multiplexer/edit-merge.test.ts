@@ -7,11 +7,12 @@ test('merged chat info edits the current default and flag together', async () =>
   expect(await contract('info')).toMatch(/if merged\s+button press=editMerge .*testId="info-more-edit-merge"/);
   expect(app).toContain('editMerge "/merge/edit"');
   expect(app).toMatch(/if e.name == "editMerge"\s+EditMergeSheet\(/);
-  expect(await contract('merge')).toContain('derive cannotSave = saving or not chats.map(c => c.id).includes(defaultRoom)');
+  expect(await contract('merge')).toContain('derive cannotSave = saving or (defaultChanged and not chats.map(c => c.id).includes(defaultRoom))');
   const members = await contract('merge-members');
   expect(members).toContain('mergeDefault = m.mergeDefault != "" ? m.mergeDefault : m.open');
   expect(members).toContain('mergeAlways = m.mergeAlways');
-  expect(members).toContain('send mergeEdited = editMerge(mergeEditing, mergeDefault, mergeAlways)');
+  expect(members).toMatch(/action editMergeOpen[\s\S]*?mergeDefaultChanged = false/);
+  expect(app).toContain('defaultChanged=mergeDefaultChanged');
 });
 
 test('automatic Send uses an available alternate tab exclusively and keeps replies and edits local', async () => {
@@ -19,6 +20,6 @@ test('automatic Send uses an available alternate tab exclusively and keeps repli
   expect(later).toContain('m.mergeAlways and m.mergeDefault != "" and m.mergeDefault != openRoom ? m.mergeDefault : ""');
   expect(later).toContain('derive replyVia = first(sendViaChoices.filter(c => c.id == replyRoom))');
   expect(later).toContain('derive replyLabel = match replyVia { case some(c) => c.label');
-  expect(app).toMatch(/action post\s+if composerReady\s+if editing == "" and composer.replyTo == "" and not sendViaBusy and replyVia != none\s+sendVia\(replyRoom, replyLabel\)\s+else if editing != ""/);
+  expect(app).toMatch(/action post\s+if composerReady\s+if replyRoom != "" and editing == "" and composer.replyTo == ""\s+if not sendViaBusy and replyVia != none\s+sendVia\(replyRoom, replyLabel\)\s+else if editing != ""/);
   expect(app).toContain('replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)');
 });

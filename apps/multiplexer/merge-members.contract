@@ -6,6 +6,7 @@ members Multiplexer
   state mergePicked: string[] = []
   state mergeName = ""
   state mergeDefault = ""
+  state mergeDefaultChanged = false
   state mergeQuery = ""
   mutation merged as shape MergeReply refreshes roomList then afterMerge
   // the chats a merge may take: not merged, those picked first, then the newest first; the search keeps those whose name holds it.
@@ -44,6 +45,7 @@ members Multiplexer
       mergeDefault = match first(next) { case some(f) => f, case none => "" }
   action chooseMergeDefault(id: string)
     mergeDefault = id
+    mergeDefaultChanged = true
   action closeMergeSheet
     nav = back(nav)
   action saveMerge
@@ -77,6 +79,7 @@ members Multiplexer
       case some(m)
         mergeEditing = openChatId
         mergeDefault = m.mergeDefault != "" ? m.mergeDefault : m.open
+        mergeDefaultChanged = false
         mergeAlways = m.mergeAlways
         nav = push(nav, path("editMerge"))
       case none
@@ -85,7 +88,7 @@ members Multiplexer
     mergeAlways = on
   action saveMergeEdit
     observe("conversation.merge_change.requested")
-    send mergeEdited = editMerge(mergeEditing, mergeDefault, mergeAlways)
+    send mergeEdited = editMerge(mergeEditing, mergeDefaultChanged ? mergeDefault : "", mergeAlways)
   action afterMergeEdit
     match mergeEdited
       case some(r)

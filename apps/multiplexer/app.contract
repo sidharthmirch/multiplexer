@@ -961,8 +961,9 @@ component Multiplexer
   // as Messages does, Send clears the composer at once and scrolls to the end, even from far up.
   action post
     if composerReady
-      if editing == "" and composer.replyTo == "" and not sendViaBusy and replyVia != none
-        sendVia(replyRoom, replyLabel)
+      if replyRoom != "" and editing == "" and composer.replyTo == ""
+        if not sendViaBusy and replyVia != none
+          sendVia(replyRoom, replyLabel)
       else if editing != ""
         if editText.trim() != "" and editText.trim() != editOld
           observe("message.edit.requested")
@@ -1871,7 +1872,7 @@ component Multiplexer
             refused=laterRefused, choices=false, monday=false, choose=pickLater, pick=pickLater, close=closeLater, save=saveLater)
         // Merge Chats' sheet (merge.contract).
         if e.name == "editMerge"
-          EditMergeSheet(appearance=appearance, route=`${e.id}`, chats=editMergeChoices, defaultRoom=mergeDefault, always=mergeAlways,
+          EditMergeSheet(appearance=appearance, route=`${e.id}`, chats=editMergeChoices, defaultRoom=mergeDefault, defaultChanged=mergeDefaultChanged, always=mergeAlways,
             saving=pending(mergeEdited), chooseDefault=chooseMergeDefault, toggleAlways=toggleMergeAlways, close=closeMergeSheet, save=saveMergeEdit)
         if e.name == "merge"
           MergeSheet(appearance=appearance, route=`${e.id}`, chats=mergeCandidates, picked=mergePicked, name=mergeName, defaultRoom=mergeDefault,
@@ -2424,6 +2425,9 @@ component Multiplexer
               else if composer.replyTo != "" and not holdingSentDraft
                 ComposerNote(title=(thread.group ? `Replying to ${composer.replyName}` : "Replying"), body=composer.replyBody, cancel=cancelReply, cancelLabel="Cancel Reply",
                   locked=(not composerReady), identifier="reply-bar", cancelIdentifier="cancel-reply")
+              if replyRoom != "" and replyVia == none and editing == "" and composer.replyTo == "" and sendViaList.room == openRoom
+                text "Default network unavailable. Switch tabs or change Always Reply in Edit Merge."
+                  font="-exact-footnote" color="-exact-label" text-align="center" padding="8px 14px" border-radius=18 backgroundMaterial="glass" role="status" testId="always-reply-unavailable"
               // "+" on the left, the field, and the voice button or Send on the right, each its own glass,
               // as Beeper has them. While recording or as a draft: X replaces "+", Stop or Send replaces
               // voice; the capsule holds only the waveform. The photos and files picked sit above the text.

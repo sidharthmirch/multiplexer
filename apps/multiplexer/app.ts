@@ -695,7 +695,7 @@ const sources: Sources = {
   unmergeChat: async ([id], _store, _storage, native): Promise<Result<'unmergeChat'>> =>
     (await native!.later({ op: 'unmerge', id })) as { ok: boolean; id: string },
   editMerge: async ([id, defaultRoom, always], _store, _storage, native): Promise<Result<'editMerge'>> =>
-    (await native!.later({ op: 'editMerge', id, defaultRoom, always })) as { ok: boolean; id: string },
+    (await native!.later({ op: 'editMerge', id, defaultRoom: defaultRoom || null, always })) as { ok: boolean; id: string },
   // Remind Me (B7, B20): when is "tomorrow", "monday" or a picked time without a zone, as Send
   // Later's; a time not ahead is refused with problem "past".
   remindChat: async ([roomId, when], _store, _storage, native): Promise<Result<'remindChat'>> =>

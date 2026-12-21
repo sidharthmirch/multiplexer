@@ -290,6 +290,11 @@ function sendFixture(attachments: unknown[] = []) {
     sendViaToastSerial: 0,
     sendViaProblem: '',
     sendViaBusy: false,
+    replyRoom: '',
+    replyVia: undefined as { label: string } | undefined,
+    none: undefined,
+    get replyLabel() { return this.replyVia?.label ?? ''; },
+    sendVia: (_room: string, _label: string) => {},
     viewport: { prefersReducedMotion: true },
     frame: () => ({ unavailable: true }),
     pending: () => false,
@@ -311,6 +316,7 @@ function sendFixture(attachments: unknown[] = []) {
     finishSendVia: (_ok: boolean) => {},
   };
   const action = (name: string) => compileAction(appContract, name, scope);
+  scope.sendVia = action('sendVia') as typeof scope.sendVia;
   scope.finishSendVia = action('finishSendVia') as typeof scope.finishSendVia;
   return { scope, action, draft, otherDraft, sentMessages, sentMediaCalls, edits, modals };
 }
@@ -435,5 +441,64 @@ test('send sources carry the destination draft flag into native calls and report
   expect(calls).toMatchObject([
     { op: 'send', roomId: '!sig', keepDraft: true },
     { op: 'sendMedia', roomId: '!sig', keepDraft: true },
+  ]);
+});
+
+test('Always Reply blocks fallback while loading and warns only for a missing loaded choice', () => {
+  const guard = appContract.match(/if ([^\n]+)\n +text "Default network unavailable[^\n]*\n +[^\n]*role="status" testId="always-reply-unavailable"/)![1]!;
+  const visible = new Function('s', 'sendViaList', `with (s) { return (${toJsExpr(guard)}); }`);
+  const { scope, action, draft, otherDraft, sentMessages, sentMediaCalls } = sendFixture();
+  const loaded = { room: scope.openRoom };
+  expect(visible(scope, loaded)).toBe(false);
+  scope.replyRoom = '!sig';
+  const post = action('post');
+  for (const room of ['!previous', scope.openRoom]) {
+    expect(visible(scope, { room })).toBe(room === scope.openRoom);
+    post();
+    expect(sentMessages).toEqual([]);
+    expect(sentMediaCalls).toEqual([]);
+    expect(scope.composers).toEqual([draft, otherDraft]);
+  }
+  expect(visible({ ...scope, editing: 'msg' }, loaded)).toBe(false);
+  expect(visible({ ...scope, composer: { ...draft, replyTo: 'msg' } }, loaded)).toBe(false);
+  scope.replyVia = { label: 'Signal' };
+  expect(visible(scope, loaded)).toBe(false);
+  scope.sendViaBusy = true;
+  post();
+  expect(sentMessages).toEqual([]);
+  scope.sendViaBusy = false;
+  post();
+  expect(sentMessages).toEqual([['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
+  scope.sentVia = { ok: true };
+  action('afterSendViaText')();
+  expect(scope.composers).toEqual([otherDraft, { ...draft, text: '' }]);
+});
+
+test('a toggle-only merge edit leaves the stored default alone until a tab is chosen', async () => {
+  const members = await Bun.file(new URL('./merge-members.contract', import.meta.url)).text();
+  const sheet = await Bun.file(new URL('./merge.contract', import.meta.url)).text();
+  const cannotSave = new Function('defaultChanged', 'defaultRoom', 'chats', 'saving',
+    `return (${toJsExpr(deriveExpr(sheet, 'cannotSave'))});`);
+  const chats = [{ id: '!open' }];
+  expect(cannotSave(false, '', chats, false)).toBe(false);
+  expect(cannotSave(false, '!gone', chats, false)).toBe(false);
+  expect(cannotSave(true, '!gone', chats, false)).toBe(true);
+  expect(cannotSave(true, '!open', chats, false)).toBe(false);
+  expect(cannotSave(false, '', chats, true)).toBe(true);
+  const calls: unknown[] = [];
+  const native = { later: async (request: unknown) => { calls.push(request); return { ok: true, id: 'm' }; } } as never;
+  const scope = {
+    mergeEditing: 'm', mergeDefault: '!open', mergeDefaultChanged: false, mergeAlways: false,
+    observe: () => {},
+    editMerge: (...args: [string, string, boolean]) => answer('editMerge', args, {} as never, {} as never, native),
+  };
+  const save = compileAction(members, 'saveMergeEdit', scope);
+  compileAction(members, 'toggleMergeAlways', scope)(true);
+  save();
+  compileAction(members, 'chooseMergeDefault', scope)('!sig');
+  save();
+  expect(calls).toEqual([
+    { op: 'editMerge', id: 'm', defaultRoom: null, always: true },
+    { op: 'editMerge', id: 'm', defaultRoom: '!sig', always: true },
   ]);
 });

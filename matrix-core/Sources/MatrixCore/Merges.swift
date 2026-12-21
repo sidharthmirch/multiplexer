@@ -24,6 +24,8 @@ public struct ChatMerge: Equatable, Sendable {
     public var chatId: String { MergeStore.prefix + id }
 }
 
+enum MergeStoreError: Error, Equatable { case noMerge, notInMerge }
+
 /// The account's merges: one global account data event, so its other devices show the same merged
 /// chats, default included; no bridge reads it. Each network chat stays its own room.
 enum MergeStore {
@@ -56,9 +58,9 @@ enum MergeStore {
 
     static func applyingUpdate(id: String, defaultRoom: String?, alwaysReplyOnDefault: Bool?, to merges: inout [ChatMerge]) throws {
         let key = id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
-        guard let i = merges.firstIndex(where: { $0.id == key }) else { throw MatrixCoreError.noMerge }
+        guard let i = merges.firstIndex(where: { $0.id == key }) else { throw MergeStoreError.noMerge }
         if let defaultRoom {
-            guard merges[i].rooms.contains(defaultRoom) else { throw MatrixCoreError.notInMerge }
+            guard merges[i].rooms.contains(defaultRoom) else { throw MergeStoreError.notInMerge }
             merges[i].defaultRoom = defaultRoom
         }
         if let alwaysReplyOnDefault { merges[i].alwaysReplyOnDefault = alwaysReplyOnDefault }
@@ -185,7 +187,13 @@ extension MatrixAccount {
 
     public func updateMerge(_ id: String, defaultRoom: String? = nil, alwaysReplyOnDefault: Bool? = nil) async throws {
         try await changeMerges { all in
-            try MergeStore.applyingUpdate(id: id, defaultRoom: defaultRoom, alwaysReplyOnDefault: alwaysReplyOnDefault, to: &all)
+            do {
+                try MergeStore.applyingUpdate(id: id, defaultRoom: defaultRoom, alwaysReplyOnDefault: alwaysReplyOnDefault, to: &all)
+            } catch MergeStoreError.noMerge {
+                throw MatrixCoreError.noMerge
+            } catch MergeStoreError.notInMerge {
+                throw MatrixCoreError.notInMerge
+            }
         }
     }
 

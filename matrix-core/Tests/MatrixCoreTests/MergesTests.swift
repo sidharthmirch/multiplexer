@@ -52,6 +52,9 @@ final class MergesTests: XCTestCase {
             XCTAssertEqual(missing.opensRoom, "b")
             XCTAssertEqual(missing.mergeDefault, "")
             XCTAssertEqual(missing.mergeAlways, always)
+            var stored = [merge]
+            try MergeStore.applyingUpdate(id: "m", defaultRoom: nil, alwaysReplyOnDefault: !always, to: &stored)
+            XCTAssertEqual(MergeStore.merges(json: MergeStore.json(stored)).first?.defaultRoom, "c")
         }
     }
 
@@ -68,10 +71,10 @@ final class MergesTests: XCTestCase {
         try MergeStore.applyingUpdate(id: "m", defaultRoom: "b", alwaysReplyOnDefault: nil, to: &all)
         XCTAssertEqual(all, [expected])
         XCTAssertThrowsError(try MergeStore.applyingUpdate(id: "unknown", defaultRoom: "a", alwaysReplyOnDefault: nil, to: &all)) {
-            XCTAssertEqual($0 as? MatrixCoreError, .noMerge)
+            XCTAssertEqual($0 as? MergeStoreError, .noMerge)
         }
         XCTAssertThrowsError(try MergeStore.applyingUpdate(id: "m", defaultRoom: "other", alwaysReplyOnDefault: false, to: &all)) {
-            XCTAssertEqual($0 as? MatrixCoreError, .notInMerge)
+            XCTAssertEqual($0 as? MergeStoreError, .notInMerge)
         }
         XCTAssertEqual(all, [expected])
     }
