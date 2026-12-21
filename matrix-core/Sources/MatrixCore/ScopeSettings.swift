@@ -35,31 +35,69 @@ public struct ScopeSettings: Sendable {
     }
 
     func changing(kind: String, id: String, inbox: Inbox?) throws -> String {
+        try changing(kind: kind, id: id, field: "inbox", value: inbox?.rawValue)
+    }
+
+    // Expose both explicit choices, mapping private receivers to room IDs.
+    public func inboxOverrides(for rooms: [RoomSummary]) -> [[String: String]] {
+        var result: [[String: String]] = []
+        func append(_ kind: String, _ id: String, _ rule: Rule) {
+            guard rule.inbox != nil || rule.mute != nil else { return }
+            result.append(["kind": kind, "id": id, "mode": rule.inbox?.rawValue ?? "default",
+                           "mute": rule.mute?.rawValue ?? "inherit"])
+        }
+        for kind in ["network", "space", "label"] {
+            for (id, rule) in rules[kind] ?? [:] { append(kind, id, rule) }
+        }
+        if let numbers = rules["number"] {
+            for room in rooms where !room.receiver.isEmpty {
+                if let rule = numbers["whatsapp:" + room.receiver] { append("number", room.id, rule) }
+            }
+        }
+        return result
+    }
+
+    var mutedNetworks: Set<String> {
+        Set((rules["network"] ?? [:]).compactMap { $0.value.mute == .muted ? $0.key : nil })
+    }
+
+    func hasMute(_ kind: String) -> Bool {
+        rules[kind]?.values.contains { $0.mute != nil } == true
+    }
+
+    var hasMutes: Bool { ["network", "number", "space", "label"].contains(where: hasMute) }
+
+    func changing(kind: String, id: String, field: String, value: String?) throws -> String {
         guard var root = try JSONSerialization.jsonObject(with: data) as? Object,
               var group = (root[kind] ?? Object()) as? Object,
               var entry = (group[id] ?? Object()) as? Object else { throw CocoaError(.propertyListReadCorrupt) }
-        entry["inbox"] = inbox?.rawValue
+        entry[field] = value
         group[id] = entry.isEmpty ? nil : entry
         root[kind] = group.isEmpty ? nil : group
         return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
     }
 
-    // Number rules stay keyed by receiver on disk. Only room IDs cross the UI boundary.
-    public func inboxOverrides(for rooms: [RoomSummary]) -> [[String: String]] {
-        var result: [[String: String]] = []
-        for kind in ["network", "space", "label"] {
-            for (id, rule) in rules[kind] ?? [:] {
-                if let mode = rule.inbox { result.append(["kind": kind, "id": id, "mode": mode.rawValue]) }
-            }
+    func deletingLabel(_ id: String) throws -> String? {
+        guard var root = try JSONSerialization.jsonObject(with: data) as? Object,
+              var labels = root["label"] as? Object, labels.removeValue(forKey: id) != nil else { return nil }
+        root["label"] = labels
+        return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
+    }
+
+    func clearingMutes() throws -> String {
+        guard var root = try JSONSerialization.jsonObject(with: data) as? Object else {
+            throw CocoaError(.propertyListReadCorrupt)
         }
-        if let numbers = rules["number"] {
-            for room in rooms where !room.receiver.isEmpty {
-                if let mode = numbers["whatsapp:" + room.receiver]?.inbox {
-                    result.append(["kind": "number", "id": room.id, "mode": mode.rawValue])
-                }
+        for kind in ["network", "number", "space", "label"] {
+            guard var group = root[kind] as? Object else { continue }
+            for (id, rule) in rules[kind] ?? [:] where rule.mute != nil {
+                guard var entry = group[id] as? Object else { continue }
+                entry["mute"] = nil
+                group[id] = entry
             }
+            root[kind] = group
         }
-        return result
+        return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
     }
 
     static func resolve(_ room: RoomSummary, settings: ScopeSettings, labelsOf: [String], spacesOf: [String])
@@ -125,9 +163,13 @@ extension MatrixAccount {
     }
 
     public func setScope(kind: String, id: String, inbox: String) async throws {
-        let mode = ScopeSettings.Inbox(rawValue: inbox)
+        try await setScope(kind: kind, id: id, field: "inbox", value: inbox)
+    }
+
+    public func setScope(kind: String, id: String, field: String, value: String) async throws {
         guard ["network", "label", "space", "number"].contains(kind), !id.isEmpty,
-              inbox == "default" || mode != nil else { throw CocoaError(.coderInvalidValue) }
+              (field == "inbox" && (value == "default" || ScopeSettings.Inbox(rawValue: value) != nil)) ||
+              (field == "mute" && (value == "inherit" || ScopeSettings.Mute(rawValue: value) != nil)) else { throw CocoaError(.coderInvalidValue) }
         try await chats.serially {
             // The UI knows a room ID, never the private receiver or its mutable display name.
             let key: String
@@ -141,11 +183,12 @@ extension MatrixAccount {
             }
             let stored = try await self.accountDataForChange(ScopeSettings.type)
             let current = self.scopeStates.value(stored: try ScopeSettings(json: stored))
-            let json = try current.changing(kind: kind, id: key, inbox: mode)
+            let json = try current.changing(kind: kind, id: key, field: field, value: value == "inherit" || value == "default" ? nil : value)
             let next = try ScopeSettings(json: json)
             try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
             self.scopeStates.wrote(next)
-            self.notify(.rooms)
+            defer { self.notify(.rooms) }
+            if field == "mute" { try await self.applyGroupMutes(next) }
         }
     }
 }

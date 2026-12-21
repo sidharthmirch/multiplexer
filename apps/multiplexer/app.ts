@@ -606,7 +606,7 @@ const sources: Sources = {
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
         for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
-        return { ...saved, inboxOverrides: saved.inboxOverrides ?? [], cached: true };
+        return { ...saved, inboxOverrides: (saved.inboxOverrides ?? []).map(o => ({ ...o, mute: o.mute ?? "inherit" })), cached: true };
       }
     }
     const answer = (await native.later({ op: 'rooms', filter })) as RoomsAnswer;

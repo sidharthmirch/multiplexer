@@ -12,7 +12,7 @@ enum RoomNetwork {
 
     /// Each network, and the words its bridges name their users with: the bot (`whatsappbot`)
     /// and its ghosts (`whatsapp_<id>`). Messenger's older bridge said "facebook".
-    private static let words: [(network: String, words: [String])] = [
+    static let words: [(network: String, words: [String])] = [
         ("whatsapp", ["whatsapp"]), ("instagram", ["instagram"]), ("messenger", ["messenger", "facebook"]),
         ("telegram", ["telegram"]), ("signal", ["signal"]), ("discord", ["discord"]), ("linkedin", ["linkedin"]),
     ]

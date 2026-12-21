@@ -200,12 +200,16 @@ final class Matrix: ExactModule {
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread, "isMine": c.isMine,
                             "avatar": cached(c.avatarName, topic: "rooms/pictures") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
+                case "clearGroupMutes":
+                    let account = try await signedIn()
+                    guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
+                    try await account.clearGroupMutes()
+                    reply.send(["ok": true])
                 case "scope":
                     let account = try await signedIn()
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
-                    guard request["field"] as? String == "inbox" else { throw ExactNativeRefusal("unknown scope field") }
                     try await account.setScope(kind: request["kind"] as? String ?? "", id: request["id"] as? String ?? "",
-                                               inbox: request["value"] as? String ?? "")
+                                               field: request["field"] as? String ?? "", value: request["value"] as? String ?? "")
                     reply.send(["ok": true])
                 case "labels", "label":
                     reply.send(try await labelRequest(request))
@@ -281,6 +285,7 @@ final class Matrix: ExactModule {
                         reply.send(["chats": chats.map { ["id": $0.id, "name": $0.name] }])
                     case "removeFromSpace":
                         try await account.removeFromSpace(chatId: request["chatId"] as? String ?? "", spaceId: spaceId)
+                        try await account.refreshGroupMutes(kind: "space")
                         reply.send(["ok": true])
                     case "createSpace":
                         let path = request["path"] as? String ?? ""
@@ -289,6 +294,7 @@ final class Matrix: ExactModule {
                         reply.send(["id": id])
                     default:
                         try await account.addToSpace(roomId: request["roomId"] as? String ?? "", spaceId: spaceId)
+                        try await account.refreshGroupMutes(kind: "space")
                         reply.send(["ok": true])
                     }
                 case "requests":

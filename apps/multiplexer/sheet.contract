@@ -106,6 +106,7 @@ component InboxSheet
     editSpace: action
     manageChats: action
     changeScope: action
+    scopeFailed: bool
     // messages waiting on the server, and the list of them (Send Later).
     scheduled: number
     openScheduled: action
@@ -115,7 +116,7 @@ component InboxSheet
   view
     for c in communities key=c.id
       column id=`space-menu-${c.id}` popover="auto" role="menu"
-        ScopeChoices(kind="space", scopeId=c.id, current=scopeMode(overrides, "space", c.id), menu=`space-menu-${c.id}`, changeScope=changeScope)
+        ScopeChoices(kind="space", scopeId=c.id, current=scopeMode(overrides, "space", c.id), currentMute=scopeMute(overrides, "space", c.id), menu=`space-menu-${c.id}`, changeScope=changeScope)
         if c.isMine
           button press=editSpace(c.id, false) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-rename-${c.id}`
             text "Rename…"
@@ -125,10 +126,10 @@ component InboxSheet
             text "Remove Chats…"
     for n in networks key=n.network
       column id=`network-menu-${n.network}` popover="auto" role="menu"
-        ScopeChoices(kind="network", scopeId=n.network, current=scopeMode(overrides, "network", n.network), menu=`network-menu-${n.network}`, changeScope=changeScope)
+        ScopeChoices(kind="network", scopeId=n.network, current=scopeMode(overrides, "network", n.network), currentMute=scopeMute(overrides, "network", n.network), menu=`network-menu-${n.network}`, changeScope=changeScope)
     for l in labels key=l.id
       column id=`label-menu-${l.id}` popover="auto" role="menu"
-        ScopeChoices(kind="label", scopeId=l.id, current=scopeMode(overrides, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope)
+        ScopeChoices(kind="label", scopeId=l.id, current=scopeMode(overrides, "label", l.id), currentMute=scopeMute(overrides, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope)
         button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-rename-${l.id}`
           image "symbol:pencil"
           text "Rename Label"
@@ -138,6 +139,8 @@ component InboxSheet
     // up and down only, as the chat list (R01).
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
+        if scopeFailed
+          text "Settings didn’t finish syncing. Choose the option again to retry." color="-exact-system-red"
         SheetRow(rounded=false, picture="symbol:icon.tray", logo=false, name="Inbox", unread=unread, noun="unread", chosen=(list == "inbox" and chosen == "" and community == ""),
           value="inbox", choose=chooseList, largeText=largeText, identifier="inboxes-inbox")
         SheetRow(rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
@@ -180,19 +183,27 @@ shape InboxOverride
   kind: string
   id: string
   mode: string
+  mute: string
 
 fn scopeMode(overrides: InboxOverride[], kind: string, id: string): string = match first(overrides.filter(o => o.kind == kind and o.id == id)) { case some(o) => o.mode, case none => "default" }
+fn scopeMute(overrides: InboxOverride[], kind: string, id: string): string = match first(overrides.filter(o => o.kind == kind and o.id == id)) { case some(o) => o.mute, case none => "inherit" }
 
 component ScopeChoices
   props
     kind: string
     current: string
+    currentMute: string
     scopeId: string
     menu: string
     changeScope: action
   view
     for mode in ["default", "all", "none", "dms"] key=mode
-      button press=changeScope(kind, scopeId, mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
+      button press=changeScope(kind, scopeId, "inbox", mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
         if mode == current
           image "symbol:checkmark"
         text (mode == "default" ? "Show in Inbox · Default" : mode == "all" ? "Show in Inbox · All" : mode == "none" ? "Show in Inbox · None" : "Show in Inbox · Only DMs")
+    for mode in ["inherit", "muted", "unmuted"] key=mode
+      button press=changeScope(kind, scopeId, "mute", mode) popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
+        if mode == currentMute
+          image "symbol:checkmark"
+        text (mode == "inherit" ? "Notifications · Default" : mode == "muted" ? "Notifications · Mute" : "Notifications · Unmute")

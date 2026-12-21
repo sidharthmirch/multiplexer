@@ -23,6 +23,9 @@ extension Matrix {
                 try await account.setLabel(id: id, roomIds: request["rooms"] as? [String] ?? [], included: request["included"] as? Bool ?? false)
             default: throw ExactNativeRefusal("a label action is create, rename, delete or assign")
             }
+            if let action = request["action"] as? String, ["assign", "delete"].contains(action) {
+                try await account.refreshGroupMutes(kind: "label", deletedLabel: action == "delete" ? id : nil)
+            }
             return ["ok": true, "error": ""]
         } catch let error as LabelError {
             return ["ok": false, "error": error.localizedDescription]

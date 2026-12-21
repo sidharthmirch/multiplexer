@@ -622,8 +622,10 @@ component CustomNameSheet
 component NumberNameSheet
   props
     current: string
+    currentMute: string
     roomId: string
     changeScope: action
+    scopeFailed: bool
     appearance: Appearance
     route: string
     label: string
@@ -639,7 +641,7 @@ component NumberNameSheet
     InfoSheetFrame(appearance=appearance, route=route, title="Name This Number", done="Save", canSave=(draft.trim() != "" and draft.trim() != label), saving=saving,
       close=close, save=save)
       column id="number-inbox" popover="auto" role="menu"
-        ScopeChoices(kind="number", scopeId=roomId, current=current, menu="number-inbox", changeScope=changeScope)
+        ScopeChoices(kind="number", scopeId=roomId, current=current, currentMute=currentMute, menu="number-inbox", changeScope=changeScope)
       list id="info-sheet" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
         section
           header
@@ -653,7 +655,7 @@ component NumberNameSheet
           button popovertarget="number-inbox" testId="number-show-in-inbox"
             text "Show in Inbox"
           footer
-            text "Applies to direct chats on this number."
+            text (scopeFailed ? "Settings didn’t finish syncing. Choose the option again to retry." : "Applies to direct chats on this number.")
         if hasCustomNumberName
           section
             button press=reset destructive=true disabled=saving testId="number-reset"

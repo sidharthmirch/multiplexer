@@ -19,23 +19,28 @@ extension MatrixAccount {
     public func mute(roomId: String, timeout: TimeInterval = 30) async throws {
         _ = try await room(roomId, timeout: timeout)
         let me = try client.userId()
-        try await expecting(.muted, roomId, true) {
-            let settings = await self.notificationSettings()
-            // the mute first: setting it removes the room's other rules, and a mention rule alone
-            // would already read as muted.
-            try await settings.setRoomNotificationMode(roomId: roomId, mode: .mute)
-            // a new rule goes first, so a mention matches it before the mute.
-            try await settings.setCustomPushRule(
-                ruleId: Self.mentionRule(roomId), ruleKind: .override,
-                actions: [.setTweak(value: .highlight(value: true))],
-                conditions: [.eventMatch(key: "room_id", pattern: roomId),
-                             .eventPropertyContains(key: "content.m\\.mentions.user_ids", value: .string(value: me))])
+        try await chats.serially {
+            try await self.expecting(.muted, roomId, true) {
+                let settings = await self.notificationSettings()
+                let server = PushRulesServer(session: try self.savedSession())
+                let rules = try await server.snapshot().overrides
+                try await server.apply(rules.filter { $0.exceptionRoom == roomId }.map { .delete($0.id) })
+                // the mute first: setting it removes the room's other rules, and a mention rule alone
+                // would already read as muted.
+                try await settings.setRoomNotificationMode(roomId: roomId, mode: .mute)
+                // a new rule goes first, so a mention matches it before the mute.
+                try await settings.setCustomPushRule(
+                    ruleId: Self.mentionRule(roomId), ruleKind: .override,
+                    actions: [.setTweak(value: .highlight(value: true))],
+                    conditions: [.eventMatch(key: "room_id", pattern: roomId),
+                                 .eventPropertyContains(key: "content.m\\.mentions.user_ids", value: .string(value: me))])
+            }
         }
     }
 
     /// Unmutes a chat, muted here or elsewhere (a bridge mutes a chat muted on its network with a
     /// room rule that leaves mentions, which the sdk calls mentions only): the room's own rules go,
-    /// so it follows the account's default again. An archived chat stays archived until its next
+    /// so it follows the default unless a group needs an explicit exception. An archived chat stays archived until its next
     /// message.
     public func unmute(roomId: String, timeout: TimeInterval = 30) async throws {
         let target = try await room(roomId, timeout: timeout)
@@ -45,14 +50,25 @@ extension MatrixAccount {
             let newest = await newestTimestamp(target)
             try await changeMarks { $0.archived[roomId] = newest }
         }
-        try await expecting(.muted, roomId, false) {
-            let settings = await self.notificationSettings()
-            let usual = await settings.getDefaultRoomNotificationMode(
-                isEncrypted: info.encryptionState != .notEncrypted, isOneToOne: info.activeMembersCount == 2)
-            if usual == .mute {
-                try await settings.setRoomNotificationMode(roomId: roomId, mode: .allMessages)
-            } else {
-                try await settings.restoreDefaultRoomNotificationMode(roomId: roomId)
+        try await chats.serially {
+            try await self.expecting(.muted, roomId, false) {
+                let settings = await self.notificationSettings()
+                let usual = await settings.getDefaultRoomNotificationMode(
+                    isEncrypted: info.encryptionState != .notEncrypted, isOneToOne: info.activeMembersCount == 2)
+                if usual == .mute {
+                    try await settings.setRoomNotificationMode(roomId: roomId, mode: .allMessages)
+                } else {
+                    try await settings.restoreDefaultRoomNotificationMode(roomId: roomId)
+                }
+                let scopes = try await self.scopeSettings()
+                if scopes.hasMutes {
+                    let server = PushRulesServer(session: try self.savedSession())
+                    var current = try await server.snapshot()
+                    let existing = current.overrides
+                    current.overrides.append(GroupMute.explicitUnmute(roomId))
+                    let desired = try await self.groupMutes(self.roomsForSearch(), settings: scopes, current: current)
+                    try await server.apply(GroupMute.plan(desired, current: existing))
+                }
             }
         }
     }
@@ -163,13 +179,30 @@ extension MatrixAccount {
     /// Whether each chat is muted, then whether it is archived or deleted now: a mark holds only
     /// until a newer message, unless the chat is muted and that message is not our own.
     func fillChatStates(_ rooms: inout [RoomSummary]) async {
-        let quiet = await quietRooms()
+        var quiet = await quietRooms()
+        if let scopes = try? await scopeSettings(), scopes.hasMutes {
+            let stored = try? await client.accountData(eventType: "m.push_rules")
+            let snapshot = stored.flatMap { try? GroupMute.Snapshot(data: Data($0.utf8)) } ?? .init()
+            if let group = try? await groupMutes(rooms, settings: scopes, current: snapshot) {
+                quiet.formUnion(group.muted)
+            }
+        }
         let marks = await chatMarks()
         var returned = false
-        for i in rooms.indices {
+        var folded: [String: RoomSummary] = [:]
+        for i in rooms.indices where rooms[i].mergeRooms.isEmpty {
             rooms[i].isMuted = chats.value(.muted, of: rooms[i].id, onServer: quiet.contains(rooms[i].id))
             rooms[i].fillMarks(marks)
+            if rooms[i].foldedInto != nil { folded[rooms[i].id] = rooms[i] }
             if rooms[i].isMuted, let ts = marks.archived[rooms[i].id], !rooms[i].isArchived, rooms[i].lastTimestamp > ts { returned = true }
+        }
+        // Merged rows inherit marks from the newest member, as in MergeStore.fold.
+        for i in rooms.indices where !rooms[i].mergeRooms.isEmpty {
+            let members = rooms[i].mergeRooms.compactMap { folded[$0.id] }
+            guard let lead = members.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else { continue }
+            rooms[i].isMuted = members.allSatisfy(\.isMuted)
+            rooms[i].isArchived = lead.isArchived
+            rooms[i].isHidden = lead.isHidden
         }
         // our own message brought a muted chat back: its mark goes, so the next message from
         // someone else does not archive it again.
@@ -207,7 +240,7 @@ extension MatrixAccount {
     }
 
     /// The push rule that keeps a muted chat's mentions; the room's own rules, so unmuting removes it.
-    static func mentionRule(_ roomId: String) -> String { "com.ramimaalouf.multiplexer.mention.\(roomId)" }
+    static func mentionRule(_ roomId: String) -> String { "com.ramimaalouf.multiplexer.mention.\(GroupMute.component(roomId))" }
 
     /// Shows `value` at once, writes it, and forgets it again if the server refused.
     private func expecting(_ field: ChatStates.Field, _ roomId: String, _ value: Bool,

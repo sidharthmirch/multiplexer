@@ -7,6 +7,41 @@ import XCTest
 /// a mautrix bridge sets for a chat muted on its network) and one muted in our app (`MatrixAccount.mute`). The rooms
 /// are not encrypted: the server cannot read a mention inside an encrypted message.
 final class PushRulesTests: XCTestCase {
+    // Opt in only on an isolated test account with no existing group rules.
+    func testDisabledAnchorsRoundTrip() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["MATRIX_TEST_PUSH_RULES"] == "1",
+              let user = env["MATRIX_TEST_USER"], ["@test1:ramimaalouf.com", "@test2:ramimaalouf.com"].contains(user),
+              let password = env["MATRIX_TEST_PASSWORD"], !password.isEmpty,
+              let host = env["MATRIX_TEST_HOMESERVER"], ["ramimaalouf.com", "https://ramimaalouf.com"].contains(host)
+        else { throw XCTSkip("requires explicit push rule opt-in and a designated test user") }
+        let account = try await testAccount(host, user, password)
+        let session = try account.savedSession()
+        guard session.userId == user else { throw XCTSkip("unexpected test session") }
+        let server = PushRulesServer(session: session)
+        let before = try await server.snapshot().overrides
+        guard !before.contains(where: \.owned) else { throw XCTSkip("existing group rules") }
+        var target = GroupMute.Desired()
+        target.rooms = [GroupMute.Rule(GroupMute.prefix + "room.probe", [GroupMute.roomMatch("!probe:invalid")], [])]
+        let plan = GroupMute.plan(target, current: before)
+        func cleanUp() async throws {
+            let rules = try await server.snapshot().overrides
+            try await server.apply(GroupMute.clearGroupMutes(rules))
+        }
+        do {
+            try await server.apply(plan)
+            let after = try await server.snapshot().overrides
+            XCTAssertTrue(GroupMute.plan(target, current: after).isEmpty)
+            XCTAssertEqual(after.filter(\.owned).map(\.enabled), [false, true, false])
+        } catch {
+            try await cleanUp()
+            throw error
+        }
+        try await cleanUp()
+        let restored = try await server.snapshot().overrides
+        XCTAssertEqual(restored, before)
+    }
+
     private let normalName = "Multiplexer push rules normal"
     private let mentionsName = "Multiplexer push rules mentions only"
     private let mutedName = "Multiplexer push rules muted"
