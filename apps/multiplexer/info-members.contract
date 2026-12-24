@@ -21,6 +21,7 @@ members Multiplexer
   mutation expirySet as shape InfoReply refreshes chatExpiry
   mutation renamed as shape InfoReply refreshes chatInfo, roomList then infoSaved
   mutation pictured as shape InfoReply refreshes chatInfo, roomList then infoSaved
+  mutation numberNamed as shape InfoReply refreshes roomList then infoSaved
   mutation customNamed as shape InfoReply refreshes chatInfo, roomList then infoSaved
   mutation invited as shape InfoReply refreshes chatMembers, chatInfo then infoSaved
   // the profile fetches its selected member independently of the info preview and its limit.
@@ -73,8 +74,9 @@ members Multiplexer
     refresh chatMedia
   derive openArchived = match openChatInfo { case some(r) => r.archived, case none => false }
   derive openLowPriority = match openChatInfo { case some(r) => r.lowPriority, case none => false }
-  derive infoSaving = pending(renamed) or pending(pictured) or pending(customNamed) or pending(invited)
+  derive infoSaving = pending(renamed) or pending(pictured) or pending(customNamed) or pending(numberNamed) or pending(invited)
   derive groupRefused = infoAsked and not infoSaving and (failed(renamed) or failed(pictured))
+  derive numberRefused = infoAsked and not infoSaving and failed(numberNamed)
   derive customRefused = infoAsked and not infoSaving and failed(customNamed)
   derive inviteRefused = infoAsked and not infoSaving and failed(invited)
   // the viewer shows a photo or a video of the chat, or of the info page's grid (older than the chat's messages).
@@ -159,6 +161,10 @@ members Multiplexer
     infoPicked = []
     infoAsked = false
     nav = push(nav, path("editInfo", openRoom))
+  action editNumber
+    customDraft = openHasCustomNumberName ? openNumberLabel : ""
+    infoAsked = false
+    nav = push(nav, path("numberName", openRoom))
   action customize
     customDraft = infoShown.customName
     infoAsked = false
@@ -188,6 +194,12 @@ members Multiplexer
     if infoDraft.trim() != "" and infoDraft.trim() != infoShown.roomName
       observe("conversation.rename.requested")
       send renamed = renameChat(openRoom, infoDraft)
+  action saveNumberName
+    infoAsked = true
+    send numberNamed = nameNumber(openRoom, customDraft)
+  action resetNumberName
+    infoAsked = true
+    send numberNamed = nameNumber(openRoom, "")
   action saveCustomName
     infoAsked = true
     observe("conversation.nickname.requested")
@@ -203,6 +215,6 @@ members Multiplexer
     send invited = inviteMember(openRoom, inviteDraft)
   // a sheet closes once all its changes are made; a refusal keeps it open, saying so.
   action infoSaved
-    if not infoSaving and not groupRefused and (top(nav).name == "editInfo" or top(nav).name == "customName" or top(nav).name == "addMember")
+    if not infoSaving and not groupRefused and (top(nav).name == "editInfo" or top(nav).name == "customName" or top(nav).name == "numberName" or top(nav).name == "addMember")
       haptic("success")
       nav = back(nav)

@@ -7,6 +7,18 @@ function source(name: string) {
   return readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore', name + '.swift'), 'utf8');
 }
 
+test('the number-name sheet shows reset only for a custom number name', () => {
+  const contract = (name: string) => readFileSync(join(import.meta.dir, '../apps/multiplexer', name + '.contract'), 'utf8');
+  const sheet = contract('info').split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
+  expect(sheet).toMatch(/if hasCustomNumberName\s+section\s+button press=reset [^\r\n]*testId="number-reset"/);
+  const app = contract('app');
+  expect(app).toContain('case some(r) => r.hasCustomNumberName, case none => false');
+  expect(app).toMatch(/NumberNameSheet\([^)]*hasCustomNumberName=openHasCustomNumberName[^)]*reset=resetNumberName/);
+  const actions = contract('info-members');
+  expect(actions).toMatch(/action editNumber\s+customDraft = openHasCustomNumberName \? openNumberLabel : ""/);
+  expect(actions).toMatch(/action resetNumberName\s+infoAsked = true\s+send numberNamed = nameNumber\(openRoom, ""\)/);
+});
+
 test('bridge cache, number labels, merges and native room payload without the SDK', () => {
   const dir = mkdtempSync(join(tmpdir(), 'mux-numbers-'));
   try {
@@ -21,9 +33,10 @@ test('bridge cache, number labels, merges and native room payload without the SD
 ${source('RoomKinds').split('extension MatrixAccount')[0]}
 public struct RoomSummary${source('MatrixCore').split('public struct RoomSummary')[1].split('public struct Message:')[0]}
 ${source('Merges').split('final class MergeStates')[0]}
-${source('NumberMask')}
+enum CustomNames${source('ChatInfo').split('enum CustomNames')[1].split('final class ChatInfoStates')[0]}
 ${convAccount}
 ${whoamiAndCache}
+${source('NumberMask')}
 ${source('ChatNumbers').split('extension MatrixAccount')[0]}
 
 struct MatrixAccount {
@@ -144,55 +157,69 @@ struct Payload {
                         lastTimestamp: 0, network: network, isOneToOne: dm, receiver: number)
         }
         var rooms = [room("a", a), room("g", b, "whatsapp", false), room("t", b, "telegram"), room("s", b, "signal")]
-        ChatNumbers.fill(&rooms)
-        precondition(rooms.allSatisfy { $0.numberLabel.isEmpty })
+        ChatNumbers.fill(&rooms, names: ["whatsapp:" + a: "Work"], whoamiNames: ["whatsapp:" + a: "Personal"])
+        precondition(rooms.allSatisfy { $0.numberLabel.isEmpty && !$0.hasCustomNumberName })
         rooms.append(room("b", b))
         rooms[4].isArchived = true
         rooms[4].isHidden = true
-        ChatNumbers.fill(&rooms)
+        ChatNumbers.fill(&rooms, names: [:])
         precondition(rooms.map(\\.numberLabel) == ["WhatsApp ··11234", "", "", "", "WhatsApp ··21234"])
 
-        // Tiering: whoami profile.name > ··1234, never on groups or other networks
-        ChatNumbers.fill(&rooms, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "Business"])
-        precondition(rooms.map(\\.numberLabel) == ["Alice", "", "", "", "Business"])
+        // Tiering: custom > whoami profile.name > ··1234
+        let tieredNames = CustomNames.names(json: CustomNames.json(["whatsapp:" + a: "Work", "whatsapp:" + b: ""]))
+        ChatNumbers.fill(&rooms, names: tieredNames, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "Business"])
+        precondition(rooms.map(\\.numberLabel) == ["Work", "", "", "", "Business"])
 
         // Missing/empty whoami degrades cleanly to ··1234
-        ChatNumbers.fill(&rooms, whoamiNames: ["whatsapp:" + a: "  "])
-        precondition(rooms.map(\\.numberLabel) == ["WhatsApp ··11234", "", "", "", "WhatsApp ··21234"])
+        ChatNumbers.fill(&rooms, names: ["whatsapp:" + a: "Work"], whoamiNames: [:])
+        precondition(rooms.map(\\.numberLabel) == ["Work", "", "", "", "WhatsApp ··21234"])
 
         // Reject phone-number-containing profile.name (own or other receiver), allow benign digits
         var digitCheck = [room("a", a), room("b", b)]
-        ChatNumbers.fill(&digitCheck, whoamiNames: ["whatsapp:" + a: "Me +" + a, "whatsapp:" + b: "Shop 2"])
+        ChatNumbers.fill(&digitCheck, names: [:], whoamiNames: ["whatsapp:" + a: "Me +" + a, "whatsapp:" + b: "Shop 2"])
         precondition(digitCheck.map(\\.numberLabel) == ["WhatsApp ··11234", "Shop 2"])
-        ChatNumbers.fill(&digitCheck, whoamiNames: ["whatsapp:" + a: b, "whatsapp:" + b: "1234"])
+        ChatNumbers.fill(&digitCheck, names: [:], whoamiNames: ["whatsapp:" + a: b, "whatsapp:" + b: "1234"])
         precondition(digitCheck.map(\\.numberLabel) == ["WhatsApp ··11234", "1234"])
+        let formatted = "+" + a.prefix(4) + "-" + a.dropFirst(4)
+        ChatNumbers.fill(&digitCheck, names: ["whatsapp:" + a: formatted], whoamiNames: ["whatsapp:" + a: "SafePush", "whatsapp:" + b: ""])
+        precondition(digitCheck.map(\\.numberLabel) == ["SafePush", "WhatsApp ··21234"])
 
         let phone = "16045551234"
         var partial = [room("p", phone), room("b", b)]
-        ChatNumbers.fill(&partial, whoamiNames: ["whatsapp:" + phone: "Work 2", "whatsapp:" + b: "555-1234"])
+        ChatNumbers.fill(&partial, names: ["whatsapp:" + phone: "(604) 555-1234"],
+                         whoamiNames: ["whatsapp:" + phone: "Work 2", "whatsapp:" + b: "555-1234"])
         precondition(partial.map(\\.numberLabel) == ["Work 2", "WhatsApp ··21234"])
-        ChatNumbers.fill(&partial, whoamiNames: ["whatsapp:" + phone: "(604) 555-1234", "whatsapp:" + b: "551234"])
-        precondition(partial.map(\\.numberLabel) == ["WhatsApp ··51234", "551234"])
+        ChatNumbers.fill(&partial, names: ["whatsapp:" + b: "6045551", "whatsapp:" + phone: "Line 1"],
+                         whoamiNames: ["whatsapp:" + b: "551234"])
+        precondition(partial.map(\\.numberLabel) == ["Line 1", "551234"])
 
-        // Duplicate push names disambiguated (case-insensitive, and short IDs)
+        // Duplicate push names disambiguated (case-insensitive, custom vs whoami, and short IDs)
         var dupes = [room("a", a), room("b", b)]
-        ChatNumbers.fill(&dupes, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "alice"])
+        ChatNumbers.fill(&dupes, names: [:], whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "alice"])
         precondition(dupes.map(\\.numberLabel) == ["Alice ··11234", "alice ··21234"])
+        ChatNumbers.fill(&dupes, names: ["whatsapp:" + a: "Alice"], whoamiNames: ["whatsapp:" + a: "Other", "whatsapp:" + b: "Alice"])
+        precondition(dupes.map(\\.numberLabel) == ["Alice", "Alice ··21234"])
 
         var edge = [room("x", "1234"), room("y", "2234")]
-        ChatNumbers.fill(&edge)
+        ChatNumbers.fill(&edge, names: [:])
         precondition(edge.map(\\.numberLabel) == ["WhatsApp #1", "WhatsApp #2"])
-        ChatNumbers.fill(&edge, whoamiNames: ["whatsapp:1234": "Alice", "whatsapp:2234": "Alice"])
+        ChatNumbers.fill(&edge, names: [:], whoamiNames: ["whatsapp:1234": "Alice", "whatsapp:2234": "Alice"])
         precondition(edge.map(\\.numberLabel) == ["Alice #1", "Alice #2"])
 
         // Payload never leaks full phone numbers
-        ChatNumbers.fill(&rooms, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "Business"])
+        ChatNumbers.fill(&rooms, names: tieredNames, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "Business"])
+        precondition(rooms.map(\\.hasCustomNumberName) == [true, false, false, false, false])
         let row = MergeStore.fold(rooms, [ChatMerge(id: "pair", name: "", rooms: ["a", "s", "b"], defaultRoom: "b")])[0]
-        precondition(row.networks == ["whatsapp", "signal"] && row.receiver.isEmpty && row.numberLabel.isEmpty)
-        precondition(row.mergeRooms.map(\\.numberLabel) == ["Alice", "", "Business"])
+        precondition(row.networks == ["whatsapp", "signal"] && row.receiver.isEmpty && row.numberLabel.isEmpty && !row.hasCustomNumberName)
+        precondition(row.mergeRooms.map(\\.numberLabel) == ["Work", "", "Business"])
         let records = ([row] + rooms).map { Payload().roomRecord($0, listed: true, MatrixAccount(), topic: "") }
+        precondition(records.compactMap { $0["hasCustomNumberName"] as? Bool } == [false, true, false, false, false, false])
         let json = String(decoding: try JSONSerialization.data(withJSONObject: records), as: UTF8.self)
-        precondition(json.contains("Alice") && json.contains("Business") && !json.contains(a) && !json.contains(b) && !json.contains("receiver"))
+        precondition(json.contains("Work") && json.contains("Business") && !json.contains(a) && !json.contains(b) && !json.contains("receiver"))
+
+        var normal = [room("x", a), room("y", String(repeating: "7", count: 10))]
+        ChatNumbers.fill(&normal, names: ["whatsapp:" + a: "+" + a])
+        precondition(normal.map(\\.numberLabel) == ["WhatsApp ··1234", "WhatsApp ··7777"])
     }
 }
 `);

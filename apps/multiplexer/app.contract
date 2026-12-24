@@ -20,7 +20,7 @@ use VoiceBar, VoiceBubble, VoiceStill, VoiceButton, VoiceCancel, VoiceStop, Reco
 use NewConversation from "./new-conversation.contract"
 use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
 use SettingsScreen, Profile from "./settings.contract"
-use InfoPage, MemberPage, EditGroupSheet, CustomNameSheet, AddMemberSheet from "./info.contract"
+use InfoPage, MemberPage, EditGroupSheet, CustomNameSheet, NumberNameSheet, AddMemberSheet from "./info.contract"
 use ScheduledBar, ScheduledScreen, LaterSheet, laterProblem, weekdayOf from "./send-later.contract"
 use BookmarksScreen, BookmarkMenu from "./bookmarks.contract"
 use MergeSheet from "./merge.contract"
@@ -299,6 +299,7 @@ routes nav
       info "/room/:id/info"
         editInfo "/room/:id/info/edit"
         customName "/room/:id/info/name"
+        numberName "/room/:id/info/number"
         addMember "/room/:id/info/add"
         chatBookmarks "/room/:id/info/bookmarks"
       member "/room/:id/member/:user"
@@ -499,6 +500,7 @@ component Multiplexer
   derive openRoomName = match openRoomInfo { case some(r) => r.roomName, case none => "" }
   derive openIsDirect = match openRoomInfo { case some(r) => r.isDirect, case none => false }
   derive openNumberLabel = match openRoomInfo { case some(r) => r.numberLabel, case none => "" }
+  derive openHasCustomNumberName = match openRoomInfo { case some(r) => r.hasCustomNumberName, case none => false }
   derive openNetwork = match openRoomInfo { case some(r) => r.network, case none => "matrix" }
   derive openPinned = roomList.pinned.map(p => p.id).includes(openChatId)
   derive openMuted = match openChatInfo { case some(r) => r.muted, case none => false }
@@ -1842,7 +1844,7 @@ component Multiplexer
             muted=openMuted, unread=(openUnread > 0), close=closeInfo, archive=archiveOpen, moveLowPriority=lowPriorityOpen,
             pin=togglePinOpen, read=readOpen, mute=toggleMuteOpen, reminder=openReminderAt, remind=remindOpen,
             clearReminder=clearOpenReminder, merged=(openMerge != none), unmerge=unmergeOpen, now=shown, offset=time.utcOffset, askDelete=askDeleteOpen, deleteChat=deleteOpen, edit=editGroup,
-            customize=customize, numberLabel=openNumberLabel, addMember=addMember, seeMembers=seeAllMembers, seeMedia=seeAllMedia, open=showInfoMedia,
+            customize=customize, numberLabel=openNumberLabel, editNumber=editNumber, addMember=addMember, seeMembers=seeAllMembers, seeMedia=seeAllMedia, open=showInfoMedia,
             searching=chatSearching, returned=chatSearchClosed, search=openChatSearch, closeSearch=closeChatSearch,
             bookmarkCount=chatBookmarks.length, bookmarks=openChatBookmarks, expiry=chatExpiry, chooseExpiry=chooseExpiry,
             largeText=viewport.accessibilityTextSize, reduced=viewport.prefersReducedMotion, member=openMember,
@@ -1860,6 +1862,9 @@ component Multiplexer
         if e.name == "editInfo"
           EditGroupSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=infoDraft, picked=(match first(infoPicked) { case some(f) => f.path, case none => "" }),
             saving=infoSaving, refused=groupRefused, type=typeInfoName, choose=choosePicture, pick=picturePicked, close=back, save=saveGroup)
+        if e.name == "numberName"
+          NumberNameSheet(appearance=appearance, route=`${e.id}`, label=openNumberLabel, hasCustomNumberName=openHasCustomNumberName, draft=customDraft, saving=infoSaving, refused=numberRefused,
+            type=typeCustomName, reset=resetNumberName, close=back, save=saveNumberName)
         if e.name == "customName"
           CustomNameSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=customDraft, saving=infoSaving, refused=customRefused, type=typeCustomName,
             reset=resetCustomName, close=back, save=saveCustomName)

@@ -76,6 +76,7 @@ enum MergeStore {
             row.mergeId = merge.id
             row.receiver = ""
             row.numberLabel = ""
+            row.hasCustomNumberName = false
             row.mergeRooms = chats.map { MergedRoom(id: $0.id, network: $0.network, numberLabel: $0.numberLabel) }
             let present = chats.map(\.id)
             row.opens = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (present.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)

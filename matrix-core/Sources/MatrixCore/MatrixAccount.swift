@@ -17,6 +17,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let search = SearchState()
     /// The chats' media timelines and own names (ChatInfo.swift).
     let infoStates = ChatInfoStates()
+    let numberStates = ChatInfoStates()
     /// The bookmarks this device wrote and the server has not confirmed (Bookmarks.swift).
     let bookmarkStates = BookmarkStates()
     let reminderStates = ReminderStates()
@@ -256,7 +257,7 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillChatStates(&rooms)
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
-        fillNumbers(&rooms)
+        await fillNumbers(&rooms)
         if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
             whoamiNames.refresh(fetch: { [weak self] in
                 guard let session = try? self?.savedSession() else { return nil }

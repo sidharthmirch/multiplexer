@@ -65,7 +65,7 @@ final class LatestMessages: @unchecked Sendable {
 /// types, so this reads them from the store (no request) every `interval` seconds while the
 /// account syncs, and calls `changed` with the types that differ.
 final class AccountDataWatch: @unchecked Sendable {
-    static let types = [ChatMarks.type, CustomNames.type, ReminderStore.type, MergeStore.type, Bookmarks.type,
+    static let types = [ChatMarks.type, CustomNames.type, ChatNumbers.type, ReminderStore.type, MergeStore.type, Bookmarks.type,
                         LabelStore.type, LabelStore.markerType]
     private var task: Task<Void, Never>?
     private let lock = NSLock()

@@ -520,6 +520,8 @@ const sources: Sources = {
           saved.rooms.every(room => typeof room?.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
             room.mergeRooms.every(tab => typeof tab?.numberLabel === 'string')) &&
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string')) {
+        // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
+        for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
         return { ...saved, cached: true };
       }
     }

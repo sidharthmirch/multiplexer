@@ -196,18 +196,22 @@ extension MatrixAccount {
     /// "" takes it away. The list and the chat show it in place of the room's name.
     public func setCustomName(roomId: String, name: String, timeout: TimeInterval = 30) async throws {
         _ = try await room(roomId, timeout: timeout)
+        try await writeName(roomId: roomId, key: roomId, name: name, type: CustomNames.type, states: infoStates)
+    }
+
+    func writeName(roomId: String, key: String, name: String, type: String, states: ChatInfoStates) async throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        try await infoStates.serially {
+        try await states.serially {
             // the store's names, else the server's: a new device must not start from none.
-            var names = self.infoStates.names(stored: CustomNames.names(json: try await self.accountDataForChange(CustomNames.type)))
-            names[roomId] = trimmed.isEmpty ? nil : trimmed
-            self.infoStates.wrote(names)
+            var names = states.names(stored: CustomNames.names(json: try await self.accountDataForChange(type)))
+            names[key] = trimmed.isEmpty ? nil : trimmed
+            states.wrote(names)
             self.notify(.rooms)
             self.notify(.info(roomId))
             do {
-                try await self.client.setAccountData(eventType: CustomNames.type, content: CustomNames.json(names))
+                try await self.client.setAccountData(eventType: type, content: CustomNames.json(names))
             } catch {
-                self.infoStates.wrote(nil)
+                states.wrote(nil)
                 self.notify(.rooms)
                 self.notify(.info(roomId))
                 throw error

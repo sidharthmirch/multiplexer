@@ -67,12 +67,15 @@ extension Matrix {
             switch request["op"] as? String {
             case "rename": try await account.setRoomName(roomId: roomId, name: request["name"] as? String ?? "")
             case "customName": try await account.setCustomName(roomId: roomId, name: request["name"] as? String ?? "")
+            case "nameNumber":
+                do { try await account.nameNumber(roomId: roomId, name: request["name"] as? String ?? "") }
+                catch { throw ExactNativeRefusal("Could not save the number name.") }
             case "invite": try await account.invite(roomId: roomId, userId: request["userId"] as? String ?? "")
             case "setPicture":
                 guard let file = appFile(request["path"] as? String ?? "") else { throw ExactNativeRefusal("setPicture takes an app:/tmp path") }
                 try await account.setRoomPicture(roomId: roomId, file: file, mimetype: request["mimetype"] as? String ?? "image/jpeg",
                                                  width: int(request["width"]), height: int(request["height"]))
-            default: throw ExactNativeRefusal("info answers chatInfo, chatMembers, chatMedia, rename, customName, invite and setPicture")
+            default: throw ExactNativeRefusal("info answers chatInfo, chatMembers, chatMedia, rename, customName, nameNumber, invite and setPicture")
             }
             return ["ok": true]
         }

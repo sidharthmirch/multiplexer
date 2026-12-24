@@ -41,6 +41,7 @@
         "/room/:id/info",
         "/room/:id/info/edit",
         "/room/:id/info/name",
+        "/room/:id/info/number",
         "/room/:id/info/add",
         "/room/:id/info/bookmarks",
         "/room/:id/member/:user",
