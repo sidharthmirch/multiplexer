@@ -159,6 +159,99 @@ final class MessageWindowTests: XCTestCase {
         try checkSliding(rows(100, body: String(repeating: "x", count: 60_000)))
     }
 
+    /// Back to index 0, then forward one step at a time until the window is live again.
+    private func checkReturn(_ all: [Row], count: Int = 50, file: StaticString = #filePath, line: UInt = #line) throws {
+        var cursor = MessageWindow.Cursor()
+        var page = cursor.page(all, atStart: true)
+        while !page.atStart {
+            let top = try XCTUnwrap(all.firstIndex(of: XCTUnwrap(page.messages.first)))
+            cursor.older(all, before: top, count: 20)
+            page = cursor.page(all, atStart: true)
+        }
+        XCTAssertFalse(page.atEnd, file: file, line: line)
+        var bottom = try XCTUnwrap(all.firstIndex(of: XCTUnwrap(page.messages.last)))
+        var seen = bottom
+        while !page.atEnd {
+            cursor.newer(all, count: count)
+            page = cursor.page(all, atStart: true)
+            let top = try XCTUnwrap(all.firstIndex(of: XCTUnwrap(page.messages.first)))
+            let next = try XCTUnwrap(all.firstIndex(of: XCTUnwrap(page.messages.last)))
+            guard next > bottom else { return XCTFail("No progress at \(bottom)", file: file, line: line) }
+            // no row is skipped: the page starts at or before the first one not yet shown.
+            XCTAssertLessThanOrEqual(top, seen + 1, file: file, line: line)
+            XCTAssertEqual(page.messages, Array(all[top...next]), file: file, line: line)
+            XCTAssertLessThanOrEqual(page.messages.count, 400, file: file, line: line)
+            XCTAssertLessThanOrEqual(page.messages.reduce(0) { $0 + $1.windowBytes }, 800_000, file: file, line: line)
+            XCTAssertEqual(page.atEnd, next == all.count - 1, file: file, line: line)
+            XCTAssertEqual(page.atStart, top == 0, file: file, line: line)
+            bottom = next
+            seen = next
+        }
+        XCTAssertTrue(cursor.atEnd, file: file, line: line)
+        XCTAssertEqual(page.messages.last, all.last, file: file, line: line)
+        // live again: the next arrival is in the page.
+        let longer = all + rows(1, from: all.count)
+        let live = cursor.page(longer, atStart: true)
+        XCTAssertTrue(live.atEnd, file: file, line: line)
+        XCTAssertEqual(live.messages.last, longer.last, file: file, line: line)
+        XCTAssertLessThanOrEqual(live.messages.count, 400, file: file, line: line)
+        XCTAssertLessThanOrEqual(live.messages.reduce(0) { $0 + $1.windowBytes }, 800_000, file: file, line: line)
+    }
+
+    func testReturnFromStartReachesTheNewestOf450() throws { try checkReturn(rows(450)) }
+
+    func testReturnFromStartReachesTheNewestOf1800() throws { try checkReturn(rows(1_800)) }
+
+    func testHeavyRowsReturnWithoutSkipping() throws {
+        try checkReturn(rows(100, body: String(repeating: "x", count: 60_000)))
+    }
+
+    func testNewerKeepsThePreviousBottom() {
+        let all = rows(1_800)
+        var cursor = MessageWindow.Cursor()
+        cursor.older(all, before: 100, count: 20)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all[80..<480]))
+        cursor.newer(all, count: 50)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all[130..<530]))
+    }
+
+    func testNewerTakesArrivalsWhileDetached() {
+        var all = rows(450)
+        var cursor = MessageWindow.Cursor()
+        cursor.older(all, before: 20, count: 20)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages.last, all[399])
+        all += rows(30, from: 450)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages.last, all[399])
+        cursor.newer(all, count: 50)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages.last, all[449])
+        XCTAssertFalse(cursor.atEnd)
+        cursor.newer(all, count: 50)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all[80...]))
+        XCTAssertTrue(cursor.atEnd)
+    }
+
+    func testNewerInALiveWindowDoesNothing() {
+        let all = rows(1_800)
+        var cursor = MessageWindow.Cursor()
+        let live = cursor.page(all, atStart: true)
+        cursor.newer(all, count: 50)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, live.messages)
+        XCTAssertTrue(cursor.atEnd)
+    }
+
+    func testNewerPastAHugeMessageStillMoves() {
+        let huge = Row(id: "huge", body: String(repeating: "x", count: 900_000))
+        let all = rows(5) + [huge] + rows(3, from: 6)
+        var cursor = MessageWindow.Cursor()
+        cursor.jump(all, target: 5, context: 5)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, [huge])
+        cursor.newer(all, count: 50)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, [all[6]])
+        cursor.newer(all, count: 50)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all[6...]))
+        XCTAssertTrue(cursor.atEnd)
+    }
+
     func testJumpWithinAndBeyondLiveWindow() {
         let all = rows(1_800)
         var cursor = MessageWindow.Cursor()

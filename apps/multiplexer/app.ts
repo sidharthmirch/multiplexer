@@ -1094,6 +1094,10 @@ const sources: Sources = {
     await native!.later({ op: 'older', roomId });
     return { ok: true };
   },
+  loadNewerMessages: async ([roomId], _store, _storage, native): Promise<Result<'loadNewerMessages'>> => {
+    await native!.later({ op: 'newer', roomId });
+    return { ok: true };
+  },
   // a video message's video, downloaded once into the cache to play.
   loadVideo: async ([roomId, messageId], _store, _storage, native): Promise<Result<'loadVideo'>> => {
     if (messageId === '' || !native?.available) return { message: messageId, path: '' };

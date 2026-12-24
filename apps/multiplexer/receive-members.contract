@@ -28,7 +28,7 @@ members Multiplexer
   state tailAnchor = ""
   state arrival = ""
   state fromDots = false
-  derive liveVisit = liveChat and not thread.settling ? `${top(nav).id}/${openRoom}` : ""
+  derive liveVisit = liveChat and thread.atEnd and not thread.settling ? `${top(nav).id}/${openRoom}` : ""
   derive liveAnchor = match thread.messages.at(-1) { case some(m) => m.event != "" ? m.event : m.presentationId, case none => "" }
   derive appended = (liveVisit != "" and tailVisit == liveVisit and liveAnchor != tailAnchor and
     (match thread.messages.at(-1) { case some(m) => not m.isOwn and m.event != "", case none => false }) and

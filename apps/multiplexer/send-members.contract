@@ -78,6 +78,7 @@ members Multiplexer
     flightId = id
     flightVoice = voice
     slowSend = false
+    catchingUp = ""
     // the old receipt stays with its own message until the bubble has landed, even on a fast ack.
     match (replying ? replyRows.filter(m => m.focusTicks > 0) : thread.messages.filter(m => m.ticks > 0)).at(-1)
       case some(m)

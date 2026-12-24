@@ -20,6 +20,12 @@ members Multiplexer
   // automatic older-message rounds in a row that added nothing (for olderEmptyVisit).
   state olderEmptyVisit = ""
   state olderEmpty = 0
+  // the visit paging back toward the newest ("" for none): its list does not follow its end.
+  state catchingUp = ""
+  // the last row `loadNewer` asked from, and the last row while it is in view.
+  state newerFrom = ""
+  state endSeen = ""
+  derive lastRow = `${roomVisit}/${lastId}`
   derive roomVisit = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => `${r.id}/${openRoom}`, case none => "" }
   derive firstKey = match thread.messages.at(0) { case some(m) => m.presentationId, case none => "" }
   derive olderVisible = olderVisit != "" and olderVisit == roomVisit
@@ -35,6 +41,17 @@ members Multiplexer
     after(1, noteOlderEmpty)
   task olderLoadFailed when olderFirst != "" and olderAsked == roomVisit and olderFailed
     after(1, clearOlderFirst)
+  // `reachend` asks once while the last row stays in reach: a last row still in view asks again,
+  // once for each row.
+  task keepNewer when canLoadNewer and endSeen == lastRow and newerFrom != lastRow and not pending(thread) key=lastRow
+    after(250, loadNewer)
+  // the newest rows are in, below the reader: the chat is not read to its end until a scroll says so.
+  task caughtUp when catchingUp != "" and catchingUp == roomVisit and threadShown and thread.atEnd and not pending(newer)
+    after(1, finishCatchingUp)
+  action finishCatchingUp
+    catchingUp = ""
+    away = true
+    atTranscriptEnd = false
   derive shownVideo = top(nav).name == "video" ? top(nav).params.message : ""
   derive shownVideoMessage = first(thread.messages.filter(m => m.id == shownVideo))
   resource video = loadVideo(openRoom, shownVideo) as shape VideoFile else empty()
@@ -81,6 +98,8 @@ members Multiplexer
     seenUnread = []
   // a message's row came into view: below the "New" line, it is no longer below the reader.
   action sawMessage(id: string, e: IntersectionObserverEntry)
+    if id == lastId
+      endSeen = e.isIntersecting ? lastRow : ""
     if id == "~older"
       sawOlder(e.isIntersecting)
     else if e.isIntersecting and newLineAt >= 0 and not seenUnread.includes(id)
@@ -120,6 +139,7 @@ members Multiplexer
   action clearLatest
     latestVisit = ""
   action jumpToEnd
+    catchingUp = ""
     if thread.atEnd
       finishLatest()
     else

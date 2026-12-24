@@ -109,6 +109,9 @@ that does not make the full iOS network/media suite portable to Mac.
 - `loadOlder(roomId:count:)` shows `count` older messages: those the timeline holds,
   then paged back from the server. `isAtStart(roomId:)` is true once the chat shows the
   room's first message.
+- The app's chat screen gets a window of at most 400 rows (`MessageWindow.swift`).
+  `loadOlder` slides it back and `loadNewer(roomId:count:)` slides it forward; at the
+  newest message it follows live arrivals again.
 - The module merges the changes of 0.2 s into one `context.changed` for each topic
   (`rooms`, `thread:<room id>`).
 
