@@ -295,6 +295,7 @@ final class Matrix: ExactModule {
                         reply.send(["id": id])
                     } else {
                         try await account.addToSpace(roomId: request["roomId"] as? String ?? "", spaceId: request["spaceId"] as? String ?? "")
+                        try await account.refreshGroupMutes(kind: "space")
                         reply.send(["ok": true])
                     }
                 case "requests":

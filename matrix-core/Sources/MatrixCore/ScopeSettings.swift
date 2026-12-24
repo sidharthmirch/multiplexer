@@ -42,10 +42,9 @@ public struct ScopeSettings: Sendable {
     public func inboxOverrides(for rooms: [RoomSummary]) -> [[String: String]] {
         var result: [[String: String]] = []
         func append(_ kind: String, _ id: String, _ rule: Rule) {
-            let mute = kind == "network" ? rule.mute : nil
-            guard rule.inbox != nil || mute != nil else { return }
+            guard rule.inbox != nil || rule.mute != nil else { return }
             result.append(["kind": kind, "id": id, "mode": rule.inbox?.rawValue ?? "default",
-                           "mute": mute?.rawValue ?? "inherit"])
+                           "mute": rule.mute?.rawValue ?? "inherit"])
         }
         for kind in ["network", "space", "label"] {
             for (id, rule) in rules[kind] ?? [:] { append(kind, id, rule) }
@@ -62,8 +61,15 @@ public struct ScopeSettings: Sendable {
         Set((rules["network"] ?? [:]).compactMap { $0.value.mute == .muted ? $0.key : nil })
     }
 
-    var hasMutedScopes: Bool { !mutedNetworks.isEmpty }
-    var hasMutes: Bool { rules["network"]?.values.contains { $0.mute != nil } == true }
+    func hasMute(_ kind: String) -> Bool {
+        rules[kind]?.values.contains { $0.mute != nil } == true
+    }
+
+    var hasMutedScopes: Bool {
+        ["network", "number", "space", "label"].contains { rules[$0]?.values.contains { $0.mute == .muted } == true }
+    }
+
+    var hasMutes: Bool { ["network", "number", "space", "label"].contains(where: hasMute) }
 
     func changing(kind: String, id: String, field: String, value: String?) throws -> String {
         guard var root = try JSONSerialization.jsonObject(with: data) as? Object,
@@ -75,17 +81,25 @@ public struct ScopeSettings: Sendable {
         return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
     }
 
+    func deletingLabel(_ id: String) throws -> String? {
+        guard var root = try JSONSerialization.jsonObject(with: data) as? Object,
+              var labels = root["label"] as? Object, labels.removeValue(forKey: id) != nil else { return nil }
+        root["label"] = labels.isEmpty ? nil : labels
+        return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
+    }
+
     func clearingMutes() throws -> String {
         guard var root = try JSONSerialization.jsonObject(with: data) as? Object else {
             throw CocoaError(.propertyListReadCorrupt)
         }
-        if var group = root["network"] as? Object {
-            for (id, rule) in rules["network"] ?? [:] where rule.mute != nil {
+        for kind in ["network", "number", "space", "label"] {
+            guard var group = root[kind] as? Object else { continue }
+            for (id, rule) in rules[kind] ?? [:] where rule.mute != nil {
                 guard var entry = group[id] as? Object else { continue }
                 entry["mute"] = nil
                 group[id] = entry.isEmpty ? nil : entry
             }
-            root["network"] = group.isEmpty ? nil : group
+            root[kind] = group.isEmpty ? nil : group
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
     }
@@ -159,8 +173,7 @@ extension MatrixAccount {
     public func setScope(kind: String, id: String, field: String, value: String) async throws {
         guard ["network", "label", "space", "number"].contains(kind), !id.isEmpty,
               (field == "inbox" && (value == "default" || ScopeSettings.Inbox(rawValue: value) != nil)) ||
-              (field == "mute" && kind == "network" && RoomNetwork.words.contains(where: { $0.network == id }) &&
-               (value == "inherit" || ScopeSettings.Mute(rawValue: value) != nil)) else { throw CocoaError(.coderInvalidValue) }
+              (field == "mute" && (value == "inherit" || ScopeSettings.Mute(rawValue: value) != nil)) else { throw CocoaError(.coderInvalidValue) }
         try await chats.serially {
             // The UI knows a room ID, never the private receiver or its mutable display name.
             let key: String

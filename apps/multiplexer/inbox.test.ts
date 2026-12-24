@@ -68,7 +68,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'rooms') {
         requests++;
         return { rooms: [{ id: 'chat', numberLabel: 'Work', hasCustomNumberName: true, inboxHidden: false, mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
-          inboxOverrides: [{ kind: 'network', id: 'signal', mode: 'default', mute: 'muted' }],
+          inboxOverrides: [{ kind: 'number', id: 'chat', mode: 'default', mute: 'unmuted' }],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -83,7 +83,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   await answer('currentSession', [], ...params);
   const fresh = await inbox();
   expect(fresh.rooms[0].name).toBe('Device Contact');
-  expect(fresh.inboxOverrides).toEqual([{ kind: 'network', id: 'signal', mode: 'default', mute: 'muted' }]);
+  expect(fresh.inboxOverrides).toEqual([{ kind: 'number', id: 'chat', mode: 'default', mute: 'unmuted' }]);
   expect(disk.get('')).not.toContain('Device Contact');
   expect((await chat()).openAtUnread).toBe(true);
   expect((await chat()).openAtUnread).toBe(false);
@@ -233,7 +233,7 @@ test('scope choices send only the inbox field and preserve native visibility on 
   expect((await answer('loadRoomsByRecency', ['owner', 'all'], ...params)).rooms[0].inboxHidden).toBe(true);
 });
 
-test('only bridge networks offer mute choices', async () => {
+test('notification choices use the mute field for every scope', async () => {
   const calls: unknown[] = [];
   const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };
   const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
@@ -248,15 +248,23 @@ test('only bridge networks offer mute choices', async () => {
   const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
   expect(number).not.toContain('popover');
   expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
-  expect(number).not.toContain('number-mute-');
-  expect(scopeChoices).toContain('if kind == "network" and scopeId != "matrix"');
+  expect(number).toContain('press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute)');
+  expect(number).toContain('testId=`number-mute-${mode}`');
+  expect(number).toMatch(/if mode == currentMute\s+image "symbol:checkmark"/);
+  expect(number.match(/image "symbol:checkmark"/g)).toHaveLength(2);
+  expect(number).not.toContain('Inherit');
+  expect(app).toContain('currentMute=scopeMute(roomList.inboxOverrides, "number", openRoom)');
   expect(sheet).toMatch(/shape InboxOverride\s+kind: string\s+id: string\s+mode: string\s+mute: string/);
   expect(sheet).toMatch(/fn scopeMute[^\n]+o\.kind == kind and o\.id == id[^\n]+case some\(o\) => o\.mute, case none => "inherit"/);
-  const kind = 'network';
-  for (const value of ['inherit', 'muted', 'unmuted']) {
-    expect(sheet).toContain('"' + value + '"');
-    await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);
-    expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
+  for (const [kind, id] of Object.entries({ network: 'n.network', label: 'l.id', space: 'c.id' })) {
+    expect(sheet).toContain(`currentMute=scopeMute(overrides, "${kind}", ${id})`);
+  }
+  for (const kind of ['network', 'number', 'label', 'space']) {
+    for (const value of ['inherit', 'muted', 'unmuted']) {
+      expect(sheet).toContain('"' + value + '"');
+      await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);
+      expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
+    }
   }
 });
 

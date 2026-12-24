@@ -10,7 +10,7 @@ use TypingBubble from "./typing.contract"
 use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail from "./attach.contract"
 use Room, rowUnread, BottomBar, PinnedGrid, PinnedChat, TitleMenu, InboxHeader, ChooseMark, SelectTitle, SelectBar, emptyTitle, emptyMessage, listTitle, listEmptyTitle, listEmptyMessage, deleteMessage, deleteChatsTitle, deleteChatsMessage from "./inbox.contract"
 use NetworkBadge, NetworkBadges, networkName from "./network.contract"
-use InboxSheet, InboxOverride, scopeMode, NetworkCount, CommunityCount from "./sheet.contract"
+use InboxSheet, InboxOverride, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
 use LabelEditor, LabelPicker from "./labels.contract"
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
@@ -1878,7 +1878,7 @@ component Multiplexer
         if e.name == "numberName"
           NumberNameSheet(scopeFailed=(failed(scopeChanged) and not pending(scopeChanged)), changeScope=changeScope, roomId=openRoom, appearance=appearance, route=`${e.id}`, label=openNumberLabel, hasCustomNumberName=openHasCustomNumberName, draft=customDraft, saving=infoSaving, refused=numberRefused,
             type=typeCustomName, reset=resetNumberName, close=back, save=saveNumberName,
-            current=scopeMode(roomList.inboxOverrides, "number", openRoom))
+            current=scopeMode(roomList.inboxOverrides, "number", openRoom), currentMute=scopeMute(roomList.inboxOverrides, "number", openRoom))
         if e.name == "customName"
           CustomNameSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=customDraft, saving=infoSaving, refused=customRefused, type=typeCustomName,
             reset=resetCustomName, close=back, save=saveCustomName)
@@ -2517,7 +2517,7 @@ component Multiplexer
         button commandfor="voice-failed" command="close" testId="voice-failed-ok"
           text "OK"
       dialog id="reset-group-mutes" role="alertdialog" aria-label="Reset Group Mutes?"
-        text "This clears Mux’s group mute settings and server push rules for networks. Individual chat mutes stay in place."
+        text "This clears Mux’s group mute settings and server push rules for networks, numbers, labels and spaces. Individual chat mutes stay in place."
         button press=confirmResetGroupMutes destructive=true commandfor="reset-group-mutes" command="close" testId="reset-group-mutes-confirm"
           text "Reset Group Mutes"
         button commandfor="reset-group-mutes" command="close"

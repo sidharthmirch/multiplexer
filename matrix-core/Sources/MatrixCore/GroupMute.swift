@@ -4,6 +4,16 @@ enum GroupMute {
     static let prefix = "com.ramimaalouf.multiplexer.group."
     static let anchor = prefix + "anchor"
     static let netAnchor = prefix + "net.anchor"
+    static let unmutePrefix = "com.ramimaalouf.multiplexer.unmute."
+
+    // Synapse rejects both slash characters even if URL escaped. Leave ordinary
+    // room IDs readable and reserve ~ for a collision-free encoded component.
+    static func component(_ value: String) -> String {
+        if !value.isEmpty && !value.hasPrefix("~") && !value.contains("/") && !value.contains("\\") {
+            return value
+        }
+        return "~" + value.utf8.map { String(format: "%02x", $0) }.joined()
+    }
 
     typealias Object = [String: Any]
     struct Rule: Equatable {
@@ -17,43 +27,132 @@ enum GroupMute {
             self.enabled = enabled
         }
 
-        var owned: Bool { id == anchor || id.hasPrefix(prefix + "net.") }
+        var owned: Bool { id.hasPrefix(prefix) || id.hasPrefix(unmutePrefix) }
+        var exceptionRoom: String? {
+            guard id.hasPrefix(unmutePrefix), let conditions = body["conditions"] as? [Object],
+                  let room = conditions.first, room["key"] as? String == "room_id" else { return nil }
+            return room["value"] as? String
+        }
         var isDefault: Bool { id.hasPrefix(".") }
     }
 
     struct Snapshot {
         var overrides: [Rule] = []
+        var rooms: [String: ScopeSettings.Mute] = [:]
+        var explicit: [String: ScopeSettings.Mute] = [:]
 
         init() {}
         init(data: Data) throws {
             guard let root = try JSONSerialization.jsonObject(with: data) as? Object,
-                  let global = root["global"] as? Object, let list = global["override"] as? [Object]
-            else { throw URLError(.cannotParseResponse) }
-            for item in list {
+                  let global = root["global"] as? Object, let list = global["override"] as? [Object],
+                  let roomRules = global["room"] as? [Object] else { throw URLError(.cannotParseResponse) }
+            for (index, item) in (list + roomRules).enumerated() {
                 guard let id = item["rule_id"] as? String, let actions = item["actions"] as? [Any],
                       let enabled = item["enabled"] as? Bool else { throw URLError(.cannotParseResponse) }
-                overrides.append(Rule(id, item["conditions"] as? [Object] ?? [], actions, enabled: enabled))
+                let mode: ScopeSettings.Mute = actions.contains { $0 as? String == "notify" } ? .unmuted : .muted
+                if index < list.count {
+                    let conditions = item["conditions"] as? [Object] ?? []
+                    let rule = Rule(id, conditions, actions, enabled: enabled)
+                    overrides.append(rule)
+                    if enabled, !rule.owned, !rule.isDefault, conditions.count == 1,
+                       let match = conditions.first, match["key"] as? String == "room_id",
+                       let room = (match["value"] ?? match["pattern"]) as? String,
+                       explicit[room] == nil {
+                        explicit[room] = mode
+                    }
+                } else if enabled {
+                    rooms[id] = mode
+                }
             }
         }
+
+        var unmuted: Set<String> {
+            Set(overrides.compactMap { $0.enabled ? $0.exceptionRoom : nil })
+        }
+    }
+
+    static func roomMatch(_ id: String) -> Object {
+        // Exact equality, including literal glob characters. Keep these separate
+        // from the SDK's event_match room notification modes.
+        ["kind": "event_property_is", "key": "room_id", "value": id]
+    }
+
+    // Remember an explicit choice across refreshes without matching any event
+    // when omitting the room mute alone lets Matrix defaults take effect.
+    static func explicitUnmute(_ id: String) -> Rule {
+        Rule(unmutePrefix + component(id), [roomMatch(id), impossible], [])
     }
 
     static var impossible: Object { ["kind": "event_match", "key": "room_id", "pattern": "invalid"] }
 
-    struct Desired {
-        var networks: [Rule] = []
+    static func notifications(_ id: String, prefix: String, mention: Object, highlight: Object, dm: Bool) -> [Rule] {
+        let room = roomMatch(id)
+        let key = component(id)
+        let sound: Object = ["set_tweak": "sound", "value": "default"]
+        let actions: [Any] = dm ? ["notify", sound] : ["notify"]
+        func equals(_ key: String, _ value: String) -> Object {
+            ["kind": "event_property_is", "key": key, "value": value]
+        }
+        return [
+            Rule(prefix + "mention." + key, [room, mention], ["notify", highlight, sound]),
+            Rule(prefix + "edit." + key, [room, equals("content.m\\.relates_to.rel_type", "m.replace")], []),
+            Rule(prefix + "notice." + key, [room, equals("content.msgtype", "m.notice")], []),
+            Rule(prefix + "message." + key, [room, equals("type", "m.room.message")], actions),
+            Rule(prefix + "encrypted." + key, [room, equals("type", "m.room.encrypted")], actions),
+        ]
     }
 
-    static func desired(settings: ScopeSettings, user: String) -> Desired {
+    struct Desired {
+        var exceptions: [[Rule]] = []
+        var notifications: [[Rule]] = []
+        var rooms: [Rule] = []
+        var networks: [Rule] = []
+        var muted = Set<String>()
+    }
+
+    static func desired(_ rooms: [RoomSummary], settings: ScopeSettings, labels: [ChatLabel],
+                        spaces: [String: [String]], user: String, current: Snapshot) -> Desired {
         var result = Desired()
         let mention: Object = ["kind": "event_property_contains", "key": "content.m\\.mentions.user_ids", "value": user]
         let highlight: Object = ["set_tweak": "highlight", "value": true]
         let networks = settings.mutedNetworks
         let server = user.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
+        let exceptions = current.unmuted
         for bridge in RoomNetwork.words where networks.contains(bridge.network) {
             for word in bridge.words {
                 let sender: Object = ["kind": "event_match", "key": "sender", "pattern": "@\(word)_*:\(server)"]
-                result.networks.append(Rule(prefix + "net.mention." + word, [sender, mention], [highlight]))
-                result.networks.append(Rule(prefix + "net." + word, [sender], []))
+                result.networks.append(Rule(prefix + "net.mention." + component(word), [sender, mention], [highlight]))
+                result.networks.append(Rule(prefix + "net." + component(word), [sender], []))
+            }
+        }
+        for room in rooms where room.foldedInto == nil {
+            let ids = room.mergeRooms.isEmpty ? [room.id] : room.mergeRooms.map(\.id)
+            let memberships = ([room.id] + ids).flatMap { spaces[$0] ?? [] }
+            let mode = ScopeSettings.resolve(room, settings: settings, labelsOf: labels.filter { $0.contains(room) }.map(\.id),
+                                             spacesOf: memberships).mute
+            for id in ids {
+                let network = room.mergeRooms.first { $0.id == id }?.network ?? room.network
+                let covered = network != RoomNetwork.matrix && networks.contains(network)
+                let explicit = current.rooms[id]
+                let excepted = exceptions.contains(id) && (covered || mode == .muted)
+                let outcome: ScopeSettings.Mute? = excepted ? .unmuted : (explicit ?? mode)
+                if (current.explicit[id] ?? outcome) == .muted {
+                    result.muted.insert(id)
+                }
+                // Room-kind rules (including bridge mutes) run below overrides.
+                // Mirror any exception to a sender rule above the network tier.
+                let key = component(id)
+                if excepted && !covered {
+                    result.exceptions.append([explicitUnmute(id)])
+                } else if outcome == .muted && !covered && mode == .muted {
+                    result.rooms.append(Rule(prefix + "mention." + key, [roomMatch(id), mention], [highlight]))
+                    result.rooms.append(Rule(prefix + "room." + key, [roomMatch(id)], []))
+                } else if outcome == .unmuted && covered {
+                    let rules = notifications(id, prefix: excepted ? unmutePrefix : prefix + "allow.",
+                                              mention: mention, highlight: highlight, dm: room.isOneToOne || room.isDirect)
+                    if excepted { result.exceptions.append(rules) }
+                    else { result.notifications.append(rules) }
+                }
             }
         }
         return result
@@ -70,19 +169,20 @@ enum GroupMute {
         rules.filter(\.owned).reversed().map { .delete($0.id) }
     }
 
-    static func plan(_ desired: Desired, current: [Rule], allowDeletes: Bool = true) -> [Operation] {
-        let grouped = !desired.networks.isEmpty
+    static func plan(_ desired: Desired, current: [Rule], allowDeletes: Bool = true,
+                     pendingDeleteIDs: Set<String> = []) -> [Operation] {
+        let grouped = !desired.rooms.isEmpty || !desired.networks.isEmpty
         // Anchors cannot match an event even between creation and disabling.
         let top = Rule(anchor, [impossible], [], enabled: false)
         let net = Rule(netAnchor, [impossible], [], enabled: false)
-        let tiers = grouped ? [top, net] + desired.networks : []
-        let wanted = Set(tiers.map(\.id))
+        let tiers = grouped ? [top, net] + desired.rooms + desired.networks : []
+        let wanted = Set((tiers + desired.exceptions.flatMap { $0 } + desired.notifications.flatMap { $0 }).map(\.id))
         var list = current.filter { !$0.isDefault }
-        var ops: [Operation] = []
-        if allowDeletes {
-            ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
-            list.removeAll { $0.owned && !wanted.contains($0.id) }
-        }
+        let stale = Set(list.filter {
+            $0.owned && !wanted.contains($0.id) && (allowDeletes || pendingDeleteIDs.contains($0.id))
+        }.map(\.id))
+        var ops = clearGroupMutes(list.filter { stale.contains($0.id) })
+        list.removeAll { stale.contains($0.id) }
 
         func ensure(_ rule: Rule, after parent: String?, before boundary: String? = nil) {
             let old = list.firstIndex { $0.id == rule.id }
@@ -101,49 +201,85 @@ enum GroupMute {
             }
             if enabled != rule.enabled { ops.append(.enable(rule.id, rule.enabled)) }
         }
+        // Keep each room's exceptions ordered, independent of room recency.
+        func ordered(_ rules: [Rule], after parent: String?, before end: String?) {
+            var boundary = end
+            for rule in rules.reversed() {
+                ensure(rule, after: parent, before: boundary)
+                boundary = rule.id
+            }
+        }
+        for rules in desired.exceptions { ordered(rules, after: nil, before: anchor) }
         guard grouped else { return ops }
-        ensure(top, after: list.last { !$0.owned }?.id)
+        ensure(top, after: list.last { !$0.owned || $0.id.hasPrefix(unmutePrefix) }?.id)
         ensure(net, after: anchor)
         // Repeated inserts after the same parent reverse insertion order.
-        var sibling: String?
-        for rule in desired.networks.reversed() {
-            let mention = rule.id.hasPrefix(prefix + "net.mention.")
-            ensure(rule, after: netAnchor, before: mention ? sibling : nil)
-            sibling = rule.id
+        // Independent pairs can stay in any order, even after room recency changes.
+        func tier(_ rules: [Rule], _ parent: String, _ boundary: String?) {
+            var sibling: String?
+            for rule in rules.reversed() {
+                let mention = rule.id.hasPrefix(prefix + "mention.") || rule.id.hasPrefix(prefix + "net.mention.")
+                ensure(rule, after: parent, before: mention ? sibling : boundary)
+                sibling = rule.id
+            }
         }
+        for rules in desired.notifications { ordered(rules, after: anchor, before: netAnchor) }
+        tier(desired.rooms, anchor, netAnchor)
+        tier(desired.networks, netAnchor, nil)
         return ops
     }
 }
 
 // Per account. Only the app opts in, after checking its drive mutation policy.
+// Compare effective rule membership, independent of room recency or unread counts.
 final class GroupMuteSync: @unchecked Sendable {
     private let lock = NSLock()
     private var enabled = false
-    private var groupMutePendingRetry = false
+    private var membership: Set<String>?
     private var running = false
     private var dirty = false
 
+    private struct Pending: Codable, Equatable {
+        var pendingReset = false
+        var pendingRetry = false
+        var pendingDeleteIDs: Set<String> = []
+    }
+
     private let marker: URL?
-    private var pendingReset: Bool
+    private var pending = Pending()
+    private var firstObservation = true
 
     init(storeDirectory: URL? = nil) {
         marker = storeDirectory?.appendingPathComponent("group-mute-pending.json")
-        pendingReset = marker.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-        groupMutePendingRetry = pendingReset
+        if let marker, let data = try? Data(contentsOf: marker) {
+            // Older versions stored a bare `true` for a pending reset.
+            if data == Data("true".utf8) { pending = Pending(pendingReset: true, pendingRetry: true) }
+            else if let saved = try? JSONDecoder().decode(Pending.self, from: data) { pending = saved }
+        }
     }
 
-    var needsReset: Bool { lock.withLock { pendingReset } }
+    var needsReset: Bool { lock.withLock { pending.pendingReset } }
+    var pendingDeleteIDs: Set<String> { lock.withLock { pending.pendingDeleteIDs } }
 
-    func enable() -> Bool {
+    func enable() { lock.withLock { enabled = true } }
+
+    func observe(_ desired: GroupMute.Desired?) -> Bool {
         lock.withLock {
-            guard !enabled else { return false }
-            enabled = true
-            return pendingReset && enqueue()
+            guard enabled else { return false }
+            let next = desired.map { group in
+                Set((group.rooms + group.networks + group.exceptions.flatMap { $0 } +
+                     group.notifications.flatMap { $0 }).map(\.id))
+            }
+            let resume = firstObservation && pending.pendingRetry
+            firstObservation = false
+            guard resume || next != membership else { return false }
+            membership = next
+            return enqueue()
         }
     }
 
     func retry() -> Bool {
-        lock.withLock { enabled && groupMutePendingRetry && enqueue() }
+        lock.withLock { enabled && pending.pendingRetry && enqueue() }
     }
 
     private func enqueue() -> Bool {
@@ -164,23 +300,65 @@ final class GroupMuteSync: @unchecked Sendable {
     func reconcile(reset: Bool = false, allowDeletes: Bool = true, _ apply: () async throws -> Void) async throws {
         do {
             if reset {
-                lock.withLock { pendingReset = true }
-                if let marker { try Data("true".utf8).write(to: marker, options: .atomic) }
+                try updatePending { $0.pendingReset = true; $0.pendingRetry = true }
             }
             try await apply()
             // An add-only pass may still see pre-reset account data on relaunch.
-            if (reset || allowDeletes) && needsReset {
-                if let marker { try FileManager.default.removeItem(at: marker) }
-                lock.withLock { pendingReset = false }
+            try updatePending {
+                if reset || allowDeletes { $0.pendingReset = false }
+                $0.pendingRetry = $0.pendingReset || !$0.pendingDeleteIDs.isEmpty
             }
-            record(success: true)
         } catch {
-            record(success: false)
+            recordFailure()
             throw error
         }
     }
 
-    func record(success: Bool) {
-        lock.withLock { groupMutePendingRetry = pendingReset || !success }
+    func apply(_ operations: [GroupMute.Operation], perform: (GroupMute.Operation) async throws -> Void) async throws {
+        // A fresh plan cancels deletes for wanted rules and confirms rules already absent.
+        // Save the remaining exact deletes before sending any writes.
+        try updatePending {
+            $0.pendingDeleteIDs = Set(operations.compactMap {
+                if case .delete(let id) = $0 { return id }
+                return nil
+            })
+            if !$0.pendingDeleteIDs.isEmpty { $0.pendingRetry = true }
+        }
+        for operation in operations {
+            try await perform(operation)
+            if case .delete(let id) = operation {
+                try updatePending { $0.pendingDeleteIDs.remove(id) }
+            }
+        }
+    }
+
+    private func updatePending(_ change: (inout Pending) -> Void) throws {
+        try lock.withLock {
+            var next = pending
+            change(&next)
+            guard next != pending else { return }
+            if let marker {
+                if next != Pending() {
+                    try JSONEncoder().encode(next).write(to: marker, options: .atomic)
+                } else if FileManager.default.fileExists(atPath: marker.path) {
+                    try FileManager.default.removeItem(at: marker)
+                }
+            }
+            pending = next
+        }
+    }
+
+    func recordFailure() {
+        do { try updatePending { $0.pendingRetry = true } }
+        catch { lock.withLock { pending.pendingRetry = true } }
+    }
+
+    // The label mutation has already committed. Its caller must not retry it.
+    func afterLabelSave(_ refresh: () async throws -> Void) async {
+        do { try await refresh() }
+        catch {
+            recordFailure()
+            NSLog("Label saved. Group mute refresh failed and will retry on foreground.")
+        }
     }
 }

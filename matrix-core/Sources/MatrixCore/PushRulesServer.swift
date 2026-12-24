@@ -71,16 +71,27 @@ struct PushRulesServer {
 }
 
 extension MatrixAccount {
-    public func enableGroupMuteReconciliation() {
-        if groupMuteSync.enable() { scheduleGroupMutes() }
+    func groupMutes(_ rooms: [RoomSummary], settings: ScopeSettings,
+                    current: GroupMute.Snapshot) async throws -> GroupMute.Desired {
+        let labels = settings.hasMute("label") ? try await self.labels() : []
+        var spaces: [String: [String]] = [:]
+        if settings.hasMute("space") {
+            for space in await communities(among: rooms) {
+                for id in space.rooms { spaces[id, default: []].append(space.id) }
+            }
+        }
+        return GroupMute.desired(rooms, settings: settings, labels: labels, spaces: spaces,
+                                 user: try client.userId(), current: current)
     }
+
+    public func enableGroupMuteReconciliation() { groupMuteSync.enable() }
 
     public func retryGroupMutes() {
         if groupMuteSync.retry() { scheduleGroupMutes() }
     }
 
     // Coalesce bursts and serialize with explicit edits. Read the latest scopes
-    // inside the queue so a delayed pass cannot undo a reset.
+    // and rooms inside the queue so a delayed pass cannot undo a reset.
     func scheduleGroupMutes() {
         Task { [weak self] in
             while let self {
@@ -91,15 +102,18 @@ extension MatrixAccount {
                         try await self.applyGroupMutes(self.scopeSettings(), allowDeletes: false)
                     }
                 } catch {
-                    self.groupMuteSync.record(success: false)
+                    self.groupMuteSync.recordFailure()
                 }
             }
         }
     }
 
     func applyGroupMutes(_ settings: ScopeSettings, allowDeletes: Bool = true) async throws {
+        // Room, space and receiver membership can still be incomplete during sync.
+        // Background deletes require a previously requested reset or exact rule IDs.
         let reset = !settings.hasMutedScopes && (allowDeletes || groupMuteSync.needsReset)
-        guard settings.hasMutedScopes || reset else { return }
+        let pendingDeleteIDs = groupMuteSync.pendingDeleteIDs
+        guard settings.hasMutedScopes || reset || !pendingDeleteIDs.isEmpty else { return }
         try await groupMuteSync.reconcile(reset: reset, allowDeletes: allowDeletes) {
             let server = PushRulesServer(session: try savedSession())
             let current = try await server.snapshot()
@@ -107,10 +121,35 @@ extension MatrixAccount {
             if reset {
                 operations = GroupMute.clearGroupMutes(current.overrides)
             } else {
-                let desired = GroupMute.desired(settings: settings, user: try client.userId())
-                operations = GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes)
+                let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
+                operations = GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes,
+                                            pendingDeleteIDs: pendingDeleteIDs)
             }
-            try await server.apply(operations)
+            try await groupMuteSync.apply(operations, perform: server.apply)
+        }
+    }
+
+    public func refreshGroupMutes(kind: String, deletedLabel: String? = nil) async throws {
+        if kind == "label" {
+            await groupMuteSync.afterLabelSave {
+                try await self.refreshScopes(kind: kind, deletedLabel: deletedLabel)
+            }
+        } else {
+            try await refreshScopes(kind: kind, deletedLabel: deletedLabel)
+        }
+    }
+
+    private func refreshScopes(kind: String, deletedLabel: String?) async throws {
+        try await chats.serially {
+            let stored = try await self.accountDataForChange(ScopeSettings.type)
+            var settings = self.scopeStates.value(stored: try ScopeSettings(json: stored))
+            let needsUpdate = settings.hasMute(kind)
+            if let deletedLabel, let json = try settings.deletingLabel(deletedLabel) {
+                try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
+                settings = try ScopeSettings(json: json)
+                self.scopeStates.wrote(settings)
+            }
+            if needsUpdate { try await self.applyGroupMutes(settings) }
         }
     }
 

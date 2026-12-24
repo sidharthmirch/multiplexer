@@ -64,8 +64,8 @@ public final class MatrixAccount: @unchecked Sendable {
         self.client = client
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
-        groupMuteSync = GroupMuteSync(storeDirectory: storeDirectory)
         roomKinds = RoomKinds.stored(in: storeDirectory)
+        groupMuteSync = GroupMuteSync(storeDirectory: storeDirectory)
         whoamiNames = WhoamiNames.stored(in: storeDirectory)
         deliveries = Deliveries(file: storeDirectory.appendingPathComponent("delivered-messages.json"))
         // a photo or file on its way tells how much of it is uploaded (`Message.uploadProgress`).
@@ -257,10 +257,9 @@ public final class MatrixAccount: @unchecked Sendable {
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
-        await fillChatStates(&rooms)
+        await fillNumbers(&rooms)
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
-        await fillNumbers(&rooms)
         if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
             whoamiNames.refresh(fetch: { [weak self] in
                 guard let session = try? self?.savedSession() else { return nil }
@@ -268,7 +267,9 @@ public final class MatrixAccount: @unchecked Sendable {
             }, done: { [weak self] in self?.notify(.rooms) })
         }
         await fillMerges(&rooms)
+        let reconcile = await fillChatStates(&rooms)
         lock.withLock { lastRooms = rooms }
+        if reconcile { scheduleGroupMutes() }
         return rooms
     }
 

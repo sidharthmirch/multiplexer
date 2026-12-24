@@ -191,8 +191,7 @@ component ScopeChoices
       button role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)
         popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
         text (mode == "default" ? "Inbox: Default" : mode == "all" ? "Inbox: All" : mode == "none" ? "Inbox: None" : "Inbox: DMs")
-    if kind == "network" and scopeId != "matrix"
-      for mode in ["inherit", "muted", "unmuted"] key=mode
-        button role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)
-          popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
-          text (mode == "inherit" ? "Mute: Default" : mode == "muted" ? "Mute: On" : "Mute: Off")
+    for mode in ["inherit", "muted", "unmuted"] key=mode
+      button role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)
+        popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
+        text (mode == "inherit" ? "Mute: Default" : mode == "muted" ? "Mute: On" : "Mute: Off")

@@ -38,9 +38,16 @@ final class ScopeSettingsTests: XCTestCase {
                        #"{"network":{"whatsapp":{"future":1,"mute":"muted"}}}"#)
     }
 
-    func testNetworkResetKeepsInboxAndOtherScopes() throws {
-        let settings = try ScopeSettings(json: #"{"network":{"signal":{"mute":"muted","inbox":"none"}},"label":{"work":{"mute":"muted"}}}"#)
-        XCTAssertEqual(try settings.clearingMutes(), #"{"label":{"work":{"mute":"muted"}},"network":{"signal":{"inbox":"none"}}}"#)
+    func testMuteOnlyChoicesUseDefaultInboxAndKeepReceiversPrivate() throws {
+        let settings = try ScopeSettings(json: """
+        {"label":{"family":{"mute":"unmuted"}},"number":{"whatsapp:123":{"mute":"muted"}}}
+        """)
+        var chat = room("chat", "whatsapp")
+        chat.receiver = "123"
+        XCTAssertEqual(settings.inboxOverrides(for: [chat]), [
+            ["kind": "label", "id": "family", "mode": "default", "mute": "unmuted"],
+            ["kind": "number", "id": "chat", "mode": "default", "mute": "muted"]
+        ])
     }
 
     func testChangesBeforeSyncKeepBothEditsAndReleaseOnEcho() throws {
