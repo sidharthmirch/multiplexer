@@ -30,6 +30,8 @@ final class SyncService {
     let outcome: Outcome
     init(_ outcome: Outcome) { self.outcome = outcome }
     var starts = 0, stops = 0, subscriptions = 0
+    private var running = false
+    private var canRecoverOnStart = false
     let started = AsyncStream<Void>.makeStream()
     private var stateListener: RoomListState?
     weak var listener: RoomEntries?
@@ -37,12 +39,19 @@ final class SyncService {
     fileprivate func state(listener: RoomListState) -> SyncService { stateListener = listener; return self }
     func cancel() { stateListener = nil }
     func start() async {
+        guard !running else { return }
+        running = true
         starts += 1
         started.continuation.yield(())
-        if outcome != .timeout { stateListener?.onUpdate(state: .running) }
+        if outcome != .timeout || canRecoverOnStart { recover() }
     }
     func recover() { stateListener?.onUpdate(state: .running) }
-    func stop() async { stops += 1 }
+    func failAfterTimeout() {
+        precondition(running)
+        running = false
+        canRecoverOnStart = true
+    }
+    func stop() async { running = false; stops += 1 }
     func allRooms() async throws -> SyncService {
         if outcome == .listFailure { throw MatrixCoreError.listFailed }
         return self
@@ -54,8 +63,8 @@ final class SyncService {
     }
     func controller() -> SyncService { self }
     func setFilter(kind: Filter) -> Bool { true }
-    func checkStopped() {
-        precondition(starts == 1 && stops == 1 && stateListener == nil && listener == nil)
+    func checkStopped(starts expectedStarts: Int = 1) {
+        precondition(starts == expectedStarts && stops == 1 && stateListener == nil && listener == nil)
     }
 }
 final class Client {
@@ -105,9 +114,9 @@ final class MatrixAccount: @unchecked Sendable {
         precondition(syncService == nil && syncStart == nil && roomEntries == nil && roomOrder == nil)
         precondition(search.starts == 0 && accountDataWatch.starts == 0 && receiptWatch.starts == 0)
     }
-    func checkLive(_ service: SyncService) {
+    func checkLive(_ service: SyncService, starts: Int = 1) {
         precondition(syncService === service && roomEntries === service && roomOrder != nil)
-        precondition(service.starts == 1 && service.stops == 0 && service.subscriptions == 1)
+        precondition(service.starts == starts && service.stops == 0 && service.subscriptions == 1)
         precondition(search.starts == 1 && accountDataWatch.starts == 1 && receiptWatch.starts == 1)
         service.listener?.changed()
         accountDataWatch.update?()
@@ -139,6 +148,17 @@ final class MatrixAccount: @unchecked Sendable {
             try await account.signOut()
             ready.checkStopped()
         }
+        let retry = MatrixAccount(), errored = SyncService(.timeout)
+        retry.client.services = [errored]
+        do { try await retry.startSync(timeout: -1); fatalError() }
+        catch MatrixCoreError.timedOut("the first sync") {}
+        errored.failAfterTimeout()
+        try await retry.startSync(timeout: 1)
+        precondition(retry.client.attempts == 1)
+        retry.checkLive(errored, starts: 2)
+        try await retry.signOut()
+        errored.checkStopped(starts: 2)
+
         let offline = MatrixAccount(), waiting = SyncService(.timeout)
         offline.client.services = [waiting]
         for _ in 0..<2 {

@@ -589,8 +589,9 @@ public final class MatrixAccount: @unchecked Sendable {
             state = RoomListState()
             let handle = service.roomListService().state(listener: state)
             cancel = { handle.cancel() }
-            await service.start()
         }
+        // A service kept after a timeout may have stopped on a sync error.
+        await service.start()
         do {
             try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
             try await installSync(service)
