@@ -44,6 +44,7 @@ struct BridgedChat: Codable, Equatable, Sendable {
     // nil on pre-limits caches; non-nil once state has been read (fields nil when absent).
     var limits: RoomLimits?
     var limitsReadAt: Date?
+    var featuresDiscoveredAt: Date?
     // A single discovered key can be refreshed directly. Multiple keys require discovery
     // again because the edit and delete limits may come from different events.
     var featureStateKeys: [String]?
@@ -63,6 +64,7 @@ struct BridgedChat: Codable, Equatable, Sendable {
                           receiver: values.decodeIfPresent(String.self, forKey: .receiver),
                           limits: values.decodeIfPresent(RoomLimits.self, forKey: .limits))
             limitsReadAt = try values.decodeIfPresent(Date.self, forKey: .limitsReadAt)
+            featuresDiscoveredAt = try values.decodeIfPresent(Date.self, forKey: .featuresDiscoveredAt)
             featureStateKeys = try values.decodeIfPresent([String].self, forKey: .featureStateKeys)
         }
     }
@@ -154,13 +156,15 @@ final class RoomKinds: @unchecked Sendable {
     func kind(_ roomId: String) -> BridgedKind? { lock.withLock { kinds[roomId]?.kind } }
     func receiver(_ roomId: String) -> String? { lock.withLock { kinds[roomId]?.receiver } }
     func chat(_ roomId: String) -> BridgedChat? { lock.withLock { kinds[roomId] } }
-    func limits(_ roomId: String) -> RoomLimits? { lock.withLock { freshLimits(kinds[roomId], at: now()) } }
+    func limits(_ roomId: String) -> RoomLimits? { lock.withLock { kinds[roomId]?.limits } }
 
-    private func freshLimits(_ chat: BridgedChat?, at date: Date) -> RoomLimits? {
-        guard let limits = chat?.limits, let readAt = chat?.limitsReadAt else { return nil }
-        let lifetime = limits.edit == nil && limits.delete == nil ? negativeTTL : ttl
+    private func needsRefresh(_ chat: BridgedChat?, at date: Date, refreshNegativeLimits: Bool) -> Bool {
+        guard let limits = chat?.limits else { return true }
+        let negative = limits.edit == nil && limits.delete == nil
+        if negative && !refreshNegativeLimits { return false }
+        guard let readAt = chat?.limitsReadAt else { return true }
         let age = date.timeIntervalSince(readAt)
-        return age >= 0 && age < lifetime ? limits : nil
+        return age < 0 || age >= (negative ? negativeTTL : ttl)
     }
 
     private func keepLimits(_ chat: inout BridgedChat, existing: BridgedChat?) {
@@ -169,6 +173,7 @@ final class RoomKinds: @unchecked Sendable {
         } else {
             chat.limits = existing?.limits
             chat.limitsReadAt = existing?.limitsReadAt
+            chat.featuresDiscoveredAt = existing?.featuresDiscoveredAt
             chat.featureStateKeys = existing?.featureStateKeys
         }
     }
@@ -189,7 +194,7 @@ final class RoomKinds: @unchecked Sendable {
 
     /// Asks the server for each room's kind not known yet, one request per room at a time.
     /// Failed lookups can be retried by a later ask; `done` runs after each batch of eight successes and the remainder.
-    func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [],
+    func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [], refreshNegativeLimits: Bool = true,
              fetch: @escaping @Sendable (String) async -> BridgedChat?, done: @escaping @Sendable () -> Void) {
         lock.withLock {
             guard !stopped else { return }
@@ -197,7 +202,7 @@ final class RoomKinds: @unchecked Sendable {
             let todo = roomIds.filter {
                 (kinds[$0] == nil
                  || (receivers.contains($0) && kinds[$0]?.receiver == nil)
-                 || (limits.contains($0) && freshLimits(kinds[$0], at: date) == nil))
+                 || (limits.contains($0) && needsRefresh(kinds[$0], at: date, refreshNegativeLimits: refreshNegativeLimits)))
                 && inFlight.insert($0).inserted
             }
             guard !todo.isEmpty else { return }
@@ -269,60 +274,37 @@ struct RoomFeatures: Sendable {
     let accessToken: String
     var load: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
 
-    func fetch(roomId: String, cached: BridgedChat?, needsReceiver: Bool = false) async -> BridgedChat? {
-        let api = base.appendingPathComponent("_matrix/client/v3")
+    func fetch(roomId: String, cached: BridgedChat?, needsReceiver: Bool = false, at date: Date = Date()) async -> BridgedChat? {
+        let state = base.appendingPathComponent("_matrix/client/v3/rooms").appending(component: roomId)
+            .appendingPathComponent("state")
         let needsBridge = cached == nil || (needsReceiver && cached?.receiver == nil)
         do {
-            // Dot segments are normalized by HTTP clients and proxies. Discover them via sync.
-            if !needsBridge, var chat = cached, let keys = chat.featureStateKeys, keys.count == 1,
-               let key = keys.first, key != ".", key != ".." {
-                let url = api.appendingPathComponent("rooms").appending(component: roomId)
-                    .appendingPathComponent("state").appendingPathComponent(BridgedChat.featureType)
-                    .appending(component: key)
-                if let data = try await get(url, allowMissing: true) {
-                    guard let content = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-                    chat.limits = BridgedChat.featureLimits([content])
-                    return chat
+            if !needsBridge, var chat = cached {
+                let lastDiscovery = chat.featuresDiscoveredAt ?? chat.limitsReadAt ?? date
+                let discoveryAge = date.timeIntervalSince(lastDiscovery)
+                // A daily scan catches additional keys even when the cached event still exists.
+                // Dot segments are normalized by HTTP clients and proxies.
+                if discoveryAge >= 0, discoveryAge < 24 * 3600,
+                   let keys = chat.featureStateKeys, keys.count == 1, let key = keys.first, key != ".", key != ".." {
+                    let url = state.appendingPathComponent(BridgedChat.featureType).appending(component: key)
+                    if let data = try await get(url, allowMissing: true) {
+                        guard let content = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                        chat.limits = BridgedChat.featureLimits([content])
+                        chat.featuresDiscoveredAt = lastDiscovery
+                        return chat
+                    }
                 }
             }
-            let types = (needsBridge ? BridgedChat.bridgeTypes : []) + [BridgedChat.featureType]
-            let url = try discoveryURL(api.appendingPathComponent("sync"), roomId: roomId, types: types)
-            guard let data = try await get(url),
-                  let sync = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rooms = sync["rooms"] as? [String: Any],
-                  let joined = rooms["join"] as? [String: [String: Any]],
-                  let state = joined[roomId]?["state"] as? [String: Any],
-                  let events = state["events"] as? [[String: Any]] else { return nil }
-            let discovered = BridgedChat.of(events: events)
+            guard let data = try await get(state), var discovered = BridgedChat.of(state: data) else { return nil }
+            discovered.featuresDiscoveredAt = date
             guard !needsBridge, var chat = cached else { return discovered }
             chat.limits = discovered.limits
             chat.featureStateKeys = discovered.featureStateKeys
+            chat.featuresDiscoveredAt = discovered.featuresDiscoveredAt
             return chat
         } catch {
             return nil
         }
-    }
-
-    /// The room /state endpoint has no filter. Use one zero-timeline sync of the requested room,
-    /// allowing only the relevant state event types. The normal sync retains its own position.
-    private func discoveryURL(_ url: URL, roomId: String, types: [String]) throws -> URL {
-        let empty = ["types": [String]()]
-        let filter: [String: Any] = [
-            "presence": empty, "account_data": empty,
-            "room": [
-                "rooms": [roomId], "state": ["types": types],
-                "timeline": ["types": [String](), "limit": 0],
-                "ephemeral": empty, "account_data": empty
-            ]
-        ]
-        let json = try JSONSerialization.data(withJSONObject: filter, options: .sortedKeys)
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
-        components.queryItems = [URLQueryItem(name: "filter", value: String(decoding: json, as: UTF8.self)),
-                                 URLQueryItem(name: "full_state", value: "true"),
-                                 URLQueryItem(name: "set_presence", value: "offline")]
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = components.url else { throw URLError(.badURL) }
-        return url
     }
 
     private func get(_ url: URL, allowMissing: Bool = false) async throws -> Data? {
