@@ -97,13 +97,17 @@ enum LabelStore {
                 label.name = name
                 byId[field.id] = label
             }
-            for field in fields.values where field.roomId != nil {
-                guard var label = byId[field.id], let room = field.roomId else { continue }
-                var members = Set(label.roomIds)
-                if field.included == true { members.insert(room) } else { members.remove(room) }
-                label.roomIds = members.sorted()
-                byId[field.id] = label
+            // a label no field changes keeps the old document's rooms as written.
+            var members: [String: Set<String>] = [:]
+            for field in fields.values {
+                guard let room = field.roomId, let label = byId[field.id] else { continue }
+                if field.included == true {
+                    members[field.id, default: Set(label.roomIds)].insert(room)
+                } else {
+                    members[field.id, default: Set(label.roomIds)].remove(room)
+                }
             }
+            for (id, rooms) in members { byId[id]?.roomIds = rooms.sorted() }
             // deletion has a separate permanent key, so stale names or membership never resurrect it.
             for field in fields.values where field.deleted == true { byId[field.id] = nil }
             let existing = Set(order)

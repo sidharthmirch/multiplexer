@@ -45,7 +45,7 @@ ${fold}
 
     const runner = join(directory, 'main.swift');
     const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests', 'RoomKindsTests',
-      'PeopleSearchTests'];
+      'PeopleSearchTests', 'LabelSnapshotTests'];
     writeFileSync(runner, `
 import XCTest
 
