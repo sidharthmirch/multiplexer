@@ -50,7 +50,7 @@ public enum MessageWindow {
         mutating func page<Row: WindowRow>(_ rows: [Row], atStart: Bool)
             -> (messages: [Row], atStart: Bool, atEnd: Bool) {
             if let last, let start = rows.firstIndex(where: { $0.windowId == first }) {
-                let end = rows[start...].firstIndex { $0.windowId == last } ?? start
+                let end = rows[start...].firstIndex { $0.windowId == last } ?? (rows.count - 1)
                 let messages = slice(rows, start: start, end: end)
                 return (messages, atStart && start == 0, atEnd)
             }

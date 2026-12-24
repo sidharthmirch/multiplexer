@@ -22,6 +22,7 @@ function makeHarness(messagesByRoom: Record<string, { body: string }[]>) {
   const resources = new Map<string, ResourceState>();
   let pending: ((value: unknown) => void) | undefined;
   let holdMessages = false;
+  const detached = new Set<string>();
 
   const makeNative = (slot: ResourceState) => ({
     available: true,
@@ -32,6 +33,7 @@ function makeHarness(messagesByRoom: Record<string, { body: string }[]>) {
     watch: (topic: string) => { slot.topics.add(topic); },
     later: async (req: NativeCall) => {
       calls.push(req);
+      if (req.op === 'latest') detached.delete(req.roomId!);
       if (req.op === 'readSnapshot') return { text: '' };
       if (req.op === 'saveSnapshot') return { ok: true };
       if (req.op === 'linkPreviews') return { items: [] };
@@ -42,7 +44,7 @@ function makeHarness(messagesByRoom: Record<string, { body: string }[]>) {
         }
         const items = messagesByRoom[req.roomId ?? ''] ?? [];
         return {
-          room: req.roomId, atStart: true, settling: false, firstUnread: '',
+          room: req.roomId, atEnd: !detached.has(req.roomId!), atStart: true, settling: false, firstUnread: '',
           messages: items.map((m, i) => ({
             id: `${req.roomId}-${i}`, senderName: 'Ana', body: m.body, time: 1000 + i,
             video: {}, audio: {}, file: {}, reply: {}, readers: [],
@@ -83,7 +85,7 @@ function makeHarness(messagesByRoom: Record<string, { body: string }[]>) {
   };
 
   return {
-    calls, resources, run, notify, count, resetCounts, initSession,
+    detached, calls, resources, run, notify, count, resetCounts, initSession,
     holdNextMessages: () => { holdMessages = true; },
     releaseMessages: () => { pending?.(undefined); pending = undefined; },
   };
@@ -274,4 +276,25 @@ test('a long press while choosing chats loads no preview', () => {
 test('opening a chat from its preview leaves the preview drawn while it grows into the chat', () => {
   expect(body('prepareNavigation')).not.toContain('peeking');
   expect(body('openChat(')).not.toContain('peeking');
+});
+
+test('reopening a detached thread or preview returns to live unless the reader is active', async () => {
+  const h = makeHarness({ '!roomA': [{ body: 'newest' }] });
+  await h.initSession();
+  const thread: typeof roomA = [...roomA];
+  thread[5] = 'thread';
+  const close: typeof roomA = ['', false, '', 0, 'matrix', 'thread'];
+  await h.run('thread', thread);
+  h.detached.add(roomA[0]);
+  expect((await h.run('thread', thread)).atEnd).toBe(false);
+  await h.run('peek', roomA);
+  expect(h.detached.has(roomA[0])).toBe(true);
+  await h.run('peek', closedPeek);
+  await h.run('thread', close);
+  await h.run('thread', thread); // cached opening
+  expect((await h.run('thread', thread)).atEnd).toBe(true);
+  h.detached.add(roomA[0]);
+  await h.run('thread', close);
+  await h.run('peek', roomA);
+  expect((await h.run('peek', roomA)).atEnd).toBe(true);
 });

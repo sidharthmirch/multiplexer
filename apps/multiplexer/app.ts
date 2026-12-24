@@ -904,6 +904,11 @@ const sources: Sources = {
     const store = snapshotStore;
     const opening = showingLive.get(screen) !== roomId;
     showingLive.set(screen, roomId);
+    // Native timelines outlive a visit. A preview must preserve an active reader's position.
+    if (opening && (screen === 'thread' || showingLive.get('thread') !== roomId)) {
+      await native.later({ op: 'latest', roomId });
+      if (store !== snapshotStore) throw new Error('session changed');
+    }
     const copy = opening ? await keptThread(native, store, roomId) : threadCopies.get(roomId);
     if (store !== snapshotStore) throw new Error('session changed');
     if (opening && copy) {

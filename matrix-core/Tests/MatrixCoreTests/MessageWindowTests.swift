@@ -26,6 +26,18 @@ final class MessageWindowTests: XCTestCase {
         XCTAssertNil(result.newFloor)
     }
 
+    func testMissingHistoryTailRefillsFromPinnedStart() {
+        var cursor = MessageWindow.Cursor()
+        var all = rows(900)
+        cursor.older(all, before: 100, count: 20)
+        let history = cursor.page(all, atStart: true)
+        XCTAssertFalse(history.atEnd)
+        all.removeAll { $0 == history.messages.last }
+        let page = cursor.page(all, atStart: true)
+        XCTAssertEqual(page.messages, Array(all[80..<480]))
+        XCTAssertFalse(page.atEnd)
+    }
+
     func testExactlyTheRowLimitIsUntouched() {
         let all = rows(400)
         let result = MessageWindow.trim(all)
