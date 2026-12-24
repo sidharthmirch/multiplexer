@@ -467,7 +467,7 @@ component Multiplexer
   mutation opened as shape OpenedFile then openDownloaded
   mutation retried as shape Reply
   mutation discarded as shape Reply
-  mutation older as shape Reply
+  mutation older as shape Reply refreshes thread
   mutation reacted as shape Reply refreshes frequentEmojis
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
   mutation copiedPhoto as shape Reply
@@ -704,6 +704,8 @@ component Multiplexer
       case some(k)
         if k != topVisible
           topVisible = k
+        // a row the list unmounts does not say that it left the view.
+        sawOlder(k == "~older")
       case none
         topVisible = topVisible
     let remaining = e.scrollHeight - e.scrollTop - e.clientHeight
@@ -1011,6 +1013,8 @@ component Multiplexer
   task resolveOriginal when missingOriginal and not thread.cached key=`${openRoom}/${replyRoot}`
     after(1, loadOriginal)
   action loadOriginal
+    olderFirst = ""
+    olderAsked = ""
     send original = showMessage(openRoom, replyRoot)
   // a keyboard toolbar's lift isn't included in frame(). sample it again once it settles.
   task replyKeyboard when replying key=`${composerFocus}/${viewport.height}/${panel}`
@@ -1059,6 +1063,8 @@ component Multiplexer
       jumpEvent = event
       jumpedTo = ""
       jumpMissed = ""
+      olderFirst = ""
+      olderAsked = ""
   // Send Later's text now waits on the server: the composer empties, its reply too. A root action,
   // as a members file cannot name Composer (send-later-members.contract calls it).
   action clearComposer
@@ -1240,14 +1246,22 @@ component Multiplexer
     send retried = retryMessage(openRoom, id)
   // not before or while the chat moves to its "New" line: the list's first render and that move can
   // reach the top of what is loaded, and older messages added above then move the line out of view.
+  // nor while the opening fill still runs (settling), nor during a jump to a found message, which
+  // pages back by itself.
+  derive canLoadOlder = (liveChat and not thread.atStart and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
+    (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
   action loadOlder
-    if threadShown and not thread.atStart and not pending(older)
-      // the list asks once while its top stays in reach, so a load held back is made once the line is placed.
-      if placing or (placeUnread and newLineRoom != openRoom)
-        olderWanted = true
-      else
-        olderWanted = false
-        send older = loadOlderMessages(openRoom)
+    if canLoadOlder and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
+      olderAsked = roomVisit
+      olderFirst = firstKey
+      send older = loadOlderMessages(openRoom)
+  action retryOlder
+    olderEmpty = 0
+    olderEmptyVisit = ""
+    if canLoadOlder
+      olderAsked = roomVisit
+      olderFirst = firstKey
+      send older = loadOlderMessages(openRoom)
   action discard(id: string)
     send discarded = discardMessage(openRoom, id)
 
@@ -1910,7 +1924,7 @@ component Multiplexer
                       column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="1px 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 8 : 1)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
-                          OlderLine(atStart=thread.atStart)
+                          OlderLine(atStart=thread.atStart, failed=olderRetry, retry=retryOlder)
                         else if m.id == "~typing"
                           TypingBubble(still=viewport.prefersReducedMotion)
                         else

@@ -98,6 +98,8 @@ members Multiplexer
     jumpEvent = event
     jumpedTo = ""
     jumpMissed = ""
+    olderFirst = ""
+    olderAsked = ""
     follow(path("room", room))
   action openFoundLink(url: string)
     rememberSearch()
