@@ -69,3 +69,11 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
   expect(app).toContain('suggestions=mergeSuggestionsShown');
   expect(app).toContain('pickSuggestion=pickMergeSuggestion');
 });
+
+test('merge candidate badges have room outside the clipped avatar', async () => {
+  const sheet = await contract('merge');
+  const candidate = sheet.slice(sheet.indexOf('testId=`merge-pick-${c.id}`'), sheet.indexOf('text "Pick two or more'));
+  const wrapper = candidate.match(/view position="relative" flex-shrink=0\n((?: {16,}[^\n]+\n)+)/)?.[1] ?? '';
+  expect(wrapper).toContain('padding-right=(c.network != "matrix" ? 6 : 0) padding-bottom=(c.network != "matrix" ? 6 : 0)');
+  expect(wrapper).toMatch(/Face\(picture=c.avatar, initials=c.initials, size=36\)\s+if c.network != "matrix"\s+NetworkBadge\(network=c.network, identifier=`merge-network-\$\{c.id\}`\)/);
+});
