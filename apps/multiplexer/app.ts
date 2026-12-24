@@ -523,7 +523,10 @@ const sources: Sources = {
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string')) {
         // Older snapshots lack the flag. Keep their labels and wait for the live answer before offering reset.
         for (const room of saved.rooms) room.hasCustomNumberName = room.hasCustomNumberName === true;
-        return { ...saved, inboxOverrides: Array.isArray(saved.inboxOverrides) ? saved.inboxOverrides : [], cached: true };
+        const inboxOverrides = Array.isArray(saved.inboxOverrides)
+          ? saved.inboxOverrides.map(override => ({ ...override, mute: override.mute ?? 'inherit' }))
+          : [];
+        return { ...saved, inboxOverrides, cached: true };
       }
     }
     const answer = (await native.later({ op: 'rooms', filter, network, community, list: '', label })) as RoomsAnswer;
@@ -611,6 +614,14 @@ const sources: Sources = {
   // Later's; a time not ahead is refused with problem "past".
   remindChat: async ([roomId, when], _store, _storage, native): Promise<Result<'remindChat'>> =>
     (await native!.later({ op: 'chat', roomId, action: 'remind', when })) as { ok: boolean; at: number; problem: string },
+  retryGroupMutes: async ([userId, visibility], _store, _storage, native): Promise<Result<'retryGroupMutes'>> => {
+    if (userId && visibility === 'visible') await native!.later({ op: 'retryGroupMutes' });
+    return { ok: true };
+  },
+  resetGroupMutes: async (_args, _store, _storage, native): Promise<Result<'resetGroupMutes'>> => {
+    await native!.later({ op: 'resetGroupMutes' });
+    return { ok: true };
+  },
   setScope: async ([kind, id, field, value], _store, _storage, native): Promise<Result<'setScope'>> => {
     await native!.later({ op: 'scope', kind, id, field, value });
     return { ok: true };

@@ -31,11 +31,16 @@ final class ScopeSettingsTests: XCTestCase {
         var chat = room("chat", "whatsapp")
         chat.receiver = "123"
         XCTAssertEqual(settings.inboxOverrides(for: [chat]).filter { $0["kind"] == "number" },
-                       [["kind": "number", "id": "chat", "mode": "none"]])
+                       [["kind": "number", "id": "chat", "mode": "none", "mute": "inherit"]])
         let cleared = try ScopeSettings(json: settings.changing(kind: "number", id: "whatsapp:123", inbox: nil))
         XCTAssertEqual(ScopeSettings.resolve(chat, settings: cleared, labelsOf: [], spacesOf: []).inbox, .dms)
         XCTAssertEqual(try cleared.changing(kind: "network", id: "whatsapp", inbox: nil),
                        #"{"network":{"whatsapp":{"future":1,"mute":"muted"}}}"#)
+    }
+
+    func testNetworkResetKeepsInboxAndOtherScopes() throws {
+        let settings = try ScopeSettings(json: #"{"network":{"signal":{"mute":"muted","inbox":"none"}},"label":{"work":{"mute":"muted"}}}"#)
+        XCTAssertEqual(try settings.clearingMutes(), #"{"label":{"work":{"mute":"muted"}},"network":{"signal":{"inbox":"none"}}}"#)
     }
 
     func testChangesBeforeSyncKeepBothEditsAndReleaseOnEcho() throws {

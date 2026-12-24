@@ -68,6 +68,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'rooms') {
         requests++;
         return { rooms: [{ id: 'chat', numberLabel: 'Work', hasCustomNumberName: true, inboxHidden: false, mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+          inboxOverrides: [{ kind: 'network', id: 'signal', mode: 'default', mute: 'muted' }],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -80,7 +81,9 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   const inbox = (filter = 'all') => answer('loadRoomsByRecency', ['returning', filter, '', '', ''], ...params);
   const chat = () => answer('loadMessages', ['chat', true, 'First Last', 0, 'matrix', 'thread'], ...params);
   await answer('currentSession', [], ...params);
-  expect((await inbox()).rooms[0].name).toBe('Device Contact');
+  const fresh = await inbox();
+  expect(fresh.rooms[0].name).toBe('Device Contact');
+  expect(fresh.inboxOverrides).toEqual([{ kind: 'network', id: 'signal', mode: 'default', mute: 'muted' }]);
   expect(disk.get('')).not.toContain('Device Contact');
   expect((await chat()).openAtUnread).toBe(true);
   expect((await chat()).openAtUnread).toBe(false);
@@ -95,6 +98,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(disk.get('')).not.toContain('receiver');
   expect(first.rooms[0].lastMessage).toBe('hello');
   expect(first.cached).toBe(true);
+  expect(first.inboxOverrides).toEqual(fresh.inboxOverrides);
   expect(first.rooms[0].name).toBe('First Last');
   expect(first.pinned[0].initials).toBe('FL');
   const kept = await chat();
@@ -109,14 +113,19 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect((await inbox()).cached).toBe(false);
   expect(requests).toBe(2);
   const saved = JSON.parse(disk.get('')!);
-  // Snapshots written before the flag still warm the inbox while the live room data loads.
+  // Older snapshots still warm the inbox while the live room data loads.
   await answer('signOut', [], ...params);
-  disk.set('', JSON.stringify({ ...saved, rooms: [{ ...saved.rooms[0], hasCustomNumberName: undefined }] }));
+  disk.set('', JSON.stringify({
+    ...saved,
+    rooms: [{ ...saved.rooms[0], hasCustomNumberName: undefined }],
+    inboxOverrides: [{ kind: 'number', id: 'chat', mode: 'none' }],
+  }));
   await answer('currentSession', [], ...params);
   const legacy = await inbox();
   expect(legacy.cached).toBe(true);
   expect(legacy.rooms[0].numberLabel).toBe('Work');
   expect(legacy.rooms[0].hasCustomNumberName).toBe(false);
+  expect(legacy.inboxOverrides).toEqual([{ kind: 'number', id: 'chat', mode: 'none', mute: 'inherit' }]);
   expect(requests).toBe(2);
   for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], inboxHidden: undefined }] },
     { ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
@@ -222,4 +231,53 @@ test('scope choices send only the inbox field and preserve native visibility on 
   await answer('setScope', ['number', 'chat', 'inbox', 'none'], ...params);
   expect(calls).toEqual([{ op: 'scope', kind: 'number', id: 'chat', field: 'inbox', value: 'none' }]);
   expect((await answer('loadRoomsByRecency', ['owner', 'all'], ...params)).rooms[0].inboxHidden).toBe(true);
+});
+
+test('only bridge networks offer mute choices', async () => {
+  const calls: unknown[] = [];
+  const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };
+  const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
+  const info = await Bun.file(new URL('./info.contract', import.meta.url)).text();
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  expect(app).toContain('setScope(kind, id, field, value)');
+  const scopeChoices = sheet.split('component ScopeChoices')[1];
+  expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)');
+  expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)');
+  expect(scopeChoices).not.toContain('image "symbol:checkmark"');
+  expect(scopeChoices).not.toContain('Inherit');
+  const number = info.split('component NumberNameSheet')[1].split('component AddMemberSheet')[0];
+  expect(number).not.toContain('popover');
+  expect(number).toContain('press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current)');
+  expect(number).not.toContain('number-mute-');
+  expect(scopeChoices).toContain('if kind == "network" and scopeId != "matrix"');
+  expect(sheet).toMatch(/shape InboxOverride\s+kind: string\s+id: string\s+mode: string\s+mute: string/);
+  expect(sheet).toMatch(/fn scopeMute[^\n]+o\.kind == kind and o\.id == id[^\n]+case some\(o\) => o\.mute, case none => "inherit"/);
+  const kind = 'network';
+  for (const value of ['inherit', 'muted', 'unmuted']) {
+    expect(sheet).toContain('"' + value + '"');
+    await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);
+    expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
+  }
+});
+
+test('group mute reset requires confirmation and foreground retry skips hidden or signed-out sessions', async () => {
+  const settings = await Bun.file(import.meta.dir + '/settings.contract').text();
+  const app = await Bun.file(import.meta.dir + '/app.contract').text();
+  const bridge = await Bun.file(import.meta.dir + '/modules/apple/Matrix.swift').text();
+  expect(settings).toContain('press=askResetGroupMutes destructive=true');
+  expect(settings).toContain('text "Reset Group Mutes"');
+  expect(app).toContain('showModal("reset-group-mutes")');
+  expect(app).toContain('press=confirmResetGroupMutes destructive=true commandfor="reset-group-mutes"');
+  expect(app).toContain('send mutesReset = resetGroupMutes()');
+  expect(bridge.split('case "clearGroupMutes", "resetGroupMutes":')[1].split('case "scope":')[0])
+    .toMatch(/guard try sendsReadReceipts\(account\)[\s\S]*try await account.clearGroupMutes\(\)/);
+  const calls: unknown[] = [];
+  const native = { later: async (request: unknown) => { calls.push(request); } };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('retryGroupMutes', ['', 'visible'], ...params);
+  await answer('retryGroupMutes', ['user', 'hidden'], ...params);
+  expect(calls).toEqual([]);
+  await answer('retryGroupMutes', ['user', 'visible'], ...params);
+  await answer('resetGroupMutes', [], ...params);
+  expect(calls).toEqual([{ op: 'retryGroupMutes' }, { op: 'resetGroupMutes' }]);
 });

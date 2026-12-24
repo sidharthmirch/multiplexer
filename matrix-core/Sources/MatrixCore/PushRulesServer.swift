@@ -1,0 +1,131 @@
+import Foundation
+#if canImport(MatrixRustSDK)
+import MatrixRustSDK
+#endif
+
+struct PushRulesServer {
+    let session: SavedSession
+
+    static func endpoint(_ base: URL, id: String? = nil, position: GroupMute.Position? = nil,
+                         enabled: Bool = false) throws -> URL {
+        guard var url = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        func escape(_ text: String) -> String {
+            text.addingPercentEncoding(withAllowedCharacters: unreserved)!
+        }
+        if !url.percentEncodedPath.hasSuffix("/") { url.percentEncodedPath += "/" }
+        url.percentEncodedPath += "_matrix/client/v3/pushrules/"
+        if let id { url.percentEncodedPath += "global/override/" + escape(id) }
+        if enabled { url.percentEncodedPath += "/enabled" }
+        switch position {
+        case .after(let parent): url.percentEncodedQuery = "after=" + escape(parent)
+        case .before(let next): url.percentEncodedQuery = "before=" + escape(next)
+        default: url.percentEncodedQuery = nil
+        }
+        guard let result = url.url else { throw URLError(.badURL) }
+        return result
+    }
+
+    private struct Failure: LocalizedError {
+        let method: String
+        let status: Int
+        var errorDescription: String? {
+            if status == 401 { return "Your session has expired. Sign in again to sync notification rules." }
+            return "Notification rules could not finish syncing (\(method), HTTP \(status)). Retry the change."
+        }
+    }
+
+    @discardableResult
+    private func request(_ method: String, id: String? = nil, position: GroupMute.Position? = nil,
+                         enabled: Bool = false, body: NSDictionary? = nil) async throws -> Data {
+        guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
+        let url = try Self.endpoint(base, id: id, position: position, enabled: enabled)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = method
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw Failure(method: method, status: status) }
+        return data
+    }
+
+    func snapshot() async throws -> GroupMute.Snapshot {
+        try await GroupMute.Snapshot(data: request("GET"))
+    }
+
+    func apply(_ operations: [GroupMute.Operation]) async throws {
+        for operation in operations { try await apply(operation) }
+    }
+
+    func apply(_ operation: GroupMute.Operation) async throws {
+        switch operation {
+        case .delete(let id): try await request("DELETE", id: id)
+        case .put(let rule, let position): try await request("PUT", id: rule.id, position: position, body: rule.body)
+        case .enable(let id, let value): try await request("PUT", id: id, enabled: true, body: ["enabled": value])
+        }
+    }
+}
+
+extension MatrixAccount {
+    public func enableGroupMuteReconciliation() {
+        if groupMuteSync.enable() { scheduleGroupMutes() }
+    }
+
+    public func retryGroupMutes() {
+        if groupMuteSync.retry() { scheduleGroupMutes() }
+    }
+
+    // Coalesce bursts and serialize with explicit edits. Read the latest scopes
+    // inside the queue so a delayed pass cannot undo a reset.
+    func scheduleGroupMutes() {
+        Task { [weak self] in
+            while let self {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard self.groupMuteSync.takeWork() else { return }
+                do {
+                    try await self.chats.serially {
+                        try await self.applyGroupMutes(self.scopeSettings(), allowDeletes: false)
+                    }
+                } catch {
+                    self.groupMuteSync.record(success: false)
+                }
+            }
+        }
+    }
+
+    func applyGroupMutes(_ settings: ScopeSettings, allowDeletes: Bool = true) async throws {
+        let reset = !settings.hasMutedScopes && (allowDeletes || groupMuteSync.needsReset)
+        guard settings.hasMutedScopes || reset else { return }
+        try await groupMuteSync.reconcile(reset: reset, allowDeletes: allowDeletes) {
+            let server = PushRulesServer(session: try savedSession())
+            let current = try await server.snapshot()
+            let operations: [GroupMute.Operation]
+            if reset {
+                operations = GroupMute.clearGroupMutes(current.overrides)
+            } else {
+                let desired = GroupMute.desired(settings: settings, user: try client.userId())
+                operations = GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes)
+            }
+            try await server.apply(operations)
+        }
+    }
+
+    public func clearGroupMutes() async throws {
+        try await chats.serially {
+            let stored = try await self.accountDataForChange(ScopeSettings.type)
+            var scopes = self.scopeStates.value(stored: try ScopeSettings(json: stored))
+            if scopes.hasMutes {
+                let json = try scopes.clearingMutes()
+                try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
+                scopes = try ScopeSettings(json: json)
+                self.scopeStates.wrote(scopes)
+            }
+            defer { self.notify(.rooms) }
+            try await self.applyGroupMutes(scopes)
+        }
+    }
+}

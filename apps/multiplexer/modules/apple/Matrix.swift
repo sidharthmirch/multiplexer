@@ -167,6 +167,7 @@ final class Matrix: ExactModule {
                     // own set. list "" or "*": scoped; a concrete list keeps the old single-list
                     // answer for older callers.
                     let started = Date(), account = try await signedIn()
+                    if try sendsReadReceipts(account) { account.enableGroupMuteReconciliation() }
                     let network = request["network"] as? String ?? "", chosen = request["community"] as? String ?? ""
                     let filter = RoomFilter(rawValue: request["filter"] as? String ?? "") ?? .all
                     let label = request["label"] as? String ?? ""
@@ -205,12 +206,20 @@ final class Matrix: ExactModule {
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread,
                             "avatar": cached(c.avatarName, topic: "rooms") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
+                case "retryGroupMutes":
+                    let account = try await signedIn()
+                    if try sendsReadReceipts(account) { account.retryGroupMutes() }
+                    reply.send(["ok": true])
+                case "clearGroupMutes", "resetGroupMutes":
+                    let account = try await signedIn()
+                    guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
+                    try await account.clearGroupMutes()
+                    reply.send(["ok": true])
                 case "scope":
                     let account = try await signedIn()
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
-                    guard request["field"] as? String == "inbox" else { throw ExactNativeRefusal("unknown scope field") }
                     try await account.setScope(kind: request["kind"] as? String ?? "", id: request["id"] as? String ?? "",
-                                               inbox: request["value"] as? String ?? "")
+                                               field: request["field"] as? String ?? "", value: request["value"] as? String ?? "")
                     reply.send(["ok": true])
                 case "labels", "label":
                     reply.send(try await labelRequest(request))

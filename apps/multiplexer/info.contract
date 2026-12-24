@@ -607,6 +607,7 @@ component NumberNameSheet
     current: string
     roomId: string
     changeScope: action
+    scopeFailed: bool
     appearance: Appearance
     route: string
     label: string
@@ -633,12 +634,12 @@ component NumberNameSheet
         header
           text "Show in Inbox"
         for mode in ["default", "all", "none", "dms"] key=mode
-          button press=changeScope("number", roomId, mode) aria-pressed=(mode == current) testId=`number-inbox-${mode}`
+          button press=changeScope("number", roomId, "inbox", mode) aria-pressed=(mode == current) testId=`number-inbox-${mode}`
             text (mode == "default" ? "Default" : mode == "all" ? "All" : mode == "none" ? "None" : "Only DMs")
             if mode == current
               image "symbol:checkmark" aria-hidden=true
         footer
-          text "Applies to direct chats on this number."
+          text (scopeFailed ? "Settings didn’t finish syncing. Choose the option again to retry." : "Applies to direct chats on this number.")
       if hasCustomNumberName
         section
           button press=reset destructive=true disabled=saving testId="number-reset"
