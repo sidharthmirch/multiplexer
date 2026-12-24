@@ -167,4 +167,4 @@ component EditMergeSheet
             text "Always Reply on Default Network" flex=1 min-width=0
             input type="checkbox" switch checked=always change=toggleAlways aria-label="Always Reply on Default Network" testId="edit-merge-always"
           footer
-            text "Send uses the default network from any tab. Replies, edits and voice stay on the tab you're in. Send via still sends once elsewhere."
+            text "Send uses the default network from any tab. Send Later, replies, edits and voice stay on the tab you're in. Send via still sends once elsewhere."
