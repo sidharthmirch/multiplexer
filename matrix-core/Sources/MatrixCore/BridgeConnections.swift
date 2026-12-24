@@ -56,6 +56,16 @@ enum BridgeConnections {
     }
 }
 
+extension ConversationWhoami {
+    func connections(now: Date = Date()) -> [BridgeConnection] {
+        labeledLogins.map { login, label in
+            let status = BridgeConnections.status(event: login.state?.state_event ?? login.state_event,
+                                                  timestamp: login.state?.timestamp ?? login.state_ts, now: now)
+            return BridgeConnection(network: network.network_id, login: login.id, label: label, status: status)
+        }
+    }
+}
+
 /// Account-local and memory-only. A failed discovery says nothing about login health.
 final class BridgeHealth: @unchecked Sendable {
     static let freshness: TimeInterval = 60

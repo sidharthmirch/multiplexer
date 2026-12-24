@@ -65,59 +65,30 @@ struct ConversationWhoami: Decodable {
 
         var profileName: String { profile?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         var loginName: String { name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        /// The digits of a phone-number-like text (≥ 7 digits, only digits and `+ -()`), else nil.
-        static func phoneDigits(_ text: String) -> String? {
-            guard text.allSatisfy({ ($0.isASCII && $0.isNumber) || "+ -()".contains($0) }) else { return nil }
-            let digits = text.filter(\.isNumber)
-            return digits.count >= 7 ? digits : nil
-        }
-        /// The phone number this login would show: its name, or its id when it has no names at all.
-        var shownNumber: String? {
-            if !loginName.isEmpty { return Login.phoneDigits(loginName) }
-            return profileName.isEmpty ? Login.phoneDigits(id) : nil
-        }
+        var shownLoginName: String { loginName.isEmpty && profileName.isEmpty ? id : loginName }
+
         func label(masking masks: [String: String]) -> String {
-            let shown = shownNumber.flatMap { masks[$0] } ?? loginName
-            let label = [profileName, shown].filter { !$0.isEmpty }
+            let label = [profileName, shownLoginName].filter { !$0.isEmpty }.map { NumberMask.mask($0, using: masks) }
             return label.count > 1 && label[0] != label[1] ? "\(label[0]) (\(label[1]))" : (label.first ?? id)
         }
     }
     var network: Network
     var logins: [Login]
 
-    /// Masks each phone number a login would show, like `ChatNumbers`: the last 4 digits, longer until unique.
-    private var numberMasks: [String: String] {
-        let numbers = Set(logins.compactMap(\.shownNumber)).sorted()
-        var masks: [String: String] = [:]
-        for (index, number) in numbers.enumerated() {
-            var length = 4
-            while length < number.count && numbers.contains(where: { $0 != number && $0.hasSuffix(number.suffix(length)) }) {
-                length += 1
-            }
-            masks[number] = length < number.count ? "··\(number.suffix(length))" : "#\(index + 1)"
-        }
-        return masks
+    var labeledLogins: [(login: Login, label: String)] {
+        let numbers = logins.flatMap { NumberMask.phoneNumbers(in: $0.profileName) + NumberMask.phoneNumbers(in: $0.shownLoginName) }
+        let masks = NumberMask.suffixes(numbers)
+        return logins.map { ($0, $0.label(masking: masks)) }
     }
 
     func sources(base: URL) -> [ConversationSource] {
-        let masks = numberMasks
-        return logins.map { login in
+        labeledLogins.map { login, label in
             let profileName = login.profileName
-            let name = login.label(masking: masks)
             // json encodes the pair without ambiguities from separators in either id.
             let id = String(decoding: try! JSONEncoder().encode([base.absoluteString, login.id]), as: UTF8.self)
             return ConversationSource(base: base, login: login.id,
-                                      account: ConversationAccount(id: id, name: "\(network.displayname): \(name)", network: network.network_id),
+                                      account: ConversationAccount(id: id, name: "\(network.displayname): \(label)", network: network.network_id),
                                       profileName: profileName.isEmpty ? nil : profileName)
-        }
-    }
-
-    func connections(now: Date = Date()) -> [BridgeConnection] {
-        let masks = numberMasks
-        return logins.map { login in
-            let status = BridgeConnections.status(event: login.state?.state_event ?? login.state_event,
-                                                  timestamp: login.state?.timestamp ?? login.state_ts, now: now)
-            return BridgeConnection(network: network.network_id, login: login.id, label: login.label(masking: masks), status: status)
         }
     }
 

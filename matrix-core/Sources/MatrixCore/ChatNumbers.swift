@@ -12,20 +12,12 @@ enum ChatNumbers {
         guard numbers.count > 1 else { return }
         func usable(_ raw: String?) -> String? {
             guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-            let digits = trimmed.filter { $0.isASCII && $0.isNumber }
-            let exposesNumber = numbers.contains { digits.contains($0) || (digits.count >= 7 && $0.contains(digits)) }
-            return exposesNumber ? nil : trimmed
+            return NumberMask.exposesKnownNumber(trimmed, numbers: numbers) ? nil : trimmed
         }
-        var suffixes: [String: String] = [:]
+        let suffixes = NumberMask.suffixes(numbers)
         var customLabels: [String: String] = [:]
         var profileLabels: [String: String] = [:]
-        for (index, number) in numbers.enumerated() {
-            var length = 4
-            while length < number.count && numbers.contains(where: { $0 != number && $0.hasSuffix(number.suffix(length)) }) {
-                length += 1
-            }
-            // A short ID or a collision up to the first digit must never expose the entire ID.
-            suffixes[number] = length < number.count ? "··\(number.suffix(length))" : "#\(index + 1)"
+        for number in numbers {
             let key = "whatsapp:" + number
             if let custom = usable(names[key]) {
                 customLabels[number] = custom
