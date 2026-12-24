@@ -7,7 +7,7 @@ import MatrixRustSDK
 /// (`com.beeper.room_type`, mautrix-go bridgev2; Beeper reads the same). The member count cannot
 /// tell a group with one other person from a chat with one person: both have that person and the
 /// bridge's bot. The sync does not bring `m.bridge` (`matrix-core/NOTES.md`, "A chat's network"),
-/// so it is read from the server, only for a chat the count and `m.direct` leave open.
+/// so the server resolves ambiguous kinds.
 public enum BridgedKind: String, Codable, Sendable {
     /// A chat with one person on its network (`dm`).
     case direct
@@ -18,14 +18,82 @@ public enum BridgedKind: String, Codable, Sendable {
 
     /// From a `GET /rooms/{id}/state` answer; nil when it is not a list of events.
     static func of(state data: Data) -> BridgedKind? {
+        BridgedChat.of(state: data)?.kind
+    }
+}
+
+/// A chat's edit and delete time windows from `com.beeper.room_features`, in seconds.
+/// nil field: the bridge did not declare a limit (the app falls back to `limits.ts`).
+public struct RoomLimits: Codable, Equatable, Sendable {
+    public var edit: Int?
+    public var delete: Int?
+
+    public init(edit: Int? = nil, delete: Int? = nil) {
+        self.edit = edit
+        self.delete = delete
+    }
+}
+
+struct BridgedChat: Codable, Equatable, Sendable {
+    static let bridgeTypes = ["m.bridge", "uk.half-shot.bridge"]
+    static let featureType = "com.beeper.room_features"
+
+    let kind: BridgedKind
+    // nil on pre-limits caches; non-nil once state has been read (fields nil when absent).
+    var limits: RoomLimits?
+    var limitsReadAt: Date?
+    var featuresDiscoveredAt: Date?
+    // A single discovered key can be refreshed directly. Multiple keys require discovery
+    // again because the edit and delete limits may come from different events.
+    var featureStateKeys: [String]?
+
+    init(kind: BridgedKind, limits: RoomLimits? = nil) {
+        self.kind = kind
+        self.limits = limits
+    }
+
+    init(from decoder: Decoder) throws {
+        if let legacy = try? BridgedKind(from: decoder) {
+            self.init(kind: legacy)
+        } else {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(kind: values.decode(BridgedKind.self, forKey: .kind),
+                          limits: values.decodeIfPresent(RoomLimits.self, forKey: .limits))
+            limitsReadAt = try values.decodeIfPresent(Date.self, forKey: .limitsReadAt)
+            featuresDiscoveredAt = try values.decodeIfPresent(Date.self, forKey: .featuresDiscoveredAt)
+            featureStateKeys = try values.decodeIfPresent([String].self, forKey: .featureStateKeys)
+        }
+    }
+
+    static func of(state data: Data) -> BridgedChat? {
         guard let events = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
-        let bridges = events.filter { ["m.bridge", "uk.half-shot.bridge"].contains($0["type"] as? String) }
+        return of(events: events)
+    }
+
+    static func of(events: [[String: Any]]) -> BridgedChat {
+        let bridges = events.filter { bridgeTypes.contains($0["type"] as? String ?? "") }
             .compactMap { $0["content"] as? [String: Any] }
-        guard !bridges.isEmpty else { return .unknown }
         let direct = bridges.contains { content in
             ["com.beeper.room_type", "com.beeper.room_type.v2"].contains { content[$0] as? String == "dm" }
         }
-        return direct ? .direct : .group
+        let features = events.filter { $0["type"] as? String == featureType }
+        var chat = BridgedChat(kind: bridges.isEmpty ? .unknown : (direct ? .direct : .group),
+                               limits: featureLimits(features.compactMap { $0["content"] as? [String: Any] }))
+        chat.featureStateKeys = features.compactMap { $0["state_key"] as? String }
+        return chat
+    }
+
+    static func featureLimits(_ features: [[String: Any]]) -> RoomLimits {
+        func age(_ key: String) -> Int? {
+            features.compactMap { content -> Int? in
+                guard let number = content[key] as? NSNumber,
+                      CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      let seconds = Int(exactly: number.doubleValue),
+                      seconds >= 0 else { return nil }
+                return seconds
+            }.first
+        }
+        return RoomLimits(edit: age("edit_max_age"), delete: age("delete_max_age"))
     }
 }
 
@@ -54,17 +122,24 @@ final class RoomKinds: @unchecked Sendable {
     static let fileName = "room-kinds.json"
     private let file: URL?
     private let lock = NSLock()
-    private var kinds: [String: BridgedKind]
+    private let now: @Sendable () -> Date
+    private let ttl: TimeInterval
+    private let negativeTTL: TimeInterval
+    private var kinds: [String: BridgedChat]
     private var inFlight: Set<String> = []
     /// The asks under way, which a sign-out stops and waits for (as `NewestMessages`).
-    private var running: [Task<Void, Never>] = []
+    private var running: [UUID: Task<Void, Never>] = [:]
     private var stopped = false
 
     /// `file`: where they are kept; nil keeps them in memory only.
-    init(file: URL?) {
+    init(file: URL?, now: @escaping @Sendable () -> Date = { Date() },
+         ttl: TimeInterval = 3600, negativeTTL: TimeInterval = 300) {
         self.file = file
+        self.now = now
+        self.ttl = ttl
+        self.negativeTTL = negativeTTL
         let data = file.flatMap { try? Data(contentsOf: $0) }
-        kinds = data.flatMap { try? JSONDecoder().decode([String: BridgedKind].self, from: $0) } ?? [:]
+        kinds = data.flatMap { try? JSONDecoder().decode([String: BridgedChat].self, from: $0) } ?? [:]
     }
 
     /// The kept kinds of a store folder, for the notification extension.
@@ -72,36 +147,74 @@ final class RoomKinds: @unchecked Sendable {
         RoomKinds(file: storeDirectory.appendingPathComponent(fileName))
     }
 
-    func kind(_ roomId: String) -> BridgedKind? { lock.withLock { kinds[roomId] } }
+    func kind(_ roomId: String) -> BridgedKind? { lock.withLock { kinds[roomId]?.kind } }
+    func chat(_ roomId: String) -> BridgedChat? { lock.withLock { kinds[roomId] } }
+    func limits(_ roomId: String) -> RoomLimits? { lock.withLock { kinds[roomId]?.limits } }
+
+    private func needsRefresh(_ chat: BridgedChat?, at date: Date, refreshNegativeLimits: Bool) -> Bool {
+        guard let limits = chat?.limits else { return true }
+        let negative = limits.edit == nil && limits.delete == nil
+        if negative && !refreshNegativeLimits { return false }
+        guard let readAt = chat?.limitsReadAt else { return true }
+        let age = date.timeIntervalSince(readAt)
+        return age < 0 || age >= (negative ? negativeTTL : ttl)
+    }
+
+    private func keepLimits(_ chat: inout BridgedChat, existing: BridgedChat?) {
+        if chat.limits != nil {
+            chat.limitsReadAt = now()
+        } else {
+            chat.limits = existing?.limits
+            chat.limitsReadAt = existing?.limitsReadAt
+            chat.featuresDiscoveredAt = existing?.featuresDiscoveredAt
+            chat.featureStateKeys = existing?.featureStateKeys
+        }
+    }
 
     /// Keeps a kind read now (the info page reads one at once).
-    func remember(_ roomId: String, _ kind: BridgedKind) {
+    func remember(_ roomId: String, _ chat: BridgedChat) {
         let changed = lock.withLock { () -> Bool in
-            guard kinds[roomId] != kind else { return false }
-            kinds[roomId] = kind
+            let existing = kinds[roomId]
+            var value = chat
+            keepLimits(&value, existing: existing)
+            guard kinds[roomId] != value else { return false }
+            kinds[roomId] = value
             return true
         }
         if changed { save() }
     }
 
     /// Asks the server for each room's kind not known yet, one request per room at a time.
-    /// Failed lookups can be retried by a later ask; `done` runs once when one is found.
-    func ask(_ roomIds: [String], fetch: @escaping @Sendable (String) async -> BridgedKind?, done: @escaping @Sendable () -> Void) {
+    /// Failed lookups can be retried by a later ask; `done` runs once if any lookup succeeds.
+    func ask(_ roomIds: [String], limits: Set<String> = [], refreshNegativeLimits: Bool = true,
+             fetch: @escaping @Sendable (String) async -> BridgedChat?, done: @escaping @Sendable () -> Void) {
         lock.withLock {
             guard !stopped else { return }
-            let todo = roomIds.filter { kinds[$0] == nil && inFlight.insert($0).inserted }
+            let date = now()
+            let todo = roomIds.filter {
+                (kinds[$0] == nil
+                 || (limits.contains($0) && needsRefresh(kinds[$0], at: date, refreshNegativeLimits: refreshNegativeLimits)))
+                && inFlight.insert($0).inserted
+            }
             guard !todo.isEmpty else { return }
+            let lookup = UUID()
             let task = Task.detached(priority: .utility) { [weak self] in
+                defer {
+                    if let self { self.lock.withLock { _ = self.running.removeValue(forKey: lookup) } }
+                }
                 var found = false
                 for id in todo {
-                    let kind = Task.isCancelled ? nil : await fetch(id)
+                    let answer = Task.isCancelled ? nil : await fetch(id)
                     if let self {
                         self.lock.withLock {
-                            if let kind { self.kinds[id] = kind }
+                            if var chat = answer {
+                                self.keepLimits(&chat, existing: self.kinds[id])
+                                self.kinds[id] = chat
+                            }
                             self.inFlight.remove(id)
                         }
                     }
-                    if kind != nil { found = true }
+                    if answer != nil { found = true }
                 }
                 if found, let self, !Task.isCancelled {
                     self.save()
@@ -109,7 +222,7 @@ final class RoomKinds: @unchecked Sendable {
                 }
             }
             // stop must see the task before it can return, even if this ask has just begun.
-            running.append(task)
+            running[lookup] = task
         }
     }
 
@@ -117,8 +230,8 @@ final class RoomKinds: @unchecked Sendable {
     func stop() async {
         let tasks = lock.withLock { () -> [Task<Void, Never>] in
             stopped = true
-            defer { running = [] }
-            return running
+            defer { running = [:] }
+            return Array(running.values)
         }
         for task in tasks { task.cancel() }
         for task in tasks { await task.value }
@@ -133,17 +246,71 @@ final class RoomKinds: @unchecked Sendable {
     }
 }
 
+/// Reads remote state because the SDK's local state store does not get bridge events from sync.
+struct RoomFeatures: Sendable {
+    let base: URL
+    let accessToken: String
+    var load: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+
+    func fetch(roomId: String, cached: BridgedChat?, at date: Date = Date()) async -> BridgedChat? {
+        let state = base.appendingPathComponent("_matrix/client/v3/rooms").appending(component: roomId)
+            .appendingPathComponent("state")
+        do {
+            if var chat = cached {
+                let lastDiscovery = chat.featuresDiscoveredAt ?? chat.limitsReadAt ?? date
+                let discoveryAge = date.timeIntervalSince(lastDiscovery)
+                // A daily scan catches additional keys even when the cached event still exists.
+                // Dot segments are normalized by HTTP clients and proxies.
+                if discoveryAge >= 0, discoveryAge < 24 * 3600,
+                   let keys = chat.featureStateKeys, keys.count == 1, let key = keys.first, key != ".", key != ".." {
+                    let url = state.appendingPathComponent(BridgedChat.featureType).appending(component: key)
+                    if let data = try await get(url, allowMissing: true) {
+                        guard let content = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                        chat.limits = BridgedChat.featureLimits([content])
+                        chat.featuresDiscoveredAt = lastDiscovery
+                        return chat
+                    }
+                }
+            }
+            guard let data = try await get(state), var discovered = BridgedChat.of(state: data) else { return nil }
+            discovered.featuresDiscoveredAt = date
+            guard var chat = cached else { return discovered }
+            chat.limits = discovered.limits
+            chat.featureStateKeys = discovered.featureStateKeys
+            chat.featuresDiscoveredAt = discovered.featuresDiscoveredAt
+            return chat
+        } catch {
+            return nil
+        }
+    }
+
+    private func get(_ url: URL, allowMissing: Bool = false) async throws -> Data? {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await load(request)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return data
+        case 404 where allowMissing: return nil
+        default: throw URLError(.badServerResponse)
+        }
+    }
+}
+
 extension MatrixAccount {
-    /// The room's bridged kind, read from the server's state of the room; nil when it cannot be
-    /// asked. Asked only for a room of at most two people besides its bridge's bot, so the state
-    /// is small.
-    func bridgedKind(roomId: String) async -> BridgedKind? {
+    /// Skip bridge state lookups for large rooms that show no sign of a bridge.
+    func openingFeatures(roomId: String) async -> BridgedChat? {
+        let kind = roomKinds.kind(roomId)
+        if kind != .direct && kind != .group {
+            guard let room = try? client.getRoom(roomId: roomId), let info = try? await room.roomInfo(),
+                  !info.serviceMembers.isEmpty || info.activeMembersCount <= 2 else { return nil }
+        }
+        return await bridgedChat(roomId: roomId)
+    }
+
+    /// The room's bridge and features from server state, nil when unavailable.
+    func bridgedChat(roomId: String) async -> BridgedChat? {
         guard let session = try? savedSession(), let base = URL(string: session.homeserverUrl) else { return nil }
-        let url = base.appendingPathComponent("_matrix/client/v3/rooms").appendingPathComponent(roomId).appendingPathComponent("state")
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return BridgedKind.of(state: data)
+        return await RoomFeatures(base: base, accessToken: session.accessToken)
+            .fetch(roomId: roomId, cached: roomKinds.chat(roomId))
     }
 }

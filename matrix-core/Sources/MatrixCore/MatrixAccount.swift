@@ -188,8 +188,8 @@ public final class MatrixAccount: @unchecked Sendable {
         let me = (try? client.userId()) ?? ""
         // the chats the sdk has no latest event for, and no newest message is known for yet.
         var unknown: [String] = []
-        // the chats whose kind waits on their bridge's word.
-        var unkinded: [String] = []
+        // the chats eligible for bridge state lookups.
+        var bridgeRooms: [String] = []
         for room in joined {
             let info = try? await room.roomInfo()
             var summary = RoomSummary(id: room.id(), name: room.displayName() ?? room.id(), isDirect: await room.isDirect(),
@@ -198,7 +198,9 @@ public final class MatrixAccount: @unchecked Sendable {
                                       unreadCount: Int(info?.numUnreadMessages ?? 0),
                                       network: info.map { RoomNetwork.of($0, ownUserId: me) } ?? RoomNetwork.matrix)
             if let info {
-                if summary.fillKind(info, pins: pins, kinds: roomKinds) { unkinded.append(summary.id) }
+                if summary.fillKind(info, pins: pins, kinds: roomKinds) || roomKinds.kind(summary.id) != nil {
+                    bridgeRooms.append(summary.id)
+                }
                 summary.fillActions(info, chats: chats)
                 if summary.isOneToOne {
                     summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
@@ -239,7 +241,8 @@ public final class MatrixAccount: @unchecked Sendable {
         latest.save()
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
-        roomKinds.ask(unkinded, fetch: { [weak self] id in await self?.bridgedKind(roomId: id) },
+        roomKinds.ask(bridgeRooms, limits: Set(bridgeRooms), refreshNegativeLimits: false,
+                      fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
