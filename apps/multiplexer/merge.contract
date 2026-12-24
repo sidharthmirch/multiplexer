@@ -113,6 +113,7 @@ component MergeSheet
               aria-label=`${c.name}, ${networkName(c.network)}`
               display="flex" flex-direction="row" align-items="center" gap=12
               view position="relative" flex-shrink=0
+                padding-right=(c.network != "matrix" ? 6 : 0) padding-bottom=(c.network != "matrix" ? 6 : 0)
                 Face(picture=c.avatar, initials=c.initials, size=36)
                 if c.network != "matrix"
                   NetworkBadge(network=c.network, identifier=`merge-network-${c.id}`)
