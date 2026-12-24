@@ -500,6 +500,8 @@ test('send sources carry the destination draft flag into native calls and report
 });
 
 test('Always Reply blocks fallback while loading and warns only for a missing loaded choice', () => {
+  // only a merged chat that always replies elsewhere has a reply room; every case below sets it by hand.
+  expect(sendLaterMembers).toContain('m.mergeAlways and m.mergeDefault != "" and m.mergeDefault != openRoom ? m.mergeDefault : ""');
   const guard = appContract.match(/if ([^\n]+)\n +text "Default network unavailable[^\n]*\n +[^\n]*role="status" testId="always-reply-unavailable"/)![1]!;
   const visible = new Function('s', 'sendViaList', `with (s) { return (${toJsExpr(guard)}); }`);
   const { scope, action, draft, otherDraft, sentMessages, sentMediaCalls } = sendFixture();

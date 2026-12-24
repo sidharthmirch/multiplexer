@@ -1,17 +1,11 @@
-import { expect, test } from 'bun:test';
+import { test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 test('native inbox lists read rooms only for populated results and surface bookmark sync errors', () => {
   const root = resolve(import.meta.dir, '..');
-  function source(file: string) {
-    const path = 'apps/multiplexer/modules/apple/' + file;
-    const baseline = process.env.MUX_INBOX_BASELINE;
-    return baseline
-      ? Bun.spawnSync(['git', 'show', `${baseline}:${path}`], { cwd: root }).stdout.toString()
-      : readFileSync(join(root, path), 'utf8');
-  }
+  const source = (file: string) => readFileSync(join(root, 'apps/multiplexer/modules/apple', file), 'utf8');
   const sendLater = source('Matrix.swift').match(/    @MainActor private func sendLater\([\s\S]*?\n    \}/)?.[0];
   if (!sendLater) throw new Error('missing sendLater handler');
   const directory = mkdtempSync(join(tmpdir(), 'mux-inbox-'));
@@ -108,6 +102,5 @@ ${sendLater}
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const run = Bun.spawnSync([binary]);
     if (run.exitCode !== 0) throw new Error(run.stderr.toString().split('\n')[0]);
-    expect(run.exitCode).toBe(0);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 60_000);

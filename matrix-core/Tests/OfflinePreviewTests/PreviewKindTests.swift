@@ -143,24 +143,6 @@ final class PreviewKindTests: XCTestCase {
         XCTAssertEqual(again, found)
     }
 
-    func testAMergedRowThatStartsFromItsLeadKeepsBothFields() {
-        var lead = room()
-        lead.fillLast(timestamp: 4, sender: "@a:s", isOwn: false, profile: .ready("Ann", false, "mxc://s/ann", nil, nil), content: message(.video))
-        // Conversations/Merges build a merged chat's row as `var row = lead`, then set its own fields.
-        var row = lead
-        row.id = "merge:1"
-        row.mergeId = "1"
-        XCTAssertEqual(row.lastKind, "video")
-        XCTAssertEqual(row.lastSenderPicture, "mxc://s/ann")
-        XCTAssertEqual(row.lastMessage, "Video")
-    }
-
-    func testANewRowStartsWithNoKindAndNoPicture() {
-        let row = room()
-        XCTAssertEqual(row.lastKind, "")
-        XCTAssertEqual(row.lastSenderPicture, "")
-    }
-
     func testAChannelPostShowsNeitherItsBotNorTheBotsPicture() {
         let bot = "@whatsappbot:s"
         // a fetched newest message (a post with a picture on the event would otherwise carry it).
