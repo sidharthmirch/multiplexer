@@ -49,9 +49,12 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
   expect(suggested).toBeGreaterThan(sheet.indexOf('testId="merge-name"'));
   expect(suggested).toBeLessThan(sheet.indexOf('aria-label="Default Network"'));
   expect(sheet).toContain('text "Suggested"');
-  expect(sheet).toContain('testId=`merge-suggestion-${s.defaultRoom}`');
-  expect(sheet).toContain('press=pickSuggestion(s.defaultRoom)');
-  expect(sheet).toMatch(/aria-label=`\$\{s\.name\}, \$\{suggestionNetworks\(s, chats\)\}`/);
+  const row = sheet.slice(sheet.indexOf('for s in suggestions'), sheet.indexOf('text "Chats that share'));
+  expect(row).toContain('role="checkbox" aria-checked=(suggestionTaken(s, picked)) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`');
+  expect(row).not.toContain('aria-selected');
+  expect(row).toMatch(/aria-label=`\$\{s\.name\}, \$\{suggestionNetworks\(s, chats\)\}`/);
+  expect(row).toMatch(/view display="flex" min-width=0\n\s+text suggestionNetworks\(s, chats\)/);
+  expect(row).toMatch(/if suggestionTaken\(s, picked\)\n\s+image "symbol:checkmark" .*aria-hidden=true/);
 
   const action = members.match(/action pickMergeSuggestion\(id: string\)\n([\s\S]*?)\n  action typeMergeName/)![1];
   expect(action).toContain('mergePicked = s.rooms');
