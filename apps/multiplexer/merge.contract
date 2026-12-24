@@ -79,11 +79,13 @@ component MergeSheet
             header
               text "Suggested"
             for s in suggestions key=s.defaultRoom
-              button role="checkbox" aria-checked=suggestionTaken(s, picked) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`
+              button role="checkbox" aria-checked=(suggestionTaken(s, picked)) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`
                 aria-label=`${s.name}, ${suggestionNetworks(s, chats)}`
                 display="flex" flex-direction="row" align-items="center" gap=12
                 text s.name flex=1 min-width=0 line-clamp=1
-                text suggestionNetworks(s, chats) line-clamp=1
+                // Keep the checkbox as a custom grouped row so the checkmark is only visual.
+                view display="flex" min-width=0
+                  text suggestionNetworks(s, chats) color="-exact-secondary-label" line-clamp=1
                 if suggestionTaken(s, picked)
                   image "symbol:checkmark" color="AccentColor" aria-hidden=true
             footer
@@ -112,6 +114,7 @@ component MergeSheet
               aria-label=`${c.name}, ${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}`
               display="flex" flex-direction="row" align-items="center" gap=12
               view position="relative" flex-shrink=0
+                padding-right=(c.network != "matrix" ? 6 : 0) padding-bottom=(c.network != "matrix" ? 6 : 0)
                 Face(picture=c.avatar, initials=c.initials, size=36)
                 if c.network != "matrix"
                   NetworkBadge(network=c.network, identifier=`merge-network-${c.id}`)
@@ -129,12 +132,14 @@ component EditMergeSheet
     defaultRoom: string
     defaultChanged: bool
     always: bool
+    alwaysInitial: bool
     saving: bool
     chooseDefault: action
     toggleAlways: action
     close: action
     save: action
-  derive cannotSave = saving or (defaultChanged and not chats.map(c => c.id).includes(defaultRoom))
+  derive cannotSave = (saving or (not defaultChanged and always == alwaysInitial)
+    or (defaultChanged and not chats.map(c => c.id).includes(defaultRoom)))
   view
     column navigationKey=route navigationPresentation="modal" navigationScroll="edit-merge-sheet" position="absolute" inset=0
       display="flex" flex-direction="column" testId="edit-merge-sheet"
@@ -162,4 +167,4 @@ component EditMergeSheet
             text "Always Reply on Default Network" flex=1 min-width=0
             input type="checkbox" switch checked=always change=toggleAlways aria-label="Always Reply on Default Network" testId="edit-merge-always"
           footer
-            text "Send uses the default network from any tab. Replies, edits and voice stay on the tab you're in. Send via still sends once elsewhere."
+            text "Send uses the default network from any tab. Send Later, replies, edits and voice stay on the tab you're in. Send via still sends once elsewhere."

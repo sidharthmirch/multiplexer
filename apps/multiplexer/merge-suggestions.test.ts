@@ -49,9 +49,12 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
   expect(suggested).toBeGreaterThan(sheet.indexOf('testId="merge-name"'));
   expect(suggested).toBeLessThan(sheet.indexOf('aria-label="Default Network"'));
   expect(sheet).toContain('text "Suggested"');
-  expect(sheet).toContain('testId=`merge-suggestion-${s.defaultRoom}`');
-  expect(sheet).toContain('press=pickSuggestion(s.defaultRoom)');
-  expect(sheet).toMatch(/aria-label=`\$\{s\.name\}, \$\{suggestionNetworks\(s, chats\)\}`/);
+  const row = sheet.slice(sheet.indexOf('for s in suggestions'), sheet.indexOf('text "Chats that share'));
+  expect(row).toContain('role="checkbox" aria-checked=(suggestionTaken(s, picked)) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`');
+  expect(row).not.toContain('aria-selected');
+  expect(row).toMatch(/aria-label=`\$\{s\.name\}, \$\{suggestionNetworks\(s, chats\)\}`/);
+  expect(row).toMatch(/view display="flex" min-width=0\n\s+text suggestionNetworks\(s, chats\)/);
+  expect(row).toMatch(/if suggestionTaken\(s, picked\)\n\s+image "symbol:checkmark" .*aria-hidden=true/);
 
   const action = members.match(/action pickMergeSuggestion\(id: string\)\n([\s\S]*?)\n  action typeMergeName/)![1];
   expect(action).toContain('mergePicked = s.rooms');
@@ -65,4 +68,12 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
   expect(members).toContain('resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge")');
   expect(app).toContain('suggestions=mergeSuggestionsShown');
   expect(app).toContain('pickSuggestion=pickMergeSuggestion');
+});
+
+test('merge candidate badges have room outside the clipped avatar', async () => {
+  const sheet = await contract('merge');
+  const candidate = sheet.slice(sheet.indexOf('testId=`merge-pick-${c.id}`'), sheet.indexOf('text "Pick two or more'));
+  const wrapper = candidate.match(/view position="relative" flex-shrink=0\n((?: {16,}[^\n]+\n)+)/)?.[1] ?? '';
+  expect(wrapper).toContain('padding-right=(c.network != "matrix" ? 6 : 0) padding-bottom=(c.network != "matrix" ? 6 : 0)');
+  expect(wrapper).toMatch(/Face\(picture=c.avatar, initials=c.initials, size=36\)\s+if c.network != "matrix"\s+NetworkBadge\(network=c.network, identifier=`merge-network-\$\{c.id\}`\)/);
 });

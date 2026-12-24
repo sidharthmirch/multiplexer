@@ -1877,7 +1877,7 @@ component Multiplexer
         // Merge Chats' sheet (merge.contract).
         if e.name == "editMerge"
           EditMergeSheet(appearance=appearance, route=`${e.id}`, chats=editMergeChoices, defaultRoom=mergeDefault, defaultChanged=mergeDefaultChanged, always=mergeAlways,
-            saving=pending(mergeEdited), chooseDefault=chooseMergeDefault, toggleAlways=toggleMergeAlways, close=closeMergeSheet, save=saveMergeEdit)
+            alwaysInitial=mergeAlwaysInitial, saving=pending(mergeEdited), chooseDefault=chooseMergeDefault, toggleAlways=toggleMergeAlways, close=closeMergeSheet, save=saveMergeEdit)
         if e.name == "merge"
           MergeSheet(appearance=appearance, route=`${e.id}`, chats=mergeCandidates, suggestions=mergeSuggestionsShown, picked=mergePicked, name=mergeName, defaultRoom=mergeDefault,
             query=mergeQuery, saving=pending(merged), pickSuggestion=pickMergeSuggestion, typeName=typeMergeName, typeQuery=typeMergeQuery, toggle=toggleMergePick,

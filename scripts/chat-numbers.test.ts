@@ -94,6 +94,18 @@ struct Payload {
         let decodedWhoami = try JSONDecoder().decode(ConversationWhoami.self, from: whoamiJSON)
         let extracted = decodedWhoami.whatsappProfileNames()
         precondition(extracted == ["whatsapp:" + a: "Personal"])
+        let embedded = try JSONDecoder().decode(ConversationWhoami.self, from: Data("""
+        {"network":{"displayname":"WhatsApp","network_id":"whatsapp"},"logins":[
+            {"id":"111","name":"Work +14155550101","profile":{"name":"Alex"}},
+            {"id":"222","profile":{"name":"Personal +1 (650) 555-0101"}},
+            {"id":"333","name":"+123"}
+        ]}
+        """.utf8))
+        let maskedLabels = ["Alex (Work ··55550101)", "Personal ··05550101", "+123"]
+        precondition(embedded.connections().map(\\.label) == maskedLabels)
+        let bridgeBase = URL(string: "https://example.org/whatsapp")!
+        precondition(embedded.sources(base: bridgeBase).map(\\.account.name) == maskedLabels.map { "WhatsApp: " + $0 })
+
         let signalWhoami = try JSONDecoder().decode(ConversationWhoami.self, from: Data("""
         {"network":{"displayname":"signal","network_id":"signal"},"logins":[{"id":"sig","profile":{"name":"Ignored"}}]}
         """.utf8))
@@ -241,7 +253,7 @@ struct Payload {
     const binary = join(dir, 'checks');
     const core = join(import.meta.dir, '../matrix-core/Sources/MatrixCore');
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', file,
-      join(core, 'RoomSummary.swift'), join(core, 'RoomName.swift'), join(core, 'PhoneNumber.swift'),
+      join(core, 'RoomSummary.swift'), join(core, 'RoomName.swift'), join(core, 'PhoneNumber.swift'), join(core, 'NumberMask.swift'),
       join(core, 'BridgeConnections.swift'), join(core, 'SavedSession.swift'), join(core, 'RoomNetwork.swift'), '-o', binary]);
     expect(compile.exitCode, compile.stderr.toString()).toBe(0);
     const run = Bun.spawnSync([binary, join(dir, 'cache.json')], { timeout: 5000 });

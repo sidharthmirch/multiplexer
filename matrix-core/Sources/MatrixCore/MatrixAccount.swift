@@ -37,7 +37,10 @@ public final class MatrixAccount: @unchecked Sendable {
     let roomKinds: RoomKinds
     /// Cached WhatsApp `whoami` push names for multi-number labels (Conversations.swift).
     let whoamiNames: WhoamiNames
-    let bridgeHealth = BridgeHealth()
+    private let bridgeHealth = BridgeHealth()
+    private var bridgeHealthForeground = false
+    private var bridgeHealthNetworks: Set<String> = []
+    private var bridgeHealthPoller: Task<Void, Never>?
     /// This account's messages that a bridge reported as delivered (Deliveries.swift).
     let deliveries: Deliveries
     let accountDataWatch = AccountDataWatch()
@@ -70,6 +73,11 @@ public final class MatrixAccount: @unchecked Sendable {
         deliveries = Deliveries(file: storeDirectory.appendingPathComponent("delivered-messages.json"))
         // a photo or file on its way tells how much of it is uploaded (`Message.uploadProgress`).
         client.enableSendQueueUploadProgress(enable: true)
+    }
+
+    deinit {
+        bridgeHealthPoller?.cancel()
+        bridgeHealth.cancelRefresh()
     }
 
     /// Signs in with a user name and password. `homeserver` is a server name
@@ -297,12 +305,9 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillNumbers(&rooms)
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
-        let chatNetworks = Set(rooms.map(\.network)).subtracting(["matrix"])
-        if !chatNetworks.isEmpty {
-            bridgeHealth.refresh(chatNetworks: chatNetworks, fetch: { [weak self] in
-                guard let session = try? self?.savedSession() else { return nil }
-                return await ConversationHTTP(saved: session).connections()
-            }, done: { [weak self] in self?.notify(.rooms) })
+        lock.withLock {
+            bridgeHealthNetworks = Set(rooms.map(\.network)).subtracting([RoomNetwork.matrix])
+            updateBridgeHealthPoller()
         }
         if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
             whoamiNames.refresh(fetch: { [weak self] in
@@ -314,6 +319,45 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillChatStates(&rooms)
         lock.withLock { lastRooms = rooms }
         return rooms
+    }
+
+    public func setBridgeHealthForeground(_ foreground: Bool) {
+        lock.withLock {
+            bridgeHealthForeground = foreground
+            updateBridgeHealthPoller()
+        }
+    }
+
+    /// Called with the account lock held.
+    private func updateBridgeHealthPoller() {
+        guard !signingOut, bridgeHealthForeground, !bridgeHealthNetworks.isEmpty else {
+            bridgeHealthPoller?.cancel()
+            bridgeHealthPoller = nil
+            bridgeHealth.cancelRefresh()
+            return
+        }
+        guard bridgeHealthPoller == nil else { return }
+        bridgeHealthPoller = Task { [weak self] in
+            while !Task.isCancelled {
+                if let refresh = self?.refreshBridgeHealthIfNeeded() {
+                    await refresh.value
+                    // A foreground return can join a cancelled request that is still finishing.
+                    if refresh.isCancelled { continue }
+                }
+                do { try await Task.sleep(for: .seconds(BridgeHealth.freshness)) }
+                catch { return }
+            }
+        }
+    }
+
+    private func refreshBridgeHealthIfNeeded() -> Task<Void, Never>? {
+        lock.withLock {
+            guard !Task.isCancelled, !signingOut, bridgeHealthForeground, !bridgeHealthNetworks.isEmpty else { return nil }
+            return bridgeHealth.refresh(chatNetworks: bridgeHealthNetworks, fetch: { [weak self] in
+                guard let session = try? self?.savedSession() else { return nil }
+                return await ConversationHTTP(saved: session).connections()
+            }, done: { [weak self] in self?.notify(.rooms) })
+        }
     }
 
     public func connectionIssues() -> [BridgeConnection] {
@@ -629,6 +673,7 @@ public final class MatrixAccount: @unchecked Sendable {
         if lock.withLock({ heldByTests }) { closeOpenedForTests(); return }
         let start = lock.withLock {
             signingOut = true
+            updateBridgeHealthPoller()
             changeHandler = nil
             return syncStart
         }
