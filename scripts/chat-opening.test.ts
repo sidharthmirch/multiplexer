@@ -24,18 +24,23 @@ ${readFileSync(join(core, 'RoomKinds.swift'), 'utf8').split('extension MatrixAcc
 public struct RoomSummary {}
 public struct Message: Sendable, WindowRow {
     let id: String
+    var eventId: String { id }
     public var windowId: String { id }
     public var windowBytes: Int { MessageWindow.bytes(texts: [id]) }
 }
 struct Timeline {
+    func paginateBackwards(numEvents: UInt16) async throws -> Bool { true }
     func fetchDetailsForEvent(eventId: String) async throws {}
 }
-struct TaskHandle {}
+struct TaskHandle { func cancel() {} }
 final class TimelineItems {
     var since = 0, resetCount = 0, reads = 0, snapshots = 0
     let names = 0, reachesCut = false
     var rows = (1...21).map { Message(id: String($0)) }
     func newestForPreview() -> Message? { rows.last }
+    var onSettle: (() -> Void)?
+    func settle(quiet: TimeInterval = 0, limit: TimeInterval = 0) async { onSettle?() }
+    func containsEvent(_ id: String) -> Bool { rows.contains { $0.id == id } }
     func missingQuotes() -> [String] { [] }
     func messages() -> [Message] { reads += 1; return rows }
     func snapshot() -> (messages: [Message], resets: Int, reachesCut: Bool) {
@@ -48,9 +53,7 @@ final class TimelineItems {
         snapshots = 0
     }
 }
-${slice('final class LiveTimeline:', '    /// Pages back until the timeline holds at least')}
-    func pageBack(until: Int, quiet: TimeInterval) async throws { fatalError("already full") }
-}
+${slice('final class LiveTimeline:', "/// A timeline's items, kept current")}
 public final class MatrixAccount: @unchecked Sendable {
     let roomKinds = RoomKinds(file: nil)
     func openingFeatures(roomId: String) async -> BridgedChat? { nil }
@@ -98,10 +101,33 @@ public final class MatrixAccount: @unchecked Sendable {
         account.revealOlder = true
         let older = try await account.opening(roomId: "room", limit: 20)
         precondition(older.firstUnread == "1" && older.messages.first?.id == "1")
+
+        let live = account.ready!
+        account.unread = false
+        account.items.rows = (0..<1800).map { Message(id: String($0)) }
+        live.show(last: 400)
+        try await live.showOlder(20)
+        let detached = try await account.opening(roomId: "room", limit: 20)
+        precondition(!detached.atEnd && detached.messages.first?.id == "1380")
+        account.items.rows.append(Message(id: "1800"))
+        let stable = try await account.opening(roomId: "room", limit: 20)
+        precondition(stable.messages.last?.id == detached.messages.last?.id)
+        let id = try await live.show(event: "800", context: 5, limit: 1000)
+        let jump = try await account.opening(roomId: "room", limit: 20)
+        precondition(!jump.atEnd && jump.messages[200].id == id && id == "800")
+        for _ in 0..<30 { try await live.showOlder(20) }
+        account.items.onSettle = {
+            account.items.onSettle = nil
+            account.items.rows.insert(Message(id: "earlier"), at: 0)
+            precondition(live.showLatest())
+        }
+        try await live.showOlder(20)
+        let latest = try await account.opening(roomId: "room", limit: 20)
+        precondition(latest.atEnd && !latest.atStart && latest.messages.last?.id == "1800")
     }
 }
 `);
-    execFileSync('swiftc', ['-D', 'MATRIX_CORE_PURE_TESTS', fixture, join(core, 'ChatOpening.swift'), join(core, 'MessageWindow.swift'), '-o', binary]);
+    execFileSync('swiftc', ['-D', 'MATRIX_CORE_PURE_TESTS', fixture, join(core, 'TimelineJump.swift'), join(core, 'ChatOpening.swift'), join(core, 'MessageWindow.swift'), '-o', binary]);
     const counts = execFileSync(binary, { encoding: 'utf8', timeout: 5000 }).trim().split('\n');
     // messages() and snapshot() calls, separately, for first, settled and unread opens.
     expect(counts).toEqual(['2 1', '0 1', '1 1']);

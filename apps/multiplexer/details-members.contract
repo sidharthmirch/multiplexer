@@ -112,7 +112,24 @@ members Multiplexer
   // to the very end, as far as the transcript scrolls: past the last row's own bottom by the list's
   // padding under the composer and, with the keyboard up, its inset. block="end" stopped the last
   // row at the list's edge, behind the composer. The offset is clamped to the scroll range.
+  state latestVisit = ""
+  task latestLanded when latestVisit != "" and latestVisit == roomVisit and threadShown and thread.atEnd
+    after(1, finishLatest)
+  task latestFailed when latestVisit != "" and not pending(latest) and (failed(latest) or (failed(thread) and not pending(thread)))
+    after(1, clearLatest)
+  action clearLatest
+    latestVisit = ""
   action jumpToEnd
+    if thread.atEnd
+      finishLatest()
+    else
+      latestVisit = roomVisit
+      olderVisit = ""
+      olderFirst = ""
+      olderAsked = ""
+      send latest = loadLatestMessages(openRoom)
+  action finishLatest
+    latestVisit = ""
     scrollIntoView("transcript", lastKey, offset=1000000, behavior="smooth")
   // a tap on a video's poster plays it full screen, zooming out of the poster.
   action showVideo(id: string)

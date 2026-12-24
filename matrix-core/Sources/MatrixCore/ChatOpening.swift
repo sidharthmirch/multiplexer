@@ -12,9 +12,8 @@ public struct ChatOpening: Sendable {
     public var settling: Bool
     /// Edit and delete time windows (seconds) from `com.beeper.room_features`, nil until known.
     public var limits: RoomLimits? = nil
-    /// The oldest messages are left out to bound the answer (MessageWindow.swift): the chat is not
-    /// at its start, and it asks for no older ones.
-    public var capped: Bool = false
+    /// False while anchored in history, with newer messages outside the page.
+    public var atEnd: Bool = true
 }
 
 extension MatrixAccount {
@@ -38,14 +37,14 @@ extension MatrixAccount {
         if live.isFilling {
             let firstUnread = try? await firstUnread(roomId: roomId, pageBack: false, timeout: timeout)
             let now = try await messagesNow(roomId: roomId, limit: limit, timeout: timeout, windowed: true)
-            return ChatOpening(messages: now.messages, firstUnread: MessageWindow.firstUnread(firstUnread ?? nil, in: now.messages, capped: now.capped),
-                               atStart: false, settling: true, limits: roomKinds.limits(roomId), capped: now.capped)
+            return ChatOpening(messages: now.messages, firstUnread: MessageWindow.firstUnread(firstUnread ?? nil, in: now.messages, capped: true),
+                               atStart: false, settling: true, limits: roomKinds.limits(roomId), atEnd: now.atEnd)
         }
         // first, as it may page the chat back to it: the messages then hold it.
         let firstUnread = try? await firstUnread(roomId: roomId, timeout: timeout)
         await live.waitForFill()
         let page = await pageNow(live, roomId: roomId, limit: limit, windowed: true)
-        return ChatOpening(messages: page.messages, firstUnread: MessageWindow.firstUnread(firstUnread ?? nil, in: page.messages, capped: page.capped),
-                           atStart: page.atStart, settling: false, limits: roomKinds.limits(roomId), capped: page.capped)
+        return ChatOpening(messages: page.messages, firstUnread: MessageWindow.firstUnread(firstUnread ?? nil, in: page.messages, capped: true),
+                           atStart: page.atStart, settling: false, limits: roomKinds.limits(roomId), atEnd: page.atEnd)
     }
 }

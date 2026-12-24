@@ -113,34 +113,76 @@ final class MessageWindowTests: XCTestCase {
         XCTAssertEqual(MessageWindow.firstUnread("m100", in: all, capped: false), "m100")
     }
 
-    func testAJumpInsideTheBudgetMovesTheWindowTopToIt() {
-        let all = rows(1_800)
-        // the window holds m1500...m1799; a jump to m1450 (context 10) starts at m1440, within 400 rows.
-        let window = MessageWindow.trim(all)
-        let jump = MessageWindow.jump(all, start: 1_440, target: 1_450, floorId: window.newFloor)
-        XCTAssertTrue(jump.fits)
-        XCTAssertEqual(jump.floorId, "m1440")
-        let shown = MessageWindow.trim(Array(all[1_440...]), floorId: jump.floorId)
-        XCTAssertTrue(shown.rows.contains { $0.id == "m1450" })
-        XCTAssertEqual(shown.rows.first?.id, "m1440")
-        XCTAssertEqual(shown.rows.last, all.last)
-        // a target the window already keeps leaves its top alone.
-        let kept = MessageWindow.jump(all, start: 1_690, target: 1_700, floorId: window.newFloor)
-        XCTAssertTrue(kept.fits)
-        XCTAssertEqual(kept.floorId, "m1500")
+    private func checkSliding(_ all: [Row]) throws {
+        var cursor = MessageWindow.Cursor()
+        var page = cursor.page(all, atStart: true)
+        XCTAssertTrue(page.atEnd)
+        XCTAssertFalse(page.atStart)
+        XCTAssertEqual(page.messages.last, all.last)
+        var top = try XCTUnwrap(all.firstIndex(of: XCTUnwrap(page.messages.first)))
+        while top > 0 {
+            cursor.older(all, before: top, count: 20)
+            page = cursor.page(all, atStart: true)
+            let next = try XCTUnwrap(all.firstIndex(of: XCTUnwrap(page.messages.first)))
+            guard next < top else { return XCTFail("No progress at \(top)") }
+            XCTAssertTrue(page.messages.contains(all[top - 1]))
+            XCTAssertLessThanOrEqual(page.messages.count, 400)
+            XCTAssertLessThanOrEqual(page.messages.reduce(0) { $0 + $1.windowBytes }, 800_000)
+            XCTAssertEqual(page.atStart, next == 0)
+            top = next
+        }
+        XCTAssertTrue(page.atStart)
+        XCTAssertFalse(page.atEnd)
+        XCTAssertEqual(cursor.page(all + rows(1, from: all.count), atStart: true).messages, page.messages)
+        cursor = MessageWindow.Cursor()
+        let latest = cursor.page(all, atStart: true)
+        XCTAssertTrue(latest.atEnd)
+        XCTAssertFalse(latest.atStart)
+        XCTAssertEqual(latest.messages.last, all.last)
     }
 
-    func testAJumpBeyondTheBudgetIsTooFarBack() {
+    func testSlideToStartAndReturn() throws { try checkSliding(rows(1_800)) }
+
+    func testHeavyPagesDoNotSkipRows() throws {
+        try checkSliding(rows(100, body: String(repeating: "x", count: 60_000)))
+    }
+
+    func testJumpWithinAndBeyondLiveWindow() {
         let all = rows(1_800)
-        let window = MessageWindow.trim(all)
-        // 600 rows back is more than the 300 the window trims to: it would be cut out.
-        let far = MessageWindow.jump(all, start: 1_190, target: 1_200, floorId: window.newFloor)
-        XCTAssertFalse(far.fits)
-        XCTAssertEqual(far.floorId, window.newFloor)
-        // the byte budget too: huge rows put a target in reach by count but not by size.
-        let heavy = rows(400, body: String(repeating: "x", count: 60_000))
-        let bytes = MessageWindow.jump(heavy, start: 0, target: 5, floorId: nil)
-        XCTAssertFalse(bytes.fits)
+        var cursor = MessageWindow.Cursor()
+        cursor.jump(all, target: 1_450, context: 10)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all[1440...]))
+        cursor.jump(all, target: 1_700, context: 10)
+        XCTAssertEqual(cursor.first, "m1440")
+        cursor.jump(all, target: 799, context: 5)
+        let page = cursor.page(all, atStart: true)
+        XCTAssertFalse(page.atEnd)
+        XCTAssertEqual(page.messages, Array(all[599..<999]))
+        XCTAssertLessThanOrEqual(page.messages.reduce(0) { $0 + $1.windowBytes }, 800_000)
+        XCTAssertEqual(cursor.page(all + rows(1, from: 1800), atStart: true).messages, page.messages)
+    }
+
+    func testHugeTargetStaysAlone() {
+        let huge = Row(id: "huge", body: String(repeating: "x", count: 900_000))
+        let all = rows(5) + [huge] + rows(3, from: 6)
+        var cursor = MessageWindow.Cursor()
+        cursor.jump(all, target: 5, context: 5)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, [huge])
+        cursor.older(all, before: 6, count: 20)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, [huge])
+    }
+
+    func testEscapedBodiesFitTheWireBudget() throws {
+        let all = rows(30, body: String(repeating: "\u{1}\"\\", count: 10_000))
+        var cursor = MessageWindow.Cursor()
+        let live = cursor.page(all, atStart: true)
+        let top = try XCTUnwrap(all.firstIndex(of: XCTUnwrap(live.messages.first)))
+        cursor.older(all, before: top, count: 20)
+        let older = cursor.page(all, atStart: true)
+        for page in [live, older] {
+            let data = try JSONEncoder().encode(page.messages.map { ["id": $0.id, "body": $0.body] })
+            XCTAssertLessThanOrEqual(data.count, 800_000)
+        }
     }
 
     func testTheEstimateCoversTheSerializedRow() {
