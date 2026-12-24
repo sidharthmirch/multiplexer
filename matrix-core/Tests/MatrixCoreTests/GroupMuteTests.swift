@@ -202,3 +202,59 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertEqual(url.absoluteString, "https://example.org/proxy/_matrix/client/v3/pushrules/global/override/%21a%3F%23%25%3Ahost?after=a%2Bb%2Fc%26d")
     }
 }
+
+extension GroupMuteTests {
+    func testNewScopeMemberAndStableRefresh() throws {
+        for json in [#"{"number":{"whatsapp:123":{"mute":"muted"}}}"#,
+                     #"{"label":{"work":{"mute":"muted"}}}"#, #"{"space":{"home":{"mute":"muted"}}}"#] {
+            let sync = GroupMuteSync()
+            let target = try desired(json)
+            XCTAssertFalse(sync.observe(target)) // read-only drive
+            sync.enable()
+            XCTAssertTrue(sync.observe(.init()))
+            XCTAssertFalse(sync.observe(target)) // folded into first pass
+            XCTAssertTrue(sync.takeWork())
+            XCTAssertEqual(target.rooms.map(\.id), [G.prefix + "mention." + id, G.prefix + "room." + id])
+            let rules = try applying(G.plan(target, current: defaults), to: defaults)
+            XCTAssertTrue(G.plan(target, current: rules).isEmpty)
+            XCTAssertFalse(sync.observe(target))
+            XCTAssertFalse(sync.takeWork())
+            XCTAssertTrue(sync.observe(.init())) // left the scope
+            XCTAssertTrue(sync.takeWork())
+            XCTAssertFalse(sync.takeWork())
+            XCTAssertTrue(sync.observe(target)) // entered again
+        }
+    }
+
+    func testNoMutedScopesOrPendingCleanup() async throws {
+        let sync = GroupMuteSync()
+        sync.enable()
+        XCTAssertFalse(try ScopeSettings(json: #"{"label":{"work":{"mute":"unmuted"}}}"#).hasMutedScopes)
+        XCTAssertFalse(sync.observe(nil))
+        XCTAssertFalse(sync.retry())
+        do {
+            try await sync.reconcile { throw URLError(.timedOut) }
+            XCTFail("Expected a failed push-rule write")
+        } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+        XCTAssertTrue(sync.retry())
+        XCTAssertTrue(sync.takeWork())
+        try await sync.reconcile {}
+        XCTAssertFalse(sync.retry())
+        XCTAssertFalse(sync.takeWork())
+    }
+
+    func testSavedLabelSurvivesRefreshFailure() async throws {
+        let sync = GroupMuteSync()
+        sync.enable()
+        let labels = LabelStates()
+        try await labels.change(.membership("work", [id], true), fetch: {
+            var snapshot = LabelStore.Snapshot()
+            snapshot.legacy.labels = [ChatLabel(id: "work", name: "Work", roomIds: [])]
+            return snapshot
+        }, write: { _ in }, mark: {}, changed: {})
+        await sync.afterLabelSave { throw URLError(.notConnectedToInternet) }
+        let saved = try await labels.labels(fetch: { throw URLError(.notConnectedToInternet) })
+        XCTAssertEqual(saved.first?.roomIds, [id])
+        XCTAssertTrue(sync.retry())
+    }
+}

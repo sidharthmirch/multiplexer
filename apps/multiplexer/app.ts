@@ -726,6 +726,14 @@ const sources: Sources = {
   // Later's; a time not ahead is refused with problem "past".
   remindChat: async ([roomId, when], _store, _storage, native): Promise<Result<'remindChat'>> =>
     (await native!.later({ op: 'chat', roomId, action: 'remind', when })) as { ok: boolean; at: number; problem: string },
+  retryGroupMutes: async ([userId, visibility], _store, _storage, native): Promise<Result<'retryGroupMutes'>> => {
+    if (userId && visibility === 'visible') await native!.later({ op: 'retryGroupMutes' });
+    return { ok: true };
+  },
+  resetGroupMutes: async (_args, _store, _storage, native): Promise<Result<'resetGroupMutes'>> => {
+    await native!.later({ op: 'resetGroupMutes' });
+    return { ok: true };
+  },
   setScope: async ([kind, id, field, value], _store, _storage, native): Promise<Result<'setScope'>> => {
     await native!.later({ op: 'scope', kind, id, field, value });
     return { ok: true };

@@ -476,6 +476,8 @@ component Multiplexer
     every(30000, repairPush)
   mutation askedNotifications as shape NotificationStatus
   mutation pinned as shape Reply refreshes roomList
+  resource muteRetry = retryGroupMutes(session.userId, page.visibilityState) as shape Reply
+  mutation mutesReset as shape Reply refreshes roomList
   mutation scopeChanged as shape Reply queue refreshes roomList
   mutation changedChat as shape Reply queue refreshes roomList
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
@@ -869,6 +871,12 @@ component Multiplexer
   // the system permission was refused: only the iPhone's Settings can grant it again.
   action openNotificationSettings
     openURL("app-settings:")
+  action askResetGroupMutes
+    showModal("reset-group-mutes")
+
+  action confirmResetGroupMutes
+    send mutesReset = resetGroupMutes()
+
   action askSignOut
     showModal("sign-out")
   // drafts stay with the account that wrote them.
@@ -1959,6 +1967,7 @@ component Multiplexer
           LoginHelp(route=`${e.id}`, close=back)
         if e.name == "settings"
           SettingsScreen(contacts=phoneContacts, contactsBusy=pending(contactsChanged), contactsFailed=(failed(phoneContacts) or failed(contactsChanged)), toggleContacts=togglePhoneContacts, chooseAccent=chooseAccent, resetAccent=resetAccent, appearance=appearance, route=`${e.id}`, userId=session.userId, profile=profile, speed=voiceSpeed, chooseSpeed=chooseSpeed,
+            askResetGroupMutes=askResetGroupMutes, resettingMutes=pending(mutesReset), resetFailed=(failed(mutesReset) and not pending(mutesReset)),
             signOut=askSignOut, recovery=recovery, recoveryDraft=recoveryDraft, unlocking=pending(unlocked), refused=recoveryRefused,
             typeKey=typeRecoveryKey, unlock=unlockRecovery, largeText=viewport.accessibilityTextSize,
             notifications=notifications.state, messageNotifications=messageNotifications,
@@ -2701,6 +2710,12 @@ component Multiplexer
         text "The voice message could not be recorded. Try again." testId="voice-failed-text"
         button commandfor="voice-failed" command="close" testId="voice-failed-ok"
           text "OK"
+      dialog id="reset-group-mutes" role="alertdialog" aria-label="Reset Group Mutes?"
+        text "This clears Mux’s group mute settings and server push rules for networks, numbers, labels and spaces. Individual chat mutes stay in place."
+        button press=confirmResetGroupMutes destructive=true commandfor="reset-group-mutes" command="close" testId="reset-group-mutes-confirm"
+          text "Reset Group Mutes"
+        button commandfor="reset-group-mutes" command="close"
+          text "Cancel"
       dialog id="sign-out" role="alertdialog" aria-label="Sign Out?"
         text "This iPhone forgets your session. Your chats stay on the server."
         button press=signOut destructive=true commandfor="sign-out" command="close" testId="sign-out-confirm"

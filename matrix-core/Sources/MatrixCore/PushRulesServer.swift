@@ -83,14 +83,54 @@ extension MatrixAccount {
                                  user: try client.userId(), current: current)
     }
 
+    public func enableGroupMuteReconciliation() { groupMuteSync.enable() }
+
+    public func retryGroupMutes() {
+        if groupMuteSync.retry() { scheduleGroupMutes() }
+    }
+
+    // Coalesce bursts and serialize with explicit edits. Read the latest scopes
+    // and rooms inside the queue so a delayed pass cannot undo a reset.
+    func scheduleGroupMutes() {
+        Task { [weak self] in
+            while let self {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard self.groupMuteSync.takeWork() else { return }
+                do {
+                    try await self.chats.serially {
+                        try await self.applyGroupMutes(self.scopeSettings())
+                    }
+                } catch {
+                    self.groupMuteSync.record(success: false)
+                }
+            }
+        }
+    }
+
     func applyGroupMutes(_ settings: ScopeSettings) async throws {
-        let server = PushRulesServer(session: try savedSession())
-        let current = try await server.snapshot()
-        let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
-        try await server.apply(GroupMute.plan(desired, current: current.overrides))
+        try await groupMuteSync.reconcile {
+            let server = PushRulesServer(session: try savedSession())
+            let current = try await server.snapshot()
+            guard settings.hasMutedScopes else {
+                try await server.apply(GroupMute.clearGroupMutes(current.overrides))
+                return
+            }
+            let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
+            try await server.apply(GroupMute.plan(desired, current: current.overrides))
+        }
     }
 
     public func refreshGroupMutes(kind: String, deletedLabel: String? = nil) async throws {
+        if kind == "label" {
+            await groupMuteSync.afterLabelSave {
+                try await self.refreshScopes(kind: kind, deletedLabel: deletedLabel)
+            }
+        } else {
+            try await refreshScopes(kind: kind, deletedLabel: deletedLabel)
+        }
+    }
+
+    private func refreshScopes(kind: String, deletedLabel: String?) async throws {
         try await chats.serially {
             let stored = try await self.accountDataForChange(ScopeSettings.type)
             var settings = self.scopeStates.value(stored: try ScopeSettings(json: stored))
@@ -106,17 +146,16 @@ extension MatrixAccount {
 
     public func clearGroupMutes() async throws {
         try await chats.serially {
-            let server = PushRulesServer(session: try self.savedSession())
-            let current = try await server.snapshot()
             let stored = try await self.accountDataForChange(ScopeSettings.type)
-            let scopes = self.scopeStates.value(stored: try ScopeSettings(json: stored))
-            try await server.apply(GroupMute.clearGroupMutes(current.overrides))
+            var scopes = self.scopeStates.value(stored: try ScopeSettings(json: stored))
             if scopes.hasMutes {
                 let json = try scopes.clearingMutes()
                 try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
-                self.scopeStates.wrote(try ScopeSettings(json: json))
+                scopes = try ScopeSettings(json: json)
+                self.scopeStates.wrote(scopes)
             }
-            self.notify(.rooms)
+            defer { self.notify(.rooms) }
+            try await self.applyGroupMutes(scopes)
         }
     }
 }

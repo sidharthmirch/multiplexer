@@ -486,3 +486,25 @@ test('channel posts omit the byline without hiding group members or changing sen
   expect(mixed.messages[0].sender).toBe(post.sender);
   expect(mixed.messages.map(m => m.showName)).toEqual([false, true]);
 });
+
+test('group mute reset requires confirmation and foreground retry skips hidden or signed-out sessions', async () => {
+  const settings = await Bun.file(import.meta.dir + '/settings.contract').text();
+  const app = await Bun.file(import.meta.dir + '/app.contract').text();
+  const bridge = await Bun.file(import.meta.dir + '/modules/apple/Matrix.swift').text();
+  expect(settings).toContain('press=askResetGroupMutes destructive=true');
+  expect(settings).toContain('text "Reset Group Mutes"');
+  expect(app).toContain('showModal("reset-group-mutes")');
+  expect(app).toContain('press=confirmResetGroupMutes destructive=true commandfor="reset-group-mutes"');
+  expect(app).toContain('send mutesReset = resetGroupMutes()');
+  expect(bridge.split('case "clearGroupMutes", "resetGroupMutes":')[1].split('case "scope":')[0])
+    .toMatch(/guard try sendsReadReceipts\(account\)[\s\S]*try await account.clearGroupMutes\(\)/);
+  const calls: unknown[] = [];
+  const native = { later: async (request: unknown) => { calls.push(request); } };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('retryGroupMutes', ['', 'visible'], ...params);
+  await answer('retryGroupMutes', ['user', 'hidden'], ...params);
+  expect(calls).toEqual([]);
+  await answer('retryGroupMutes', ['user', 'visible'], ...params);
+  await answer('resetGroupMutes', [], ...params);
+  expect(calls).toEqual([{ op: 'retryGroupMutes' }, { op: 'resetGroupMutes' }]);
+});

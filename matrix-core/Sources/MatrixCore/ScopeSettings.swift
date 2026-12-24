@@ -65,6 +65,10 @@ public struct ScopeSettings: Sendable {
         rules[kind]?.values.contains { $0.mute != nil } == true
     }
 
+    var hasMutedScopes: Bool {
+        ["network", "number", "space", "label"].contains { rules[$0]?.values.contains { $0.mute == .muted } == true }
+    }
+
     var hasMutes: Bool { ["network", "number", "space", "label"].contains(where: hasMute) }
 
     func changing(kind: String, id: String, field: String, value: String?) throws -> String {

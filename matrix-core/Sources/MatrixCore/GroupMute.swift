@@ -225,3 +225,71 @@ enum GroupMute {
         return ops
     }
 }
+
+// Per account. Only the app opts in, after checking its drive mutation policy.
+// Compare effective rule membership, independent of room recency or unread counts.
+final class GroupMuteSync: @unchecked Sendable {
+    private let lock = NSLock()
+    private var enabled = false
+    private var membership: Set<String>?
+    private var groupMutePendingRetry = false
+    private var running = false
+    private var dirty = false
+
+    func enable() { lock.withLock { enabled = true } }
+
+    func observe(_ desired: GroupMute.Desired?) -> Bool {
+        lock.withLock {
+            guard enabled else { return false }
+            let next = desired.map { group in
+                Set((group.rooms + group.networks + group.exceptions.flatMap { $0 } +
+                     group.notifications.flatMap { $0 }).map(\.id))
+            }
+            guard next != membership else { return false }
+            membership = next
+            return enqueue()
+        }
+    }
+
+    func retry() -> Bool {
+        lock.withLock { enabled && groupMutePendingRetry && enqueue() }
+    }
+
+    private func enqueue() -> Bool {
+        dirty = true
+        guard !running else { return false }
+        running = true
+        return true
+    }
+
+    func takeWork() -> Bool {
+        lock.withLock {
+            guard dirty else { running = false; return false }
+            dirty = false
+            return true
+        }
+    }
+
+    func reconcile(_ apply: () async throws -> Void) async throws {
+        do {
+            try await apply()
+            record(success: true)
+        } catch {
+            record(success: false)
+            throw error
+        }
+    }
+
+    func record(success: Bool) {
+        lock.withLock { groupMutePendingRetry = !success }
+    }
+
+    // The label mutation has already committed. Its caller must not retry it.
+    func afterLabelSave(_ refresh: () async throws -> Void) async {
+        do { try await refresh() }
+        catch {
+            record(success: false)
+            NSLog("Label saved. Group mute refresh failed and will retry on foreground.")
+        }
+    }
+}

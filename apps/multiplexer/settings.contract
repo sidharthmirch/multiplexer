@@ -55,6 +55,9 @@ component SettingsScreen
     resetAccent: action
     speed: number
     chooseSpeed: action
+    askResetGroupMutes: action
+    resettingMutes: bool
+    resetFailed: bool
     signOut: action
     // the account's recovery, the key typed, and what entering it did.
     recovery: Recovery
@@ -215,6 +218,13 @@ component SettingsScreen
                   : "Recovery is off for this account: messages sent before this iPhone signed in stay unreadable in encrypted chats."))
                 color=(refused != "" and recovery.status == "key" ? "-exact-system-red" : "-exact-secondary-label") testId="recovery-footer"
         if userId != ""
+          section
+            row
+              button press=askResetGroupMutes destructive=true disabled=resettingMutes testId="reset-group-mutes" flex=1
+                text "Reset Group Mutes"
+            footer
+              text (resetFailed ? "Couldn’t finish resetting group mutes. Try again." : "Individual chat mutes stay in place.")
+                color=(resetFailed ? "-exact-system-red" : "-exact-secondary-label")
           section
             row
               button press=signOut destructive=true testId="sign-out" flex=1
