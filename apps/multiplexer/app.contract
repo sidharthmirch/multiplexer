@@ -348,6 +348,8 @@ fn chooseLabel(r: Room): string = [r.name].concat([r.numberLabel].filter(n => n 
 fn separateTimes(a: number, b: number, offset: number): bool = b - a > 3600000 or dayNumber(a, offset) != dayNumber(b, offset)
 // leave the curved connector beside a reply on the same side as its parent.
 fn replyInset(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and m.replyOwn == m.isOwn and not m.isDeleted and not m.waitingForKey ? 54 : 0
+// your quoted message's connector reaches 50 in from the right: end another sender's name before it.
+fn replyNameEnd(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and m.replyOwn and not m.isOwn and not m.isDeleted and not m.waitingForKey ? 54 : 0
 fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo" : (m.isVideo ? "Video" : (m.isSticker ? "Sticker" : (m.isFile ? m.fileName : (m.isAudio ? "Voice message" : "")))))
 // a chat's composer: the one touched in this launch, else the draft kept in the account's store
 // (saved, once it is this chat's), else an empty one.
@@ -2160,7 +2162,7 @@ component Multiplexer
                               outgoing=m.replyOwn, group=thread.group, adjacent=(m.replyAdjacent and not m.startsGroup), sameSide=(m.replyOwn == m.isOwn),
                               press=showReplies(m.replyEvent, m.replyName, m.replyBody), message=m.id)
                           if m.showName
-                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=(thread.group ? 50 + replyInset(m) : 14)
+                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=(thread.group ? 50 + replyInset(m) : 14) padding-right=replyNameEnd(m)
                               margin-bottom=2 overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           // in a group, the sender's picture sits beside the last bubble of their run.
                           row position="relative" max-width="80%" min-width=0
