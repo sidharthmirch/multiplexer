@@ -317,9 +317,6 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
 type Native = NonNullable<Parameters<Answer>[4]>;
 const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
-let previewRoom = '';
-const roomLinks = new Set<string>();
-const roomPending = new Set<string>();
 type ThreadVisit = { roomId: string; needsLatest: boolean; latest?: Promise<unknown> };
 const showingLive = new Map<string, ThreadVisit>();
 const threadGenerations = new Map<string, number>();
@@ -337,9 +334,6 @@ function useStore(store: string) {
   latestRoomSnapshot = ++roomRequest;
   threadCopies.clear();
   cards.clear();
-  previewRoom = '';
-  roomLinks.clear();
-  roomPending.clear();
   showingLive.clear();
   threadGenerations.clear();
   inFlightThreads.clear();
@@ -1016,49 +1010,26 @@ const sources: Sources = {
     }
     return { ok: true };
   },
-  // link previews (R11): fetch visible links missing a ready preview on the phone, and keep this
-  // room's fetched ready previews so completing a fetch updates rows without reloading the chat.
-  loadLinkPreviews: async ([roomId, fetch], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
-    if (!native?.available || roomId === '') {
-      if (roomId === '') {
-        previewRoom = '';
-        roomLinks.clear();
-        roomPending.clear();
-      }
-      return { items: [] };
-    }
-    if (roomId !== previewRoom) {
-      previewRoom = roomId;
-      roomLinks.clear();
-      roomPending.clear();
-    }
+  // link previews (R11): `fetch`, the links on screen, are fetched on the phone when no preview is
+  // kept; `known`, the loaded messages' links without a ready card (the view's), answer their ready
+  // previews, so a card fetched on screen stays after it scrolls away and a completed fetch updates rows
+  // without reloading the chat. Nothing here outlives the call (Exact 3 gives each call a fresh
+  // realm): `cards` only spares native lookups, and an off-screen link is checked until it is known.
+  loadLinkPreviews: async ([roomId, fetch, known], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
+    if (!native?.available || roomId === '') return { items: [] };
     const visible = [...new Set(fetch.filter((u) => u !== ''))];
-    for (const u of visible) roomLinks.add(u);
-    const readyItems = () => [...roomLinks].map((u) => cards.get(u)).filter((c): c is Card => c?.state === 'ready');
+    const links = [...new Set([...known, ...visible].filter((u) => u !== ''))];
+    const readyItems = () => links.map((u) => cards.get(u)).filter((c): c is Card => c?.state === 'ready');
     const missingVisible = visible.filter((u) => cards.get(u)?.state !== 'ready');
-    const checkPending = [...roomPending].filter((u) => cards.get(u)?.state !== 'ready' && !missingVisible.includes(u));
-    const known = [...missingVisible, ...checkPending];
-    if (known.length === 0) return { items: readyItems() };
+    const offscreen = links.filter((u) => !cards.has(u) && !visible.includes(u));
+    const asked = [...missingVisible, ...offscreen];
+    if (asked.length === 0) return { items: readyItems() };
     native.watch('links');
-    for (const u of missingVisible) {
-      if (!cards.has(u)) roomPending.add(u);
-    }
     const store = snapshotStore;
-    const answer = (await native.later({ op: 'linkPreviews', known, fetch: missingVisible })) as Result<'loadLinkPreviews'>;
+    const answer = (await native.later({ op: 'linkPreviews', known: asked, fetch: missingVisible })) as Result<'loadLinkPreviews'>;
     if (store !== snapshotStore) throw new Error('session changed');
-    const returned = new Set<string>();
-    for (const c of answer.items) {
-      cards.set(c.url, c);
-      returned.add(c.url);
-      if (roomId === previewRoom) roomPending.delete(c.url);
-    }
-    if (roomId === previewRoom) {
-      for (const u of missingVisible) {
-        if (!returned.has(u)) roomPending.add(u);
-      }
-      return { items: readyItems() };
-    }
-    return { items: answer.items.filter((c) => c.state === 'ready') };
+    for (const c of answer.items) cards.set(c.url, c);
+    return { items: readyItems() };
   },
   clearChatNotifications: async ([owner, roomId, visible, , reading], _store, _storage, native): Promise<Result<'clearChatNotifications'>> => {
     if (!native?.available) return { count: 0 };
