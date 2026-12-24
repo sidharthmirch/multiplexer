@@ -118,11 +118,10 @@ final class MessageWindowTests: XCTestCase {
     func testFirstUnreadInsideAndOlderThanTheWindow() {
         let all = rows(1_800)
         let window = MessageWindow.trim(all)
-        XCTAssertEqual(MessageWindow.firstUnread("m1700", in: window.rows, capped: window.capped), "m1700")
-        XCTAssertNil(MessageWindow.firstUnread("m100", in: window.rows, capped: window.capped))
-        XCTAssertNil(MessageWindow.firstUnread(nil, in: window.rows, capped: window.capped))
-        // uncapped: an answer's line is left to its owner.
-        XCTAssertEqual(MessageWindow.firstUnread("m100", in: all, capped: false), "m100")
+        XCTAssertEqual(MessageWindow.firstUnread("m1700", in: window.rows), "m1700")
+        XCTAssertNil(MessageWindow.firstUnread("m100", in: window.rows))
+        XCTAssertNil(MessageWindow.firstUnread(nil, in: window.rows))
+        XCTAssertEqual(MessageWindow.firstUnread("m100", in: all), "m100")
     }
 
     private func checkSliding(_ all: [Row]) throws {

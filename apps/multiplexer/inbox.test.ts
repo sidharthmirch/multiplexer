@@ -542,7 +542,7 @@ test('group mute reset requires confirmation and foreground retry skips hidden o
   expect(app).toContain('showModal("reset-group-mutes")');
   expect(app).toContain('press=confirmResetGroupMutes destructive=true commandfor="reset-group-mutes"');
   expect(app).toContain('send mutesReset = resetGroupMutes()');
-  expect(bridge.split('case "clearGroupMutes", "resetGroupMutes":')[1].split('case "scope":')[0])
+  expect(bridge.split('case "resetGroupMutes":')[1].split('case "scope":')[0])
     .toMatch(/guard try sendsReadReceipts\(account\)[\s\S]*try await account.clearGroupMutes\(\)/);
   const calls: unknown[] = [];
   const native = { later: async (request: unknown) => { calls.push(request); } };

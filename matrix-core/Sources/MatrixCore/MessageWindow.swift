@@ -33,10 +33,9 @@ public enum MessageWindow {
         return size
     }
 
-    /// A "New" line older than a capped window's first row has no place in it: nil, so the chat does
-    /// not page back to it again (the app shows no line for ""). Kept as it is when nothing is cut.
-    public static func firstUnread<Row: WindowRow>(_ id: String?, in rows: [Row], capped: Bool) -> String? {
-        guard capped, let id else { return id }
+    /// Show the "New" line only when its row is in the page.
+    public static func firstUnread<Row: WindowRow>(_ id: String?, in rows: [Row]) -> String? {
+        guard let id else { return nil }
         return rows.contains { $0.windowId == id } ? id : nil
     }
 

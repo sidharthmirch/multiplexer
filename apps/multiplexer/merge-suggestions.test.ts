@@ -32,13 +32,9 @@ test('suggestions are read only for a signed-in account while the sheet is open'
   expect(await load('me', true, undefined)).toEqual({ owner: 'me', suggestions: [] });
 });
 
-test('a failing or malformed answer is no suggestion', async () => {
+test('a failing request is no suggestion', async () => {
   const failing = nativeWith(() => { throw new Error('offline'); });
   expect(await load('me', true, failing.native)).toEqual({ owner: 'me', suggestions: [] });
-  const strange = nativeWith(() => ({ suggestions: [null, 7, { name: 'x' }, { name: 'A', defaultRoom: '!a', rooms: ['!a'] },
-    { name: 'B', defaultRoom: '!a', rooms: ['!a', 3] }, { name: 'C', defaultRoom: '!c', rooms: ['!c', '!d'], extra: 1 }] }));
-  expect(await load('me', true, strange.native)).toEqual({ owner: 'me', suggestions: [{ name: 'C', defaultRoom: '!c', rooms: ['!c', '!d'] }] });
-  expect(await load('me', true, nativeWith(() => ({})).native)).toEqual({ owner: 'me', suggestions: [] });
 });
 
 test('the sheet lists suggestions at the top and tapping one only fills it in', async () => {

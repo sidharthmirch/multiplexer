@@ -403,14 +403,7 @@ public final class MatrixAccount: @unchecked Sendable {
     public func messages(roomId: String, limit: Int, timeout: TimeInterval = 30) async throws -> [Message] {
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
         await live.waitForFill()
-        return try await messagesNow(roomId: roomId, limit: limit, timeout: timeout).messages
-    }
-
-    /// The messages the chat shows now, while its opening may still fill (`opening`).
-    func messagesNow(roomId: String, limit: Int, timeout: TimeInterval, windowed: Bool = false) async throws -> (messages: [Message], atEnd: Bool) {
-        let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
-        let page = await pageNow(live, roomId: roomId, limit: limit, windowed: windowed)
-        return (page.messages, page.atEnd)
+        return await pageNow(live, roomId: roomId, limit: limit).messages
     }
 
     /// `windowed`: the app's chat screen, whose answer is bounded (MessageWindow.swift); the

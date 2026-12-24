@@ -178,21 +178,12 @@ final class Matrix: ExactModule {
                                 "unread": inbox.unreadChats, "active": active, "visible": visible,
                                 "now": UInt64(Date().timeIntervalSince1970 * 1000)])
                 case "rooms":
-                    // The app asks for every scope. Keep narrowed answers for older callers.
                     let started = Date(), account = try await signedIn()
                     if try sendsReadReceipts(account) { account.enableGroupMuteReconciliation() }
-                    let network = request["network"] as? String ?? "", chosen = request["community"] as? String ?? ""
                     let filter = RoomFilter(rawValue: request["filter"] as? String ?? "") ?? .all
-                    let label = request["label"] as? String ?? ""
-                    let listRaw = request["list"] as? String ?? ""
-                    let all = !label.isEmpty
-                        ? try await account.labelInbox(id: label, filter: filter)
-                        : listRaw == "reminders"
-                        ? try await account.reminderList(filter: filter)
-                        : (listRaw.isEmpty || listRaw == "*"
-                            ? try await account.scopedInbox(filter: filter)
-                            : try await account.inbox(filter: filter, list: ChatList(rawValue: listRaw) ?? .inbox))
-                    let communities = await account.communities(among: all.chats)
+                    let inbox = try await account.scopedInbox(filter: filter)
+                    let rooms = inbox.chats
+                    let communities = await account.communities(among: rooms)
                     // The space graph already includes parent spaces and merged chats.
                     var spaces: [String: [String]] = [:]
                     for space in communities {
@@ -202,13 +193,10 @@ final class Matrix: ExactModule {
                     let hidden: Set<String>
                     if let settings {
                         let labels: [ChatLabel] = settings.usesLabels ? ((try? await account.labels()) ?? []) : []
-                        hidden = ScopeSettings.hiddenFromInbox(all.chats, settings: settings, labels: labels, spaces: spaces)
+                        hidden = ScopeSettings.hiddenFromInbox(rooms, settings: settings, labels: labels, spaces: spaces)
                     } else {
                         hidden = []
                     }
-                    let community = communities.first { $0.id == chosen }
-                    let inbox = community != nil ? all.on(community: community) : all.on(network: network.isEmpty ? nil : network)
-                    let rooms = inbox.chats
                     var connections: [[String: String]] = []
                     for issue in account.connectionIssues() {
                         for network in BridgeConnections.affectedChatNetworks(issue.network) {
@@ -237,7 +225,7 @@ final class Matrix: ExactModule {
                     let account = try await signedIn()
                     if try sendsReadReceipts(account) { account.retryGroupMutes() }
                     reply.send(["ok": true])
-                case "clearGroupMutes", "resetGroupMutes":
+                case "resetGroupMutes":
                     let account = try await signedIn()
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
                     try await account.clearGroupMutes()

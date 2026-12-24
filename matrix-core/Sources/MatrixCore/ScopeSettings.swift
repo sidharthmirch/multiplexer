@@ -167,10 +167,6 @@ extension MatrixAccount {
         return scopeStates.value(stored: try ScopeSettings(json: stored))
     }
 
-    public func setScope(kind: String, id: String, inbox: String) async throws {
-        try await setScope(kind: kind, id: id, field: "inbox", value: inbox)
-    }
-
     public func setScope(kind: String, id: String, field: String, value: String) async throws {
         guard ["network", "label", "space", "number"].contains(kind), !id.isEmpty,
               (field == "inbox" && (value == "default" || ScopeSettings.Inbox(rawValue: value) != nil)) ||

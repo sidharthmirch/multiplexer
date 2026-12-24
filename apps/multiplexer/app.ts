@@ -73,7 +73,7 @@ type RoomsAnswer = {
   rooms: (Omit<Result<'loadRoomsByRecency'>['rooms'][number], 'initials'> & { oneToOne: boolean; nameBeforeContacts?: string })[];
   pinned: string[];
   inboxOverrides: Result<'loadRoomsByRecency'>['inboxOverrides'];
-  networks: { network: string; unread: number; disconnected?: boolean }[];
+  networks: { network: string; unread: number; disconnected: boolean }[];
   connections?: { network: string; label: string; status: string }[];
   communities: Result<'loadRoomsByRecency'>['communities'];
   unread: number;
@@ -651,7 +651,7 @@ const sources: Sources = {
     if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
     const result = {
       cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [], connectionNotice: connectionNotice(answer.connections ?? []),
-      networks: answer.networks.map(n => ({ ...n, disconnected: n.disconnected === true })), communities: answer.communities, unread: answer.unread,
+      networks: answer.networks, communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
       rooms,
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),
@@ -685,10 +685,8 @@ const sources: Sources = {
     if (userId === '' || !active || !native?.available) return { owner: userId, suggestions: [] };
     native.watch('rooms');
     try {
-      const { suggestions } = await native.later({ op: 'mergeSuggestions' }) as { suggestions?: unknown };
-      return { owner: userId, suggestions: (Array.isArray(suggestions) ? suggestions : []).flatMap(s =>
-        typeof s?.name === 'string' && typeof s.defaultRoom === 'string' && Array.isArray(s.rooms) && s.rooms.length >= 2 &&
-          s.rooms.every((id: unknown) => typeof id === 'string') ? [{ name: s.name, defaultRoom: s.defaultRoom, rooms: s.rooms }] : []) };
+      const { suggestions } = await native.later({ op: 'mergeSuggestions' }) as Pick<Result<'loadMergeSuggestions'>, 'suggestions'>;
+      return { owner: userId, suggestions };
     } catch {
       return { owner: userId, suggestions: [] };
     }
