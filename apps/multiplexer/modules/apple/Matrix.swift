@@ -51,6 +51,7 @@ final class Matrix: ExactModule {
     /// The chat list's receipt watch reads only while the list is on screen and the app in front.
     private var listShown = true, inFront = true
     private var lifecycle: [NSObjectProtocol] = []
+    @MainActor private weak var bridgeHealthAccount: MatrixAccount?
     @MainActor private func applyReceiptWatch() {
         let on = listShown && inFront
         Task { @MainActor in (try? await self.signedIn())?.watchPreviewReceipts(on) }
@@ -67,6 +68,7 @@ final class Matrix: ExactModule {
             guard let self else { return }
             self.inFront = NSApp.occlusionState.contains(.visible)
             self.applyReceiptWatch()
+            self.bridgeHealthAccount?.setBridgeHealthForeground(NSApp.isActive)
             self.context.changed("desktop")
         }
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
@@ -76,13 +78,19 @@ final class Matrix: ExactModule {
             })
         }
         #else
+        // the observer's block is @Sendable and Matrix is not: it holds this main-actor closure instead.
+        let activated: @MainActor @Sendable () -> Void = { [weak self] in
+            self?.bridgeHealthAccount?.setBridgeHealthForeground(true)
+            self?.context.changed("chat-notifications")
+        }
         lifecycle.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
-                                                                 object: nil, queue: .main) { [weak context] _ in
-            context?.changed("chat-notifications")
+                                                                 object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { activated() }
         })
         let changed: @MainActor @Sendable (Bool) -> Void = { [weak self] front in
             if front { self?.phoneContacts.invalidate() }
             self?.inFront = front
+            self?.bridgeHealthAccount?.setBridgeHealthForeground(front)
             self?.applyReceiptWatch()
         }
         for (name, front) in [(UIApplication.didEnterBackgroundNotification, false), (UIApplication.willEnterForegroundNotification, true)] {
@@ -182,12 +190,26 @@ final class Matrix: ExactModule {
                     let community = communities.first { $0.id == chosen }
                     let inbox = community != nil ? all.on(community: community) : all.on(network: network.isEmpty ? nil : network)
                     let rooms = inbox.chats
+                    var connections: [[String: String]] = []
+                    for issue in account.connectionIssues() {
+                        for network in BridgeConnections.affectedChatNetworks(issue.network) {
+                            let entry = ["network": network, "label": issue.label, "status": issue.status.rawValue]
+                            if !connections.contains(entry) { connections.append(entry) }
+                        }
+                    }
+                    let order = RoomNetwork.all
+                    func rank(_ entry: [String: String]) -> Int {
+                        order.firstIndex(of: entry["network"] ?? "") ?? order.count
+                    }
+                    connections.sort { rank($0) < rank($1) }
+                    let bad = Set(connections.compactMap { $0["network"] })
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
                     reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms") },
                        "pinned": inbox.pinned.map(\.id), "unread": inbox.unreadChats,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
-                       "networks": inbox.networks.map { ["network": $0.network, "unread": $0.unread] },
+                       "connections": connections,
+                       "networks": inbox.networks.map { ["network": $0.network, "unread": $0.unread, "disconnected": bad.contains($0.network)] },
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread,
                             "avatar": cached(c.avatarName, topic: "rooms") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
@@ -968,7 +990,14 @@ final class Matrix: ExactModule {
 
     /// Passes the account's changes to app.ts, as the topics its sources watch:
     /// `rooms`, and `thread:<room id>` for an open chat.
-    private func tellChanges(_ account: MatrixAccount) {
+    @MainActor private func tellChanges(_ account: MatrixAccount) {
+        observeLifecycle()
+        bridgeHealthAccount = account
+        #if os(macOS)
+        account.setBridgeHealthForeground(NSApp.isActive)
+        #else
+        account.setBridgeHealthForeground(UIApplication.shared.applicationState != .background)
+        #endif
         account.onChange { [weak self] change in
             Task { @MainActor in self?.changed(change) }
         }

@@ -1,3 +1,4 @@
+import { connectionNotice } from './connections.ts';
 import { withReplyThreads } from './reply-threads.ts';
 import type { Answer, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
 import { ClipboardItem, write } from '@exact/clipboard';
@@ -63,7 +64,8 @@ type SignInAnswer = { ok: boolean; problem: string; detail: string };
 type RoomsAnswer = {
   rooms: (Omit<Result<'loadRoomsByRecency'>['rooms'][number], 'initials'> & { oneToOne: boolean; nameBeforeContacts?: string })[];
   pinned: string[];
-  networks: Result<'loadRoomsByRecency'>['networks'];
+  networks: { network: string; unread: number; disconnected?: boolean }[];
+  connections?: { network: string; label: string; status: string }[];
   communities: Result<'loadRoomsByRecency'>['communities'];
   unread: number;
   archiveUnread: number;
@@ -506,7 +508,7 @@ const sources: Sources = {
   // inbox+all: pinned chats leave the rows for the grid (listedRooms).
   loadRoomsByRecency: async ([userId, filter, network, community, label], _store, storage, native): Promise<Result<'loadRoomsByRecency'>> => {
     if (userId === '' || !native?.available) {
-      return { cached: false, owner: userId, filter, network, community, list: '', label, rooms: [], pinned: [], networks: [], communities: [], unread: 0,
+      return { cached: false, connectionNotice: '', owner: userId, filter, network, community, list: '', label, rooms: [], pinned: [], networks: [], communities: [], unread: 0,
         archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
     }
     native.watch('rooms'); // Matrix.swift says when a room's last message or the list changes
@@ -520,7 +522,8 @@ const sources: Sources = {
           saved.rooms.every(room => typeof room?.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
             room.mergeRooms.every(tab => typeof tab?.numberLabel === 'string')) &&
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string')) {
-        return { ...saved, cached: true };
+        return { ...saved, connectionNotice: '',
+          networks: (saved.networks ?? []).map(n => ({ ...n, disconnected: false })), cached: true };
       }
     }
     const answer = (await native.later({ op: 'rooms', filter, network, community, list: '', label })) as RoomsAnswer;
@@ -553,7 +556,9 @@ const sources: Sources = {
     // a newer native answer may finish its batches first.
     if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
     const result = {
-      cached: false, owner: userId, filter, network, community, list: '', label, networks: answer.networks, communities: answer.communities, unread: answer.unread,
+      cached: false, owner: userId, filter, network, community, list: '', label,
+      connectionNotice: connectionNotice(answer.connections ?? []),
+      networks: answer.networks.map(n => ({ ...n, disconnected: n.disconnected === true })), communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
       rooms,
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),
@@ -571,7 +576,8 @@ const sources: Sources = {
           return name ? { ...pin, name, shortName: shortName(name, true), initials: initials(name) } : pin;
         }),
       };
-      saveSnapshot(native, store, '', safe);
+      saveSnapshot(native, store, '', { ...safe, connectionNotice: '',
+        networks: safe.networks.map(n => ({ ...n, disconnected: false })) });
     }
     return result;
   },

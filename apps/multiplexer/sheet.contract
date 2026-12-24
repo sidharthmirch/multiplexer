@@ -9,6 +9,7 @@ use ChatLabel from "./labels.contract"
 
 // a network the account has chats on, and how many of them are unread.
 shape NetworkCount
+  disconnected: bool
   network: string
   unread: number
 
@@ -24,6 +25,7 @@ shape CommunityCount
 // chosen sits on a light pill, as Beeper shows it. choose(value) chooses it.
 component SheetRow
   props
+    alert: bool
     picture: string
     logo: bool
     // a community's picture: a rounded square, as WhatsApp and Beeper draw one.
@@ -38,13 +40,14 @@ component SheetRow
     // the reader chose one of the accessibility text sizes: the picture grows with the name.
     largeText: bool
     identifier: string
+  derive description = unread > 0 ? `${name}, ${unread} ${noun}` : name
   derive side = largeText ? 36 : 26
   // a symbol grows as a logo does, and stays inside the same box.
   derive symbolSize = largeText ? 30 : 22
   view
     // 46 points tall: UIKit draws the half-height sheet a little smaller, and a row stays 44 there.
     button appearance="none" press=choose(value) aria-selected=chosen
-      aria-label=(unread > 0 ? `${name}, ${unread} ${noun}` : name) testId=identifier
+      aria-label=(alert ? `${description}, disconnected` : description) testId=identifier
       display="flex" flex-direction="row" align-items="center" gap=12 min-height=46 padding="6px 14px" margin="0 10px"
       box-sizing="border-box" border-radius=16 background-color=(chosen ? "-exact-tertiary-fill" : "transparent") text-align="start"
       // the box is a little wider than a logo, so the tray symbol, which is wider than tall, fits too.
@@ -63,11 +66,15 @@ component SheetRow
       if largeText
         column flex=1 min-width=0
           text name font="-exact-body" color="-exact-label"
+          if alert
+            view width=8 height=8 border-radius=4 background-color="-exact-system-red" aria-hidden=true
           if unread > 0
             text unread.toString() font="-exact-body" color="-exact-secondary-label" font-variant-numeric="tabular-nums"
               testId=`${identifier}-unread`
       else
         text name font="-exact-body" color="-exact-label" flex=1 min-width=0
+        if alert
+          view width=8 height=8 border-radius=4 background-color="-exact-system-red" aria-hidden=true
         if unread > 0
           text unread.toString() font="-exact-body" color="-exact-secondary-label" font-variant-numeric="tabular-nums"
             testId=`${identifier}-unread`
@@ -119,35 +126,35 @@ component InboxSheet
     // up and down only, as the chat list (R01).
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
-        SheetRow(rounded=false, picture="symbol:icon.tray", logo=false, name="Inbox", unread=unread, noun="unread", chosen=(list == "inbox" and chosen == "" and community == ""),
+        SheetRow(alert=false, rounded=false, picture="symbol:icon.tray", logo=false, name="Inbox", unread=unread, noun="unread", chosen=(list == "inbox" and chosen == "" and community == ""),
           value="inbox", choose=chooseList, largeText=largeText, identifier="inboxes-inbox")
-        SheetRow(rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
+        SheetRow(alert=false, rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
           value="archive", choose=chooseList, largeText=largeText, identifier="inboxes-archive")
         for l in labels key=l.id
           view contextPopover=`label-menu-${l.id}`
-            SheetRow(rounded=false, picture="symbol:icon.tag", logo=false, name=l.name, unread=l.unread, noun="unread", chosen=(activeLabel == l.id),
+            SheetRow(alert=false, rounded=false, picture="symbol:icon.tag", logo=false, name=l.name, unread=l.unread, noun="unread", chosen=(activeLabel == l.id),
               value=l.id, choose=chooseLabel, largeText=largeText, identifier=`label-filter-${l.id}`)
-        SheetRow(rounded=false, picture="symbol:add", logo=false, name="Create Label", unread=0, noun="", chosen=false,
+        SheetRow(alert=false, rounded=false, picture="symbol:add", logo=false, name="Create Label", unread=0, noun="", chosen=false,
           value="", choose=createLabel, largeText=largeText, identifier="inboxes-create-label")
-        SheetRow(rounded=false, picture="symbol:icon.alarm", logo=false, name="Reminders", unread=reminders, noun="chats", chosen=(list == "reminders"),
+        SheetRow(alert=false, rounded=false, picture="symbol:icon.alarm", logo=false, name="Reminders", unread=reminders, noun="chats", chosen=(list == "reminders"),
           value="reminders", choose=chooseList, largeText=largeText, identifier="inboxes-reminders")
-        SheetRow(rounded=false, picture="symbol:icon.clock", logo=false, name="Send Later", unread=scheduled, noun="scheduled", chosen=false,
+        SheetRow(alert=false, rounded=false, picture="symbol:icon.clock", logo=false, name="Send Later", unread=scheduled, noun="scheduled", chosen=false,
           value="scheduled", choose=openScheduled, largeText=largeText, identifier="inboxes-send-later")
         // no count: the sheet's numbers are for what waits (unread chats, scheduled messages).
-        SheetRow(rounded=false, picture="symbol:bookmark", logo=false, name="Bookmarks", unread=0, noun="", chosen=false,
+        SheetRow(alert=false, rounded=false, picture="symbol:bookmark", logo=false, name="Bookmarks", unread=0, noun="", chosen=false,
           value="bookmarks", choose=openBookmarks, largeText=largeText, identifier="inboxes-bookmarks")
-        SheetRow(rounded=false, picture="symbol:icon.person-badge-plus", logo=false, name="Requests", unread=requests, noun="waiting",
+        SheetRow(alert=false, rounded=false, picture="symbol:icon.person-badge-plus", logo=false, name="Requests", unread=requests, noun="waiting",
           chosen=false, value="requests", choose=openRequests, largeText=largeText, identifier="inboxes-requests")
-        SheetRow(rounded=false, picture="symbol:icon.arrow-down-circle", logo=false, name="Low Priority", unread=lowPriorityUnread, noun="unread",
+        SheetRow(alert=false, rounded=false, picture="symbol:icon.arrow-down-circle", logo=false, name="Low Priority", unread=lowPriorityUnread, noun="unread",
           chosen=(list == "lowPriority"), value="lowPriority", choose=chooseList, largeText=largeText, identifier="inboxes-low-priority")
         for n in networks key=n.network
-          SheetRow(rounded=false, picture=`assets/networks/${n.network}.svg`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
+          SheetRow(alert=n.disconnected, rounded=false, picture=`assets/networks/${n.network}.svg`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
             chosen=(chosen == n.network), value=n.network, choose=choose, largeText=largeText, identifier=`inboxes-${n.network}`)
         // the communities after the networks, by name, as Beeper lists WhatsApp's; one with no
         // picture shows the people symbol. The gear, New Space and Edit come under the rows.
         for c in communities key=c.id
-          SheetRow(picture=(c.avatar != "" ? c.avatar : "symbol:people"), logo=(c.avatar != ""), rounded=true, name=c.name,
+          SheetRow(alert=false, picture=(c.avatar != "" ? c.avatar : "symbol:people"), logo=(c.avatar != ""), rounded=true, name=c.name,
             unread=c.unread, noun="unread", chosen=(community == c.id), value=c.id, choose=chooseCommunity, largeText=largeText,
             identifier=`inboxes-community-${c.id}`)
-        SheetRow(rounded=false, picture="symbol:add", logo=false, name="New Space", unread=0, noun="", chosen=false,
+        SheetRow(alert=false, rounded=false, picture="symbol:add", logo=false, name="New Space", unread=0, noun="", chosen=false,
           value="new", choose=newSpace, largeText=largeText, identifier="inboxes-new-space")

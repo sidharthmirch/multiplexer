@@ -82,6 +82,7 @@ shape Session
 // sheet's rows; community the sheet's community ("" for none), communities its rows; unread,
 // archiveUnread, lowPriorityUnread: each list's unread chats on every network.
 shape RoomList
+  connectionNotice: string
   cached: bool
   owner: string
   filter: string
@@ -1420,7 +1421,7 @@ component Multiplexer
               position="absolute" inset=0 display="flex" flex-direction="column"
               if composerSurface.desktop and not searching
                 row padding="6px 12px 4px" justify-content="space-between" align-items="center" flex-shrink=0
-                  InboxHeader(title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
+                  InboxHeader(notice=roomList.connectionNotice, title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
                     count=chosenIds.length, done=stopSelecting, busy=pending(changedChats), problem=selectionProblem,
                     select=startSelecting, settings=showSettings, merge=openMergeSheet, largeText=viewport.accessibilityTextSize,
                     underStatusBar=false, scrolled=false, pulled=false, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark", desktop=true)
@@ -1429,7 +1430,7 @@ component Multiplexer
                       image "symbol:compose"
               // the empty and loading states keep the title in flow. a populated inbox overlays it on the list.
               if not composerSurface.desktop and not searching and not (roomsShown and (listedRooms.length > 0 or gridShown))
-                InboxHeader(title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
+                InboxHeader(notice=roomList.connectionNotice, title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
                   count=chosenIds.length, done=stopSelecting, busy=pending(changedChats), problem=selectionProblem,
                   select=startSelecting, settings=showSettings, merge=openMergeSheet, largeText=viewport.accessibilityTextSize,
                   underStatusBar=false, scrolled=false, pulled=false, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark", desktop=false)
@@ -1532,7 +1533,7 @@ component Multiplexer
                                     text (r.muted ? "Unmute" : "Mute")
                   if not composerSurface.desktop and not searching
                     column position="absolute" top=-62 left=0 right=0 z-index=2 resize=measuredInboxHeader
-                      InboxHeader(title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
+                      InboxHeader(notice=roomList.connectionNotice, title=(labelFilter == "" ? listTitle(chatList, scopeName) : activeLabelName), selecting=selecting,
                         count=chosenIds.length, done=stopSelecting, busy=pending(changedChats), problem=selectionProblem,
                         select=startSelecting, settings=showSettings, merge=openMergeSheet, largeText=viewport.accessibilityTextSize,
                         underStatusBar=true, scrolled=roomsScrolled, pulled=roomsPulled, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark", desktop=false)

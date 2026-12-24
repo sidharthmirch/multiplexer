@@ -28,6 +28,24 @@ final class ConversationsTests: XCTestCase {
         XCTAssertEqual(contact.dm_room_mxid, "!dm:example.org")
     }
 
+    func testWhoamiMasksPhoneNumberLoginNames() throws {
+        let bridge = URL(string: "https://chat.example.org/bridges/wa")!
+        func names(_ json: String) throws -> [String] {
+            let data = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":\#(json)}"#.utf8)
+            return try JSONDecoder().decode(ConversationWhoami.self, from: data).sources(base: bridge).map(\.account.name)
+        }
+        // Shared last digits grow until each is distinct, as in ChatNumbers.
+        XCTAssertEqual(try names(#"[{"id":"1","name":"+14155550101"},{"id":"2","name":"+1 (650) 555-0101","profile":{"name":"Alex"}}]"#),
+                       ["whatsapp: ··55550101", "whatsapp: Alex (··05550101)"])
+        // A number-only login, a plain label, and an id that is a number when nothing else names the login.
+        XCTAssertEqual(try names(#"[{"id":"1","name":"+14155550101"},{"id":"2","name":"Work","profile":{"name":"Alex"}},{"id":"14155559999"},{"id":"123456"}]"#),
+                       ["whatsapp: ··0101", "whatsapp: Alex (Work)", "whatsapp: ··9999", "whatsapp: 123456"])
+        let data = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":[{"id":"1","name":"+14155550101"}]}"#.utf8)
+        let who = try JSONDecoder().decode(ConversationWhoami.self, from: data)
+        XCTAssertEqual(who.logins[0].name, "+14155550101")
+        XCTAssertEqual(who.connections().map(\.label), ["··0101"])
+    }
+
     func testWhoamiDecodesMissingProfileAndNameAndExtractsWhatsappProfileNames() throws {
         let bridge = URL(string: "https://chat.example.org/bridges/wa")!
         let wa = Data(#"{"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":[{"id":"111"},{"id":"222","name":"+222"},{"id":"333","profile":{}},{"id":"444","name":"+444","profile":{"name":"  "}},{"id":"555","name":"+555","profile":{"name":"  Personal  "}}]}"#.utf8)
@@ -68,6 +86,23 @@ final class ConversationsTests: XCTestCase {
         let accounts = try await http.accounts()
         XCTAssertEqual(accounts.items.map(\.id), ["matrix"])
         XCTAssertFalse(accounts.problem.isEmpty)
+    }
+
+    func testConnectionsDistinguishEmptyDiscoveryFromUnreachableBridges() async throws {
+        let bridges = ("mautrix", 200, #"{"fi.mau.bridges":["https://chat.example.org/a","https://chat.example.org/b"]}"#)
+        let failure = ("whoami", 503, "{}")
+        let discoveryFailed = await http([("mautrix", 503, "{}")]).connections()
+        XCTAssertNil(discoveryFailed)
+        let none = await http([("mautrix", 200, "{}")]).connections()
+        XCTAssertEqual(none?.reachable, [])
+        let failed = await http([bridges, failure, failure]).connections()
+        XCTAssertNil(failed)
+        let empty = ("whoami", 200, #"{"network":{"displayname":"Signal","network_id":"signal"},"logins":[]}"#)
+        let partial = await http([bridges, failure, empty]).connections()
+        XCTAssertEqual(partial?.reachable, ["signal"])
+        XCTAssertEqual(partial?.logins, [])
+        XCTAssertEqual(partial?.failedBases, [URL(string: "https://chat.example.org/a")!])
+        XCTAssertEqual(partial?.complete, false)
     }
 
     func testFailedPeopleRefreshPreservesCacheAndWaitsBeforeRetry() async throws {
@@ -269,11 +304,15 @@ final class ConversationsTests: XCTestCase {
     }
 
     private func http(_ replies: [(String, Int, String)]) -> ConversationHTTP {
+        Self.http(replies, in: self)
+    }
+
+    static func http(_ replies: [(String, Int, String)], in test: XCTestCase) -> ConversationHTTP {
         ConversationProtocol.configure(replies)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ConversationProtocol.self]
         let transport = URLSession(configuration: config, delegate: ConversationRedirects(), delegateQueue: nil)
-        addTeardownBlock { transport.invalidateAndCancel() }
+        test.addTeardownBlock { transport.invalidateAndCancel() }
         return ConversationHTTP(saved: SavedSession(userId: "@test:example.org", deviceId: "test",
                                                     homeserverUrl: "https://chat.example.org", accessToken: "fixture-token",
                                                     nativeSlidingSync: true), transport: transport)
@@ -282,7 +321,7 @@ final class ConversationsTests: XCTestCase {
 }
 
 
-private final class ConversationProtocol: URLProtocol, @unchecked Sendable {
+final class ConversationProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     private static var replies: [(String, Int, String)] = []
     private static var requests: [String] = []
