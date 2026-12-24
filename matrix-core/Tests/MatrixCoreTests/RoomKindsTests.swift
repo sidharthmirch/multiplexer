@@ -4,24 +4,18 @@ import XCTest
 final class RoomKindsTests: XCTestCase {
     func testFailedFetchCanBeRetriedOnTheNextAsk() async {
         let kinds = RoomKinds(file: nil)
-        let firstFinished = expectation(description: "failed room processed before next room")
+        let firstFinished = expectation(description: "failed room processed in first batch")
         let recovered = expectation(description: "healthy retry resolves the group")
-        let gate = RoomKindGate()
-        kinds.ask(["failed", "blocked"], fetch: { id in
-            if id == "blocked" {
-                firstFinished.fulfill()
-                await gate.wait()
-            }
-            return nil
-        }, done: { XCTFail("failed lookups must not notify") })
+        kinds.ask(["failed", "healthy"], fetch: { id in
+            id == "failed" ? nil : BridgedChat(kind: .direct)
+        }, done: { firstFinished.fulfill() })
         await fulfillment(of: [firstFinished], timeout: 2)
         XCTAssertNil(kinds.kind("failed"))
         XCTAssertTrue(RoomSummary.isOneToOne(people: 2, isDirect: false, bridged: true, kind: kinds.kind("failed")))
-        kinds.ask(["failed"], fetch: { _ in .group }, done: { recovered.fulfill() })
+        kinds.ask(["failed"], fetch: { _ in BridgedChat(kind: .group) }, done: { recovered.fulfill() })
         await fulfillment(of: [recovered], timeout: 2)
         XCTAssertEqual(kinds.kind("failed"), .group)
         XCTAssertFalse(RoomSummary.isOneToOne(people: 2, isDirect: false, bridged: true, kind: kinds.kind("failed")))
-        await gate.release()
         await kinds.stop()
     }
 
@@ -33,10 +27,10 @@ final class RoomKindsTests: XCTestCase {
         kinds.ask(["room", "room"], fetch: { _ in
             entered.fulfill()
             await gate.wait()
-            return .group
+            return BridgedChat(kind: .group)
         }, done: { found.fulfill() })
         await fulfillment(of: [entered], timeout: 2)
-        kinds.ask(["room"], fetch: { _ in XCTFail("duplicate in-flight fetch"); return .direct }, done: {})
+        kinds.ask(["room"], fetch: { _ in XCTFail("duplicate in-flight fetch"); return BridgedChat(kind: .direct) }, done: {})
         await gate.release()
         await fulfillment(of: [found], timeout: 2)
         kinds.ask(["room"], fetch: { _ in XCTFail("successful kind fetched again"); return nil }, done: {})
@@ -48,8 +42,10 @@ final class RoomKindsTests: XCTestCase {
         let kinds = RoomKinds(file: nil)
         let entered = expectation(description: "fetch entered")
         let cancelled = expectation(description: "fetch cancelled")
-        kinds.ask(["room", "queued"], fetch: { id in
-            XCTAssertEqual(id, "room", "cancellation must skip queued rooms")
+        entered.expectedFulfillmentCount = 4
+        cancelled.expectedFulfillmentCount = 4
+        kinds.ask(["one", "two", "three", "room", "queued"], fetch: { id in
+            XCTAssertNotEqual(id, "queued", "cancellation must skip queued rooms")
             entered.fulfill()
             do { try await Task.sleep(nanoseconds: 60_000_000_000) }
             catch { cancelled.fulfill() }
@@ -58,7 +54,7 @@ final class RoomKindsTests: XCTestCase {
         await fulfillment(of: [entered], timeout: 2)
         await kinds.stop()
         await fulfillment(of: [cancelled], timeout: 2)
-        kinds.ask(["room", "new"], fetch: { _ in XCTFail("stopped cache restarted"); return .group }, done: {})
+        kinds.ask(["room", "new"], fetch: { _ in XCTFail("stopped cache restarted"); return BridgedChat(kind: .group) }, done: {})
         await kinds.stop()
         XCTAssertNil(kinds.kind("room"))
         XCTAssertNil(kinds.kind("new"))
@@ -69,7 +65,7 @@ final class RoomKindsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         let kinds = RoomKinds(file: file)
         let found = expectation(description: "kind persisted")
-        kinds.ask(["room"], fetch: { _ in .group }, done: { found.fulfill() })
+        kinds.ask(["room"], fetch: { _ in BridgedChat(kind: .group) }, done: { found.fulfill() })
         await fulfillment(of: [found], timeout: 2)
         await kinds.stop()
         let reloaded = RoomKinds(file: file)
@@ -109,10 +105,11 @@ final class RoomKindsTests: XCTestCase {
             try JSONEncoder().encode(seed).write(to: file, options: .atomic)
             let kinds = RoomKinds(file: file)
             let found = expectation(description: "asked kinds persisted in round \(round)")
+            found.expectedFulfillmentCount = 4
             let asked = (0..<32).map { "asked-\($0)" }
-            kinds.ask(asked, fetch: { _ in .group }, done: { found.fulfill() })
+            kinds.ask(asked, fetch: { _ in BridgedChat(kind: .group) }, done: { found.fulfill() })
             DispatchQueue.concurrentPerform(iterations: 32) { index in
-                kinds.remember("remembered-\(index)", .group)
+                kinds.remember("remembered-\(index)", BridgedChat(kind: .group))
             }
             await fulfillment(of: [found], timeout: 2)
             await kinds.stop()

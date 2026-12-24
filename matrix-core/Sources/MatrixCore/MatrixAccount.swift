@@ -52,6 +52,8 @@ public final class MatrixAccount: @unchecked Sendable {
     private var timelines: [String: Task<LiveTimeline, Error>] = [:]
     /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
     private var readyTimelines: [String: LiveTimeline] = [:]
+    private var lastRooms: [RoomSummary]?
+    private var openingSearchRooms: Task<[RoomSummary], Error>?
 
     private init(client: Client, storeDirectory: URL) {
         self.client = client
@@ -190,6 +192,7 @@ public final class MatrixAccount: @unchecked Sendable {
         var unknown: [String] = []
         // the chats whose kind waits on their bridge's word.
         var unkinded: [String] = []
+        var receivers = Set<String>()
         for room in joined {
             let info = try? await room.roomInfo()
             var summary = RoomSummary(id: room.id(), name: room.displayName() ?? room.id(), isDirect: await room.isDirect(),
@@ -198,7 +201,11 @@ public final class MatrixAccount: @unchecked Sendable {
                                       unreadCount: Int(info?.numUnreadMessages ?? 0),
                                       network: info.map { RoomNetwork.of($0, ownUserId: me) } ?? RoomNetwork.matrix)
             if let info {
-                if summary.fillKind(info, pins: pins, kinds: roomKinds) { unkinded.append(summary.id) }
+                let needsKind = summary.fillKind(info, pins: pins, kinds: roomKinds)
+                if summary.network == "whatsapp", summary.isOneToOne, roomKinds.receiver(summary.id) == nil {
+                    receivers.insert(summary.id)
+                }
+                if needsKind || receivers.contains(summary.id) { unkinded.append(summary.id) }
                 summary.fillActions(info, chats: chats)
                 if summary.isOneToOne {
                     summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
@@ -239,15 +246,33 @@ public final class MatrixAccount: @unchecked Sendable {
         latest.save()
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
-        roomKinds.ask(unkinded, fetch: { [weak self] id in await self?.bridgedKind(roomId: id) },
+        roomKinds.ask(unkinded, receivers: receivers, fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
         await fillChatStates(&rooms)
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
+        fillNumbers(&rooms)
         await fillMerges(&rooms)
+        lock.withLock { lastRooms = rooms }
         return rooms
+    }
+
+    /// Searches reuse the unfiltered inbox summaries. If search opens before the inbox
+    /// has loaded, its sections share one initial load.
+    public func roomsForSearch() async throws -> [RoomSummary] {
+        if let rooms = lock.withLock({ lastRooms }) { return rooms }
+        let opening = lock.withLock {
+            if let openingSearchRooms { return openingSearchRooms }
+            let task = Task {
+                defer { self.lock.withLock { self.openingSearchRooms = nil } }
+                return try await self.rooms()
+            }
+            openingSearchRooms = task
+            return task
+        }
+        return try await opening.value
     }
 
     /// releases a timeline after a serialized snapshot consumer has finished reading it.

@@ -13,6 +13,7 @@ shape MergeCandidate
   id: string
   name: string
   network: string
+  numberLabel: string
   avatar: string
   initials: string
 
@@ -63,11 +64,11 @@ component MergeSheet
               button role="radio" aria-checked=(c.id == defaultRoom) press=chooseDefault(c.id) testId=`merge-default-${c.id}`
                 display="flex" flex-direction="row" align-items="center" gap=10
                 image `assets/networks/${c.network}.svg` width=22 height=22 aria-hidden=true
-                text `${networkName(c.network)}: ${c.name}` flex=1 min-width=0 line-clamp=2
+                text `${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}: ${c.name}` flex=1 min-width=0 line-clamp=2
                 if c.id == defaultRoom
                   image "symbol:checkmark" color="AccentColor" aria-hidden=true
             footer
-              text "A new message goes here, unless the other person wrote last on another network."
+              text "A new message goes here, unless the other person wrote last in another chat."
         section
           header
             text "Chats"
@@ -76,14 +77,14 @@ component MergeSheet
               flex=1 min-width=0
           for c in chats key=c.id
             button role="checkbox" aria-checked=picked.includes(c.id) press=toggle(c.id) testId=`merge-pick-${c.id}`
-              aria-label=`${c.name}, ${networkName(c.network)}`
+              aria-label=`${c.name}, ${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}`
               display="flex" flex-direction="row" align-items="center" gap=12
               view position="relative" flex-shrink=0
                 Face(picture=c.avatar, initials=c.initials, size=36)
                 if c.network != "matrix"
                   NetworkBadge(network=c.network, identifier=`merge-network-${c.id}`)
-              text c.name flex=1 min-width=0 line-clamp=2
+              text (c.numberLabel == "" ? c.name : `${c.name} · ${c.numberLabel}`) flex=1 min-width=0 line-clamp=2
               if picked.includes(c.id)
                 image "symbol:checkmark" color="AccentColor" aria-hidden=true
           footer
-            text "Pick two or more chats with the same person, on different networks."
+            text "Pick two or more chats with the same person."

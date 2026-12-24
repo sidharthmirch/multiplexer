@@ -197,6 +197,7 @@ component InfoPage
     deleteChat: action
     edit: action
     customize: action
+    numberLabel: string
     addMember: action
     addToSpace: action
     seeMembers: action
@@ -304,6 +305,8 @@ component InfoPage
               if loaded
                 text infoSubtitle(info.network, info.isOneToOne, info.memberCount) font="-exact-subheadline" color="-exact-secondary-label"
                   text-align="center" testId="info-subtitle"
+              if numberLabel != ""
+                text numberLabel font="-exact-footnote" color="-exact-secondary-label"
               if info.customName != ""
                 text `Everyone else sees “${info.roomName}”` font="-exact-footnote" color="-exact-tertiary-label" text-align="center"
                   testId="info-room-name"

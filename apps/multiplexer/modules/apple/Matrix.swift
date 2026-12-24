@@ -737,7 +737,8 @@ final class Matrix: ExactModule {
     /// A chat as app.ts takes it; `listed`: the list shows it. Its picture, once downloaded,
     /// tells `topic`.
     @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String) -> [String: Any] {
-        ["id": room.id, "name": room.name, "roomName": room.roomName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
+        ["id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel,
+         "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
          "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",
@@ -745,7 +746,7 @@ final class Matrix: ExactModule {
          "archived": room.isArchived, "reminder": Double(room.reminderAt ?? 0),
          // Merge Chats: every network, the room a merged chat opens, its merge (a folded room's too) and its rooms.
          "networks": room.networks, "open": room.opensRoom, "merge": room.mergeId ?? "",
-         "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network] },
+         "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network, "numberLabel": $0.numberLabel] },
          "avatar": cached(room.avatarName, topic: topic) { _ = try await account.avatarFile(roomId: room.id, directory: self.media) }]
     }
 

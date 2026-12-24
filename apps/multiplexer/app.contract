@@ -330,7 +330,7 @@ fn inChatList(r: Room, list: string): bool = list == "archive" ? r.archived : (l
 fn within(until: number, now: number): bool = until == 0 or now < until
 fn countText(n: number): string = n > 99 ? "99+" : n.toString()
 // a chat's name and bridge networks, spoken by its selection row.
-fn chooseLabel(r: Room): string = [r.name].concat(r.networks.filter(n => n != "matrix").map(n => networkName(n))).join(", ")
+fn chooseLabel(r: Room): string = [r.name].concat([r.numberLabel].filter(n => n != "")).concat(r.networks.filter(n => n != "matrix").map(n => networkName(n))).join(", ")
 // compare consecutive messages in the focused conversation, even when other messages came between them.
 fn separateTimes(a: number, b: number, offset: number): bool = b - a > 3600000 or dayNumber(a, offset) != dayNumber(b, offset)
 // leave the curved connector beside a reply on the same side as its parent.
@@ -498,6 +498,7 @@ component Multiplexer
   derive openName = match openChatInfo { case some(r) => r.name, case none => "" }
   derive openRoomName = match openRoomInfo { case some(r) => r.roomName, case none => "" }
   derive openIsDirect = match openRoomInfo { case some(r) => r.isDirect, case none => false }
+  derive openNumberLabel = match openRoomInfo { case some(r) => r.numberLabel, case none => "" }
   derive openNetwork = match openRoomInfo { case some(r) => r.network, case none => "matrix" }
   derive openPinned = roomList.pinned.map(p => p.id).includes(openChatId)
   derive openMuted = match openChatInfo { case some(r) => r.muted, case none => false }
@@ -1766,7 +1767,7 @@ component Multiplexer
                         position="absolute" right=2 bottom=2 border-radius=22 width=44 height=44 retainFocus=true aria-label="Send sample reply" testId="sample-send"
                         display="flex" align-items="center" justify-content="center"
                         image "symbol:send" font-size="min(-exact-body, 22px)" color=appearance.onFill opacity=(sampleBody.trim() == "" ? 0.45 : 1)
-                ChatBar(desktop=composerSurface.desktop, name=r.name, picture=r.avatar, initials=r.initials, network=r.network,
+                ChatBar(desktop=composerSurface.desktop, name=r.name, numberLabel=r.numberLabel, picture=r.avatar, initials=r.initials, network=r.network,
                   unread=sampleOthers, back=back, pinned=samplePins.includes(r.id), pin=pinExample(r.id), muted=r.muted, mute=muteExample,
                   markUnread=unreadExample, info=explainSample, covered=false, focused=false, close=letGo, tabs=[], shown=r.id, switchTo=openExample,
                   largeText=viewport.accessibilityTextSize, solid=viewport.prefersReducedTransparency, dark=(viewport.prefersColorScheme == "dark"))
@@ -1841,7 +1842,7 @@ component Multiplexer
             muted=openMuted, unread=(openUnread > 0), close=closeInfo, archive=archiveOpen, moveLowPriority=lowPriorityOpen,
             pin=togglePinOpen, read=readOpen, mute=toggleMuteOpen, reminder=openReminderAt, remind=remindOpen,
             clearReminder=clearOpenReminder, merged=(openMerge != none), unmerge=unmergeOpen, now=shown, offset=time.utcOffset, askDelete=askDeleteOpen, deleteChat=deleteOpen, edit=editGroup,
-            customize=customize, addMember=addMember, seeMembers=seeAllMembers, seeMedia=seeAllMedia, open=showInfoMedia,
+            customize=customize, numberLabel=openNumberLabel, addMember=addMember, seeMembers=seeAllMembers, seeMedia=seeAllMedia, open=showInfoMedia,
             searching=chatSearching, returned=chatSearchClosed, search=openChatSearch, closeSearch=closeChatSearch,
             bookmarkCount=chatBookmarks.length, bookmarks=openChatBookmarks, expiry=chatExpiry, chooseExpiry=chooseExpiry,
             largeText=viewport.accessibilityTextSize, reduced=viewport.prefersReducedMotion, member=openMember,
@@ -2352,7 +2353,7 @@ component Multiplexer
                 reduced=viewport.prefersReducedMotion)
             if jumpMissed != "" and jumpMissed == openRoom
               JumpNote(largeText=viewport.accessibilityTextSize)
-            ChatBar(desktop=composerSurface.desktop, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
+            ChatBar(desktop=composerSurface.desktop, numberLabel=openNumberLabel, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=back, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
               markUnread=markUnreadOpen, info=openInfo, covered=(held != ""), focused=replying, close=cancelReply,
@@ -2536,6 +2537,8 @@ component RoomFace
           row gap=6 align-items="baseline" flex-shrink=0 margin-left="auto"
             if r.lastTime > 0
               text formatDay(r.lastTime, now, offset, "list") font=(desktop ? "-exact-caption1" : "-exact-footnote") color="-exact-secondary-label"
+        if r.numberLabel != ""
+          text r.numberLabel font="-exact-caption1" color="-exact-secondary-label" line-clamp=1
         // an unread chat: a bold name and a count beside the preview; muted, a grey
         // count; with a mention, "@" and the accent. marked unread by hand: a dot.
         row gap=8 align-items="flex-start"

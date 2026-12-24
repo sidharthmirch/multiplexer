@@ -49,7 +49,7 @@ export function sampleInbox(active: boolean, now: number): Result<'sampleInbox'>
     const lastTime = now - (index * index * 360 + 90) * 1000;
     const lastIsOwn = lines.length % 2 === 0;
     inbox.rooms.push({
-      id, name, roomName: name, isDirect: !sender, lastMessage: lines[lines.length - 1],
+      id, name, roomName: name, numberLabel: '', isDirect: !sender, lastMessage: lines[lines.length - 1],
       lastSender: lastIsOwn ? 'You' : sender ?? name, lastIsOwn, lastStatus: lastIsOwn ? 'seen' : '',
       lastTime, avatar: '', initials: name.split(' ').slice(0, 2).map(word => word[0]).join('').toUpperCase(),
       unread: unread ?? 0, network, listed: true, markedUnread: false, muted: false, mentions: 0,

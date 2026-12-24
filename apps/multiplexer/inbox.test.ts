@@ -67,7 +67,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       if (op === 'saveSnapshot') disk.set(roomId, text);
       if (op === 'rooms') {
         requests++;
-        return { rooms: [{ id: 'chat', name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
+        return { rooms: [{ id: 'chat', numberLabel: 'Work', mergeRooms: [], name: 'Device Contact', roomName: 'Device Contact', nameBeforeContacts: 'First Last', lastMessage: 'hello' }], pinned: ['chat'], networks: [],
           communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
       }
       if (op === 'messages') return { atStart: true, settling: false, firstUnread: 'live', messages: [{
@@ -89,6 +89,9 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   await answer('currentSession', [], ...params);
   const first = await inbox();
   expect(requests).toBe(1);
+  expect(first.rooms[0].numberLabel).toBe('Work');
+  expect(first.pinned[0].numberLabel).toBe('Work');
+  expect(disk.get('')).not.toContain('receiver');
   expect(first.rooms[0].lastMessage).toBe('hello');
   expect(first.cached).toBe(true);
   expect(first.rooms[0].name).toBe('First Last');
@@ -104,10 +107,20 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(live.openAtUnread).toBe(false);
   expect((await inbox()).cached).toBe(false);
   expect(requests).toBe(2);
+  const saved = JSON.parse(disk.get('')!);
+  // Snapshots written before number labels wait for the live answer.
+  for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
+    { ...saved, rooms: [{ ...saved.rooms[0], mergeRooms: [{ id: 'child', network: 'whatsapp' }] }] }]) {
+    await answer('signOut', [], ...params);
+    disk.set('', JSON.stringify(stale));
+    await answer('currentSession', [], ...params);
+    expect((await inbox()).cached).toBe(false);
+  }
   await answer('signOut', [], ...params);
+  disk.set('', JSON.stringify(saved));
   await answer('currentSession', [], ...params);
   expect((await inbox('unread')).cached).toBe(false);
-  expect(requests).toBe(3);
+  expect(requests).toBe(5);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
