@@ -41,6 +41,7 @@ final class SyncService {
         started.continuation.yield(())
         if outcome != .timeout { stateListener?.onUpdate(state: .running) }
     }
+    func recover() { stateListener?.onUpdate(state: .running) }
     func stop() async { stops += 1 }
     func allRooms() async throws -> SyncService {
         if outcome == .listFailure { throw MatrixCoreError.listFailed }
@@ -116,23 +117,38 @@ final class MatrixAccount: @unchecked Sendable {
 }
 @main struct Regression {
     static func main() async throws {
-        for outcome in [Outcome.timeout, .listFailure] {
-            let account = MatrixAccount(), failed = SyncService(outcome), ready = SyncService(.ready)
+        for timeout in [true, false] {
+            let account = MatrixAccount(), failed = SyncService(timeout ? .timeout : .listFailure)
+            let ready = timeout ? failed : SyncService(.ready)
             account.client.services = [failed, ready]
             do { try await account.startSync(timeout: -1); fatalError("unexpected success") }
-            catch MatrixCoreError.timedOut("the first sync") where outcome == .timeout {}
-            catch MatrixCoreError.listFailed where outcome == .listFailure {}
-            failed.checkStopped()
-            account.checkClean()
+            catch MatrixCoreError.timedOut("the first sync") where timeout {
+                precondition(failed.stops == 0 && failed.subscriptions == 0)
+                failed.recover()
+            }
+            catch MatrixCoreError.listFailed where !timeout {
+                failed.checkStopped()
+                account.checkClean()
+            }
             async let first: Void = account.startSync(timeout: 1)
             async let second: Void = account.startSync(timeout: 1)
             _ = try await (first, second)
             try await account.startSync(timeout: 1)
-            precondition(account.client.attempts == 2)
+            precondition(account.client.attempts == (timeout ? 1 : 2))
             account.checkLive(ready)
             try await account.signOut()
             ready.checkStopped()
         }
+        let offline = MatrixAccount(), waiting = SyncService(.timeout)
+        offline.client.services = [waiting]
+        for _ in 0..<2 {
+            do { try await offline.startSync(timeout: -1); fatalError() }
+            catch MatrixCoreError.timedOut("the first sync") {}
+        }
+        precondition(waiting.stops == 0)
+        try await offline.signOut()
+        waiting.checkStopped()
+
         let account = MatrixAccount(), pending = SyncService(.timeout)
         account.client.services = [pending]
         let start = Task { try await account.startSync(timeout: 5) }
