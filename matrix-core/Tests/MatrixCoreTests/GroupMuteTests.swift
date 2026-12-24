@@ -289,6 +289,44 @@ extension GroupMuteTests {
         try await checkPartialUnmute(relaunch: true)
     }
 
+    func testFailedPlanningResumesUnmuteAfterRelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let marker = directory.appendingPathComponent("group-mute-pending.json")
+        try Data(#"{"pendingReset":false,"pendingRetry":true,"pendingDeleteIDs":[]}"#.utf8).write(to: marker)
+        let sync = GroupMuteSync(storeDirectory: directory)
+        sync.enable()
+        XCTAssertTrue(sync.retry())
+        XCTAssertFalse(sync.deletesOwed)
+        do {
+            try await sync.reconcile {
+                try await sync.plan(allowDeletes: true) { throw URLError(.timedOut) }
+            }
+            XCTFail("Expected a failed push-rules read")
+        } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+        XCTAssertTrue(sync.pendingDeleteIDs.isEmpty)
+
+        let resumed = GroupMuteSync(storeDirectory: directory)
+        resumed.enable()
+        let both = try desired(#"{"space":{"home":{"mute":"muted"}},"network":{"signal":{"mute":"muted"}}}"#)
+        let signal = try desired(#"{"network":{"signal":{"mute":"muted"}}}"#)
+        XCTAssertTrue(resumed.observe(signal))
+        XCTAssertTrue(resumed.takeWork())
+        var rules = try applying(G.plan(both, current: defaults), to: defaults)
+        let canDelete = resumed.deletesOwed
+        XCTAssertTrue(canDelete)
+        try await resumed.reconcile(allowDeletes: canDelete) {
+            try await resumed.apply(G.plan(signal, current: rules, allowDeletes: canDelete)) { operation in
+                XCTAssertFalse(GroupMuteSync(storeDirectory: directory).deletesOwed)
+                rules = try applying([operation], to: rules)
+            }
+        }
+        XCTAssertEqual(rules, try applying(G.plan(signal, current: defaults), to: defaults))
+        XCTAssertFalse(resumed.retry())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
     private func checkPartialUnmute(relaunch: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

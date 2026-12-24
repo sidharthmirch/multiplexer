@@ -253,6 +253,7 @@ final class GroupMuteSync: @unchecked Sendable {
         var pendingReset = false
         var pendingRetry = false
         var pendingDeleteIDs: Set<String> = []
+        var deletesOwed: Bool?
     }
 
     private let marker: URL?
@@ -270,6 +271,7 @@ final class GroupMuteSync: @unchecked Sendable {
 
     var needsReset: Bool { lock.withLock { pending.pendingReset } }
     var pendingDeleteIDs: Set<String> { lock.withLock { pending.pendingDeleteIDs } }
+    var deletesOwed: Bool { lock.withLock { pending.deletesOwed == true } }
 
     func enable() { lock.withLock { enabled = true } }
 
@@ -316,10 +318,18 @@ final class GroupMuteSync: @unchecked Sendable {
             // An add-only pass may still see pre-reset account data on relaunch.
             try updatePending {
                 if reset || allowDeletes { $0.pendingReset = false }
-                $0.pendingRetry = $0.pendingReset || !$0.pendingDeleteIDs.isEmpty
+                $0.pendingRetry = $0.pendingReset || !$0.pendingDeleteIDs.isEmpty || $0.deletesOwed == true
             }
         } catch {
             recordFailure()
+            throw error
+        }
+    }
+
+    func plan<T>(allowDeletes: Bool, _ build: () async throws -> T) async throws -> T {
+        do { return try await build() }
+        catch {
+            recordFailure(deletesOwed: allowDeletes)
             throw error
         }
     }
@@ -339,6 +349,7 @@ final class GroupMuteSync: @unchecked Sendable {
         // A fresh plan cancels deletes for wanted rules and confirms rules already absent.
         // Save the remaining exact deletes before sending any writes.
         try updatePending {
+            $0.deletesOwed = nil
             $0.pendingDeleteIDs = Set(operations.compactMap {
                 if case .delete(let id) = $0 { return id }
                 return nil
@@ -369,9 +380,13 @@ final class GroupMuteSync: @unchecked Sendable {
         }
     }
 
-    func recordFailure() {
-        do { try updatePending { $0.pendingRetry = true } }
-        catch { lock.withLock { pending.pendingRetry = true } }
+    func recordFailure(deletesOwed: Bool = false) {
+        let mark: (inout Pending) -> Void = {
+            $0.pendingRetry = true
+            if deletesOwed { $0.deletesOwed = true }
+        }
+        do { try updatePending(mark) }
+        catch { lock.withLock { mark(&pending) } }
     }
 
     // The label mutation has already committed. Its caller must not retry it.

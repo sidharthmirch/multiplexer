@@ -112,20 +112,19 @@ extension MatrixAccount {
     func applyGroupMutes(_ settings: ScopeSettings, allowDeletes: Bool = true,
                          beforeWrites: () async throws -> Void = {}) async throws {
         // Room, space and receiver membership can still be incomplete during sync.
-        // Background deletes require a previously requested reset or exact rule IDs.
-        let reset = !settings.hasMutedScopes && (allowDeletes || groupMuteSync.needsReset)
+        // Background deletes require an explicit pass that never planned, a reset, or exact rule IDs.
+        let canDelete = allowDeletes || groupMuteSync.deletesOwed
+        let reset = !settings.hasMutedScopes && (canDelete || groupMuteSync.needsReset)
         let pendingDeleteIDs = groupMuteSync.pendingDeleteIDs
         guard settings.hasMutedScopes || reset || !pendingDeleteIDs.isEmpty else { return }
-        try await groupMuteSync.reconcile(reset: reset, allowDeletes: allowDeletes) {
-            let server = PushRulesServer(session: try savedSession())
-            let current = try await server.snapshot()
-            let operations: [GroupMute.Operation]
-            if reset {
-                operations = GroupMute.clearGroupMutes(current.overrides)
-            } else {
+        try await groupMuteSync.reconcile(reset: reset, allowDeletes: canDelete) {
+            let (server, operations) = try await groupMuteSync.plan(allowDeletes: canDelete && !reset) {
+                let server = PushRulesServer(session: try savedSession())
+                let current = try await server.snapshot()
+                if reset { return (server, GroupMute.clearGroupMutes(current.overrides)) }
                 let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
-                operations = GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes,
-                                            pendingDeleteIDs: pendingDeleteIDs)
+                return (server, GroupMute.plan(desired, current: current.overrides, allowDeletes: canDelete,
+                                               pendingDeleteIDs: pendingDeleteIDs))
             }
             try await groupMuteSync.apply(operations, beforeWrites: beforeWrites, perform: server.apply)
         }
