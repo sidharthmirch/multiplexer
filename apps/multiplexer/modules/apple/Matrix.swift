@@ -145,7 +145,7 @@ final class Matrix: ExactModule {
                 if operation == "send" || operation == "sendMedia" || operation == "sendVoice" || operation == "latest" {
                     let roomId = request["roomId"] as? String ?? ""
                     let account = try await signedIn()
-                    if account.showLatest(roomId: roomId) { changed(.room(roomId)) }
+                    if account.showLatest(roomId: roomId), operation != "latest" { changed(.room(roomId)) }
                 }
                 switch operation {
                 case "phoneContacts":
@@ -449,14 +449,10 @@ final class Matrix: ExactModule {
                 case "older":
                     let roomId = request["roomId"] as? String ?? ""
                     try await signedIn().loadOlder(roomId: roomId)
-                    // older messages the timeline already held bring no change of their own.
-                    changed(.room(roomId))
                     reply.send(["ok": true])
                 case "newer":
                     let roomId = request["roomId"] as? String ?? ""
                     try await signedIn().loadNewer(roomId: roomId)
-                    // the rows were already held: they bring no change of their own.
-                    changed(.room(roomId))
                     reply.send(["ok": true])
                 case "photo":
                     let file = try await signedIn().imageFile(roomId: request["roomId"] as? String ?? "",

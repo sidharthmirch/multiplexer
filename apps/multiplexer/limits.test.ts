@@ -28,7 +28,7 @@ test('a WhatsApp message can be deleted for everyone for 48 hours', () => {
 });
 
 test('other networks keep no limit', () => {
-  for (const network of ['matrix', 'instagram', 'telegram', 'signal', '']) {
+  for (const network of ['matrix', 'instagram', 'telegram', 'signal', '', 'constructor', '__proto__']) {
     expect(editUntil(network, sent)).toBe(0);
     expect(deleteUntil(network, sent)).toBe(0);
     expect(within(editUntil(network, sent), sent + 365 * 24 * 60 * minute)).toBe(true);

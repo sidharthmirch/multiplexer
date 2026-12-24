@@ -346,7 +346,7 @@ public final class MatrixAccount: @unchecked Sendable {
                     // A foreground return can join a cancelled request that is still finishing.
                     if refresh.isCancelled { continue }
                 }
-                do { try await Task.sleep(for: .seconds(WhoamiPoller.Demand.health.freshness)) }
+                do { try await Task.sleep(for: .seconds(WhoamiPoller.retryDelay)) }
                 catch { return }
             }
         }

@@ -134,6 +134,7 @@ test('sendViaChoices excludes active openRoom, prefers numberLabel over networkN
     { id: '!li', network: 'linkedin', numberLabel: '' },
     { id: '!mx', network: 'matrix', numberLabel: '' },
     { id: '!sk', network: 'slack', numberLabel: '' },
+    { id: '!constructor', network: 'constructor', numberLabel: '' },
   ];
   expect(sendViaChoices(tabs, '!wa1')).toEqual([
     { id: '!wa2', network: 'whatsapp', label: 'Work' },
@@ -145,6 +146,7 @@ test('sendViaChoices excludes active openRoom, prefers numberLabel over networkN
     { id: '!li', network: 'linkedin', label: 'LinkedIn' },
     { id: '!mx', network: 'matrix', label: 'Matrix' },
     { id: '!sk', network: 'slack', label: 'slack' },
+    { id: '!constructor', network: 'constructor', label: 'constructor' },
   ]);
   expect(sendViaChoices([], '!wa1')).toEqual([]);
   expect(sendViaChoices([tabs[0]!], '!wa1')).toEqual([]);

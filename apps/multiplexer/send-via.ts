@@ -10,18 +10,18 @@ export type SendViaChoice = {
   label: string;
 };
 
-const NETWORK_NAMES: Record<string, string> = {
-  whatsapp: 'WhatsApp',
-  instagram: 'Instagram',
-  messenger: 'Messenger',
-  telegram: 'Telegram',
-  signal: 'Signal',
-  discord: 'Discord',
-  linkedin: 'LinkedIn',
-  matrix: 'Matrix',
-};
+const NETWORK_NAMES = new Map<string, string>([
+  ['whatsapp', 'WhatsApp'],
+  ['instagram', 'Instagram'],
+  ['messenger', 'Messenger'],
+  ['telegram', 'Telegram'],
+  ['signal', 'Signal'],
+  ['discord', 'Discord'],
+  ['linkedin', 'LinkedIn'],
+  ['matrix', 'Matrix'],
+]);
 
-const networkName = (network: string): string => NETWORK_NAMES[network] ?? network;
+const networkName = (network: string): string => NETWORK_NAMES.get(network) ?? network;
 
 const baseLabel = (tab: SendViaTab): string => {
   const named = tab.numberLabel.trim();
