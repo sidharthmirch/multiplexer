@@ -284,7 +284,7 @@ const prepared = (f: Chosen, photo: boolean, storage: Storage) => {
   if (!preparing.has(key)) preparing.set(key, prepare(f, photo, storage));
   const ready = preparing.get(key)!;
   // a failed one is tried again at the next ask.
-  ready.catch(() => preparing.delete(key));
+  ready.catch(() => { if (preparing.get(key) === ready) preparing.delete(key); });
   return ready;
 };
 
@@ -302,8 +302,9 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
   let full, small;
   try {
     full = await storage.fs.compressImage(f.path, `${folder}/${base}.jpg`, { maxDimension: PHOTO_SIDE, maxBytes: PHOTO_BYTES });
-    small = await storage.fs.compressImage(f.path, `${folder}/thumbnail.jpg`, { maxDimension: THUMBNAIL_SIDE, maxBytes: THUMBNAIL_BYTES });
+    small = await storage.fs.compressImage(f.path, `${folder}/${base}-thumbnail.jpg`, { maxDimension: THUMBNAIL_SIDE, maxBytes: THUMBNAIL_BYTES });
   } catch {
+    if (full) await storage.fs.rm(full.path).catch(() => {});
     // a picture this device cannot make smaller goes as it is.
     return asIs;
   }
@@ -1120,16 +1121,27 @@ const sources: Sources = {
   sendMedia: async ([roomId, items, caption, replyTo, keepDraft], _store, storage, native): Promise<Result<'sendMedia'>> => {
     for (const [i, item] of items.entries()) {
       try {
-        const ready = await prepared(item.file, item.photo, storage);
-        const answer = await native!.later({ op: 'sendMedia', roomId, ...ready, keepDraft,
-          caption: i === items.length - 1 ? caption : '', replyTo: i === 0 ? replyTo : '' }) as { ok: boolean };
-        if (!answer.ok) return { ok: false, queued: i };
+        // Take ownership of the staged files before awaiting so another send cannot share them.
+        const pending = prepared(item.file, item.photo, storage);
+        preparing.delete(`${item.photo}:${item.file.size}:${item.file.path}`);
+        const ready = await pending;
+        let queued = false;
+        try {
+          const answer = await native!.later({ op: 'sendMedia', roomId, ...ready, keepDraft,
+            caption: i === items.length - 1 ? caption : '', replyTo: i === 0 ? replyTo : '' }) as { ok: boolean };
+          queued = answer.ok;
+          if (!queued) return { ok: false, queued: i };
+        } finally {
+          if (ready.thumbnail) {
+            await storage.fs.rm(ready.path).catch(() => {});
+            if (!queued) await storage.fs.rm(ready.thumbnail.path).catch(() => {});
+          }
+        }
       } catch (error) {
         // Send Via needs the progress even when preparing or queuing the next attachment throws.
         if (!keepDraft || i === 0) throw error;
         return { ok: false, queued: i };
       }
-      preparing.delete(`${item.photo}:${item.file.size}:${item.file.path}`);
       if (item.file.path.startsWith('app:/tmp/gifs/') && item.file.name.endsWith('.gif')) {
         const slug = item.file.name.slice(0, -4);
         await fetch(`${KLIPY}/${KLIPY_KEY}/gifs/share/${encodeURIComponent(slug)}`, { method: 'POST' }).catch(() => null);

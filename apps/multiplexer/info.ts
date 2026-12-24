@@ -96,8 +96,12 @@ export const infoSources: InfoSources = {
     // each picture gets its own file, so a second one is not the first one cached, in any JS realm.
     const small = await storage.fs.compressImage(file.path, `app:/tmp/upload/picture/${crypto.randomUUID()}.jpg`,
       { maxDimension: 1024, maxBytes: 400_000 });
-    await native!.later({ op: 'setPicture', roomId, path: small.path, mimetype: small.type, width: small.width, height: small.height });
-    return { ok: true };
+    try {
+      await native!.later({ op: 'setPicture', roomId, path: small.path, mimetype: small.type, width: small.width, height: small.height });
+      return { ok: true };
+    } finally {
+      await storage.fs.rm(small.path).catch(() => {});
+    }
   },
   // "" goes back to the chat's own name.
   setCustomName: async ([roomId, name], _store, _storage, native): Promise<Result<'setCustomName'>> => {

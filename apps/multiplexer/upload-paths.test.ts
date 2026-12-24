@@ -37,7 +37,7 @@ test('a new JS realm does not reuse an earlier one\'s temp paths', async () => {
   for (const p of [a, b]) {
     expect(p.folder).toStartWith('app:/tmp/upload/');
     expect(p.full).toBe(`${p.folder}/IMG_0001.jpg`);
-    expect(p.thumbnail).toBe(`${p.folder}/thumbnail.jpg`);
+    expect(p.thumbnail).toBe(`${p.folder}/IMG_0001-thumbnail.jpg`);
     expect(p.space).toStartWith('app:/tmp/upload/space/');
   }
   expect(b.folder).not.toBe(a.folder);
@@ -49,6 +49,7 @@ async function picturePath(info: typeof import('./info.ts')) {
   let written = '';
   const storage = { fs: {
     mkdir: async () => {},
+    rm: async (path: string) => { expect(path).toBe(written); },
     compressImage: async (_from: string, to: string) => {
       written = to;
       return { path: to, type: 'image/jpeg', size: 1, width: 1, height: 1 };
