@@ -38,14 +38,23 @@ enum SearchIndex {
 ${fold}
 }
 `);
-    sources.push(addressBook, join(core, 'Sources/MatrixCore/RoomName.swift'));
+    // a message's html as text, without the sdk's message kinds.
+    const formattedText = join(directory, 'FormattedText.swift');
+    writeFileSync(formattedText, `${coreSource('FormattedText').split('extension FormattedText')[0]}
+struct FormattedBody {
+    enum Format { case html, unknown(format: String) }
+    var format: Format
+    var body: String
+}
+`);
+    sources.push(formattedText, addressBook, join(core, 'Sources/MatrixCore/RoomName.swift'));
     const compile = Bun.spawnSync([...swiftc, '-D', 'MATRIX_CORE_PURE_TESTS', '-module-name', 'MatrixCore',
       '-emit-module', '-emit-library', '-enable-testing', ...sources, '-o', join(directory, 'libMatrixCore.dylib')]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
 
     const runner = join(directory, 'main.swift');
     const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests', 'RoomKindsTests',
-      'PeopleSearchTests', 'LabelSnapshotTests'];
+      'PeopleSearchTests', 'LabelSnapshotTests', 'FormattedTextTests'];
     writeFileSync(runner, `
 import XCTest
 

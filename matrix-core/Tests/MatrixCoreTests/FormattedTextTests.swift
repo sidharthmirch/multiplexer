@@ -38,6 +38,32 @@ final class FormattedTextTests: XCTestCase {
     func testACodeBlockKeepsItsLinesAndSpaces() {
         XCTAssertEqual(FormattedText.plain(html: "see<pre><code>if a {\n    b()\n}</code></pre>done"), "see\nif a {\n    b()\n}\ndone")
     }
+    func testBlocksHeadingsAndCaseKeepTheirLines() {
+        XCTAssertEqual(FormattedText.plain(html: "<H1 class='x'>A</H1><DIV>b<BR/>c</DIV><p></p><p></p><blockquote>d</blockquote><table><tr><td>e</td></tr></table>"),
+                       "A\n\nb\nc\n\nd\n\ne")
+        XCTAssertEqual(FormattedText.plain(html: "a <br> b<br><br><br><br>c"), "a\nb\n\nc")
+    }
+    func testEntitiesAreReadOnceAndUnknownOnesStay() {
+        XCTAssertEqual(FormattedText.plain(html: "&amp;lt; &LT;b&gt; &quot;&apos;&#39; &#x1F600; &#XE9; &nope; &#xD800; &"), "&lt; <b> \"'' 😀 é &nope; &#xD800; &")
+    }
+    func testSeveralCodeBlocksKeepTheirOrderAndText() {
+        XCTAssertEqual(FormattedText.plain(html: "<pre>a  &lt;b&gt;\n\n\n\nc</pre>mid<PRE class=\"x\">\td</PRE>\u{E000}7\u{E001}"), "a  <b>\n\n\n\nc\nmid\n\td")
+    }
+    func testAMailLinkIsItsAddressAndALinkWithoutTextIsItsHref() {
+        XCTAssertEqual(FormattedText.plain(html: "<a href='mailto:a@b.example'>a@b.example</a> <a class=\"x\" href=\"https://a.example/?b&amp;c\"></a>"),
+                       "a@b.example https://a.example/?b&c")
+    }
+    // the patterns are shared: many threads at once must read the same text.
+    func testManyThreadsReadTheSameText() {
+        let html = #"<mx-reply>q</mx-reply><p>a &amp; <b>b</b></p><pre>x  y</pre><ul><li><a href="https://a.example/b">c</a></li></ul>"#
+        let expected = "a & b\n\nx  y\n\n• c (https://a.example/b)"
+        let lock = NSLock()
+        var wrong = 0
+        DispatchQueue.concurrentPerform(iterations: 500) { _ in
+            if FormattedText.plain(html: html) != expected { lock.withLock { wrong += 1 } }
+        }
+        XCTAssertEqual(wrong, 0)
+    }
     // a caption with no html, and no caption at all.
     func testACaptionWithoutHtmlIsAsWrittenAndNoCaptionIsEmpty() {
         XCTAssertEqual(FormattedText.caption("a photo", html: nil), "a photo")

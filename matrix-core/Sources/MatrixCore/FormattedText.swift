@@ -33,17 +33,17 @@ enum FormattedText {
     static func plain(html: String) -> String {
         var s = html
         // the reply fallback quotes the answered message; the bubble shows its own quote.
-        s = replace(s, #"(?is)<mx-reply>.*?</mx-reply>"#) { _ in "" }
+        s = replace(s, Pattern.reply) { _ in "" }
         // a code block keeps its own lines and spaces: set aside here, put back at the end.
         var code: [String] = []
-        s = replace(s, #"(?is)<pre[^>]*>(.*?)</pre>"#) { m in
+        s = replace(s, Pattern.codeBlock) { m in
             code.append(decode(strip(m[1])))
             return "<p>\u{E000}\(code.count - 1)\u{E001}</p>"
         }
         // as html is shown, a line break in its source is a space (Instagram's bridge writes a caption's
         // own line breaks into its bold title, which its plain body leaves out).
-        s = replace(s, #"[ \t\r\n]+"#) { _ in " " }
-        s = replace(s, #"(?is)<a\s[^>]*href\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a>"#) { m in
+        s = replace(s, Pattern.spaces) { _ in " " }
+        s = replace(s, Pattern.link) { m in
             let href = decode(m[1]), text = decode(strip(m[2]))
             if href.hasPrefix("https://matrix.to/") || text.isEmpty || text == href || "mailto:" + text == href
                 || href.hasSuffix(text) && text.contains(".")
@@ -51,25 +51,44 @@ enum FormattedText {
                 || href.hasPrefix(text) && text.contains("://") { return text.isEmpty ? href : text }
             return "\(text) (\(href))"
         }
-        s = replace(s, #"(?i)<br\s*/?>"#) { _ in "\n" }
-        s = replace(s, #"(?i)<li[^>]*>"#) { _ in "• " }
+        s = replace(s, Pattern.lineBreak) { _ in "\n" }
+        s = replace(s, Pattern.listItem) { _ in "• " }
         // a paragraph or a block starts and ends its own line.
-        s = replace(s, #"(?i)<(p|div|blockquote|h[1-6]|tr|ul|ol)(\s[^>]*)?>"#) { _ in "\n" }
-        s = replace(s, #"(?i)</(p|div|li|blockquote|h[1-6]|tr)>"#) { _ in "\n" }
+        s = replace(s, Pattern.blockStart) { _ in "\n" }
+        s = replace(s, Pattern.blockEnd) { _ in "\n" }
         s = decode(strip(s))
         // a space at a line's ends goes, and no more than one empty line stays between two.
-        s = replace(s, #" *\n *"#) { _ in "\n" }
-        s = replace(s, #"\n{3,}"#) { _ in "\n\n" }
-        s = replace(s, #"\x{E000}([0-9]+)\x{E001}"#) { m in Int(m[1]).flatMap { code.indices.contains($0) ? code[$0] : nil } ?? "" }
+        s = replace(s, Pattern.lineEnds) { _ in "\n" }
+        s = replace(s, Pattern.emptyLines) { _ in "\n\n" }
+        s = replace(s, Pattern.codeMark) { m in Int(m[1]).flatMap { code.indices.contains($0) ? code[$0] : nil } ?? "" }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func strip(_ s: String) -> String { replace(s, #"<[^>]+>"#) { _ in "" } }
+    /// each pattern compiled once; an NSRegularExpression is immutable and safe on any thread.
+    private enum Pattern {
+        static let reply = regex(#"(?is)<mx-reply>.*?</mx-reply>"#)
+        static let codeBlock = regex(#"(?is)<pre[^>]*>(.*?)</pre>"#)
+        static let spaces = regex(#"[ \t\r\n]+"#)
+        static let link = regex(#"(?is)<a\s[^>]*href\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a>"#)
+        static let lineBreak = regex(#"(?i)<br\s*/?>"#)
+        static let listItem = regex(#"(?i)<li[^>]*>"#)
+        static let blockStart = regex(#"(?i)<(p|div|blockquote|h[1-6]|tr|ul|ol)(\s[^>]*)?>"#)
+        static let blockEnd = regex(#"(?i)</(p|div|li|blockquote|h[1-6]|tr)>"#)
+        static let lineEnds = regex(#" *\n *"#)
+        static let emptyLines = regex(#"\n{3,}"#)
+        static let codeMark = regex(#"\x{E000}([0-9]+)\x{E001}"#)
+        static let tag = regex(#"<[^>]+>"#)
+        static let entity = regex(#"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);"#)
+
+        private static func regex(_ pattern: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: pattern) }
+    }
+
+    private static func strip(_ s: String) -> String { replace(s, Pattern.tag) { _ in "" } }
 
     private static func decode(_ s: String) -> String {
         guard s.contains("&") else { return s }
         let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}"]
-        return replace(s, #"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);"#) { m in
+        return replace(s, Pattern.entity) { m in
             let e = m[1]
             if e.hasPrefix("#x") || e.hasPrefix("#X") {
                 return UInt32(e.dropFirst(2), radix: 16).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? m[0]
@@ -80,11 +99,11 @@ enum FormattedText {
     }
 
     /// each match of `pattern` replaced by what `with` makes of its groups (0 the whole match).
-    private static func replace(_ s: String, _ pattern: String, with: ([String]) -> String) -> String {
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return s }
+    private static func replace(_ s: String, _ pattern: NSRegularExpression?, with: ([String]) -> String) -> String {
+        guard let pattern else { return s }
         let ns = s as NSString
         var out = "", last = 0
-        for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+        for m in pattern.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
             out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
             let groups = (0..<m.numberOfRanges).map { i -> String in
                 let r = m.range(at: i); return r.location == NSNotFound ? "" : ns.substring(with: r)
