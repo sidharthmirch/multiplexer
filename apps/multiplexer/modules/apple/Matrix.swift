@@ -80,12 +80,14 @@ final class Matrix: ExactModule {
             })
         }
         #else
+        // the observer's block is @Sendable and Matrix is not: it holds this main-actor closure instead.
+        let activated: @MainActor @Sendable () -> Void = { [weak self] in
+            self?.bridgeHealthAccount?.setBridgeHealthForeground(true)
+            self?.context.changed("chat-notifications")
+        }
         lifecycle.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
-                                                                 object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.bridgeHealthAccount?.setBridgeHealthForeground(true)
-                self?.context.changed("chat-notifications")
-            }
+                                                                 object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { activated() }
         })
         let changed: @MainActor @Sendable (Bool) -> Void = { [weak self] front in
             if front { self?.phoneContacts.invalidate() }
