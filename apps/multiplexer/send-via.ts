@@ -1,3 +1,5 @@
+import { networkName } from './network-name.ts';
+
 export type SendViaTab = {
   id: string;
   network: string;
@@ -10,88 +12,38 @@ export type SendViaChoice = {
   label: string;
 };
 
-const NETWORK_NAMES = new Map<string, string>([
-  ['whatsapp', 'WhatsApp'],
-  ['instagram', 'Instagram'],
-  ['messenger', 'Messenger'],
-  ['telegram', 'Telegram'],
-  ['signal', 'Signal'],
-  ['discord', 'Discord'],
-  ['linkedin', 'LinkedIn'],
-  ['matrix', 'Matrix'],
-]);
-
-const networkName = (network: string): string => NETWORK_NAMES.get(network) ?? network;
-
-const baseLabel = (tab: SendViaTab): string => {
-  const named = tab.numberLabel.trim();
-  return named !== '' ? named : networkName(tab.network);
-};
-
-/**
- * Other rooms of a merged chat offered as one-shot "Send via <label>" items.
- * Uses #8's tab label (numberLabel before networkName) and disambiguates
- * collisions across the merged chat's tabs so every item stays distinct from
- * siblings and from the active tab.
- */
+// Numbering includes the active tab so switching tabs keeps every label stable.
 export function sendViaChoices(tabs: readonly SendViaTab[], openRoom: string): SendViaChoice[] {
   if (!openRoom || tabs.length < 2) return [];
-  const seen = new Set<string>();
-  const unique = tabs.filter((tab) => {
-    if (!tab.id || seen.has(tab.id)) return false;
-    seen.add(tab.id);
-    return true;
-  });
-  if (unique.length < 2 || !unique.some((tab) => tab.id === openRoom)) return [];
+  const unique = new Map<string, SendViaChoice>();
+  const networkByLabel = new Map<string, string | null>();
+  for (const { id, network, numberLabel } of tabs) {
+    if (!id || unique.has(id)) continue;
+    const label = numberLabel.trim() || networkName(network);
+    unique.set(id, { id, network, label });
+    if (!networkByLabel.has(label)) networkByLabel.set(label, network);
+    else if (networkByLabel.get(label) !== network) networkByLabel.set(label, null);
+  }
+  if (unique.size < 2 || !unique.has(openRoom)) return [];
 
-  const bases = unique.map(baseLabel);
-  const networksByBase = new Map<string, Set<string>>();
-  for (let i = 0; i < unique.length; i++) {
-    const base = bases[i]!;
-    let networks = networksByBase.get(base);
-    if (!networks) {
-      networks = new Set<string>();
-      networksByBase.set(base, networks);
-    }
-    networks.add(unique[i]!.network);
+  const counts = new Map<string, number>();
+  for (const choice of unique.values()) {
+    if (networkByLabel.get(choice.label) === null) choice.label += ` (${networkName(choice.network)})`;
+    counts.set(choice.label, (counts.get(choice.label) ?? 0) + 1);
   }
 
-  const expanded = unique.map((tab, i) => {
-    const base = bases[i]!;
-    return (networksByBase.get(base)?.size ?? 0) > 1
-      ? `${base} (${networkName(tab.network)})`
-      : base;
-  });
-
-  const totalByLabel = new Map<string, number>();
-  for (const label of expanded) {
-    totalByLabel.set(label, (totalByLabel.get(label) ?? 0) + 1);
-  }
-
-  const used = new Set<string>();
-  for (const [label, count] of totalByLabel) {
-    if (count === 1) used.add(label);
-  }
-
+  // Reserve unique custom labels such as "Work 1" before numbering duplicates.
+  const used = new Set([...counts].filter(([, count]) => count === 1).map(([label]) => label));
   const nextOrdinal = new Map<string, number>();
-  const result: SendViaChoice[] = [];
-  for (let i = 0; i < unique.length; i++) {
-    const tab = unique[i]!;
-    const raw = expanded[i]!;
-    let label = raw;
-    if ((totalByLabel.get(raw) ?? 0) > 1) {
-      let n = (nextOrdinal.get(raw) ?? 0) + 1;
-      label = `${raw} ${n}`;
-      while (used.has(label)) {
-        n++;
-        label = `${raw} ${n}`;
-      }
-      nextOrdinal.set(raw, n);
-      used.add(label);
-    }
-    if (tab.id !== openRoom) {
-      result.push({ id: tab.id, network: tab.network, label });
-    }
+  for (const choice of unique.values()) {
+    const base = choice.label;
+    if (counts.get(base) === 1) continue;
+    let n = nextOrdinal.get(base) ?? 1;
+    while (used.has(`${base} ${n}`)) n++;
+    choice.label = `${base} ${n}`;
+    used.add(choice.label);
+    nextOrdinal.set(base, n + 1);
   }
-  return result;
+  unique.delete(openRoom);
+  return [...unique.values()];
 }
