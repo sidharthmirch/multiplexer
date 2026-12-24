@@ -193,7 +193,7 @@ test('closing peek leaves an open thread on the same room watching and skips sta
 });
 
 test('app.contract gates peek on peeking and keeps aimed intact when chat-menu closes', async () => {
-  const contract = await Bun.file('app.contract').text();
+  const contract = await Bun.file(new URL('./app.contract', import.meta.url)).text();
   expect(contract).toContain('state peeking = false');
   expect(contract).toContain('derive peekRoom = peeking ? aimedOpen : ""');
   expect(contract).toContain('resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? aimedNetwork : "matrix"), "peek")');
