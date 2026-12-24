@@ -51,6 +51,10 @@ final class NewestMessages: @unchecked Sendable {
     func newest(_ roomId: String) -> Found? { lock.withLock { found[roomId] } }
 
     static func needsLookup(content: TimelineItemContent, preview: String) -> Bool {
+        switch content {
+        case .callInvite, .rtcNotification: return false
+        default: break
+        }
         guard preview != "Message deleted" else { return false }
         guard !preview.isEmpty else { return true }
         guard case .msgLike(let like) = content else { return true }

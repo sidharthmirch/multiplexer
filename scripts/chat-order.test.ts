@@ -95,6 +95,12 @@ actor LookupCalls {
         let lookupCache = NewestMessages(file: nil)
         let normal: TimelineItemContent = .msgLike(.init(kind: .message(.init(isEdited: false))))
         let edited: TimelineItemContent = .msgLike(.init(kind: .message(.init(isEdited: true))))
+        let callRequests = [
+            remoteLookup(lookupCache, id: "call-invite", timestamp: 1, preview: "", content: .callInvite),
+            remoteLookup(lookupCache, id: "rtc-notification", timestamp: 2, preview: "", content: .rtcNotification)
+        ].flatMap { $0 }
+        precondition(callRequests.isEmpty, "Call events must schedule zero newest-message lookups")
+
         let requests = [
             ("ordinary", "Hello", normal), ("new-ordinary", "Next", normal),
             ("edit", "Edited", edited), ("state", "", .state), ("empty", "", normal),
