@@ -2160,7 +2160,7 @@ component Multiplexer
                               outgoing=m.replyOwn, group=thread.group, adjacent=(m.replyAdjacent and not m.startsGroup), sameSide=(m.replyOwn == m.isOwn),
                               press=showReplies(m.replyEvent, m.replyName, m.replyBody), message=m.id)
                           if m.showName
-                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=(thread.group ? 50 : 14)
+                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=(thread.group ? 50 + replyInset(m) : 14)
                               margin-bottom=2 overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           // in a group, the sender's picture sits beside the last bubble of their run.
                           row position="relative" max-width="80%" min-width=0
