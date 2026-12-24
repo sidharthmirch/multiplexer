@@ -10,9 +10,6 @@ const initials = (name: string): string =>
   name.split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w)).slice(0, 2).map((w) => [...w][0].toUpperCase()).join('')
   || [...name.trim()][0] || '';
 
-// each picture gets its own file, so a second one is not the first one cached.
-let pictures = 0;
-
 export const infoSources: InfoSources = {
   // the local picture remains usable offline and while the larger one loads.
   loadPortrait: async ([url], _store, _storage, native) => {
@@ -96,7 +93,8 @@ export const infoSources: InfoSources = {
   // the picked photo, made a small upright JPEG first, as a photo message is.
   setChatPicture: async ([roomId, file], _store, storage, native): Promise<Result<'setChatPicture'>> => {
     await storage.fs.mkdir('app:/tmp/upload/picture').catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
-    const small = await storage.fs.compressImage(file.path, `app:/tmp/upload/picture/${++pictures}.jpg`,
+    // each picture gets its own file, so a second one is not the first one cached, in any JS realm.
+    const small = await storage.fs.compressImage(file.path, `app:/tmp/upload/picture/${crypto.randomUUID()}.jpg`,
       { maxDimension: 1024, maxBytes: 400_000 });
     await native!.later({ op: 'setPicture', roomId, path: small.path, mimetype: small.type, width: small.width, height: small.height });
     return { ok: true };

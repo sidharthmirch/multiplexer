@@ -11,7 +11,7 @@ test('every space has inbox choices while only owners see edit actions', () => {
   expect(sheet).toContain('button popovertarget=`space-menu-');
   expect(sheet).toMatch(/ScopeChoices\(kind="space".*\n        if c.isMine\n          button press=editSpace/);
   expect(sheet).toContain('for mode in ["default", "all", "none", "dms"]');
-  expect(sheet).toContain('if mode == current\n          image "symbol:checkmark"');
+  expect(sheet).toContain('aria-checked=(mode == current)');
   expect(read('apps/multiplexer/modules/apple/Matrix.swift')).toContain('"isMine": c.isMine');
 });
 

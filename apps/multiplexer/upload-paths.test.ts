@@ -8,6 +8,7 @@ mock.module('@exact/notifications', () => ({
 
 // a query makes Bun evaluate the module again, so its state starts over, as in a new JS realm.
 const realm = async (name: string) => (await import(`./app.ts?realm=${name}`)) as typeof import('./app.ts');
+const infoRealm = async (name: string) => (await import(`./info.ts?realm=${name}`)) as typeof import('./info.ts');
 
 /** The temp paths one realm writes for a photo message and then a space's picture. */
 async function paths(app: typeof import('./app.ts')) {
@@ -41,4 +42,29 @@ test('a new JS realm does not reuse an earlier one\'s temp paths', async () => {
   }
   expect(b.folder).not.toBe(a.folder);
   expect(b.space).not.toBe(a.space);
+});
+
+/** The temp path one realm writes for a chat's picture. */
+async function picturePath(info: typeof import('./info.ts')) {
+  let written = '';
+  const storage = { fs: {
+    mkdir: async () => {},
+    compressImage: async (_from: string, to: string) => {
+      written = to;
+      return { path: to, type: 'image/jpeg', size: 1, width: 1, height: 1 };
+    },
+  } };
+  const native = { available: true, later: async () => ({}) };
+  const file = { path: 'app:/tmp/picked/1.jpg' };
+  await info.infoSources.setChatPicture(['!room:server', file] as never, {} as never, storage as never, native as never);
+  return written;
+}
+
+test('a new JS realm does not reuse an earlier one\'s chat picture path', async () => {
+  const one = await infoRealm('one'), two = await infoRealm('two');
+  expect(one.infoSources).not.toBe(two.infoSources);
+  const a = await picturePath(one), b = await picturePath(two);
+  expect(a).toStartWith('app:/tmp/upload/picture/');
+  expect(b).toStartWith('app:/tmp/upload/picture/');
+  expect(b).not.toBe(a);
 });
