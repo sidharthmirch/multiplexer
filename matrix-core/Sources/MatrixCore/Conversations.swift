@@ -45,6 +45,7 @@ struct ConversationSource: Sendable {
     var base: URL
     var login: String
     var account: ConversationAccount
+    var profileName: String? = nil
 }
 
 struct ConversationWhoami: Decodable {
@@ -52,7 +53,7 @@ struct ConversationWhoami: Decodable {
     struct Login: Decodable {
         struct Profile: Decodable { var name: String? }
         var id: String
-        var name: String
+        var name: String?
         var profile: Profile?
     }
     var network: Network
@@ -60,12 +61,110 @@ struct ConversationWhoami: Decodable {
 
     func sources(base: URL) -> [ConversationSource] {
         logins.map { login in
-            let label = [login.profile?.name, login.name].compactMap { $0 }.filter { !$0.isEmpty }
+            let profileName = login.profile?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let loginName = login.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let label = [profileName, loginName].filter { !$0.isEmpty }
             let name = label.count > 1 && label[0] != label[1] ? "\(label[0]) (\(label[1]))" : (label.first ?? login.id)
             // json encodes the pair without ambiguities from separators in either id.
             let id = String(decoding: try! JSONEncoder().encode([base.absoluteString, login.id]), as: UTF8.self)
             return ConversationSource(base: base, login: login.id,
-                                      account: ConversationAccount(id: id, name: "\(network.displayname): \(name)", network: network.network_id))
+                                      account: ConversationAccount(id: id, name: "\(network.displayname): \(name)", network: network.network_id),
+                                      profileName: profileName.isEmpty ? nil : profileName)
+        }
+    }
+
+    func whatsappProfileNames() -> [String: String] {
+        guard network.network_id == "whatsapp" else { return [:] }
+        var names: [String: String] = [:]
+        for login in logins where !login.id.isEmpty {
+            let trimmed = login.profile?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmed.isEmpty { names["whatsapp:" + login.id] = trimmed }
+        }
+        return names
+    }
+}
+
+/// Cached `whoami` push names (`whatsapp:<login.id> -> profile.name`), kept in the account's store
+/// folder like `RoomKinds`. `fillNumbers` reads only `snapshot()` and never fetches.
+final class WhoamiNames: @unchecked Sendable {
+    static let fileName = "whoami-names.json"
+    static let freshness: TimeInterval = 600
+    static let retryDelay: TimeInterval = 30
+    private let file: URL?
+    private let lock = NSLock()
+    private var names: [String: String]
+    private var refreshedAt: Date?
+    private var retryAfter: Date?
+    private var running: Task<Void, Never>?
+    private var stopped = false
+
+    /// `file`: where they are kept; nil keeps them in memory only.
+    init(file: URL?) {
+        self.file = file
+        let data = file.flatMap { try? Data(contentsOf: $0) }
+        names = data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+    }
+
+    static func stored(in storeDirectory: URL) -> WhoamiNames {
+        WhoamiNames(file: storeDirectory.appendingPathComponent(fileName))
+    }
+
+    func snapshot() -> [String: String] {
+        lock.withLock { names }
+    }
+
+    func refresh(force: Bool = false,
+                 fetch: @escaping @Sendable () async -> (names: [String: String], complete: Bool)?,
+                 done: @escaping @Sendable () -> Void = {}) {
+        lock.withLock {
+            guard !stopped, running == nil else { return }
+            let now = Date()
+            if !force, let retryAfter, now < retryAfter { return }
+            if !force, let refreshedAt, now.timeIntervalSince(refreshedAt) < Self.freshness { return }
+            running = Task.detached(priority: .utility) { [weak self] in
+                let result = await fetch()
+                guard let self else { return }
+                let (changed, shouldNotify) = self.lock.withLock { () -> (Bool, Bool) in
+                    self.running = nil
+                    guard !self.stopped, !Task.isCancelled else { return (false, false) }
+                    guard let result else {
+                        self.retryAfter = Date().addingTimeInterval(Self.retryDelay)
+                        return (false, false)
+                    }
+                    let updated: [String: String]
+                    if result.complete {
+                        updated = result.names
+                        self.retryAfter = nil
+                        self.refreshedAt = Date()
+                    } else {
+                        updated = self.names.merging(result.names) { _, new in new }
+                        self.retryAfter = Date().addingTimeInterval(Self.retryDelay)
+                    }
+                    let changed = updated != self.names
+                    self.names = updated
+                    return (changed, changed)
+                }
+                if changed { self.save() }
+                if shouldNotify { done() }
+            }
+        }
+    }
+
+    func stop() async {
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            stopped = true
+            defer { running = nil }
+            return running
+        }
+        task?.cancel()
+        await task?.value
+    }
+
+    private func save() {
+        lock.withLock {
+            if let file, let data = try? JSONEncoder().encode(names) {
+                try? data.write(to: file, options: .atomic)
+            }
         }
     }
 }
@@ -181,6 +280,18 @@ struct ConversationHTTP {
             }
         }
         return ConversationListing(items: sources, problem: problem)
+    }
+
+    func whatsappProfileNames() async -> (names: [String: String], complete: Bool)? {
+        let found = await sources()
+        if found.items.isEmpty && !found.problem.isEmpty { return nil }
+        var names: [String: String] = [:]
+        for source in found.items where source.account.network == "whatsapp" {
+            if !source.login.isEmpty, let name = source.profileName, !name.isEmpty {
+                names["whatsapp:" + source.login] = name
+            }
+        }
+        return (names, found.problem.isEmpty)
     }
 
     func endpoint(_ base: URL, _ operation: String, identifier: String? = nil) -> URL {

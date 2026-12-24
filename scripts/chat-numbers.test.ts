@@ -14,11 +14,16 @@ test('bridge cache, number labels, merges and native room payload without the SD
     const apple = readFileSync(join(import.meta.dir, '../apps/multiplexer/modules/apple/Matrix.swift'), 'utf8');
     const record = apple.split('private func roomRecord')[1].split('\n    }')[0];
     expect(record).not.toContain('receiver');
+    const conversations = source('Conversations');
+    const convAccount = conversations.split('public struct ConversationContact')[0];
+    const whoamiAndCache = 'struct ConversationSource' + conversations.split('struct ConversationSource')[1].split('struct ConversationResolved')[0];
     writeFileSync(file, `
 ${source('RoomKinds').split('extension MatrixAccount')[0]}
 public struct RoomSummary${source('MatrixCore').split('public struct RoomSummary')[1].split('public struct Message:')[0]}
 ${source('Merges').split('final class MergeStates')[0]}
 ${source('NumberMask')}
+${convAccount}
+${whoamiAndCache}
 ${source('ChatNumbers').split('extension MatrixAccount')[0]}
 
 struct MatrixAccount {
@@ -61,6 +66,79 @@ struct Payload {
         let saved = RoomKinds(file: file)
         precondition(saved.receiver("a") == a && saved.kind("a") == .direct)
 
+        // ConversationWhoami decoding with missing profile/name + WhoamiNames disk cache
+        let whoamiJSON = Data("""
+        {"network":{"displayname":"whatsapp","network_id":"whatsapp"},"logins":[
+            {"id":"\\(a)","profile":{"name":"  Personal  "}},
+            {"id":"\\(b)","name":"+\\(b)"},
+            {"id":"333"}
+        ]}
+        """.utf8)
+        let decodedWhoami = try JSONDecoder().decode(ConversationWhoami.self, from: whoamiJSON)
+        let extracted = decodedWhoami.whatsappProfileNames()
+        precondition(extracted == ["whatsapp:" + a: "Personal"])
+        let signalWhoami = try JSONDecoder().decode(ConversationWhoami.self, from: Data("""
+        {"network":{"displayname":"signal","network_id":"signal"},"logins":[{"id":"sig","profile":{"name":"Ignored"}}]}
+        """.utf8))
+        precondition(signalWhoami.whatsappProfileNames().isEmpty)
+
+        let whoamiFile = file.deletingLastPathComponent().appendingPathComponent(WhoamiNames.fileName)
+        let whoamiCache = WhoamiNames(file: whoamiFile)
+        await withCheckedContinuation { finished in
+            whoamiCache.refresh(fetch: { (names: extracted, complete: true) }, done: { finished.resume() })
+        }
+        precondition(whoamiCache.snapshot() == ["whatsapp:" + a: "Personal"])
+        let reloadedWhoami = WhoamiNames(file: whoamiFile)
+        precondition(reloadedWhoami.snapshot() == ["whatsapp:" + a: "Personal"])
+
+        // Failed refresh preserves cached values and sets retry cooldown
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func bump() { lock.withLock { value += 1 } }
+            func get() -> Int { lock.withLock { value } }
+        }
+        let fetchCalls = Counter()
+        await withCheckedContinuation { finished in
+            reloadedWhoami.refresh(force: true, fetch: {
+                fetchCalls.bump()
+                Task { finished.resume() }
+                return nil
+            })
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        precondition(reloadedWhoami.snapshot() == ["whatsapp:" + a: "Personal"])
+        reloadedWhoami.refresh(force: false, fetch: {
+            fetchCalls.bump()
+            return (names: [:], complete: true)
+        })
+        try await Task.sleep(nanoseconds: 50_000_000)
+        precondition(fetchCalls.get() == 1)
+
+        // Partial refresh merges without dropping existing entries
+        await withCheckedContinuation { finished in
+            reloadedWhoami.refresh(force: true, fetch: {
+                (names: ["whatsapp:" + b: "Biz"], complete: false)
+            }, done: { finished.resume() })
+        }
+        precondition(reloadedWhoami.snapshot() == ["whatsapp:" + a: "Personal", "whatsapp:" + b: "Biz"])
+
+        // Complete refresh replaces cache (e.g. missing bridge discovery)
+        await withCheckedContinuation { finished in
+            reloadedWhoami.refresh(force: true, fetch: {
+                (names: [:], complete: true)
+            }, done: { finished.resume() })
+        }
+        precondition(reloadedWhoami.snapshot().isEmpty)
+        await whoamiCache.stop()
+        await reloadedWhoami.stop()
+        reloadedWhoami.refresh(force: true, fetch: {
+            fetchCalls.bump()
+            return (names: ["whatsapp:" + a: "AfterStop"], complete: true)
+        })
+        try await Task.sleep(nanoseconds: 50_000_000)
+        precondition(fetchCalls.get() == 1 && reloadedWhoami.snapshot().isEmpty)
+
         func room(_ id: String, _ number: String, _ network: String = "whatsapp", _ dm: Bool = true) -> RoomSummary {
             RoomSummary(id: id, name: id, isDirect: dm, lastMessage: "", lastSenderName: "", lastIsOwn: false,
                         lastTimestamp: 0, network: network, isOneToOne: dm, receiver: number)
@@ -74,17 +152,47 @@ struct Payload {
         ChatNumbers.fill(&rooms)
         precondition(rooms.map(\\.numberLabel) == ["WhatsApp ··11234", "", "", "", "WhatsApp ··21234"])
 
+        // Tiering: whoami profile.name > ··1234, never on groups or other networks
+        ChatNumbers.fill(&rooms, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "Business"])
+        precondition(rooms.map(\\.numberLabel) == ["Alice", "", "", "", "Business"])
+
+        // Missing/empty whoami degrades cleanly to ··1234
+        ChatNumbers.fill(&rooms, whoamiNames: ["whatsapp:" + a: "  "])
+        precondition(rooms.map(\\.numberLabel) == ["WhatsApp ··11234", "", "", "", "WhatsApp ··21234"])
+
+        // Reject phone-number-containing profile.name (own or other receiver), allow benign digits
+        var digitCheck = [room("a", a), room("b", b)]
+        ChatNumbers.fill(&digitCheck, whoamiNames: ["whatsapp:" + a: "Me +" + a, "whatsapp:" + b: "Shop 2"])
+        precondition(digitCheck.map(\\.numberLabel) == ["WhatsApp ··11234", "Shop 2"])
+        ChatNumbers.fill(&digitCheck, whoamiNames: ["whatsapp:" + a: b, "whatsapp:" + b: "1234"])
+        precondition(digitCheck.map(\\.numberLabel) == ["WhatsApp ··11234", "1234"])
+
+        let phone = "16045551234"
+        var partial = [room("p", phone), room("b", b)]
+        ChatNumbers.fill(&partial, whoamiNames: ["whatsapp:" + phone: "Work 2", "whatsapp:" + b: "555-1234"])
+        precondition(partial.map(\\.numberLabel) == ["Work 2", "WhatsApp ··21234"])
+        ChatNumbers.fill(&partial, whoamiNames: ["whatsapp:" + phone: "(604) 555-1234", "whatsapp:" + b: "551234"])
+        precondition(partial.map(\\.numberLabel) == ["WhatsApp ··51234", "551234"])
+
+        // Duplicate push names disambiguated (case-insensitive, and short IDs)
+        var dupes = [room("a", a), room("b", b)]
+        ChatNumbers.fill(&dupes, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "alice"])
+        precondition(dupes.map(\\.numberLabel) == ["Alice ··11234", "alice ··21234"])
+
         var edge = [room("x", "1234"), room("y", "2234")]
         ChatNumbers.fill(&edge)
         precondition(edge.map(\\.numberLabel) == ["WhatsApp #1", "WhatsApp #2"])
+        ChatNumbers.fill(&edge, whoamiNames: ["whatsapp:1234": "Alice", "whatsapp:2234": "Alice"])
+        precondition(edge.map(\\.numberLabel) == ["Alice #1", "Alice #2"])
 
         // Payload never leaks full phone numbers
+        ChatNumbers.fill(&rooms, whoamiNames: ["whatsapp:" + a: "Alice", "whatsapp:" + b: "Business"])
         let row = MergeStore.fold(rooms, [ChatMerge(id: "pair", name: "", rooms: ["a", "s", "b"], defaultRoom: "b")])[0]
         precondition(row.networks == ["whatsapp", "signal"] && row.receiver.isEmpty && row.numberLabel.isEmpty)
-        precondition(row.mergeRooms.map(\\.numberLabel) == ["WhatsApp ··11234", "", "WhatsApp ··21234"])
+        precondition(row.mergeRooms.map(\\.numberLabel) == ["Alice", "", "Business"])
         let records = ([row] + rooms).map { Payload().roomRecord($0, listed: true, MatrixAccount(), topic: "") }
         let json = String(decoding: try JSONSerialization.data(withJSONObject: records), as: UTF8.self)
-        precondition(json.contains("··11234") && json.contains("··21234") && !json.contains(a) && !json.contains(b) && !json.contains("receiver"))
+        precondition(json.contains("Alice") && json.contains("Business") && !json.contains(a) && !json.contains(b) && !json.contains("receiver"))
     }
 }
 `);

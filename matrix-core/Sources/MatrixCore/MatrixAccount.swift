@@ -33,6 +33,8 @@ public final class MatrixAccount: @unchecked Sendable {
     let newestMessages: NewestMessages
     /// What each bridged chat the member count leaves open is, from its bridge (RoomKinds.swift).
     let roomKinds: RoomKinds
+    /// Cached WhatsApp `whoami` push names for multi-number labels (Conversations.swift).
+    let whoamiNames: WhoamiNames
     /// This account's messages that a bridge reported as delivered (Deliveries.swift).
     let deliveries: Deliveries
     let accountDataWatch = AccountDataWatch()
@@ -60,6 +62,7 @@ public final class MatrixAccount: @unchecked Sendable {
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
         roomKinds = RoomKinds.stored(in: storeDirectory)
+        whoamiNames = WhoamiNames.stored(in: storeDirectory)
         deliveries = Deliveries(file: storeDirectory.appendingPathComponent("delivered-messages.json"))
         // a photo or file on its way tells how much of it is uploaded (`Message.uploadProgress`).
         client.enableSendQueueUploadProgress(enable: true)
@@ -254,6 +257,12 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillCustomNames(&rooms)
         await fillReminders(&rooms)
         fillNumbers(&rooms)
+        if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
+            whoamiNames.refresh(fetch: { [weak self] in
+                guard let session = try? self?.savedSession() else { return nil }
+                return await ConversationHTTP(saved: session).whatsappProfileNames()
+            }, done: { [weak self] in self?.notify(.rooms) })
+        }
         await fillMerges(&rooms)
         lock.withLock { lastRooms = rooms }
         return rooms
@@ -562,6 +571,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // no request of the newest-message asks may still run when the client signs out.
         await newestMessages.stop()
         await roomKinds.stop()
+        await whoamiNames.stop()
         let service = lock.withLock {
             syncStart = nil
             return syncService
