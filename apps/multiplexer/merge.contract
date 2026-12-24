@@ -78,11 +78,13 @@ component MergeSheet
             header
               text "Suggested"
             for s in suggestions key=s.defaultRoom
-              button role="checkbox" aria-checked=suggestionTaken(s, picked) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`
+              button role="checkbox" aria-checked=(suggestionTaken(s, picked)) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`
                 aria-label=`${s.name}, ${suggestionNetworks(s, chats)}`
                 display="flex" flex-direction="row" align-items="center" gap=12
                 text s.name flex=1 min-width=0 line-clamp=1
-                text suggestionNetworks(s, chats) line-clamp=1
+                // Keep the checkbox as a custom grouped row so the checkmark is only visual.
+                view display="flex" min-width=0
+                  text suggestionNetworks(s, chats) color="-exact-secondary-label" line-clamp=1
                 if suggestionTaken(s, picked)
                   image "symbol:checkmark" color="AccentColor" aria-hidden=true
             footer
