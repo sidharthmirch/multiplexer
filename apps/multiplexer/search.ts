@@ -17,6 +17,22 @@ type Hit = {
 };
 export type SearchAnswer = { people?: Found['people']; chats: Chat[]; messages: Hit[]; links: Hit[] };
 
+// The inbox's preview: yours says so, a group names who wrote it.
+const previewOf = (c: Chat): string => c.lastMessage === '' ? '' : c.lastIsOwn ? `You: ${c.lastMessage}`
+  : c.isDirect || !c.lastSender || c.lastSender === c.name ? c.lastMessage : `${c.lastSender}: ${c.lastMessage}`;
+
+/** Refresh previews without changing which chats matched or their order. */
+export const refreshSearchPreviews = (chats: Found['chats'], rooms: Chat[]): Found['chats'] => {
+  if (chats.length === 0 || rooms.length === 0) return chats;
+  const byId = new Map<string, Chat>();
+  for (const room of rooms) byId.set(room.id, room);
+  return chats.map(chat => {
+    const room = byId.get(chat.id);
+    if (room === undefined || room.lastTime < chat.lastTime) return chat;
+    return { ...chat, preview: previewOf(room), lastTime: room.lastTime };
+  });
+};
+
 // a text without case or accents, to find the words in it. ASCII goes the fast way: the data
 // module has 100 ms a turn, and a Unicode fold of each character of 60 messages took 270 ms.
 const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -87,9 +103,7 @@ export const searchFound = (answer: SearchAnswer, query: string, initials: (name
     id: c.id, name: c.name, avatar: c.avatar, initials: initials(c.name), network: c.network, lastTime: c.lastTime,
     unread: c.unread, muted: c.muted, mentions: c.mentions, markedUnread: c.markedUnread,
     loud: (c.unread > 0 || c.markedUnread) && !c.muted,
-    // the inbox's preview: yours says so, a group names who wrote it.
-    preview: c.lastMessage === '' ? '' : c.lastIsOwn ? `You: ${c.lastMessage}`
-      : c.isDirect || !c.lastSender || c.lastSender === c.name ? c.lastMessage : `${c.lastSender}: ${c.lastMessage}`,
+    preview: previewOf(c),
   });
   const message = (h: Hit): Found['messages'][number] => ({
     id: `${h.room}/${h.event}`, room: h.room, event: h.event, chatName: h.chatName, avatar: h.avatar, initials: initials(h.chatName),

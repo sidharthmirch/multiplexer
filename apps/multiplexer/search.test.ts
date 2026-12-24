@@ -79,6 +79,25 @@ test('inbox sync cannot reissue a global query, and an empty field only requests
   expect(requests).toEqual(['chats']);
 });
 
+test('open search refreshes matching previews from the inbox without rerunning the query', async () => {
+  const chat: SearchAnswer['chats'][number] = {
+    id: 'match', name: 'Harbour', lastMessage: 'Before', lastSender: 'Ana', isDirect: false,
+    lastIsOwn: false, lastTime: 5, network: 'whatsapp', unread: 1, muted: false, markedUnread: false, mentions: 0, avatar: '',
+  };
+  const watch = mock(() => {});
+  const later = mock(async () => ({ ...answer([]), chats: [{ ...chat, id: 'missing' }, chat, { ...chat, id: 'older' }] }));
+  const native = { available: true, watch, later } as never;
+  const original = await load('loadSearch', ['owner', true, 'harb', '', [], '', 'chats', 2], {} as never, {} as never, native);
+  watch.mockClear();
+  const inbox = [{ ...chat, id: 'older', lastTime: 4 }, { ...chat, lastMessage: 'After', lastIsOwn: true, lastTime: 6 }];
+  const refreshed = await load('loadSearchPreviews', [original.chats, inbox] as Parameters<typeof load<'loadSearchPreviews'>>[1],
+    {} as never, {} as never, native);
+  expect(refreshed).toEqual([original.chats[0], { ...original.chats[1], preview: 'You: After', lastTime: 6 }, original.chats[2]]);
+  expect(original.chats[1].preview).toBe('Ana: Before');
+  expect(later).toHaveBeenCalledTimes(1);
+  expect(watch).not.toHaveBeenCalled();
+});
+
 test('channel search uses the chat identity without a sender prefix', () => {
   const results = answer([hit({ isDirect: false, chatName: 'News', senderName: '', senderPicture: '' })]);
   results.chats.push({ id: '!news:example.org', name: 'News', lastMessage: 'Post', lastSender: '', isDirect: false,

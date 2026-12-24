@@ -5,7 +5,7 @@ import { ClipboardItem, write } from '@exact/clipboard';
 import { clearAppBadge, closeNotification, notificationStatus, setAppBadge, showNotification } from '@exact/notifications';
 import { emojiRows } from './emoji-rows.ts';
 import { sampleInbox } from './sample.ts';
-import { searchFound, type SearchAnswer } from './search.ts';
+import { refreshSearchPreviews, searchFound, type SearchAnswer } from './search.ts';
 import { infoSources } from './info.ts';
 import { appLinkSources } from './app-links.ts';
 import { deleteUntil, editUntil, type RoomLimits } from './limits.ts';
@@ -771,6 +771,7 @@ const sources: Sources = {
   setPhoneContacts: async ([enabled], _store, _storage, native) => {
     return await native!.later({ op: "phoneContacts", enabled }) as Result<"setPhoneContacts">;
   },
+  loadSearchPreviews: ([chats, rooms]) => refreshSearchPreviews(chats, rooms),
   loadSearch: async ([userId, searching, query, kind, recent, room, part, visit], _store, _storage, native): Promise<Result<'loadSearch'>> => {
     const none = { owner: userId, visit, room, query, kind, people: [], chats: [], messages: [], links: [] };
     // a chat's Bookmarks kind shows its saved messages (loadBookmarks), which no search finds.

@@ -1,7 +1,7 @@
 // the inbox's search (search.contract): its state, what it found, and its actions. The bottom
 // bar's search button opens it over the inbox; X closes it, and the inbox is as it was. A found
 // message opens its chat there (the jump): the chat pages back to it, or says it could not.
-use SearchFound, Jump from "./search.contract"
+use SearchFound, FoundChat, Jump from "./search.contract"
 
 members Multiplexer
   // the search is open in the inbox's place, with the words typed and the kind chosen above the
@@ -33,8 +33,13 @@ members Multiplexer
   derive foundShown = found.owner == session.userId and found.visit == searchVisit and found.query == searchWords and found.kind == searchKind
   derive namedChats = namedShown ? named.chats : []
   derive namedIds = namedChats.map(c => c.id)
+  derive matchedChats = namedChats.concat(peopleShown ? peopleFound.chats.filter(c => not namedIds.includes(c.id)) : [])
+  // The inbox already follows sync. Refresh only the visible previews from its live answer.
+  derive matchedIds = matchedChats.map(c => c.id)
+  derive previewRooms = searching and roomsLoaded and not roomList.cached and matchedIds.length > 0 ? roomList.rooms.filter(r => matchedIds.includes(r.id)) : []
+  resource searchPreviews = loadSearchPreviews(matchedChats, previewRooms) as shape FoundChat[] else empty()
   derive searchResults = SearchFound(owner=session.userId, visit=searchVisit, room="", query=searchWords, kind=searchKind,
-    chats=namedChats.concat(peopleShown ? peopleFound.chats.filter(c => not namedIds.includes(c.id)) : []),
+    chats=(pending(searchPreviews) or failed(searchPreviews) ? matchedChats : searchPreviews),
     people=(peopleShown ? peopleFound.people : []),
     messages=(foundShown ? found.messages : []), links=(foundShown ? found.links : []))
   derive searchReady = foundShown and (searchKind != "" or (namedShown and peopleShown))
