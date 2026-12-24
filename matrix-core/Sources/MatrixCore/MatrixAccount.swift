@@ -254,7 +254,9 @@ public final class MatrixAccount: @unchecked Sendable {
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
         roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk,
-                      fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
+                      fetch: { [weak self, receivers] id in
+                          await self?.bridgedChat(roomId: id, needsReceiver: receivers.contains(id))
+                      },
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
