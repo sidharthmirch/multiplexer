@@ -7,10 +7,7 @@ test('native inbox lists read rooms only for populated results and surface bookm
   const root = resolve(import.meta.dir, '..');
   function source(file: string) {
     const path = 'apps/multiplexer/modules/apple/' + file;
-    const baseline = process.env.MUX_INBOX_BASELINE;
-    return baseline
-      ? Bun.spawnSync(['git', 'show', `${baseline}:${path}`], { cwd: root }).stdout.toString()
-      : readFileSync(join(root, path), 'utf8');
+    return readFileSync(join(root, path), 'utf8');
   }
   const sendLater = source('Matrix.swift').match(/    @MainActor private func sendLater\([\s\S]*?\n    \}/)?.[0];
   if (!sendLater) throw new Error('missing sendLater handler');
