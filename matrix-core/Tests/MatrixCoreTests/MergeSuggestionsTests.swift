@@ -58,6 +58,25 @@ final class MergeSuggestionsTests: XCTestCase {
         XCTAssertEqual(MergeSuggestions.suggest(rooms).map(\.defaultRoom), ["!b1", "!a2"])
     }
 
+    func testEqualTimesFallBackToTheDefaultRoomAndNoMessagesComeLast() {
+        func pair(_ id: String, _ number: String, _ last: UInt64) -> [RoomSummary] {
+            [chat(id + "1", "whatsapp", [number], last: last), chat(id + "2", "signal", [number], last: 0)]
+        }
+        let rooms = pair("!d", "+14155550101", 0) + pair("!c", "+14155550102", 6) + pair("!a", "+14155550103", 0)
+            + pair("!e", "+14155550104", .max) + pair("!b", "+14155550105", 6)
+        for _ in 0..<5 {
+            XCTAssertEqual(MergeSuggestions.suggest(rooms.shuffled()).map(\.defaultRoom), ["!e1", "!b1", "!c1", "!a1", "!d1"])
+        }
+    }
+
+    func testARoomListedTwiceCountsAtItsNewest() {
+        // "!x" is the default of both groups: each sorts by its newest copy, before "!m".
+        let rooms = [chat("!x", "whatsapp", ["+14155550101"], last: 9), chat("!p", "signal", ["+14155550101"], last: 1),
+                     chat("!m", "whatsapp", ["+14155550102"], last: 5), chat("!n", "signal", ["+14155550102"], last: 1),
+                     chat("!x", "whatsapp", ["+14155550103"], last: 3), chat("!q", "signal", ["+14155550103"], last: 1)]
+        XCTAssertEqual(MergeSuggestions.suggest(rooms).map(\.defaultRoom), ["!x", "!x", "!m"])
+    }
+
     func testTheOrderDoesNotDependOnTheInputOrder() {
         // equal times: the room ids settle the order.
         let rooms = [chat("!c", "telegram", ["+14155550101"], last: 4), chat("!a", "whatsapp", ["+14155550101"], last: 4),

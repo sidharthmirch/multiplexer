@@ -148,17 +148,15 @@ enum MergeSuggestions {
         }
         var groups: [Int: [RoomSummary]] = [:]
         for (i, room) in eligible.enumerated() { groups[root(i), default: []].append(room) }
+        // rooms are newest first: an id listed twice counts at its newest.
+        let times = Dictionary(eligible.map { ($0.id, $0.lastTimestamp) }, uniquingKeysWith: { first, _ in first })
         return groups.values.compactMap { group in
             guard Set(group.map(\.network)).count >= 2, let newest = group.first else { return nil }
             return MergeSuggestion(name: newest.name, defaultRoom: newest.id, rooms: group.map(\.id))
         }.sorted { a, b in
-            let (x, y) = (newest(a, in: eligible), newest(b, in: eligible))
+            let (x, y) = (times[a.defaultRoom] ?? 0, times[b.defaultRoom] ?? 0)
             return x != y ? x > y : a.defaultRoom < b.defaultRoom
         }
-    }
-
-    private static func newest(_ s: MergeSuggestion, in rooms: [RoomSummary]) -> UInt64 {
-        rooms.first { $0.id == s.defaultRoom }?.lastTimestamp ?? 0
     }
 }
 
