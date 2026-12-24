@@ -3,6 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// kept between runs: a new cache per run compiles the system modules again.
+const moduleCache = join(tmpdir(), 'mux-swift-module-cache');
+
 test('shared picture downloads wake all readers once and base changes cover their pictures', () => {
   const matrix = readFileSync(join(import.meta.dir, '../apps/multiplexer/modules/apple/Matrix.swift'), 'utf8');
   function method(signature: string) {
@@ -54,7 +57,7 @@ import Foundation
     static func main() async throws { try await Check.run() }
 }
 `);
-    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-module-cache-path', join(directory, 'modules'), source, '-o', binary]);
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-module-cache-path', moduleCache, source, '-o', binary]);
     expect(compile.exitCode, compile.stderr.toString()).toBe(0);
     const run = Bun.spawnSync([binary, directory]);
     expect(run.exitCode, run.stderr.toString()).toBe(0);

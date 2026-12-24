@@ -10,12 +10,14 @@ const platformPath = platform?.exitCode === 0 ? platform.stdout.toString().trim(
 const frameworks = join(platformPath, 'Developer/Library/Frameworks');
 const libraries = join(platformPath, 'Developer/usr/lib');
 const hasXCTest = platformPath !== '' && existsSync(join(frameworks, 'XCTest.framework/XCTest'));
+// kept between runs: a new cache per run compiles the system modules again.
+const moduleCache = join(tmpdir(), 'mux-swift-module-cache');
 
 test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
   const core = resolve(import.meta.dir, '../matrix-core');
   const directory = mkdtempSync(join(tmpdir(), 'mux-matrix-core-pure-'));
   try {
-    const swiftc = ['xcrun', '--sdk', 'macosx', 'swiftc', '-module-cache-path', join(directory, 'cache')];
+    const swiftc = ['xcrun', '--sdk', 'macosx', 'swiftc', '-module-cache-path', moduleCache];
 
     // The Exact build compiles the bindings in the same module, so canImport alone
     // cannot tell the production build from this offline build.

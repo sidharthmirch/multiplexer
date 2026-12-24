@@ -3,6 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+// kept between runs: a new cache per run compiles the system modules again.
+const moduleCache = join(tmpdir(), 'mux-swift-module-cache');
+
 test('blank chat names fall back to a bridge phone number or the room ID', () => {
   const core = resolve(import.meta.dir, '../matrix-core/Sources/MatrixCore');
   const directory = mkdtempSync(join(tmpdir(), 'mux-blank-chat-name-'));
@@ -40,7 +43,7 @@ for identifier in ["@whatsapp_lid-14155550101:example.org", "@whatsapp_141555501
 precondition(title(nil, alias: "#14155550102:example.org") == room, "ignore unqualified numeric aliases")
 `);
     const binary = join(directory, 'regression');
-    const compile = Bun.spawnSync(['swiftc', '-module-cache-path', join(directory, 'module-cache'),
+    const compile = Bun.spawnSync(['swiftc', '-module-cache-path', moduleCache,
       join(core, 'RoomName.swift'), join(core, 'PhoneNumber.swift'), fixture, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const run = Bun.spawnSync([binary], { cwd: directory });
