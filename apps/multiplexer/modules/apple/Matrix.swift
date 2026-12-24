@@ -832,7 +832,7 @@ final class Matrix: ExactModule {
          "muted": room.isMuted, "mentions": room.unreadMentions, "lowPriority": room.isLowPriority,
          "archived": room.isArchived, "reminder": Double(room.reminderAt ?? 0),
          // Merge Chats: every network, the room a merged chat opens, its merge (a folded room's too) and its rooms.
-         "networks": room.networks, "open": room.opensRoom, "merge": room.mergeId ?? "",
+         "networks": room.networks, "open": room.opensRoom, "merge": room.mergeId ?? room.foldedInto ?? "",
          "mergeDefault": room.mergeDefault, "mergeAlways": room.mergeAlways,
          "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network, "numberLabel": $0.numberLabel] },
          "avatar": cached(room.avatarName, topic: topic) { _ = try await account.avatarFile(roomId: room.id, directory: self.media) }]
