@@ -85,13 +85,15 @@ final class BridgeHealth: @unchecked Sendable {
     func refresh(now: Date? = nil, chatNetworks: Set<String>, fetch: @escaping @Sendable () async -> BridgeConnectionPoll?,
                  done: @escaping @Sendable () -> Void = {}) -> Task<Void, Never>? {
         lock.withLock {
-            guard !stopped, running == nil, retryAfter.map({ (now ?? Date()) >= $0 }) ?? true else { return nil }
+            guard !stopped else { return nil }
+            if let running { return running }
+            guard retryAfter.map({ (now ?? Date()) >= $0 }) ?? true else { return nil }
             running = Task.detached(priority: .utility) { [weak self] in
-                let result = await fetch()
+                let result = Task.isCancelled ? nil : await fetch()
                 guard let self else { return }
                 let changed = self.lock.withLock {
                     defer { self.running = nil }
-                    guard !self.stopped else { return false }
+                    guard !self.stopped, !Task.isCancelled else { return false }
                     self.retryAfter = (now ?? Date()).addingTimeInterval(result?.complete == true ? Self.freshness : Self.retryDelay)
                     guard let result else { return false }
                     let failed = self.networksByBase.filter { result.failedBases.contains($0.key) }
@@ -105,10 +107,14 @@ final class BridgeHealth: @unchecked Sendable {
                     self.issues = updated
                     return true
                 }
-                if changed { done() }
+                if changed, !Task.isCancelled { done() }
             }
             return running
         }
+    }
+
+    func cancelRefresh() {
+        lock.withLock { running?.cancel() }
     }
 
     func stop() async {
