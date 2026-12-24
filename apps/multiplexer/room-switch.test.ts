@@ -71,7 +71,8 @@ test('only an empty focused reply is discarded on departure', () => {
 });
 
 test('late completions cannot use a cleared visit to scroll or clear the next draft', () => {
-  expect(action('mediaQueued')).toMatch(/if mediaVisit != "" and mediaVisit == roomVisit\s+toEnd\(\)/);
+  expect(source).toContain('derive mediaRoomVisit = match first(stack(nav).filter(x => x.name == "room"))')
+  expect(action('mediaQueued')).toMatch(/if mediaVisit != "" and mediaVisit == mediaRoomVisit\s+toEnd\(\)/);
   expect(action('laterDone')).toMatch(/laterText != "" and composer.text.trim\(\) == laterText\s+clearComposer\(\)/);
   expect(action('afterJump')).toMatch(/if jumpRoom == openRoom and jumpEvent != ""\s+finishJump\(\)/);
 });

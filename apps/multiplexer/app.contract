@@ -386,7 +386,6 @@ component Multiplexer
   // a message sent with no flight, until the chat has scrolled to its row (endAfterSend).
   state sentAway = ""
   state mediaVisit = ""
-  derive roomVisit = openRoom != "" ? `${top(nav).id}/${openRoom}` : ""
   // the chat list is scrolled from its top: its header softens the chats under it (InboxHeader, R05).
   state roomsScrolled = false
   state inboxHeaderHeight = 0
@@ -898,7 +897,7 @@ component Multiplexer
         if not pending(sentMedia)
           // the text is the caption: it goes with the last photo or file, the reply with the first.
           observe("message.media.requested")
-          mediaVisit = roomVisit
+          mediaVisit = mediaRoomVisit
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           unsaved = openRoom
@@ -1235,7 +1234,7 @@ component Multiplexer
   action mediaQueued
     if match sentMedia { case some(r) => r.ok, case none => false }
       observe("message.media.queued")
-    if mediaVisit != "" and mediaVisit == roomVisit
+    if mediaVisit != "" and mediaVisit == mediaRoomVisit
       toEnd()
   action toEnd
     if replying

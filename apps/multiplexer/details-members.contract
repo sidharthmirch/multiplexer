@@ -4,6 +4,7 @@ use VideoFile, AppLink from "./details.contract"
 use openBrowser, inAppBrowserStatus, InAppBrowserStatus, BrowserResult from "@exact/in-app-browser"
 
 members Multiplexer
+  derive mediaRoomVisit = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => `${r.id}/${openRoom}`, case none => "" }
   // the first message that was unread when the chat opened: its "New" line stays while the chat
   // is open, though reading the chat moves the read receipt past it. newLineRoom: the chat it is of.
   state newLine = ""
