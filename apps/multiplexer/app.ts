@@ -730,8 +730,8 @@ const sources: Sources = {
     return { ok: true };
   },
   setScope: async ([kind, id, field, value], _store, _storage, native): Promise<Result<'setScope'>> => {
-    await native!.later({ op: 'scope', kind, id, field, value });
-    return { ok: true };
+    const result = await native!.later({ op: 'scope', kind, id, field, value }) as Result<'setScope'>;
+    return { problem: result.problem ?? '' };
   },
   changeChat: async ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => {
     await native!.later({ op: 'chat', roomId, action });

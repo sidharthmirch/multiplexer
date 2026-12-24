@@ -190,10 +190,18 @@ extension MatrixAccount {
             let current = self.scopeStates.value(stored: try ScopeSettings(json: stored))
             let json = try current.changing(kind: kind, id: key, field: field, value: value == "inherit" || value == "default" ? nil : value)
             let next = try ScopeSettings(json: json)
-            try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
-            self.scopeStates.wrote(next)
+            let save = {
+                try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
+                self.scopeStates.wrote(next)
+            }
             defer { self.notify(.rooms) }
-            if field == "mute" { try await self.applyGroupMutes(next) }
+            if field == "mute" && next.hasMutedScopes {
+                // Refuse an oversized batch before committing the scope choice.
+                try await self.applyGroupMutes(next, beforeWrites: save)
+            } else {
+                try await save()
+                if field == "mute" { try await self.applyGroupMutes(next) }
+            }
         }
     }
 }

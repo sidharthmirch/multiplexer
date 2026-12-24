@@ -249,6 +249,9 @@ shape SentMessage
 shape Reply
   ok: bool
 
+shape ScopeChange
+  problem: string
+
 shape MediaReply
   ok: bool
   queued: number
@@ -482,7 +485,9 @@ component Multiplexer
   mutation pinned as shape Reply refreshes roomList
   resource muteRetry = retryGroupMutes(session.userId, page.visibilityState) as shape Reply
   mutation mutesReset as shape Reply refreshes roomList
-  mutation scopeChanged as shape Reply queue refreshes roomList
+  mutation scopeChanged as shape ScopeChange queue refreshes roomList
+  derive scopeProblem = pending(scopeChanged) ? "" : (failed(scopeChanged) ? "Settings didn’t finish syncing. Choose the option again to retry." :
+    match scopeChanged { case some(r) => r.problem, case none => "" })
   mutation changedChat as shape Reply queue refreshes roomList
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session
@@ -2014,7 +2019,7 @@ component Multiplexer
         if e.name == "inboxes"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
-            InboxSheet(scopeFailed=(failed(scopeChanged) and not pending(scopeChanged)), overrides=roomList.inboxOverrides, changeScope=changeScope, labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
+            InboxSheet(scopeProblem=scopeProblem, overrides=roomList.inboxOverrides, changeScope=changeScope, labels=labelsShown, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
               renameLabel=renameLabel, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=community, chooseCommunity=chooseCommunity,
               requests=requestsShown.length, openRequests=openRequests, openSettings=showSettings, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=network, choose=chooseNetwork,
@@ -2089,7 +2094,7 @@ component Multiplexer
           EditGroupSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=infoDraft, picked=(match first(infoPicked) { case some(f) => f.path, case none => "" }),
             saving=infoSaving, refused=groupRefused, type=typeInfoName, choose=choosePicture, pick=picturePicked, close=back, save=saveGroup)
         if e.name == "numberName"
-          NumberNameSheet(scopeFailed=(failed(scopeChanged) and not pending(scopeChanged)), changeScope=changeScope, roomId=openRoom, appearance=appearance, route=`${e.id}`, label=openNumberLabel, hasCustomNumberName=openHasCustomNumberName, draft=customDraft, saving=infoSaving, refused=numberRefused,
+          NumberNameSheet(scopeProblem=scopeProblem, changeScope=changeScope, roomId=openRoom, appearance=appearance, route=`${e.id}`, label=openNumberLabel, hasCustomNumberName=openHasCustomNumberName, draft=customDraft, saving=infoSaving, refused=numberRefused,
             type=typeCustomName, reset=resetNumberName, close=back, save=saveNumberName, currentMute=scopeMute(roomList.inboxOverrides, "number", openRoom), current=scopeMode(roomList.inboxOverrides, "number", openRoom))
         if e.name == "customName"
           CustomNameSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=customDraft, saving=infoSaving, refused=customRefused, type=typeCustomName,

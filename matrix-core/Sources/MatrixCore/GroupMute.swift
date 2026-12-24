@@ -1,5 +1,15 @@
 import Foundation
 
+public struct GroupMuteBatchLimit: LocalizedError {
+    // Two rules per room, plus two anchors that each need a PUT and a disable.
+    static let maximumWrites = 204
+    let writes: Int
+
+    public var errorDescription: String? {
+        "This change needs \(writes) notification rule updates. The limit is \(Self.maximumWrites) per change. Choose a smaller group."
+    }
+}
+
 enum GroupMute {
     static let prefix = "com.ramimaalouf.multiplexer.group."
     static let anchor = prefix + "anchor"
@@ -314,7 +324,18 @@ final class GroupMuteSync: @unchecked Sendable {
         }
     }
 
-    func apply(_ operations: [GroupMute.Operation], perform: (GroupMute.Operation) async throws -> Void) async throws {
+    func apply(_ operations: [GroupMute.Operation], beforeWrites: () async throws -> Void = {},
+               perform: (GroupMute.Operation) async throws -> Void) async throws {
+        // Cleanup must still be possible for scopes created before the limit.
+        if operations.count > GroupMuteBatchLimit.maximumWrites, operations.contains(where: {
+            if case .delete = $0 { return false }
+            return true
+        }) {
+            let error = GroupMuteBatchLimit(writes: operations.count)
+            NSLog("Group mute batch refused. %@", error.localizedDescription)
+            throw error
+        }
+        try await beforeWrites()
         // A fresh plan cancels deletes for wanted rules and confirms rules already absent.
         // Save the remaining exact deletes before sending any writes.
         try updatePending {

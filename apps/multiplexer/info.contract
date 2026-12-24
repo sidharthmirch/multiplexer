@@ -628,7 +628,7 @@ component NumberNameSheet
     currentMute: string
     roomId: string
     changeScope: action
-    scopeFailed: bool
+    scopeProblem: string
     appearance: Appearance
     route: string
     label: string
@@ -669,7 +669,7 @@ component NumberNameSheet
               if mode == currentMute
                 image "symbol:checkmark" aria-hidden=true
           footer
-            text (scopeFailed ? "Settings didn’t finish syncing. Choose the option again to retry." : "Applies to direct chats on this number.")
+            text (scopeProblem != "" ? scopeProblem : "Applies to direct chats on this number.")
         if hasCustomNumberName
           section
             button press=reset destructive=true disabled=saving testId="number-reset"

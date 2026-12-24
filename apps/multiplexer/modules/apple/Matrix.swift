@@ -245,9 +245,13 @@ final class Matrix: ExactModule {
                 case "scope":
                     let account = try await signedIn()
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
-                    try await account.setScope(kind: request["kind"] as? String ?? "", id: request["id"] as? String ?? "",
-                                               field: request["field"] as? String ?? "", value: request["value"] as? String ?? "")
-                    reply.send(["ok": true])
+                    do {
+                        try await account.setScope(kind: request["kind"] as? String ?? "", id: request["id"] as? String ?? "",
+                                                   field: request["field"] as? String ?? "", value: request["value"] as? String ?? "")
+                        reply.send(["problem": ""])
+                    } catch let limit as GroupMuteBatchLimit {
+                        reply.send(["problem": limit.localizedDescription])
+                    }
                 case "labels", "label":
                     reply.send(try await labelRequest(request))
                 case "listShown":

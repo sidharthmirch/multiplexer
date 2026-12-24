@@ -51,6 +51,48 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertEqual(json, #"{"future":42,"label":{"work":{"color":"red","inbox":"dms"}},"number":{"a":{"inbox":"none"}}}"#)
     }
 
+    func testOversizedMuteBatchIsRefusedBeforeSavingOrWritingRules() async throws {
+        let settings = try ScopeSettings(json: #"{"label":{"work":{"mute":"muted"}}}"#)
+        func plan(_ count: Int) -> [G.Operation] {
+            let rooms = (0..<count).map { index in
+                RoomSummary(id: "!work\(index):example.org", name: "Work", isDirect: false,
+                            lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
+            }
+            let labels = [ChatLabel(id: "work", name: "Work", roomIds: rooms.map(\.id))]
+            return G.plan(G.desired(rooms, settings: settings, labels: labels, spaces: [:], user: user, current: .init()),
+                          current: defaults)
+        }
+        let sync = GroupMuteSync()
+        let oversized = plan(200)
+        XCTAssertEqual(oversized.count, 404)
+        do {
+            try await sync.apply(oversized, beforeWrites: { XCTFail("Scope choice must not be saved") }) { _ in
+                XCTFail("No rules should be written")
+            }
+            XCTFail("Expected the batch to be refused")
+        } catch let error as GroupMuteBatchLimit {
+            XCTAssertEqual(error.writes, oversized.count)
+            XCTAssertTrue(error.localizedDescription.contains("204"))
+        }
+
+        let allowed = plan(100)
+        XCTAssertEqual(allowed.count, 204)
+        var saved = false
+        var written: [G.Operation] = []
+        try await sync.apply(allowed, beforeWrites: { saved = true }) { operation in
+            XCTAssertTrue(saved)
+            written.append(operation)
+        }
+        XCTAssertEqual(written, allowed)
+
+        let legacyRules = try applying(oversized, to: defaults)
+        let cleanup = G.clearGroupMutes(legacyRules)
+        XCTAssertGreaterThan(cleanup.count, 204)
+        written.removeAll()
+        try await sync.apply(cleanup) { written.append($0) }
+        XCTAssertEqual(written, cleanup)
+    }
+
     private func applying(_ ops: [G.Operation], to original: [G.Rule]) throws -> [G.Rule] {
         var rules = original
         for op in ops {

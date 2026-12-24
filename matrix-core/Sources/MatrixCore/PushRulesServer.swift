@@ -109,7 +109,8 @@ extension MatrixAccount {
         }
     }
 
-    func applyGroupMutes(_ settings: ScopeSettings, allowDeletes: Bool = true) async throws {
+    func applyGroupMutes(_ settings: ScopeSettings, allowDeletes: Bool = true,
+                         beforeWrites: () async throws -> Void = {}) async throws {
         // Room, space and receiver membership can still be incomplete during sync.
         // Background deletes require a previously requested reset or exact rule IDs.
         let reset = !settings.hasMutedScopes && (allowDeletes || groupMuteSync.needsReset)
@@ -126,7 +127,7 @@ extension MatrixAccount {
                 operations = GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes,
                                             pendingDeleteIDs: pendingDeleteIDs)
             }
-            try await groupMuteSync.apply(operations, perform: server.apply)
+            try await groupMuteSync.apply(operations, beforeWrites: beforeWrites, perform: server.apply)
         }
     }
 
