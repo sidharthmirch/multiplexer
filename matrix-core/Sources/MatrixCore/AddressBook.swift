@@ -152,9 +152,9 @@ final class ContactBook: @unchecked Sendable {
         let visible = Dictionary(chats.filter { !$0.isHidden }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let byUser = Dictionary(chats.filter { !$0.counterpart.isEmpty && !$0.isHidden }.map { ($0.counterpart, $0.id) },
                                 uniquingKeysWith: { first, _ in first })
-        func person(for phones: [String]) -> BridgePerson? {
-            people.first { p in p.phones.contains { mine in phones.contains { PhoneNumber.same(mine, $0) } } }
-        }
+        // built only once someone matches: most text typed finds no one.
+        lazy var peopleByPhone = PhoneIndex(people.map { ($0.phones, $0) })
+        lazy var chatsByPhone = PhoneIndex(chats.filter { !$0.isHidden }.map { ($0.phones, $0.id) })
         func chat(of person: BridgePerson?) -> String? {
             guard let person else { return nil }
             if !person.room.isEmpty, visible[person.room] != nil { return person.room }
@@ -162,17 +162,16 @@ final class ContactBook: @unchecked Sendable {
         }
         var ranked: [(rank: Int, at: Int, person: FoundPerson)] = []
         var chatIds: [String] = []
+        var seenChats = Set<String>()
         var taken = Set<String>()
         for (i, contact) in book.enumerated() {
             guard let rank = named(contact.name) ?? (dialed(contact.phones) ? 1 : nil) else { continue }
             let matchingPhones = number == nil ? contact.phones : contact.phones.filter { dialed([$0]) }
             for (slot, phone) in (matchingPhones.isEmpty ? [""] : matchingPhones).enumerated() {
-                let bridged = person(for: [phone])
+                let bridged = peopleByPhone.matches(phone).first
                 if let bridged { taken.insert(bridged.userId) }
-                if let room = chat(of: bridged) ?? chats.first(where: {
-                    !$0.isHidden && $0.phones.contains { PhoneNumber.same($0, phone) }
-                })?.id {
-                    if !chatIds.contains(room) { chatIds.append(room) }
+                if let room = chat(of: bridged) ?? chatsByPhone.matches(phone).first {
+                    if seenChats.insert(room).inserted { chatIds.append(room) }
                     continue
                 }
                 ranked.append((rank, i, FoundPerson(id: "book:" + contact.id + ":" + String(slot), name: contact.name,
@@ -183,7 +182,7 @@ final class ContactBook: @unchecked Sendable {
         for (i, bridged) in people.enumerated() where !taken.contains(bridged.userId) {
             guard let rank = named(bridged.name) ?? (dialed(bridged.phones) ? 1 : nil) else { continue }
             if let room = chat(of: bridged) {
-                if !chatIds.contains(room) { chatIds.append(room) }
+                if seenChats.insert(room).inserted { chatIds.append(room) }
                 continue
             }
             ranked.append((rank, book.count + i, FoundPerson(id: "bridge:" + bridged.userId, name: bridged.name, accountId: bridged.accountId, identifier: bridged.identifier.isEmpty ? bridged.userId : bridged.identifier,
@@ -201,24 +200,35 @@ final class ContactBook: @unchecked Sendable {
     }
 }
 
-/// the address book filed by each number's last 7 digits.
-struct BookIndex {
-    private var byKey: [String: [(phone: String, contact: BookContact)]] = [:]
+/// values filed by their numbers' last 7 digits, which two numbers that are the same always share.
+struct PhoneIndex<Value> {
+    private var byKey: [String: [(phone: String, value: Value)]] = [:]
 
-    init(_ book: [BookContact]) {
-        for contact in book {
-            for phone in contact.phones {
-                if let key = PhoneNumber.key(phone) { byKey[key, default: []].append((phone, contact)) }
+    init(_ items: [(phones: [String], value: Value)]) {
+        for item in items {
+            for phone in item.phones {
+                if let key = PhoneNumber.key(phone) { byKey[key, default: []].append((phone, item.value)) }
             }
         }
     }
 
+    /// the values with `phone`, in the order given; one with it twice is there twice.
+    func matches(_ phone: String) -> [Value] {
+        guard let key = PhoneNumber.key(phone) else { return [] }
+        return (byKey[key] ?? []).filter { PhoneNumber.same($0.phone, phone) }.map(\.value)
+    }
+}
+
+/// the address book by number.
+struct BookIndex {
+    private let byPhone: PhoneIndex<BookContact>
+
+    init(_ book: [BookContact]) { byPhone = PhoneIndex(book.map { ($0.phones, $0) }) }
+
     /// the contact with `phone`, when exactly one person has it.
     func contact(_ phone: String) -> BookContact? {
-        guard let key = PhoneNumber.key(phone) else { return nil }
-        let matches = (byKey[key] ?? []).filter { PhoneNumber.same($0.phone, phone) }
-        let ids = Set(matches.map(\.contact.id))
-        return ids.count == 1 ? matches.first?.contact : nil
+        let matches = byPhone.matches(phone)
+        return Set(matches.map(\.id)).count == 1 ? matches.first : nil
     }
 }
 

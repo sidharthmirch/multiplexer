@@ -27,12 +27,25 @@ test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
     const roomKinds = join(directory, 'RoomKinds.swift');
     writeFileSync(roomKinds, readFileSync(join(core, 'Sources/MatrixCore/RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]!);
     sources.push(roomKinds);
+    // the address book's search, without its bridge requests.
+    const coreSource = (name: string) => readFileSync(join(core, 'Sources/MatrixCore', name + '.swift'), 'utf8');
+    const addressBook = join(directory, 'AddressBook.swift');
+    const fold = coreSource('Search').match(/^    static func fold\([\s\S]*?^    \}/m)![0];
+    const bridgePeople = coreSource('AddressBook').match(/^struct BridgePeople \{[\s\S]*?^\}/m)![0];
+    writeFileSync(addressBook, `${coreSource('AddressBook').split('extension ConversationResolved')[0]}
+${bridgePeople}
+enum SearchIndex {
+${fold}
+}
+`);
+    sources.push(addressBook, join(core, 'Sources/MatrixCore/RoomName.swift'));
     const compile = Bun.spawnSync([...swiftc, '-D', 'MATRIX_CORE_PURE_TESTS', '-module-name', 'MatrixCore',
       '-emit-module', '-emit-library', '-enable-testing', ...sources, '-o', join(directory, 'libMatrixCore.dylib')]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
 
     const runner = join(directory, 'main.swift');
-    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests', 'RoomKindsTests'];
+    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests', 'RoomKindsTests',
+      'PeopleSearchTests'];
     writeFileSync(runner, `
 import XCTest
 
