@@ -9,7 +9,7 @@ mock.module('@exact/notifications', () => ({
 const { answer, overlay } = await import('./app.ts');
 const args = ['room', true, 'Test room', 0, 'matrix', 'thread'] as const;
 const empty: Result<'loadMessages'> = {
-  room: 'room', atStart: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [],
+  room: 'room', atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [],
 };
 const send = (token: string, body = 'Same text', room = 'room', replyTo = ''): Write => ({
   id: Number(token.slice(-1)), mutation: 'sent', source: 'sendMessage',
@@ -24,6 +24,12 @@ const load = (messages: unknown[]) => {
   const native = { available: true, watch() {}, later: async () => ({ atStart: true, settling: false, firstUnread: '', messages }) };
   return answer('loadMessages', [...args], {} as never, {} as never, native as never);
 };
+
+test('an optimistic send appears only after history returns to live', () => {
+  const writes = [send('send-1')];
+  expect(project({ ...empty, atEnd: false }, writes).messages).toEqual([]);
+  expect(project(empty, writes).messages.map(m => m.presentationId)).toEqual(['send-1']);
+});
 
 test('send makes room immediately and identical sends have separate row identities', () => {
   const thread = project(empty, [send('send-1'), send('send-2')]);

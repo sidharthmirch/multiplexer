@@ -139,7 +139,13 @@ final class Matrix: ExactModule {
     override func later(_ request: [String: Any], reply: ExactReply) {
         Task { @MainActor in
             do {
-                switch request["op"] as? String {
+                let operation = request["op"] as? String
+                if operation == "send" || operation == "sendMedia" || operation == "sendVoice" || operation == "latest" {
+                    let roomId = request["roomId"] as? String ?? ""
+                    let account = try await signedIn()
+                    if account.showLatest(roomId: roomId) { changed(.room(roomId)) }
+                }
+                switch operation {
                 case "phoneContacts":
                     try await phoneContacts.update(request["enabled"] as? Bool)
                     if let signed = try? await signedIn() { phoneContacts.apply(signed) }
@@ -377,8 +383,7 @@ final class Matrix: ExactModule {
                     let opening = try await account.opening(roomId: roomId, limit: request["limit"] as? Int ?? 20,
                                                             early: request["early"] as? Bool ?? true)
                     let messages = opening.messages
-                    // capped: the oldest messages are left out to keep the answer under Exact's 1 MiB limit (MessageWindow.swift).
-                    var payload: [String: Any] = ["atStart": opening.atStart, "capped": opening.capped, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
+                    var payload: [String: Any] = ["atStart": opening.atStart, "atEnd": opening.atEnd, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
                                 "messages": messages.map {
                         ["id": $0.id, "presentationId": $0.presentationId, "event": $0.eventId, "sender": $0.sender, "senderName": $0.senderName, "body": $0.body,
                          "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
@@ -432,6 +437,8 @@ final class Matrix: ExactModule {
                     let replyTo = request["replyTo"] as? String ?? ""
                     try await signedIn().saveDraft(roomId: request["roomId"] as? String ?? "", text: request["text"] as? String ?? "",
                                                    replyTo: replyTo.isEmpty ? nil : replyTo)
+                    reply.send(["ok": true])
+                case "latest":
                     reply.send(["ok": true])
                 case "older":
                     let roomId = request["roomId"] as? String ?? ""
@@ -562,7 +569,7 @@ final class Matrix: ExactModule {
                     try await signOut()
                     reply.send(["ok": true])
                 default:
-                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, markRead, draft, saveDraft, older, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
+                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, markRead, draft, saveDraft, older, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
                 }
             } catch {
                 reply.fail(String(describing: error))

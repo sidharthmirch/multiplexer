@@ -134,9 +134,7 @@ const shortName = (name: string, oneToOne: boolean): string =>
   (oneToOne ? name.trim().split(/\s+/)[0] : '') || name;
 type MessagesAnswer = {
   atStart: boolean;
-  // the oldest messages are left out so the answer stays under the native bridge's 1 MiB limit: the
-  // chat is not at its start and asks for no older ones. Absent in older answers and kept copies.
-  capped?: boolean;
+  atEnd?: boolean; // absent in older snapshots, which always ended at the newest row
   // more is on its way (the rest of the chat's first screen, or its "New" line further back): the
   // native side says so on the chat's topic when it is in.
   settling: boolean;
@@ -378,9 +376,10 @@ async function keptThread(native: Native, store: string, roomId: string): Promis
 }
 
 function keepThread(native: Native, store: string, roomId: string, answer: MessagesAnswer) {
+  if (answer.atEnd === false) return;
   // paging through history should not expand every future launch.
   const recent = answer.messages.length > 2 * MESSAGE_COUNT
-    ? { ...answer, atStart: false, capped: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
+    ? { ...answer, atStart: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
   rememberThread(roomId, recent);
   saveSnapshot(native, store, roomId, recent);
 }
@@ -390,7 +389,7 @@ function keepThread(native: Native, store: string, roomId: string, answer: Messa
  * A copy that reached the chat's start says so while the answer shows from its first message: the
  * fill pages back only to learn what the copy knows, so the older-messages spinner does not flash. */
 function withKeptOlder(answer: MessagesAnswer, copy: MessagesAnswer | undefined): MessagesAnswer {
-  if (!answer.settling || copy === undefined || answer.messages.length === 0) return answer;
+  if (answer.atEnd === false || !answer.settling || copy === undefined || answer.messages.length === 0) return answer;
   const live = new Set(answer.messages.map((m) => m.event).filter((e) => e !== ''));
   const firstTime = answer.messages[0].time;
   const older = copy.messages.filter((m) => m.event !== '' && !live.has(m.event) && m.time < firstTime);
@@ -496,7 +495,7 @@ export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boole
   cached: boolean, opening = false): Result<'loadMessages'> {
   const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
   const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
-  return { room: roomId, atStart: answer.atStart, capped: answer.capped === true, group, firstUnread: answer.firstUnread,
+  return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages: focusReceipts(withReplyThreads(rows), group) };
 }
 
@@ -526,7 +525,7 @@ async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: b
     guard();
   }
   const messages = focusReceipts(threaded, group);
-  return { room: roomId, atStart: answer.atStart, capped: answer.capped === true, group, firstUnread: answer.firstUnread,
+  return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages };
 }
 
@@ -907,12 +906,17 @@ const sources: Sources = {
   loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen], _store, _storage, native) => {
     if (roomId === '' || !native?.available) {
       showingLive.delete(screen);
-      return { room: roomId, atStart: true, capped: false, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
+      return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
     }
     native.watch(`thread:${roomId}`);
     const store = snapshotStore;
     const opening = showingLive.get(screen) !== roomId;
     showingLive.set(screen, roomId);
+    // Native timelines outlive a visit. A preview must preserve an active reader's position.
+    if (opening && (screen === 'thread' || showingLive.get('thread') !== roomId)) {
+      await native.later({ op: 'latest', roomId });
+      if (store !== snapshotStore) throw new Error('session changed');
+    }
     const copy = opening ? await keptThread(native, store, roomId) : threadCopies.get(roomId);
     if (store !== snapshotStore) throw new Error('session changed');
     if (opening && copy) {
@@ -1069,6 +1073,10 @@ const sources: Sources = {
   },
   saveDraft: async ([roomId, text, replyTo], _store, _storage, native): Promise<Result<'saveDraft'>> => {
     await native!.later({ op: 'saveDraft', roomId, text, replyTo });
+    return { ok: true };
+  },
+  loadLatestMessages: async ([roomId], _store, _storage, native): Promise<Result<'loadLatestMessages'>> => {
+    await native!.later({ op: 'latest', roomId });
     return { ok: true };
   },
   loadOlderMessages: async ([roomId], _store, _storage, native): Promise<Result<'loadOlderMessages'>> => {
@@ -1286,6 +1294,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
   if (source !== 'loadMessages') return undefined;
   const [roomId, isDirect, roomName, utcOffset, network] = args as Parameters<Sources['loadMessages']>[0];
   const thread = answer as Result<'loadMessages'>;
+  if (thread.atEnd === false) return undefined;
   let messages = thread.messages;
   for (const write of writes) {
     if (write.source !== 'sendMessage' && write.source !== 'sendVoice') continue;

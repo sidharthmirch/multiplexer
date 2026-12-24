@@ -198,12 +198,11 @@ shape Photo
 // room is the chat the messages belong to, so a chat never shows another's. atStart:
 // the chat shows the room's first message, so there is nothing older to load. group: others'
 // messages show their sender's name and picture. firstUnread: the first message after this
-// account's read receipt ("" for none), where the "New" line goes. capped: the oldest messages are
-// left out to bound the answer, so there is no start in view and no older ones are asked for.
+// account's read receipt ("" for none), where the "New" line goes. atEnd means the window follows live arrivals.
 shape Thread
   room: string
   atStart: bool
-  capped: bool
+  atEnd: bool
   group: bool
   firstUnread: string
   openAtUnread: bool
@@ -493,6 +492,7 @@ component Multiplexer
   mutation retried as shape Reply
   mutation discarded as shape Reply
   mutation older as shape Reply refreshes thread
+  mutation latest as shape Reply refreshes thread
   mutation reacted as shape Reply refreshes frequentEmojis
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
   mutation copiedPhoto as shape Reply
@@ -646,7 +646,7 @@ component Multiplexer
   // the chat is in front, not behind its photo viewer, and the app is too.
   // a chat's kept copy is not what is new on it: reading waits for the live answer (it comes at once).
   derive liveChat = top(nav).name == "room" and threadShown and not thread.cached and page.visibilityState == "visible"
-  derive reading = liveChat and not replying
+  derive reading = liveChat and thread.atEnd and not replying
   // a chat shown from its kept copy asks for the live answer at once (R04).
   task freshenThread when threadShown and thread.cached key=openRoom
     after(1, reloadThread)
@@ -743,6 +743,7 @@ component Multiplexer
     replyX = 0
     replyY = 0
     atReplyEnd = true
+    latestVisit = ""
     olderVisit = ""
     olderFirst = ""
     olderAsked = ""
@@ -800,7 +801,7 @@ component Multiplexer
       if isAway and reading and openUnread > 0 and not placing
         send markedRead = markRead(openRoom)
       // at the newest message, every message loaded has been passed: none counts below.
-      if not isAway
+      if not isAway and thread.atEnd
         seenUnread = thread.messages.map(m => m.id)
       away = isAway
 
@@ -1402,7 +1403,7 @@ component Multiplexer
   // reach the top of what is loaded, and older messages added above then move the line out of view.
   // nor while the opening fill still runs (settling), nor during a jump to a found message, which
   // pages back by itself.
-  derive canLoadOlder = (liveChat and not thread.atStart and not thread.capped and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
+  derive canLoadOlder = (liveChat and latestVisit != roomVisit and not thread.atStart and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
     (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
   action loadOlder
     if canLoadOlder and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
@@ -2104,7 +2105,7 @@ component Multiplexer
                       column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="1px 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 8 : 1)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
-                          OlderLine(atStart=thread.atStart, capped=thread.capped, failed=olderRetry, retry=retryOlder)
+                          OlderLine(atStart=thread.atStart, failed=olderRetry, retry=retryOlder)
                         else if m.id == "~typing"
                           TypingBubble(still=viewport.prefersReducedMotion)
                         else
@@ -2347,7 +2348,7 @@ component Multiplexer
                   aria-hidden=true background-image="linear-gradient(to top, chat.edge-bottom 0%, transparent 100%)"
               // above the bar, at the right, while the newest message is out of view. Its tap area is
               // 44 points and its circle 28, centred in it, so the circle stays 8 points above the bar.
-              if away and thread.messages.length > 0 and not replying and not flying
+              if (away or not thread.atEnd) and thread.messages.length > 0 and not replying and not flying
                 view position="absolute" bottom="100%" right=12
                   JumpButton(appearance=appearance, count=belowUnread, press=jumpToEnd)
               // this chat's messages waiting on the server (Send Later): how many, and when the first goes.

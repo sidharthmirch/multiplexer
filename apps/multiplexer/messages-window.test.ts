@@ -24,9 +24,9 @@ function canLoadOlderExpression(): string {
   return expr;
 }
 
-function canLoadOlder(thread: { atStart: boolean; capped: boolean; settling: boolean }): boolean {
+function canLoadOlder(thread: { atStart: boolean; atEnd: boolean; settling: boolean }): boolean {
   const env: Record<string, unknown> = {
-    liveChat: true, thread_atStart: thread.atStart, thread_capped: thread.capped, thread_settling: thread.settling,
+    liveChat: true, latestVisit: "", thread_atStart: thread.atStart, thread_atEnd: thread.atEnd, thread_settling: thread.settling,
     pending_older: false, olderAsked: '', roomVisit: 'v1/!room', placing: false, placeUnread: false,
     newLineRoom: '', openRoom: '!room', jumpEvent: '', jumpRoom: '',
   };
@@ -37,25 +37,13 @@ function canLoadOlder(thread: { atStart: boolean; capped: boolean; settling: boo
   return Boolean(new Function(...Object.keys(env), `return (${js});`)(...Object.values(env)));
 }
 
-test('the older-messages gate opens for a live chat and shuts when it is capped', () => {
-  expect(canLoadOlder({ atStart: false, capped: false, settling: false })).toBe(true);
-  expect(canLoadOlder({ atStart: false, capped: true, settling: false })).toBe(false);
-  expect(canLoadOlder({ atStart: true, capped: false, settling: false })).toBe(false);
-});
-
-test('the older line says older messages are hidden when capped, and the chat start wins over it', () => {
-  const start = detailsSource.indexOf('component OlderLine');
-  const body = detailsSource.slice(start, detailsSource.indexOf('// the controls float', start));
-  expect(body).toContain('capped: bool');
-  const chatStart = body.indexOf('if atStart');
-  const hidden = body.indexOf('else if capped');
-  const failed = body.indexOf('else if failed');
-  expect(chatStart).toBeGreaterThan(-1);
-  expect(hidden).toBeGreaterThan(chatStart);
-  expect(failed).toBeGreaterThan(hidden);
-  expect(body).toContain('text "Older messages hidden"');
-  expect(appSource).toContain('OlderLine(atStart=thread.atStart, capped=thread.capped,');
-  expect(appSource).toMatch(/shape Thread\n {2}room: string\n {2}atStart: bool\n {2}capped: bool\n/);
+test('both live and detached pages can load history until the start', () => {
+  for (const atEnd of [true, false]) {
+    expect(canLoadOlder({ atStart: false, atEnd, settling: false })).toBe(true);
+    expect(canLoadOlder({ atStart: true, atEnd, settling: false })).toBe(false);
+  }
+  expect(detailsSource).not.toContain('Older messages hidden');
+  expect(appSource).toContain('away or not thread.atEnd');
 });
 
 function rows(count: number) {
@@ -87,31 +75,23 @@ async function load(reply: Record<string, unknown>, messages = rows(50)) {
   return { thread, saved };
 }
 
-test('a capped answer reaches the screen as capped and not at its start', async () => {
-  const { thread } = await load({ capped: true });
-  expect(thread.capped).toBe(true);
-  expect(thread.atStart).toBe(false);
+test('a detached page never replaces the live snapshot', async () => {
+  const { thread, saved } = await load({ atEnd: false });
+  expect(thread.atEnd).toBe(false);
   expect(thread.messages).toHaveLength(50);
+  expect(saved).toHaveLength(0);
 });
 
-test('an answer without capped (or with anything but true) is not capped', async () => {
-  expect((await load({})).thread.capped).toBe(false);
-  expect((await load({ capped: false })).thread.capped).toBe(false);
-  expect((await load({ capped: 'yes' })).thread.capped).toBe(false);
-});
-
-test('a kept copy of a capped answer is not capped, since it keeps only the newest messages', async () => {
-  const { saved } = await load({ capped: true }, rows(300));
+test('legacy answers default to live and keep only the newest 40 rows', async () => {
+  const { thread, saved } = await load({ capped: true }, rows(300));
+  expect(thread.atEnd).toBe(true);
   expect(saved).toHaveLength(1);
-  const copy = JSON.parse(saved[0]) as { capped?: boolean; atStart: boolean; messages: unknown[] };
-  expect(copy.capped).toBe(false);
-  expect(copy.atStart).toBe(false);
-  expect(copy.messages).toHaveLength(40);
+  expect(JSON.parse(saved[0]).messages).toHaveLength(40);
 });
 
-test('with no native module the empty chat is not capped', async () => {
+test('with no native module the empty chat is live', async () => {
   const params = [{} as never, {} as never, { available: false } as never] as const;
   const thread = await answer('loadMessages', ['!room:server', false, 'Room', 0, 'matrix', 'thread'], ...params);
-  expect(thread.capped).toBe(false);
+  expect(thread.atEnd).toBe(true);
   expect(thread.atStart).toBe(true);
 });

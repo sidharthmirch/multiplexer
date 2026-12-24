@@ -403,15 +403,15 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     /// The messages the chat shows now, while its opening may still fill (`opening`).
-    func messagesNow(roomId: String, limit: Int, timeout: TimeInterval, windowed: Bool = false) async throws -> (messages: [Message], capped: Bool) {
+    func messagesNow(roomId: String, limit: Int, timeout: TimeInterval, windowed: Bool = false) async throws -> (messages: [Message], atEnd: Bool) {
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
         let page = await pageNow(live, roomId: roomId, limit: limit, windowed: windowed)
-        return (page.messages, page.capped)
+        return (page.messages, page.atEnd)
     }
 
     /// `windowed`: the app's chat screen, whose answer is bounded (MessageWindow.swift); the
     /// public `messages` (the command line's) is not.
-    func pageNow(_ live: LiveTimeline, roomId: String, limit: Int, windowed: Bool = false) async -> (messages: [Message], atStart: Bool, capped: Bool) {
+    func pageNow(_ live: LiveTimeline, roomId: String, limit: Int, windowed: Bool = false) async -> (messages: [Message], atStart: Bool, atEnd: Bool) {
         // a chat deleted here or on another device shows only what came after.
         live.items.since = await chatMarks().cleared[roomId] ?? 0
         let shown = live.page(limit: limit, windowed: windowed)
@@ -503,6 +503,10 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// The chat's live timeline if it is open, else nil.
     func readyTimeline(_ roomId: String) -> LiveTimeline? { lock.withLock { readyTimelines[roomId] } }
+
+    public func showLatest(roomId: String) -> Bool {
+        readyTimeline(roomId)?.showLatest() ?? false
+    }
 
     /// Shows `count` older messages in an open chat: those the timeline has, then pages
     /// back from the server.
@@ -846,9 +850,18 @@ final class LiveTimeline: @unchecked Sendable {
     private let lock = NSLock()
     /// The oldest message the chat shows; older ones are loaded but not shown yet.
     private var firstShown: String?
-    /// The oldest message of the bounded answer (MessageWindow.swift), kept so the messages that
-    /// come after do not move it. A timeline reset that drops it starts the window again.
-    private var windowFloor: String?
+    private var window = MessageWindow.Cursor()
+    private var latestGeneration = 0
+
+    func showLatest() -> Bool {
+        lock.withLock {
+            latestGeneration += 1
+            guard !window.atEnd else { return false }
+            window = MessageWindow.Cursor()
+            return true
+        }
+    }
+
     /// The items' reset count when a page back reached the room's first event: a reset since (a
     /// sync with a gap leaves only the newest events) makes the start unknown again.
     private var startAtReset: Int?
@@ -877,17 +890,13 @@ final class LiveTimeline: @unchecked Sendable {
         return lock.withLock { shown(items.messages(), limit: limit) }
     }
 
-    /// The messages shown. `windowed` bounds them (MessageWindow.swift): the oldest go, `capped` says
-    /// so, and the chat is then not at its start.
-    func page(limit: Int, windowed: Bool = false) -> (messages: [Message], atStart: Bool, capped: Bool) {
+    func page(limit: Int, windowed: Bool = false) -> (messages: [Message], atStart: Bool, atEnd: Bool) {
         fetchQuoted()
-        return lock.withLock { () -> (messages: [Message], atStart: Bool, capped: Bool) in
+        return lock.withLock { () -> (messages: [Message], atStart: Bool, atEnd: Bool) in
             let snapshot = items.snapshot()
             let all = shown(snapshot.messages, limit: limit)
-            guard windowed else { return (all, atStart(snapshot), false) }
-            let window = MessageWindow.trim(all, floorId: windowFloor)
-            windowFloor = window.newFloor
-            return (window.rows, window.capped ? false : atStart(snapshot), window.capped)
+            guard windowed else { return (all, atStart(snapshot), true) }
+            return window.page(all, atStart: atStart(snapshot))
         }
     }
 
@@ -1015,6 +1024,7 @@ final class LiveTimeline: @unchecked Sendable {
     /// The message's id in the chat, or nil when it is not that far back.
     func show(event eventId: String, context: Int, limit: Int) async throws -> String? {
         guard !eventId.isEmpty else { return nil }
+        let generation = lock.withLock { latestGeneration }
         await waitForFill()
         var paged = 0
         while !items.containsEvent(eventId) {
@@ -1033,20 +1043,17 @@ final class LiveTimeline: @unchecked Sendable {
         }
         try Task.checkCancellation()
         return lock.withLock {
+            guard generation == latestGeneration else { return nil }
             let all = items.messages()
             let before = firstShown
             let rows = all.map { ($0.id, $0.eventId) }
             guard let id = revealEvent(eventId, in: rows, context: context, firstShown: &firstShown) else { return nil }
-            // the chat's answer is a bounded window (MessageWindow.swift): a message further back than it
-            // keeps is "too far back", and one inside it moves the window's top to the jump so the next
-            // answer does not cut the message out.
             guard let target = all.firstIndex(where: { $0.id == id }) else { firstShown = before; return nil }
-            let shownAt = firstShown.flatMap { first in all.firstIndex { $0.id == first } } ?? 0
-            let shown = Array(all[shownAt...])
-            let jump = MessageWindow.jump(shown, start: max(0, target - max(0, context) - shownAt),
-                                          target: target - shownAt, floorId: windowFloor)
-            guard jump.fits else { firstShown = before; return nil }
-            windowFloor = jump.floorId
+            window.jump(all, target: target, context: context)
+            if let first = window.first, let start = all.firstIndex(where: { $0.id == first }),
+               start < (all.firstIndex { $0.id == firstShown } ?? all.count) {
+                firstShown = first
+            }
             return id
         }
     }
@@ -1056,7 +1063,7 @@ final class LiveTimeline: @unchecked Sendable {
     /// before, or the message is not that far back.
     func pageBackOnce(toEvent eventId: String, context: Int, limit: Int) async throws -> Bool {
         let first = lock.withLock { () -> Bool in
-            if pagedToReceipt == eventId { return false }
+            if !window.atEnd || pagedToReceipt == eventId { return false }
             pagedToReceipt = eventId
             return true
         }
@@ -1066,23 +1073,28 @@ final class LiveTimeline: @unchecked Sendable {
 
     /// Shows `count` older messages: at once when the timeline holds that many, else after a page back.
     func showOlder(_ count: Int) async throws {
-        if showLoaded(count) { return }
+        let generation = lock.withLock { latestGeneration }
+        if showLoaded(count, generation: generation) { return }
         await waitForFill()
         try await pageBack(until: count)
-        showLoaded(count, orFewer: true)
+        showLoaded(count, generation: generation, orFewer: true)
     }
 
     /// Shows `count` older messages the timeline holds; false, showing none, when it holds fewer
     /// and not `orFewer`. The messages are read under the lock, so a call never moves the first one
     /// shown from an older view of them than another call's.
     @discardableResult
-    private func showLoaded(_ count: Int, orFewer: Bool = false) -> Bool {
+    private func showLoaded(_ count: Int, generation: Int, orFewer: Bool = false) -> Bool {
         lock.withLock {
+            guard generation == latestGeneration else { return true }
             let all = items.messages()
-            // a first one that is gone (a reset, a delete) has none before it: the timeline pages back.
-            let older = firstShown == nil ? all.count : all.firstIndex { $0.id == firstShown } ?? 0
-            guard orFewer || older >= count else { return false }
-            firstShown = all.isEmpty ? nil : all[max(0, older - count)].id
+            let shown = firstShown == nil ? all.count : all.firstIndex { $0.id == firstShown } ?? 0
+            let top = window.first.flatMap { id in all.firstIndex { $0.id == id } } ?? shown
+            guard orFewer || top >= count else { return false }
+            window.older(all, before: top, count: count)
+            if let start = all.firstIndex(where: { $0.id == window.first }), start < shown {
+                firstShown = all[start].id
+            }
             return true
         }
     }
