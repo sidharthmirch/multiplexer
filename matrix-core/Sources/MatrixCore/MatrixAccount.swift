@@ -515,6 +515,13 @@ public final class MatrixAccount: @unchecked Sendable {
         try await live.showOlder(count)
     }
 
+    /// Shows `count` newer messages in an open chat anchored in history. The timeline already
+    /// holds them: there is nothing to page from the server. The step is larger than
+    /// `loadOlder`'s, so the new last row lands past the list's `reachend` margin.
+    public func loadNewer(roomId: String, count: Int = 50) {
+        readyTimeline(roomId)?.showNewer(count)
+    }
+
     /// True once an open chat shows the room's first message: there is nothing older to load.
     public func isAtStart(roomId: String, timeout: TimeInterval = 30) async throws -> Bool {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
@@ -1096,6 +1103,15 @@ final class LiveTimeline: @unchecked Sendable {
                 firstShown = all[start].id
             }
             return true
+        }
+    }
+
+    /// Slides the window `count` messages toward the newest; at the newest it is live again.
+    func showNewer(_ count: Int) {
+        lock.withLock {
+            // the rows `page` slides over, so the window never starts before them.
+            let all = items.messages()
+            window.newer(shown(all, limit: all.count), count: count)
         }
     }
 

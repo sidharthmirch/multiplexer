@@ -69,6 +69,17 @@ public enum MessageWindow {
             _ = slice(rows, start: start, end: rows.count - 1)
         }
 
+        /// The same step toward the newest row. The previous bottom stays when it fits, and a
+        /// window that reaches the newest row follows live arrivals again.
+        mutating func newer<Row: WindowRow>(_ rows: [Row], count: Int) {
+            guard count > 0, let bottom = rows.firstIndex(where: { $0.windowId == last }),
+                  bottom + 1 < rows.count else { return }
+            let end = upperBound(rows, target: bottom + 1, context: count - 1,
+                                 budget: byteLimit - rows[bottom].windowBytes)
+            let start = lowerBound(rows, target: end, context: rowLimit - 1, budget: byteLimit)
+            _ = slice(rows, start: start, end: end)
+        }
+
         mutating func jump<Row: WindowRow>(_ rows: [Row], target: Int, context: Int) {
             guard rows.indices.contains(target) else { return }
             if page(rows, atStart: false).messages.contains(where: { $0.windowId == rows[target].windowId }) { return }
@@ -90,6 +101,17 @@ public enum MessageWindow {
                 start -= 1
             }
             return start
+        }
+
+        private func upperBound<Row: WindowRow>(_ rows: [Row], target: Int, context: Int, budget: Int) -> Int {
+            var end = target
+            var remaining = budget - rows[target].windowBytes
+            while end < min(rows.count - 1, target + min(max(0, context), rowLimit - 1)) {
+                remaining -= rows[end + 1].windowBytes
+                if remaining < 0 { break }
+                end += 1
+            }
+            return end
         }
 
         private mutating func slice<Row: WindowRow>(_ rows: [Row], start: Int, end: Int) -> [Row] {

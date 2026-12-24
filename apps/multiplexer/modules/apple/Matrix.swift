@@ -448,6 +448,12 @@ final class Matrix: ExactModule {
                     // older messages the timeline already held bring no change of their own.
                     changed(.room(roomId))
                     reply.send(["ok": true])
+                case "newer":
+                    let roomId = request["roomId"] as? String ?? ""
+                    try await signedIn().loadNewer(roomId: roomId)
+                    // the rows were already held: they bring no change of their own.
+                    changed(.room(roomId))
+                    reply.send(["ok": true])
                 case "photo":
                     let file = try await signedIn().imageFile(roomId: request["roomId"] as? String ?? "",
                                                               messageId: request["messageId"] as? String ?? "", full: true, directory: media)
@@ -571,7 +577,7 @@ final class Matrix: ExactModule {
                     try await signOut()
                     reply.send(["ok": true])
                 default:
-                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, markRead, draft, saveDraft, older, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
+                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, markRead, draft, saveDraft, older, newer, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
                 }
             } catch {
                 reply.fail(String(describing: error))

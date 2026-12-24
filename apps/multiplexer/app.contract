@@ -497,6 +497,7 @@ component Multiplexer
   mutation retried as shape Reply
   mutation discarded as shape Reply
   mutation older as shape Reply refreshes thread
+  mutation newer as shape Reply refreshes thread
   mutation latest as shape Reply refreshes thread
   mutation reacted as shape Reply refreshes frequentEmojis
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
@@ -754,6 +755,9 @@ component Multiplexer
     olderAsked = ""
     olderEmpty = 0
     olderEmptyVisit = ""
+    catchingUp = ""
+    newerFrom = ""
+    endSeen = ""
     jumpRoom = ""
     jumpEvent = ""
     jumpedTo = ""
@@ -801,6 +805,9 @@ component Multiplexer
     let remaining = e.scrollHeight - e.scrollTop - e.clientHeight
     if atTranscriptEnd != (remaining <= 1)
       atTranscriptEnd = remaining <= 1
+    // the last row unmounts without saying that it left the view.
+    if endSeen != "" and remaining > e.clientHeight
+      endSeen = ""
     let isAway = remaining > max(1, frame(`row-${lastId}`).height)
     if isAway != away
       if isAway and reading and openUnread > 0 and not placing
@@ -994,6 +1001,7 @@ component Multiplexer
           // the text is the caption: it goes with the last photo or file, the reply with the first.
           observe("message.media.requested")
           mediaVisit = roomVisit
+          catchingUp = ""
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, false)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           unsaved = openRoom
@@ -1433,6 +1441,19 @@ component Multiplexer
       olderAsked = roomVisit
       olderFirst = firstKey
       send older = loadOlderMessages(openRoom)
+  // the way back down from history: the window slides toward the newest until it follows
+  // live arrivals again. Nothing while another move of the list runs.
+  derive canLoadNewer = (liveChat and latestVisit != roomVisit and not thread.atEnd and not thread.settling and not pending(newer) and not pending(older) and olderFirst == "" and not placing and
+    (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
+  action loadNewer
+    if canLoadNewer and not pending(thread)
+      newerFrom = lastRow
+      // the newer rows go below the reader's place: a list following its end would jump past
+      // them, and what they hold is not read yet.
+      catchingUp = roomVisit
+      away = true
+      atTranscriptEnd = false
+      send newer = loadNewerMessages(openRoom)
   action discard(id: string)
     send discarded = discardMessage(openRoom, id)
 
@@ -2109,8 +2130,8 @@ component Multiplexer
                 // bar's soft edge blurs real messages there, not empty page colour; padding clears
                 // the floating controls below the clock.
                 column flex=1 min-height=0 margin-bottom=(composerSurface.desktop ? 0 : -100) margin-top=(composerSurface.desktop ? 0 : -62)
-                  list id="transcript" inert=(held != "" or replying) appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true scroll-behavior=(viewport.prefersReducedMotion ? "auto" : "smooth")
-                    reachstart=loadOlder scroll=scrolled flex=1 min-height=0 padding-top=(composerSurface.desktop ? 8 : ((viewport.accessibilityTextSize ? 178 : 162) + (openMerge == none ? 0 : 56)))
+                  list id="transcript" inert=(held != "" or replying) appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=(catchingUp == "" or catchingUp != roomVisit) scroll-behavior=(viewport.prefersReducedMotion ? "auto" : "smooth")
+                    reachstart=loadOlder reachend=loadNewer scroll=scrolled flex=1 min-height=0 padding-top=(composerSurface.desktop ? 8 : ((viewport.accessibilityTextSize ? 178 : 162) + (openMerge == none ? 0 : 56)))
                     padding-bottom=(composerSurface.desktop ? 8 : 100)
                     // no UIKit edge effect: the chat bar and the composer draw their own soft edges; UIKit's
                     // under the status bar ended in a dark line at the status bar's foot.

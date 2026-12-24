@@ -89,6 +89,70 @@ test('legacy answers default to live and keep only the newest 40 rows', async ()
   expect(JSON.parse(saved[0]).messages).toHaveLength(40);
 });
 
+// a `derive` or an attribute's expression from the contract, run over the values it reads.
+function run(expression: string, env: Record<string, unknown>): boolean {
+  const js = expression
+    .replace(/\bpending\((\w+)\)/g, 'pending_$1')
+    .replace(/\bthread\.([A-Za-z0-9_]+)/g, 'thread_$1')
+    .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\b/g, '!');
+  return Boolean(new Function(...Object.keys(env), `return (${js});`)(...Object.values(env)));
+}
+
+test('newer rows load only in a chat anchored in history', () => {
+  const expression = /derive canLoadNewer = ([\s\S]*?)\n\s*action loadNewer/.exec(appSource)![1].replace(/\n/g, ' ');
+  const env = {
+    liveChat: true, latestVisit: '', roomVisit: 'v1/!room', thread_atEnd: false, thread_settling: false, pending_newer: false,
+    pending_older: false, olderFirst: '', placing: false, placeUnread: false, newLineRoom: '', openRoom: '!room',
+    jumpEvent: '', jumpRoom: '',
+  };
+  expect(run(expression, env)).toBe(true);
+  for (const blocked of [
+    { thread_atEnd: true }, { thread_settling: true }, { pending_newer: true }, { pending_older: true },
+    { olderFirst: 'm-0' }, { latestVisit: 'v1/!room' }, { placing: true }, { jumpEvent: '$ev', jumpRoom: '!room' },
+  ]) expect(run(expression, { ...env, ...blocked })).toBe(false);
+  expect(appSource).toContain('reachend=loadNewer');
+  // unread rows below are never read by loading them.
+  expect(appSource).toContain('derive reading = liveChat and thread.atEnd and not replying');
+});
+
+test('the transcript does not follow its end while it pages toward the newest', () => {
+  const expression = /scrollFollowEnd=\(([^)]*)\)/.exec(appSource)![1];
+  expect(run(expression, { catchingUp: '', roomVisit: 'v1/!room' })).toBe(true);
+  expect(run(expression, { catchingUp: 'v1/!room', roomVisit: 'v1/!room' })).toBe(false);
+  expect(run(expression, { catchingUp: 'v1/!other', roomVisit: 'v1/!room' })).toBe(true);
+});
+
+test('newer asks the native window to slide, and the newest page is live again', async () => {
+  let atEnd = false;
+  const asked: Record<string, unknown>[] = [];
+  const saved: string[] = [];
+  const native = {
+    available: true,
+    watch: () => {},
+    call: () => ({ userId: '@me:server', store: `store-${Math.random()}` }),
+    later: async (req: { op: string; roomId?: string; text?: string }) => {
+      if (req.op === 'readSnapshot') return { text: '' };
+      if (req.op === 'saveSnapshot') { saved.push(req.text ?? ''); return {}; }
+      if (req.op === 'messages') return { atStart: false, atEnd, settling: false, firstUnread: '', messages: rows(atEnd ? 450 : 400).slice(atEnd ? 50 : 0) };
+      if (req.op === 'newer') { asked.push(req); atEnd = true; }
+      return {};
+    },
+  };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('currentSession', [], ...params);
+  const args = [`!room-${Math.random()}:server`, false, 'Room', 0, 'matrix', 'thread'] as const;
+  const detached = await answer('loadMessages', [...args], ...params);
+  expect(detached.atEnd).toBe(false);
+  expect(saved).toHaveLength(0);
+  await answer('loadNewerMessages', [args[0]], ...params);
+  expect(asked).toEqual([{ op: 'newer', roomId: args[0] }]);
+  const live = await answer('loadMessages', [...args], ...params);
+  expect(live.atEnd).toBe(true);
+  expect(live.messages.at(-1)!.id).toBe('m-449');
+  expect(saved).toHaveLength(1);
+  await answer('signOut', [], ...params);
+});
+
 test('with no native module the empty chat is live', async () => {
   const params = [{} as never, {} as never, { available: false } as never] as const;
   const thread = await answer('loadMessages', ['!room:server', false, 'Room', 0, 'matrix', 'thread'], ...params);

@@ -124,6 +124,22 @@ public final class MatrixAccount: @unchecked Sendable {
         try await live.showOlder(20)
         let latest = try await account.opening(roomId: "room", limit: 20)
         precondition(latest.atEnd && !latest.atStart && latest.messages.last?.id == "1800")
+
+        // back to the first message, then down again: the newer step reaches the newest and follows it.
+        account.items.rows = (0..<450).map { Message(id: String($0)) }
+        live.show(last: 450)
+        let newest = try await account.opening(roomId: "room", limit: 20)
+        precondition(newest.atEnd && newest.messages.last?.id == "449")
+        for _ in 0..<30 { try await live.showOlder(20) }
+        let top = try await account.opening(roomId: "room", limit: 20)
+        precondition(!top.atEnd && top.messages.first?.id == "0" && top.messages.last?.id == "399")
+        live.showNewer(50)
+        let back = try await account.opening(roomId: "room", limit: 20)
+        precondition(back.atEnd && back.messages.first?.id == "50" && back.messages.count == 400)
+        precondition(back.messages.last?.id == "449")
+        account.items.rows.append(Message(id: "450"))
+        let followed = try await account.opening(roomId: "room", limit: 20)
+        precondition(followed.atEnd && followed.messages.last?.id == "450")
     }
 }
 `);
