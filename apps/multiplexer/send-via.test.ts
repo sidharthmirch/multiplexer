@@ -477,26 +477,31 @@ test('Always Reply blocks fallback while loading and warns only for a missing lo
 test('a toggle-only merge edit leaves the stored default alone until a tab is chosen', async () => {
   const members = await Bun.file(new URL('./merge-members.contract', import.meta.url)).text();
   const sheet = await Bun.file(new URL('./merge.contract', import.meta.url)).text();
-  const cannotSave = new Function('defaultChanged', 'defaultRoom', 'chats', 'saving',
+  const cannotSave = new Function('defaultChanged', 'defaultRoom', 'chats', 'saving', 'always', 'alwaysInitial',
     `return (${toJsExpr(deriveExpr(sheet, 'cannotSave'))});`);
   const chats = [{ id: '!open' }];
-  expect(cannotSave(false, '', chats, false)).toBe(false);
-  expect(cannotSave(false, '!gone', chats, false)).toBe(false);
-  expect(cannotSave(true, '!gone', chats, false)).toBe(true);
-  expect(cannotSave(true, '!open', chats, false)).toBe(false);
-  expect(cannotSave(false, '', chats, true)).toBe(true);
+  expect(cannotSave(false, '!open', chats, false, false, false)).toBe(true);
+  expect(cannotSave(false, '!open', chats, false, true, true)).toBe(true);
+  expect(cannotSave(false, '', chats, false, true, false)).toBe(false);
+  expect(cannotSave(false, '!gone', chats, false, false, true)).toBe(false);
+  expect(cannotSave(true, '!gone', chats, false, true, false)).toBe(true);
+  expect(cannotSave(true, '!open', chats, false, false, false)).toBe(false);
+  expect(cannotSave(false, '', chats, true, true, false)).toBe(true);
   const calls: unknown[] = [];
   const native = { later: async (request: unknown) => { calls.push(request); return { ok: true, id: 'm' }; } } as never;
   const scope = {
-    mergeEditing: 'm', mergeDefault: '!open', mergeDefaultChanged: false, mergeAlways: false,
+    mergeEditing: 'm', mergeDefault: '!open', mergeDefaultInitial: '!open', mergeDefaultChanged: false, mergeAlways: false,
     observe: () => {},
     editMerge: (...args: [string, string, boolean]) => answer('editMerge', args, {} as never, {} as never, native),
   };
   const save = compileAction(members, 'saveMergeEdit', scope);
   compileAction(members, 'toggleMergeAlways', scope)(true);
   save();
-  compileAction(members, 'chooseMergeDefault', scope)('!sig');
+  const chooseDefault = compileAction(members, 'chooseMergeDefault', scope);
+  chooseDefault('!sig');
   save();
+  chooseDefault('!open');
+  expect(scope.mergeDefaultChanged).toBe(false);
   expect(calls).toEqual([
     { op: 'editMerge', id: 'm', defaultRoom: null, always: true },
     { op: 'editMerge', id: 'm', defaultRoom: '!sig', always: true },

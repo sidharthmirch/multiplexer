@@ -67,7 +67,7 @@ members Multiplexer
       mergeDefault = match first(next) { case some(f) => f, case none => "" }
   action chooseMergeDefault(id: string)
     mergeDefault = id
-    mergeDefaultChanged = true
+    mergeDefaultChanged = id != mergeDefaultInitial
   action closeMergeSheet
     nav = back(nav)
   action saveMerge
@@ -93,16 +93,21 @@ members Multiplexer
     send merged = unmergeChat(openChatId)
 
   state mergeEditing = ""
+  state mergeDefaultInitial = ""
   state mergeAlways = false
+  state mergeAlwaysInitial = false
   mutation mergeEdited as shape MergeReply refreshes roomList then afterMergeEdit
   derive editMergeChoices = roomList.rooms.filter(r => openChatId == mergeEditing and mergeTabs.map(t => t.id).includes(r.id)).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
   action editMergeOpen
     match openMerge
       case some(m)
+        let initialDefault = m.mergeDefault != "" ? m.mergeDefault : m.open
         mergeEditing = openChatId
-        mergeDefault = m.mergeDefault != "" ? m.mergeDefault : m.open
+        mergeDefault = initialDefault
+        mergeDefaultInitial = initialDefault
         mergeDefaultChanged = false
         mergeAlways = m.mergeAlways
+        mergeAlwaysInitial = m.mergeAlways
         nav = push(nav, path("editMerge"))
       case none
         haptic("error")
