@@ -664,7 +664,7 @@ component NumberNameSheet
           header
             text "Notifications"
           for mode in ["inherit", "muted", "unmuted"] key=mode
-            button press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute) testId=`number-inbox-${mode}`
+            button press=changeScope("number", roomId, "mute", mode) aria-pressed=(mode == currentMute) testId=`number-mute-${mode}`
               text (mode == "inherit" ? "Default" : mode == "muted" ? "Mute" : "Unmute")
               if mode == currentMute
                 image "symbol:checkmark" aria-hidden=true
