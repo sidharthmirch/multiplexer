@@ -293,6 +293,52 @@ test('a first open of a warmed chat shows its messages without waiting for the n
   await account.signOut();
 });
 
+test('a cold chat shows its disk snapshot before a delayed or failing session restore', async () => {
+  const message = { id: 'saved', body: 'Saved before relaunch', senderName: 'First', time: 1,
+    video: {}, audio: {}, file: {}, reply: {}, readers: [] };
+  const requests: string[] = [];
+  let beginRestore!: () => void;
+  const restoreStarted = new Promise<void>(resolve => { beginRestore = resolve; });
+  let failRestore!: (failure: Error) => void;
+  const restore = new Promise<void>((_, reject) => { failRestore = reject; });
+  let offline = true;
+  const native = {
+    available: true, watch: () => {}, call: () => ({ userId: 'owner', store: 'cold-chat' }),
+    later: async ({ op }: { op: string }) => {
+      if (op === 'readSnapshot') return { text: JSON.stringify({ atStart: true, messages: [message] }) };
+      if (op === 'latest') {
+        requests.push(op);
+        if (offline) { beginRestore(); await restore; }
+      }
+      if (op === 'messages') {
+        requests.push(op);
+        return { atStart: true, firstUnread: '', settling: false, messages: [{ ...message, body: 'Live' }] };
+      }
+      return {};
+    },
+  };
+  const params = [{} as never, {} as never, native as never] as const;
+  const chat = () => answer('loadMessages', ['cold-room', true, 'First', 0, 'matrix', 'thread'], ...params);
+  await answer('currentSession', [], ...params);
+  try {
+    const first = await Promise.race([chat(), restoreStarted]);
+    expect(first).toMatchObject({ cached: true, messages: [{ body: message.body }] });
+    expect(requests).toEqual([]);
+
+    const refresh = chat();
+    await restoreStarted;
+    expect(requests).toEqual(['latest']);
+    failRestore(new Error('offline'));
+    await expect(refresh).rejects.toThrow('offline');
+
+    offline = false;
+    expect(await chat()).toMatchObject({ cached: false, messages: [{ body: 'Live' }] });
+    expect(requests).toEqual(['latest', 'latest', 'messages']);
+  } finally {
+    await answer('signOut', [], ...params);
+  }
+});
+
 test('a warmed chat with unread messages still opens live at its New line', async () => {
   const account = coldAccount('warm-unread', ['a']);
   await account.start();
