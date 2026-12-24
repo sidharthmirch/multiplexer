@@ -373,10 +373,11 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Puts a text message in the room's send queue and returns at once. The chat shows
     /// it at once as `sending`, then `sent`, or `failed`. With `replyTo`, a message's id (or the
     /// event id a draft keeps), it answers that message; one the server does not have yet cannot
-    /// be answered. The chat's stored draft goes, so a relaunch does not offer the text again.
+    /// be answered. Clear the chat's stored draft unless the send came from a different composer.
     /// returns its local echo id, or nil if the timeline has not reported it within a second.
     @discardableResult
-    public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "", timeout: TimeInterval = 30) async throws -> String? {
+    public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "",
+                     timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         let id = try await live.items.enqueue(.text, presentationId: presentationId) {
             let content = messageEventContentFromMarkdown(md: text)
@@ -386,7 +387,9 @@ public final class MatrixAccount: @unchecked Sendable {
                 _ = try await live.timeline.send(msg: content)
             }
         }
-        try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)
+        if !keepDraft {
+            try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)
+        }
         return id
     }
 

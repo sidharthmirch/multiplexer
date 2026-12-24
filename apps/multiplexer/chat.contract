@@ -23,8 +23,18 @@ shape MergeTab
   id: string
   network: string
 
+// Position below the measured header, including wrapped tabs and scaled text.
+component SendViaToast
+  props
+    sendViaToast: string
+  view
+    if sendViaToast != ""
+      row position="absolute" top="100%" margin-top=8 left=16 right=16 justify-content="center" pointer-events="none" z-index=20
+        text sendViaToast font="-exact-footnote" color="-exact-label" text-align="center" padding="8px 14px" border-radius=18 backgroundMaterial="glass" role="status" testId="send-via-toast"
+
 component ChatBar
   props
+    sendViaToast: string
     desktop: bool
     name: string
     picture: string
@@ -59,7 +69,7 @@ component ChatBar
   derive labelSize = largeText ? 20 : 17
   view
     if desktop
-      column order=-1 flex-shrink=0 inert=covered border-bottom="1px solid -exact-separator" testId="chat-bar"
+      column position="relative" order=-1 flex-shrink=0 inert=covered border-bottom="1px solid -exact-separator" testId="chat-bar"
         row min-height=64 padding="10px 16px" gap=12 align-items="center"
           button appearance="none" press=info id="chat-title" aria-label=`${name}, Chat Info` testId="chat-title"
             display="flex" align-items="center" gap=10 flex=1 min-width=0 text-align="start"
@@ -73,6 +83,7 @@ component ChatBar
               button role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=networkName(t.network)
                 testId=`merge-tab-${t.network}` min-height=28
                 text networkName(t.network)
+        SendViaToast(sendViaToast=sendViaToast)
     else
       // the route's top sits under the status bar (host pad); top=-62 pulls the soft edge into
       // that band so the page's colour is not a hard shelf above the clock. Controls stay where
@@ -149,6 +160,7 @@ component ChatBar
                 // three dots alone in the glass, as iOS's bar buttons (not ellipsis.circle, a ring in a ring).
                 // capped as Back's chevron, so the two stay one weight at the accessibility sizes.
                 image "symbol:ellipsis" font-size=labelSize
+        SendViaToast(sendViaToast=sendViaToast)
     // the inbox's actions that suit an open chat, in Beeper's order; the chat's info page adds the rest.
     column id="chat-actions" popover="auto" role="menu" pointer-events="auto"
       button press=pin popovertarget="chat-actions" popovertargetaction="hide" testId="chat-pin"
