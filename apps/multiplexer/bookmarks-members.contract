@@ -11,7 +11,6 @@ members Multiplexer
   resource bookmarkList = loadBookmarks(session.userId) as shape BookmarkList else empty()
   mutation bookmarked as shape BookmarkReply refreshes bookmarkList
   derive bookmarksLoaded = bookmarkList.owner == session.userId
-  derive bookmarksReady = bookmarksLoaded and not pending(bookmarkList)
   derive bookmarksLoadFailed = failed(bookmarkList) and not pending(bookmarkList)
   derive bookmarksShown = bookmarksLoaded ? bookmarkList.bookmarks : []
   // the chat open under its info page: its own.

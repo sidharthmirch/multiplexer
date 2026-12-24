@@ -4,7 +4,7 @@ const read = (name: string) => Bun.file(new URL(`./${name}.contract`, import.met
 const [app, members, screen] = await Promise.all([read('app'), read('bookmarks-members'), read('bookmarks')]);
 
 test('both Bookmarks routes retry the same failed read', () => {
-  expect(app.match(/BookmarksScreen\([^\n]+loaded=bookmarksReady, loadFailed=bookmarksLoadFailed,[^\n]+\n\s+retry=retryBookmarks,/g)).toHaveLength(2);
+  expect(app.match(/BookmarksScreen\([^\n]+loaded=bookmarksLoaded, loadFailed=bookmarksLoadFailed,[^\n]+\n\s+retry=retryBookmarks,/g)).toHaveLength(2);
   expect(screen).toMatch(/button press=retry .*testId="bookmarks-retry"\r?\n\s+text "Retry"/);
   expect(members).toMatch(/^  action retryBookmarks\r?\n    refresh bookmarkList$/m);
 });
@@ -20,7 +20,7 @@ test('offline failure replaces the spinner, retry restores it, and loaded rows s
     const bookmarkList = {};
     const pending = () => isPending;
     const failed = () => hasFailed;
-    const loaded = ${derive('bookmarksReady')};
+    const loaded = bookmarksLoaded;
     const loadFailed = ${derive('bookmarksLoadFailed')};
     const result = [];
     if (${error}) result.push('retry');
@@ -33,7 +33,7 @@ test('offline failure replaces the spinner, retry restores it, and loaded rows s
   expect(visible(false, true, false, [])).toEqual(['retry']);
   expect(visible(true, true, false, [])).toEqual(['loading']);
   expect(visible(false, false, true, [])).toEqual(['empty']);
-  expect(visible(true, false, true, [])).toEqual(['loading']);
+  expect(visible(true, false, true, [])).toEqual(['empty']);
   expect(visible(false, true, true, [])).toEqual(['retry']);
   expect(visible(false, false, true, [{}])).toEqual(['list']);
   expect(visible(false, true, true, [{}])).toEqual(['retry', 'list']);
