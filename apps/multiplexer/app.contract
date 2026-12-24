@@ -576,7 +576,7 @@ component Multiplexer
   derive scopedRooms = network == "" and spaceId == "" ? roomList.rooms : roomList.rooms.filter(r => spaceId != "" ? r.spaces.includes(spaceId) : r.networks.includes(network))
   derive scopedIds = scopedRooms.map(r => r.id)
   derive shownPins = network == "" and spaceId == "" ? roomList.pinned : roomList.pinned.filter(p => scopedIds.includes(p.id))
-  derive pinnedIds = shownPins.map(p => p.id)
+  derive pinnedIds = roomList.pinned.map(p => p.id)
   // Labels span every list, including pins. Only Inbox under All moves pins into the grid.
   derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or filter != "all" or not pinnedIds.includes(r.id)))))
   // the name of what the list is narrowed to, for the title and the empty list: the community's,
