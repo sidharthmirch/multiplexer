@@ -33,6 +33,7 @@ function deriveExpr(source: string, name: string): string {
 function toJsExpr(expr: string): string {
   return expr
     .replace(/match (\w+) \{ case some\(r\) => r\.ok, case none => false \}/g, '($1?.ok ?? false)')
+    .replace(/match (\w+) \{ case some\(r\) => r\.queued, case none => 0 \}/g, '($1?.queued ?? 0)')
     .replace('composer.attachments == sendViaAttachments', 'isDeepStrictEqual(composer.attachments, sendViaAttachments)')
     .replace(/\bnot\b/g, '!')
     .replace(/\band\b/g, '&&')
@@ -99,8 +100,8 @@ function compileAction(source: string, name: string, scope: Record<string, unkno
     const stmt = toJsExpr(trimmed
       .replace(/^send \w+ = /, '')
       .replace(/^let /, 'const ')
-      .replace(/Composer\(composer, (.*)\)\)$/, (_, fields: string) =>
-        `Composer(composer, { ${fields.replace(/(text|replyTo|attachments)=/g, '$1: ')} }))`));
+      .replace(/Composer\((composer|source), (.*)\)\)$/, (_, draft: string, fields: string) =>
+        `Composer(${draft}, { ${fields.replace(/(text|replyTo|attachments)=/g, '$1: ')} }))`));
     if (stmt.startsWith('if ')) {
       out.push(`if (${stmt.slice(3)}) {`);
       indents.push(indent);
@@ -282,6 +283,7 @@ function sendFixture(attachments: unknown[] = []) {
     get canSendVia() { return evalDerives(this).canSendVia; },
     get sendViaTargetIds() { return evalDerives(this).sendViaTargetIds; },
     sendViaVisit: '',
+    sendViaRoom: '',
     sendViaText: '',
     sendViaAttachments: [] as unknown[],
     sendViaLabel: '',
@@ -296,6 +298,8 @@ function sendFixture(attachments: unknown[] = []) {
     focus: () => {},
     beginSendFlight: () => { throw new Error('sendVia must not start openRoom flight'); },
     Composer: (c: Draft, changes: Partial<Draft>) => ({ ...c, ...changes }),
+    composerOf: (cs: Draft[], room: string, saved: Draft) => cs.find(c => c.room === room) ?? saved,
+    savedDraft: { room: '', text: '', replyTo: '', attachments: [] } as Draft,
     withComposer: (cs: Draft[], next: Draft) => cs.filter(c => c.room !== next.room).concat(next),
     isDeepStrictEqual,
     sendMessage: (...args: unknown[]) => sentMessages.push(args),
@@ -304,10 +308,10 @@ function sendFixture(attachments: unknown[] = []) {
     sent: 'sent',
     sentMedia: 'sentMedia',
     sentVia: undefined as { ok: boolean } | undefined,
-    sentViaMedia: undefined as { ok: boolean } | undefined,
+    sentViaMedia: undefined as { ok: boolean; queued?: number } | undefined,
     haptic: () => {},
     showModal: (id: string) => modals.push(id),
-    finishSendVia: (_ok: boolean) => {},
+    finishSendVia: (_ok: boolean, _queued: number) => {},
   };
   const action = (name: string) => compileAction(appContract, name, scope);
   scope.finishSendVia = action('finishSendVia') as typeof scope.finishSendVia;
@@ -315,6 +319,54 @@ function sendFixture(attachments: unknown[] = []) {
 }
 
 const file = { file: { path: 'app:/tmp/picked/photo.jpg', name: 'photo.jpg', type: 'image/jpeg', size: 10, width: 0, height: 0 }, photo: false };
+
+test.each(['refuses', 'throws'] as const)('Send Via retries only unsent attachments when native %s', async (failure) => {
+  const unsent = { ...file, file: { ...file.file, path: 'app:/tmp/picked/second.jpg' } };
+  const last = { ...file, file: { ...file.file, path: 'app:/tmp/picked/last.jpg' } };
+  const { scope, action, draft, otherDraft, sentMediaCalls } = sendFixture([file, unsent, last]);
+  const nativeCalls: { path: string; caption: string }[] = [];
+  const native = { later: async (request: { path: string; caption: string }) => {
+    nativeCalls.push(request);
+    if (nativeCalls.length === 2) {
+      if (failure === 'throws') throw new Error('native queue unavailable');
+      return { ok: false };
+    }
+    return { ok: true };
+  } } as never;
+  const send = (index: number) => answer('sendMedia', sentMediaCalls[index] as never, {} as never, {} as never, native);
+
+  action('sendVia')('!sig', 'Private');
+  scope.sentViaMedia = await send(0) as { ok: boolean; queued: number };
+  action('afterSendViaMedia')();
+  const remainder = { ...draft, attachments: [unsent, last] };
+  expect(scope.composers).toEqual([otherDraft, remainder]);
+  expect(scope.sendViaToast).toBe('');
+  expect(scope.sendViaProblem).toContain('Couldn’t send via Private.');
+
+  scope.composer = remainder;
+  action('sendVia')('!sig', 'Private');
+  scope.sentViaMedia = await send(1) as { ok: boolean; queued: number };
+  action('afterSendViaMedia')();
+  expect(nativeCalls.map(({ path, caption }) => [path, caption])).toEqual([
+    [file.file.path, ''], [unsent.file.path, ''], [unsent.file.path, ''], [last.file.path, 'Draft text'],
+  ]);
+  expect(scope.composers).toEqual([otherDraft, { ...draft, text: '', attachments: [] }]);
+});
+
+test('partial Send Via preserves edited drafts and unsent occurrences of the same file after switching tabs', () => {
+  const removed = { ...file, file: { ...file.file, path: 'app:/tmp/picked/removed.jpg' } };
+  const added = { ...file, file: { ...file.file, path: 'app:/tmp/picked/added.jpg' } };
+  const { scope, action, draft, otherDraft } = sendFixture([removed, file, file]);
+  action('sendVia')('!sig', 'Private');
+  const edited = { ...draft, text: 'Updated caption', attachments: [file, file, added] };
+  scope.composers = [edited, otherDraft];
+  scope.openRoom = '!sig';
+  scope.composer = otherDraft;
+  scope.sendViaVisit = '';
+  scope.sentViaMedia = { ok: false, queued: 2 };
+  action('afterSendViaMedia')();
+  expect(scope.composers).toEqual([otherDraft, { ...edited, attachments: [file, added] }]);
+});
 
 test.each(['text', 'media'] as const)('successful Send Via clears its source and confirms the chosen label for %s', (kind) => {
   const media = kind === 'media';
@@ -430,7 +482,7 @@ test('send sources carry the destination draft flag into native calls and report
   await expect(answer('sendMessage', ['!sig', 'hi', '', 'presentation', '@me', 0, true], {} as never, {} as never, native))
     .resolves.toEqual({ ok: true, id: 'event', room: '!sig' });
   await expect(answer('sendMedia', ['!sig', [file, file], 'caption', '', true], {} as never, {} as never, native))
-    .resolves.toEqual({ ok: false });
+    .resolves.toEqual({ ok: false, queued: 0 });
   expect(calls).toMatchObject([
     { op: 'send', roomId: '!sig', keepDraft: true },
     { op: 'sendMedia', roomId: '!sig', keepDraft: true },

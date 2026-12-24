@@ -903,17 +903,23 @@ const sources: Sources = {
   // A KLIPY GIF (staged under app:/tmp/gifs) tells KLIPY it was shared once it actually goes.
   sendMedia: async ([roomId, items, caption, replyTo, keepDraft], _store, storage, native): Promise<Result<'sendMedia'>> => {
     for (const [i, item] of items.entries()) {
-      const ready = await prepared(item.file, item.photo, storage);
-      const answer = await native!.later({ op: 'sendMedia', roomId, ...ready, keepDraft,
-        caption: i === items.length - 1 ? caption : '', replyTo: i === 0 ? replyTo : '' }) as { ok: boolean };
-      if (!answer.ok) return { ok: false };
+      try {
+        const ready = await prepared(item.file, item.photo, storage);
+        const answer = await native!.later({ op: 'sendMedia', roomId, ...ready, keepDraft,
+          caption: i === items.length - 1 ? caption : '', replyTo: i === 0 ? replyTo : '' }) as { ok: boolean };
+        if (!answer.ok) return { ok: false, queued: i };
+      } catch (error) {
+        // Send Via needs the progress even when preparing or queuing the next attachment throws.
+        if (!keepDraft || i === 0) throw error;
+        return { ok: false, queued: i };
+      }
       preparing.delete(`${item.photo}:${item.file.size}:${item.file.path}`);
       if (item.file.path.startsWith('app:/tmp/gifs/') && item.file.name.endsWith('.gif')) {
         const slug = item.file.name.slice(0, -4);
         await fetch(`${KLIPY}/${KLIPY_KEY}/gifs/share/${encodeURIComponent(slug)}`, { method: 'POST' }).catch(() => null);
       }
     }
-    return { ok: true };
+    return { ok: true, queued: items.length };
   },
   // picked photos are made ready at once: Send then puts them in the chat without a wait.
   stageMedia: async ([items], _store, storage): Promise<Result<'stageMedia'>> => {

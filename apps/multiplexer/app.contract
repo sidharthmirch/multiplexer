@@ -251,6 +251,10 @@ shape SentMessage
 shape Reply
   ok: bool
 
+shape MediaReply
+  ok: bool
+  queued: number
+
 // the emojis the account reacts with most, the most used first.
 shape EmojiList
   emojis: string[]
@@ -355,6 +359,7 @@ component Multiplexer
   // the chat whose draft changed since it was last kept in the account's store ("" for none).
   state unsaved = ""
   state sendViaVisit = ""
+  state sendViaRoom = ""
   derive roomVisit = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => `${r.id}/${openRoom}`, case none => "" }
   state sendViaText = ""
   state sendViaAttachments: Attachment[] = []
@@ -472,8 +477,8 @@ component Multiplexer
   mutation sent as shape SentMessage then sentText
   mutation sentVia as shape SentMessage then afterSendViaText
   resource sendOrigin = sendOrigin(flightId) as shape SendOrigin else empty()
-  mutation sentMedia as shape Reply then mediaQueued
-  mutation sentViaMedia as shape Reply then afterSendViaMedia
+  mutation sentMedia as shape MediaReply then mediaQueued
+  mutation sentViaMedia as shape MediaReply then afterSendViaMedia
   derive sendViaBusy = pending(sentVia) or pending(sentViaMedia)
   mutation staged as shape Reply queue
   mutation opened as shape OpenedFile then openDownloaded
@@ -814,6 +819,7 @@ component Multiplexer
     composers = []
     unsaved = ""
     sendViaVisit = ""
+    sendViaRoom = ""
     sendViaText = ""
     sendViaLabel = ""
     sendViaAttachments = []
@@ -924,6 +930,7 @@ component Multiplexer
   action sendVia(targetRoom: string, label: string)
     if canSendVia and not sendViaBusy and sendViaTargetIds.includes(targetRoom)
       sendViaVisit = roomVisit
+      sendViaRoom = openRoom
       sendViaText = composer.text
       sendViaAttachments = composer.attachments
       sendViaLabel = label
@@ -937,12 +944,13 @@ component Multiplexer
         observe("message.text.requested")
         send sentVia = sendMessage(targetRoom, composer.text.trim(), "", sendId, session.userId, shown, true)
   action afterSendViaText
-    finishSendVia(match sentVia { case some(r) => r.ok, case none => false })
+    finishSendVia(match sentVia { case some(r) => r.ok, case none => false }, 0)
   action afterSendViaMedia
-    finishSendVia(match sentViaMedia { case some(r) => r.ok, case none => false })
+    let queued = match sentViaMedia { case some(r) => r.queued, case none => 0 }
+    finishSendVia(match sentViaMedia { case some(r) => r.ok, case none => false }, queued)
   action failSendVia
-    finishSendVia(false)
-  action finishSendVia(ok: bool)
+    finishSendVia(false, 0)
+  action finishSendVia(ok: bool, queued: number)
     if sendViaLabel != ""
       if ok
         if sendViaVisit != "" and sendViaVisit == roomVisit and composerReady and composer.replyTo == "" and composer.text == sendViaText and composer.attachments == sendViaAttachments
@@ -951,11 +959,19 @@ component Multiplexer
         sendViaToast = `Sent via ${sendViaLabel}`
         sendViaToastSerial = sendViaToastSerial + 1
       else
+        if queued > 0
+          let source = composerOf(composers, sendViaRoom, savedDraft)
+          let accepted = sendViaAttachments.slice(0, queued).map(a => a.file.path)
+          // Remove one occurrence per queued file path, even if the tray changed or the user switched tabs.
+          let paths = source.attachments.map(a => a.file.path)
+          let remaining = source.attachments.filter((a, i) => paths.slice(0, i + 1).filter(p => p == a.file.path).length > accepted.filter(p => p == a.file.path).length)
+          composers = withComposer(composers, Composer(source, attachments=remaining))
         sendViaProblem = `Couldn’t send via ${sendViaLabel}. Check the destination chat before trying again.`
         haptic("error")
         showModal("send-via-refused")
       sendViaLabel = ""
       sendViaVisit = ""
+      sendViaRoom = ""
       sendViaText = ""
       sendViaAttachments = []
   action clearSendViaToast
