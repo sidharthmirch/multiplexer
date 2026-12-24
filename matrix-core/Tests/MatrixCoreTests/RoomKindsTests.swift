@@ -2,6 +2,41 @@
 import XCTest
 
 final class RoomKindsTests: XCTestCase {
+    func testMissingWhatsAppReceiverCanBeRetried() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("room-kinds-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let incomplete = try XCTUnwrap(BridgedChat.of(state: Data("""
+            [{"type":"m.bridge","content":{"com.beeper.room_type":"dm"}}]
+            """.utf8)))
+        let complete = try XCTUnwrap(BridgedChat.of(state: Data("""
+            [{"type":"m.bridge","content":{"com.beeper.room_type":"dm","channel":{"fi.mau.receiver":"11111111234"}}}]
+            """.utf8)))
+        try JSONEncoder().encode(["dm": incomplete, "group": BridgedChat(kind: .group), "signal": incomplete]).write(to: file)
+        let clock = ReceiverRetryClock()
+        let kinds = RoomKinds(file: file, uptime: { clock.now })
+        let stillMissing = expectation(description: "legacy empty receiver rechecked")
+        kinds.ask(["dm"], receivers: ["dm"], fetch: { _ in incomplete }, done: { stillMissing.fulfill() })
+        await fulfillment(of: [stillMissing], timeout: 2)
+
+        let inboxRefresh = expectation(description: "inbox refresh completed")
+        kinds.ask(["dm", "group", "signal", "new"], receivers: ["dm", "group"], fetch: { id in
+            XCTAssertEqual(id, "new", "skip the cooling-down DM, known group, and other network")
+            return BridgedChat(kind: .direct)
+        }, done: { inboxRefresh.fulfill() })
+        await fulfillment(of: [inboxRefresh], timeout: 2)
+        XCTAssertEqual(kinds.receiver("dm"), "")
+
+        clock.advance(by: 60)
+        let recovered = expectation(description: "missing receiver recovered")
+        kinds.ask(["dm", "group", "signal"], receivers: ["dm", "group"], fetch: { id in
+            XCTAssertEqual(id, "dm")
+            return complete
+        }, done: { recovered.fulfill() })
+        await fulfillment(of: [recovered], timeout: 2)
+        await kinds.stop()
+        XCTAssertEqual(RoomKinds(file: file).receiver("dm"), complete.receiver)
+    }
+
     func testFailedFetchCanBeRetriedOnTheNextAsk() async {
         let kinds = RoomKinds(file: nil)
         let firstFinished = expectation(description: "failed room processed in first batch")
@@ -119,6 +154,13 @@ final class RoomKindsTests: XCTestCase {
             XCTAssertTrue(missing.isEmpty, "round \(round) lost cached kinds on reload: \(missing)")
         }
     }
+}
+
+private final class ReceiverRetryClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time: TimeInterval = 0
+    var now: TimeInterval { lock.withLock { time } }
+    func advance(by interval: TimeInterval) { lock.withLock { time += interval } }
 }
 
 private final class RoomKindStopObservation: @unchecked Sendable {

@@ -219,7 +219,7 @@ public final class MatrixAccount: @unchecked Sendable {
                                       network: info.map { RoomNetwork.of($0, ownUserId: me) } ?? RoomNetwork.matrix)
             if let info {
                 let needsKind = summary.fillKind(info, pins: pins, kinds: roomKinds)
-                if summary.network == "whatsapp", summary.isOneToOne, roomKinds.receiver(summary.id) == nil {
+                if summary.network == "whatsapp", summary.isOneToOne, roomKinds.receiver(summary.id)?.isEmpty != false {
                     receivers.insert(summary.id)
                 }
                 if (needsKind || receivers.contains(summary.id) || roomKinds.kind(summary.id) != nil),

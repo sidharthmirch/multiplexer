@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -11,7 +11,7 @@ const frameworks = join(platformPath, 'Developer/Library/Frameworks');
 const libraries = join(platformPath, 'Developer/usr/lib');
 const hasXCTest = platformPath !== '' && existsSync(join(frameworks, 'XCTest.framework/XCTest'));
 
-test.skipIf(!hasXCTest)('MatrixCore mute, scope, expiry, channel sender, merge suggestion, number mask and message window XCTest cases run offline', () => {
+test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
   const core = resolve(import.meta.dir, '../matrix-core');
   const directory = mkdtempSync(join(tmpdir(), 'mux-matrix-core-pure-'));
   try {
@@ -22,12 +22,15 @@ test.skipIf(!hasXCTest)('MatrixCore mute, scope, expiry, channel sender, merge s
     const sources = ['RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'Labels', 'GroupMute',
       'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
+    const roomKinds = join(directory, 'RoomKinds.swift');
+    writeFileSync(roomKinds, readFileSync(join(core, 'Sources/MatrixCore/RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]!);
+    sources.push(roomKinds);
     const compile = Bun.spawnSync([...swiftc, '-D', 'MATRIX_CORE_PURE_TESTS', '-module-name', 'MatrixCore',
       '-emit-module', '-emit-library', '-enable-testing', ...sources, '-o', join(directory, 'libMatrixCore.dylib')]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
 
     const runner = join(directory, 'main.swift');
-    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests'];
+    const suites = ['GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests', 'RoomKindsTests'];
     writeFileSync(runner, `
 import XCTest
 

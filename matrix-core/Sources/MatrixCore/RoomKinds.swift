@@ -103,22 +103,24 @@ extension RoomSummary {
     }
 }
 
-/// The bridged kinds read from the server, kept in the account's store folder: a chat's kind does
-/// not change, so each successful lookup is cached, and the next launch (and the notification extension,
-/// which opens the same folder) has it at once.
+/// The bridged kinds and metadata read from the server, kept in the account's store folder
+/// for the next launch and the notification extension.
 final class RoomKinds: @unchecked Sendable {
     static let fileName = "room-kinds.json"
     private let file: URL?
+    private let uptime: @Sendable () -> TimeInterval
     private let lock = NSLock()
     private var kinds: [String: BridgedChat]
+    private var receiverRetryAfter: [String: TimeInterval] = [:]
     private var inFlight: Set<String> = []
     /// The asks under way, which a sign-out stops and waits for (as `NewestMessages`).
     private var running: [Task<Void, Never>] = []
     private var stopped = false
 
     /// `file`: where they are kept; nil keeps them in memory only.
-    init(file: URL?) {
+    init(file: URL?, uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.file = file
+        self.uptime = uptime
         let data = file.flatMap { try? Data(contentsOf: $0) }
         kinds = data.flatMap { try? JSONDecoder().decode([String: BridgedChat].self, from: $0) } ?? [:]
     }
@@ -135,10 +137,10 @@ final class RoomKinds: @unchecked Sendable {
     /// Keeps a kind read now (the info page reads one at once).
     func remember(_ roomId: String, _ chat: BridgedChat) {
         let changed = lock.withLock { () -> Bool in
-            let value = BridgedChat(kind: chat.kind,
-                                    receiver: kinds[roomId]?.receiver ?? chat.receiver,
-                                    limits: chat.limits ?? kinds[roomId]?.limits)
-            guard kinds[roomId] != value else { return false }
+            let existing = kinds[roomId]
+            let receiver = existing?.receiver?.isEmpty == false ? existing?.receiver : chat.receiver ?? existing?.receiver
+            let value = BridgedChat(kind: chat.kind, receiver: receiver, limits: chat.limits ?? existing?.limits)
+            guard existing != value else { return false }
             kinds[roomId] = value
             return true
         }
@@ -152,11 +154,13 @@ final class RoomKinds: @unchecked Sendable {
              resolved: @escaping @Sendable (String, BridgedKind) -> Void = { _, _ in }, done: @escaping @Sendable () -> Void) {
         lock.withLock {
             guard !stopped else { return }
-            let todo = roomIds.filter {
-                (kinds[$0] == nil
-                 || (receivers.contains($0) && kinds[$0]?.receiver == nil)
-                 || (limits.contains($0) && kinds[$0]?.limits == nil))
-                && inFlight.insert($0).inserted
+            let now = uptime()
+            let todo = roomIds.filter { id in
+                let chat = kinds[id]
+                let needsReceiver = receivers.contains(id) && chat?.kind != .group && chat?.receiver?.isEmpty != false
+                    && now >= (receiverRetryAfter[id] ?? 0)
+                return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil))
+                    && inFlight.insert(id).inserted
             }
             guard !todo.isEmpty else { return }
             let task = Task.detached(priority: .utility) { [weak self] in
@@ -171,9 +175,18 @@ final class RoomKinds: @unchecked Sendable {
                         self.lock.withLock {
                             if let chat {
                                 let existing = self.kinds[id]
+                                var receiver = existing?.receiver
+                                if receivers.contains(id), chat.kind != .group {
+                                    if let found = chat.receiver, receiver == nil || !found.isEmpty { receiver = found }
+                                    // A successful state read can precede the bridge's receiver.
+                                    // Give it time to arrive before an inbox refresh reads state again.
+                                    self.receiverRetryAfter[id] = receiver?.isEmpty != false ? self.uptime() + 60 : nil
+                                } else if chat.kind == .group {
+                                    self.receiverRetryAfter[id] = nil
+                                }
                                 self.kinds[id] = BridgedChat(
                                     kind: chat.kind,
-                                    receiver: receivers.contains(id) ? (chat.receiver ?? existing?.receiver) : existing?.receiver,
+                                    receiver: receiver,
                                     limits: limits.contains(id) ? (chat.limits ?? existing?.limits) : existing?.limits
                                 )
                             }
