@@ -98,6 +98,31 @@ test('open search refreshes matching previews from the inbox without rerunning t
   expect(watch).not.toHaveBeenCalled();
 });
 
+test('open search follows the inbox unread, mention and marked-unread state', async () => {
+  const chat: SearchAnswer['chats'][number] = {
+    id: 'match', name: 'Harbour', lastMessage: 'Hello', lastSender: 'Ana', isDirect: false,
+    lastIsOwn: false, lastTime: 5, network: 'whatsapp', unread: 0, muted: false, markedUnread: false, mentions: 0, avatar: '',
+  };
+  const later = mock(async () => ({ ...answer([]), chats: [chat, { ...chat, id: 'second', unread: 4, mentions: 1 }] }));
+  const native = { available: true, watch: () => {}, later } as never;
+  const original = await load('loadSearch', ['owner', true, 'harb', '', [], '', 'chats', 3], {} as never, {} as never, native);
+  const refresh = (inbox: SearchAnswer['chats']) => load('loadSearchPreviews',
+    [original.chats, inbox] as Parameters<typeof load<'loadSearchPreviews'>>[1], {} as never, {} as never, native);
+  const state = async (change: Partial<SearchAnswer['chats'][number]>) => {
+    const [first] = await refresh([{ ...chat, ...change }]);
+    const { unread, mentions, markedUnread, muted, loud } = first!;
+    return { unread, mentions, markedUnread, muted, loud };
+  };
+  const read = { unread: 0, mentions: 0, markedUnread: false, muted: false, loud: false };
+  expect(await state({ unread: 3, mentions: 2 })).toEqual({ ...read, unread: 3, mentions: 2, loud: true });
+  expect(await state({ markedUnread: true })).toEqual({ ...read, markedUnread: true, loud: true });
+  expect(await state({ unread: 3, muted: true })).toEqual({ ...read, unread: 3, muted: true });
+  // reading the chat clears what the search answered with; the order stays the query's.
+  const cleared = await refresh([{ ...chat, id: 'second' }, chat]);
+  expect(cleared.map(c => [c.id, c.unread, c.mentions, c.loud])).toEqual([['match', 0, 0, false], ['second', 0, 0, false]]);
+  expect(later).toHaveBeenCalledTimes(1);
+});
+
 test('channel search uses the chat identity without a sender prefix', () => {
   const results = answer([hit({ isDirect: false, chatName: 'News', senderName: '', senderPicture: '' })]);
   results.chats.push({ id: '!news:example.org', name: 'News', lastMessage: 'Post', lastSender: '', isDirect: false,

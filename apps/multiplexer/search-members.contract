@@ -34,7 +34,7 @@ members Multiplexer
   derive namedChats = namedShown ? named.chats : []
   derive namedIds = namedChats.map(c => c.id)
   derive matchedChats = namedChats.concat(peopleShown ? peopleFound.chats.filter(c => not namedIds.includes(c.id)) : [])
-  // The inbox already follows sync. Refresh only the visible previews from its live answer.
+  // The inbox already follows sync. Refresh only the visible rows' previews and unread marks from its live answer.
   derive matchedIds = matchedChats.map(c => c.id)
   derive previewRooms = searching and roomsLoaded and not roomList.cached and matchedIds.length > 0 ? roomList.rooms.filter(r => matchedIds.includes(r.id)) : []
   resource searchPreviews = loadSearchPreviews(matchedChats, previewRooms) as shape FoundChat[] else empty()

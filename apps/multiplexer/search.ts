@@ -21,7 +21,13 @@ export type SearchAnswer = { people?: Found['people']; chats: Chat[]; messages: 
 const previewOf = (c: Chat): string => c.lastMessage === '' ? '' : c.lastIsOwn ? `You: ${c.lastMessage}`
   : c.isDirect || !c.lastSender || c.lastSender === c.name ? c.lastMessage : `${c.lastSender}: ${c.lastMessage}`;
 
-/** Refresh previews without changing which chats matched or their order. */
+// What a found chat's row takes from the chat, and the inbox keeps current. loud: unread and not muted.
+const rowState = (c: Chat) => ({
+  preview: previewOf(c), lastTime: c.lastTime, unread: c.unread, muted: c.muted, mentions: c.mentions,
+  markedUnread: c.markedUnread, loud: (c.unread > 0 || c.markedUnread) && !c.muted,
+});
+
+/** Refresh previews and unread marks without changing which chats matched or their order. */
 export const refreshSearchPreviews = (chats: Found['chats'], rooms: Chat[]): Found['chats'] => {
   if (chats.length === 0 || rooms.length === 0) return chats;
   const byId = new Map<string, Chat>();
@@ -29,7 +35,7 @@ export const refreshSearchPreviews = (chats: Found['chats'], rooms: Chat[]): Fou
   return chats.map(chat => {
     const room = byId.get(chat.id);
     if (room === undefined || room.lastTime < chat.lastTime) return chat;
-    return { ...chat, preview: previewOf(room), lastTime: room.lastTime };
+    return { ...chat, ...rowState(room) };
   });
 };
 
@@ -100,10 +106,7 @@ export const searchFound = (answer: SearchAnswer, query: string, initials: (name
   Omit<Found, 'owner' | 'visit' | 'room' | 'query' | 'kind'> => {
   const words = wordsOf(query);
   const chat = (c: Chat): Found['chats'][number] => ({
-    id: c.id, name: c.name, avatar: c.avatar, initials: initials(c.name), network: c.network, lastTime: c.lastTime,
-    unread: c.unread, muted: c.muted, mentions: c.mentions, markedUnread: c.markedUnread,
-    loud: (c.unread > 0 || c.markedUnread) && !c.muted,
-    preview: previewOf(c),
+    id: c.id, name: c.name, avatar: c.avatar, initials: initials(c.name), network: c.network, ...rowState(c),
   });
   const message = (h: Hit): Found['messages'][number] => ({
     id: `${h.room}/${h.event}`, room: h.room, event: h.event, chatName: h.chatName, avatar: h.avatar, initials: initials(h.chatName),
