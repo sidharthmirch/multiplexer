@@ -52,13 +52,15 @@ const readTranscripts = (storage: Storage): Promise<Record<string, Transcript[]>
   (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as Record<string, Transcript[]>,
   (e: { code?: string }) => { if (e?.code === 'ENOENT') return {}; throw e; });
 
-// the GIFs the grid shows, by slug, so a tap sends the one it shows.
-let spacePictures = 0;
+// a temp path's random part. not a count, which starts again in each new JS realm; crypto, as
+// Exact's data sources refuse Date.now() and Math.random().
+const tempId = () => crypto.randomUUID();
 async function compressSpacePicture(file: { path: string } | undefined, storage: Storage) {
   if (!file) return;
   await storage.fs.mkdir('app:/tmp/upload/space').catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
-  return storage.fs.compressImage(file.path, `app:/tmp/upload/space/${++spacePictures}.jpg`, { maxDimension: 1024, maxBytes: 400_000 });
+  return storage.fs.compressImage(file.path, `app:/tmp/upload/space/${tempId()}.jpg`, { maxDimension: 1024, maxBytes: 400_000 });
 }
+// the GIFs the grid shows, by slug, so a tap sends the one it shows.
 const shownGifs = new Map<string, KlipyItem>();
 
 // what modules/apple/Matrix.swift answers. a refused sign-in names its problem;
@@ -275,8 +277,6 @@ const THUMBNAIL_BYTES = 120_000;
 
 // a photo or file chosen to send (attach.contract's Chosen): its size in pixels is 0 where it is not known.
 type Chosen = { path: string; name: string; type: string; size: number; width: number; height: number };
-// each photo gets its own folder, so it keeps its name ("IMG_0001.jpg") for the others.
-let uploads = 0;
 // each picked photo's preparation, started when it is picked, so Send finds it done.
 const preparing = new Map<string, ReturnType<typeof prepare>>();
 const prepared = (f: Chosen, photo: boolean, storage: Storage) => {
@@ -295,7 +295,8 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
   if (!photo) return { path: f.path, name: f.name, mimetype: f.type || 'application/octet-stream', size: f.size, photo: false, width: 0, height: 0 };
   const asIs = { path: f.path, name: f.name, mimetype: f.type, size: f.size, photo: true, width: f.width, height: f.height };
   if (f.type === 'image/gif') return asIs;
-  const folder = `app:/tmp/upload/${++uploads}`;
+  // each photo gets its own folder, so it keeps its name ("IMG_0001.jpg") for the others.
+  const folder = `app:/tmp/upload/${tempId()}`;
   await storage.fs.mkdir(folder).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
   const base = f.name.replace(/\.[^.]*$/, '') || 'Photo';
   let full, small;
