@@ -86,7 +86,7 @@ enum Change { case rooms }
 final class MatrixAccount: @unchecked Sendable {
     let client = Client()
     let accountDataWatch = AccountDataWatch(), search = AccountDataWatch()
-    let whoamiNames = AccountDataWatch(), bridgeHealth = AccountDataWatch()
+    let whoamiPoller = AccountDataWatch()
     func updateBridgeHealthPoller() {}
     let newestMessages = AccountDataWatch(), roomKinds = AccountDataWatch()
     var heldByTests = false, changes = 0

@@ -321,7 +321,7 @@ final class ConversationsTests: XCTestCase {
 }
 
 
-private final class ConversationProtocol: URLProtocol, @unchecked Sendable {
+final class ConversationProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     private static var replies: [(String, Int, String)] = []
     private static var requests: [String] = []

@@ -16,6 +16,8 @@ struct BridgeConnectionPoll: Sendable {
     var networksByBase: [URL: String]
     var failedBases: Set<URL> = []
     var complete = true
+    /// WhatsApp push names (`WhoamiNames`), from the same answers.
+    var profileNames: [String: String] = [:]
 
     var reachable: Set<String> { Set(networksByBase.values) }
 }
@@ -68,44 +70,78 @@ extension ConversationWhoami {
 
 /// Account-local and memory-only. A failed discovery says nothing about login health.
 final class BridgeHealth: @unchecked Sendable {
-    static let freshness: TimeInterval = 60
-    static let retryDelay: TimeInterval = 30
     private let lock = NSLock()
     private var issues: [BridgeConnection] = []
     private var networksByBase: [URL: String] = [:]
-    private var retryAfter: Date?
-    private var running: Task<Void, Never>?
-    private var stopped = false
 
     func snapshot() -> [BridgeConnection] {
         lock.withLock { issues }
     }
 
+    /// Takes one round's answers. True when the issues changed.
+    func apply(_ result: BridgeConnectionPoll, chatNetworks: Set<String>) -> Bool {
+        lock.withLock {
+            let failed = networksByBase.filter { result.failedBases.contains($0.key) }
+            networksByBase = result.networksByBase.merging(failed) { current, _ in current }
+            let failedNetworks = Set(failed.values)
+            let current = BridgeConnections.issues(result.logins, reachable: result.reachable.subtracting(failedNetworks),
+                                                   chatNetworks: chatNetworks)
+            let updated = BridgeConnections.mergeIssues(issues, with: current, failedNetworks: failedNetworks)
+            // A bridge may list the same logins in a different order on each request.
+            guard Set(updated) != Set(issues) else { return false }
+            issues = updated
+            return true
+        }
+    }
+}
+
+/// The one scheduled reader of the bridges' `whoami`. A round asks each bridge once and updates
+/// `health` and `names` from the same answers, so they share one cooldown, retry and stop.
+final class WhoamiPoller: @unchecked Sendable {
+    /// What asks for a round, which sets how old a complete round may be before the next.
+    enum Demand {
+        case health, names
+        var freshness: TimeInterval { self == .health ? 60 : 600 }
+    }
+    static let retryDelay: TimeInterval = 30
+    let health = BridgeHealth()
+    let names: WhoamiNames
+    private let lock = NSLock()
+    private var last: (at: Date, complete: Bool)?
+    private var running: Task<Void, Never>?
+    /// The running round is also due for the names, so leaving the foreground keeps it.
+    private var namesWaiting = false
+    private var stopped = false
+
+    init(names: WhoamiNames) { self.names = names }
+
+    /// Starts a round when `demand` is due, or joins the one running. `done`: something changed.
     @discardableResult
-    func refresh(now: Date? = nil, chatNetworks: Set<String>, fetch: @escaping @Sendable () async -> BridgeConnectionPoll?,
+    func refresh(_ demand: Demand, now: Date? = nil, chatNetworks: Set<String>,
+                 fetch: @escaping @Sendable () async -> BridgeConnectionPoll?,
                  done: @escaping @Sendable () -> Void = {}) -> Task<Void, Never>? {
         lock.withLock {
             guard !stopped else { return nil }
-            if let running { return running }
-            guard retryAfter.map({ (now ?? Date()) >= $0 }) ?? true else { return nil }
+            let due = last.map {
+                (now ?? Date()) >= $0.at.addingTimeInterval($0.complete ? demand.freshness : Self.retryDelay)
+            } ?? true
+            if let running {
+                if demand == .names, due { namesWaiting = true }
+                return running
+            }
+            guard due else { return nil }
+            namesWaiting = demand == .names
             running = Task.detached(priority: .utility) { [weak self] in
                 let result = Task.isCancelled ? nil : await fetch()
                 guard let self else { return }
                 let changed = self.lock.withLock {
                     defer { self.running = nil }
                     guard !self.stopped, !Task.isCancelled else { return false }
-                    self.retryAfter = (now ?? Date()).addingTimeInterval(result?.complete == true ? Self.freshness : Self.retryDelay)
+                    self.last = (now ?? Date(), result?.complete == true)
                     guard let result else { return false }
-                    let failed = self.networksByBase.filter { result.failedBases.contains($0.key) }
-                    self.networksByBase = result.networksByBase.merging(failed) { current, _ in current }
-                    let failedNetworks = Set(failed.values)
-                    let current = BridgeConnections.issues(result.logins, reachable: result.reachable.subtracting(failedNetworks),
-                                                           chatNetworks: chatNetworks)
-                    let updated = BridgeConnections.mergeIssues(self.issues, with: current, failedNetworks: failedNetworks)
-                    // A bridge may list the same logins in a different order on each request.
-                    guard Set(updated) != Set(self.issues) else { return false }
-                    self.issues = updated
-                    return true
+                    let namesChanged = self.names.apply(result.profileNames, complete: result.complete)
+                    let issuesChanged = self.health.apply(result, chatNetworks: chatNetworks)
+                    return namesChanged || issuesChanged
                 }
                 if changed, !Task.isCancelled { done() }
             }
@@ -113,8 +149,11 @@ final class BridgeHealth: @unchecked Sendable {
         }
     }
 
+    /// Leaving the foreground: drops a round that only the connection issues wait for.
     func cancelRefresh() {
-        lock.withLock { running?.cancel() }
+        lock.withLock {
+            if !namesWaiting { running?.cancel() }
+        }
     }
 
     func stop() async {

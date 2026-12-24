@@ -38,7 +38,8 @@ public final class MatrixAccount: @unchecked Sendable {
     let roomKinds: RoomKinds
     /// Cached WhatsApp `whoami` push names for multi-number labels (Conversations.swift).
     let whoamiNames: WhoamiNames
-    private let bridgeHealth = BridgeHealth()
+    /// Fills `whoamiNames` and the connection issues from the bridges (BridgeConnections.swift).
+    private let whoamiPoller: WhoamiPoller
     private var bridgeHealthForeground = false
     private var bridgeHealthNetworks: Set<String> = []
     private var bridgeHealthPoller: Task<Void, Never>?
@@ -72,6 +73,7 @@ public final class MatrixAccount: @unchecked Sendable {
         roomKinds = RoomKinds.stored(in: storeDirectory)
         groupMuteSync = GroupMuteSync(storeDirectory: storeDirectory)
         whoamiNames = WhoamiNames.stored(in: storeDirectory)
+        whoamiPoller = WhoamiPoller(names: whoamiNames)
         deliveries = Deliveries(file: storeDirectory.appendingPathComponent("delivered-messages.json"))
         // a photo or file on its way tells how much of it is uploaded (`Message.uploadProgress`).
         client.enableSendQueueUploadProgress(enable: true)
@@ -79,7 +81,7 @@ public final class MatrixAccount: @unchecked Sendable {
 
     deinit {
         bridgeHealthPoller?.cancel()
-        bridgeHealth.cancelRefresh()
+        whoamiPoller.cancelRefresh()
     }
 
     /// Signs in with a user name and password. `homeserver` is a server name
@@ -312,10 +314,7 @@ public final class MatrixAccount: @unchecked Sendable {
             updateBridgeHealthPoller()
         }
         if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
-            whoamiNames.refresh(fetch: { [weak self] in
-                guard let session = try? self?.savedSession() else { return nil }
-                return await ConversationHTTP(saved: session).whatsappProfileNames()
-            }, done: { [weak self] in self?.notify(.rooms) })
+            _ = lock.withLock { refreshWhoami(.names) }
         }
         await fillMerges(&rooms)
         let reconcile = await fillChatStates(&rooms)
@@ -336,7 +335,7 @@ public final class MatrixAccount: @unchecked Sendable {
         guard !signingOut, bridgeHealthForeground, !bridgeHealthNetworks.isEmpty else {
             bridgeHealthPoller?.cancel()
             bridgeHealthPoller = nil
-            bridgeHealth.cancelRefresh()
+            whoamiPoller.cancelRefresh()
             return
         }
         guard bridgeHealthPoller == nil else { return }
@@ -347,7 +346,7 @@ public final class MatrixAccount: @unchecked Sendable {
                     // A foreground return can join a cancelled request that is still finishing.
                     if refresh.isCancelled { continue }
                 }
-                do { try await Task.sleep(for: .seconds(BridgeHealth.freshness)) }
+                do { try await Task.sleep(for: .seconds(WhoamiPoller.Demand.health.freshness)) }
                 catch { return }
             }
         }
@@ -356,15 +355,20 @@ public final class MatrixAccount: @unchecked Sendable {
     private func refreshBridgeHealthIfNeeded() -> Task<Void, Never>? {
         lock.withLock {
             guard !Task.isCancelled, !signingOut, bridgeHealthForeground, !bridgeHealthNetworks.isEmpty else { return nil }
-            return bridgeHealth.refresh(chatNetworks: bridgeHealthNetworks, fetch: { [weak self] in
-                guard let session = try? self?.savedSession() else { return nil }
-                return await ConversationHTTP(saved: session).connections()
-            }, done: { [weak self] in self?.notify(.rooms) })
+            return refreshWhoami(.health)
         }
     }
 
+    /// Called with the account lock held.
+    private func refreshWhoami(_ demand: WhoamiPoller.Demand) -> Task<Void, Never>? {
+        whoamiPoller.refresh(demand, chatNetworks: bridgeHealthNetworks, fetch: { [weak self] in
+            guard let session = try? self?.savedSession() else { return nil }
+            return await ConversationHTTP(saved: session).connections()
+        }, done: { [weak self] in self?.notify(.rooms) })
+    }
+
     public func connectionIssues() -> [BridgeConnection] {
-        bridgeHealth.snapshot()
+        whoamiPoller.health.snapshot()
     }
 
     /// Searches reuse the unfiltered inbox summaries. If search opens before the inbox
@@ -709,8 +713,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // no request of the newest-message asks may still run when the client signs out.
         await newestMessages.stop()
         await roomKinds.stop()
-        await bridgeHealth.stop()
-        await whoamiNames.stop()
+        await whoamiPoller.stop()
         await service?.stop()
         try await client.logout()
     }

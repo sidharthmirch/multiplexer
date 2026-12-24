@@ -112,61 +112,39 @@ struct Payload {
         precondition(signalWhoami.whatsappProfileNames().isEmpty)
 
         let whoamiFile = file.deletingLastPathComponent().appendingPathComponent(WhoamiNames.fileName)
-        let whoamiCache = WhoamiNames(file: whoamiFile)
-        await withCheckedContinuation { finished in
-            whoamiCache.refresh(fetch: { (names: extracted, complete: true) }, done: { finished.resume() })
+        let whoamiCache = WhoamiPoller(names: WhoamiNames(file: whoamiFile))
+        @Sendable func round(_ names: [String: String], complete: Bool = true) -> BridgeConnectionPoll {
+            BridgeConnectionPoll(logins: [], networksByBase: [:], complete: complete, profileNames: names)
         }
-        precondition(whoamiCache.snapshot() == ["whatsapp:" + a: "Personal"])
-        let reloadedWhoami = WhoamiNames(file: whoamiFile)
-        precondition(reloadedWhoami.snapshot() == ["whatsapp:" + a: "Personal"])
+        await whoamiCache.refresh(.names, chatNetworks: [], fetch: { round(extracted) })?.value
+        precondition(whoamiCache.names.snapshot() == ["whatsapp:" + a: "Personal"])
+        let reloadedWhoami = WhoamiPoller(names: WhoamiNames(file: whoamiFile))
+        precondition(reloadedWhoami.names.snapshot() == ["whatsapp:" + a: "Personal"])
 
         // Failed refresh preserves cached values and sets retry cooldown
-        final class Counter: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = 0
-            func bump() { lock.withLock { value += 1 } }
-            func get() -> Int { lock.withLock { value } }
-        }
-        let fetchCalls = Counter()
-        await withCheckedContinuation { finished in
-            reloadedWhoami.refresh(force: true, fetch: {
-                fetchCalls.bump()
-                Task { finished.resume() }
-                return nil
-            })
-        }
-        try await Task.sleep(nanoseconds: 50_000_000)
-        precondition(reloadedWhoami.snapshot() == ["whatsapp:" + a: "Personal"])
-        reloadedWhoami.refresh(force: false, fetch: {
-            fetchCalls.bump()
-            return (names: [:], complete: true)
-        })
-        try await Task.sleep(nanoseconds: 50_000_000)
-        precondition(fetchCalls.get() == 1)
+        let start = Date()
+        await reloadedWhoami.refresh(.names, now: start, chatNetworks: [], fetch: { nil })?.value
+        precondition(reloadedWhoami.names.snapshot() == ["whatsapp:" + a: "Personal"])
+        precondition(reloadedWhoami.refresh(.names, now: start.addingTimeInterval(29), chatNetworks: [],
+                                            fetch: { round([:]) }) == nil)
 
         // Partial refresh merges without dropping existing entries
-        await withCheckedContinuation { finished in
-            reloadedWhoami.refresh(force: true, fetch: {
-                (names: ["whatsapp:" + b: "Biz"], complete: false)
-            }, done: { finished.resume() })
-        }
-        precondition(reloadedWhoami.snapshot() == ["whatsapp:" + a: "Personal", "whatsapp:" + b: "Biz"])
+        await reloadedWhoami.refresh(.names, now: start.addingTimeInterval(30), chatNetworks: [],
+                                     fetch: { round(["whatsapp:" + b: "Biz"], complete: false) })?.value
+        precondition(reloadedWhoami.names.snapshot() == ["whatsapp:" + a: "Personal", "whatsapp:" + b: "Biz"])
 
         // Complete refresh replaces cache (e.g. missing bridge discovery)
-        await withCheckedContinuation { finished in
-            reloadedWhoami.refresh(force: true, fetch: {
-                (names: [:], complete: true)
-            }, done: { finished.resume() })
-        }
-        precondition(reloadedWhoami.snapshot().isEmpty)
+        await reloadedWhoami.refresh(.names, now: start.addingTimeInterval(60), chatNetworks: [],
+                                     fetch: { round([:]) })?.value
+        precondition(reloadedWhoami.names.snapshot().isEmpty)
+        precondition(WhoamiNames(file: whoamiFile).snapshot().isEmpty)
+        precondition(reloadedWhoami.refresh(.names, now: start.addingTimeInterval(659), chatNetworks: [],
+                                            fetch: { round(extracted) }) == nil)
         await whoamiCache.stop()
         await reloadedWhoami.stop()
-        reloadedWhoami.refresh(force: true, fetch: {
-            fetchCalls.bump()
-            return (names: ["whatsapp:" + a: "AfterStop"], complete: true)
-        })
-        try await Task.sleep(nanoseconds: 50_000_000)
-        precondition(fetchCalls.get() == 1 && reloadedWhoami.snapshot().isEmpty)
+        precondition(reloadedWhoami.refresh(.names, now: start.addingTimeInterval(660), chatNetworks: [],
+                                            fetch: { round(extracted) }) == nil)
+        precondition(reloadedWhoami.names.snapshot().isEmpty)
 
         func room(_ id: String, _ number: String, _ network: String = "whatsapp", _ dm: Bool = true) -> RoomSummary {
             RoomSummary(id: id, name: id, isDirect: dm, lastMessage: "", lastSenderName: "", lastIsOwn: false,

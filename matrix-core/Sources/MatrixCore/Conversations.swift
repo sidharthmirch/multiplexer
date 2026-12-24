@@ -45,7 +45,6 @@ struct ConversationSource: Sendable {
     var base: URL
     var login: String
     var account: ConversationAccount
-    var profileName: String? = nil
 }
 
 struct ConversationWhoami: Decodable {
@@ -83,12 +82,10 @@ struct ConversationWhoami: Decodable {
 
     func sources(base: URL) -> [ConversationSource] {
         labeledLogins.map { login, label in
-            let profileName = login.profileName
             // json encodes the pair without ambiguities from separators in either id.
             let id = String(decoding: try! JSONEncoder().encode([base.absoluteString, login.id]), as: UTF8.self)
             return ConversationSource(base: base, login: login.id,
-                                      account: ConversationAccount(id: id, name: "\(network.displayname): \(label)", network: network.network_id),
-                                      profileName: profileName.isEmpty ? nil : profileName)
+                                      account: ConversationAccount(id: id, name: "\(network.displayname): \(label)", network: network.network_id))
         }
     }
 
@@ -104,18 +101,12 @@ struct ConversationWhoami: Decodable {
 }
 
 /// Cached `whoami` push names (`whatsapp:<login.id> -> profile.name`), kept in the account's store
-/// folder like `RoomKinds`. `fillNumbers` reads only `snapshot()` and never fetches.
+/// folder like `RoomKinds`. `fillNumbers` reads only `snapshot()`; `WhoamiPoller` fetches them.
 final class WhoamiNames: @unchecked Sendable {
     static let fileName = "whoami-names.json"
-    static let freshness: TimeInterval = 600
-    static let retryDelay: TimeInterval = 30
     private let file: URL?
     private let lock = NSLock()
     private var names: [String: String]
-    private var refreshedAt: Date?
-    private var retryAfter: Date?
-    private var running: Task<Void, Never>?
-    private var stopped = false
 
     /// `file`: where they are kept; nil keeps them in memory only.
     init(file: URL?) {
@@ -132,58 +123,17 @@ final class WhoamiNames: @unchecked Sendable {
         lock.withLock { names }
     }
 
-    func refresh(force: Bool = false,
-                 fetch: @escaping @Sendable () async -> (names: [String: String], complete: Bool)?,
-                 done: @escaping @Sendable () -> Void = {}) {
+    /// Takes one round's names: a complete round replaces them, a partial one keeps those it
+    /// could not read. True when they changed.
+    func apply(_ found: [String: String], complete: Bool) -> Bool {
         lock.withLock {
-            guard !stopped, running == nil else { return }
-            let now = Date()
-            if !force, let retryAfter, now < retryAfter { return }
-            if !force, let refreshedAt, now.timeIntervalSince(refreshedAt) < Self.freshness { return }
-            running = Task.detached(priority: .utility) { [weak self] in
-                let result = await fetch()
-                guard let self else { return }
-                let (changed, shouldNotify) = self.lock.withLock { () -> (Bool, Bool) in
-                    self.running = nil
-                    guard !self.stopped, !Task.isCancelled else { return (false, false) }
-                    guard let result else {
-                        self.retryAfter = Date().addingTimeInterval(Self.retryDelay)
-                        return (false, false)
-                    }
-                    let updated: [String: String]
-                    if result.complete {
-                        updated = result.names
-                        self.retryAfter = nil
-                        self.refreshedAt = Date()
-                    } else {
-                        updated = self.names.merging(result.names) { _, new in new }
-                        self.retryAfter = Date().addingTimeInterval(Self.retryDelay)
-                    }
-                    let changed = updated != self.names
-                    self.names = updated
-                    return (changed, changed)
-                }
-                if changed { self.save() }
-                if shouldNotify { done() }
-            }
-        }
-    }
-
-    func stop() async {
-        let task = lock.withLock { () -> Task<Void, Never>? in
-            stopped = true
-            defer { running = nil }
-            return running
-        }
-        task?.cancel()
-        await task?.value
-    }
-
-    private func save() {
-        lock.withLock {
+            let updated = complete ? found : names.merging(found) { _, new in new }
+            guard updated != names else { return false }
+            names = updated
             if let file, let data = try? JSONEncoder().encode(names) {
                 try? data.write(to: file, options: .atomic)
             }
+            return true
         }
     }
 }
@@ -277,10 +227,14 @@ struct ConversationHTTP {
         let found = await whoamis()
         guard !found.items.isEmpty || found.problem.isEmpty else { return nil }
         var networksByBase: [URL: String] = [:]
-        for item in found.items { networksByBase[item.base] = item.who.network.network_id }
+        var profileNames: [String: String] = [:]
+        for item in found.items {
+            networksByBase[item.base] = item.who.network.network_id
+            profileNames.merge(item.who.whatsappProfileNames()) { _, new in new }
+        }
         return BridgeConnectionPoll(logins: found.items.flatMap { $0.who.connections(now: now) },
                                     networksByBase: networksByBase, failedBases: found.failedBases,
-                                    complete: found.problem.isEmpty)
+                                    complete: found.problem.isEmpty, profileNames: profileNames)
     }
 
     private func whoamis() async -> (items: [(base: URL, who: ConversationWhoami)], problem: String, failedBases: Set<URL>) {
@@ -317,18 +271,6 @@ struct ConversationHTTP {
             }
         }
         return (items, problem, failedBases)
-    }
-
-    func whatsappProfileNames() async -> (names: [String: String], complete: Bool)? {
-        let found = await sources()
-        if found.items.isEmpty && !found.problem.isEmpty { return nil }
-        var names: [String: String] = [:]
-        for source in found.items where source.account.network == "whatsapp" {
-            if !source.login.isEmpty, let name = source.profileName, !name.isEmpty {
-                names["whatsapp:" + source.login] = name
-            }
-        }
-        return (names, found.problem.isEmpty)
     }
 
     func endpoint(_ base: URL, _ operation: String, identifier: String? = nil) -> URL {
