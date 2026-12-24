@@ -46,7 +46,7 @@ final class Matrix: ExactModule {
     /// The signed-in account, made once and shared by every ask; nil when signed out or not restored yet.
     private var account: Task<MatrixAccount, Error>?
     @MainActor private var indexedSearch: (owner: ObjectIdentifier, visit: Int, query: String, kind: SearchKind?,
-                                          task: Task<(messages: [FoundMessage], links: [FoundMessage]), Error>)?
+                                          task: Task<(messages: [FoundMessage], links: [FoundMessage]), Error>?)?
     private var conversationRevision = 0
     @MainActor private var typing: RoomTyping?
     @MainActor private lazy var phoneContacts = PhoneContacts()
@@ -920,25 +920,7 @@ final class Matrix: ExactModule {
             (people, chats) = await Task.detached { account.people(query, in: rooms) }.value
             chats = Array(chats.prefix(8))
         } else {
-            let visit = request["visit"] as? Int ?? 0, owner = ObjectIdentifier(account)
-            if let previous = indexedSearch, previous.owner == owner, visit < previous.visit { throw CancellationError() }
-            // A downloaded thumbnail redraws the rows from the same index answer.
-            if indexedSearch?.owner != owner || indexedSearch?.visit != visit || indexedSearch?.query != query || indexedSearch?.kind != kind {
-                indexedSearch?.task.cancel()
-                indexedSearch = (owner, visit, query, kind, Task {
-                    let rooms = try await account.roomsForSearch()
-                    if let kind {
-                        let matches = try await account.searchMessages(kind: kind, query, using: rooms)
-                        return (matches, [])
-                    }
-                    let found = try await account.searchMessages(query, using: rooms)
-                    return (found.messages, found.links)
-                })
-            }
-            if let task = indexedSearch?.task {
-                let found = try await task.value
-                (messages, links) = (found.messages, found.links)
-            }
+            (messages, links) = try await indexedMessages(account, visit: request["visit"] as? Int ?? 0, query: query, kind: kind)
         }
         moduleLog("matrix: search \(part.isEmpty ? "messages" : part) answered \(chats.count) chats, \(messages.count) messages and \(links.count) links in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
         func hit(_ m: FoundMessage) -> [String: Any] {
@@ -957,6 +939,37 @@ final class Matrix: ExactModule {
         return ["people": people.map { ["id": $0.id, "name": $0.name, "detail": $0.detail, "network": $0.network, "phone": $0.phones.first ?? "", "account": $0.accountId, "identifier": $0.identifier] },
                 "chats": chats.map { roomRecord($0, listed: true, account, topic: topic) },
                 "messages": messages.map(hit), "links": links.map(hit)]
+    }
+
+    @MainActor private func indexedMessages(_ account: MatrixAccount, visit: Int, query: String, kind: SearchKind?) async throws
+        -> (messages: [FoundMessage], links: [FoundMessage]) {
+        let owner = ObjectIdentifier(account)
+        if let previous = indexedSearch, previous.owner == owner, visit < previous.visit { throw CancellationError() }
+        let task: Task<(messages: [FoundMessage], links: [FoundMessage]), Error>
+        // A downloaded thumbnail redraws the rows from the same index answer.
+        if let previous = indexedSearch, previous.owner == owner, previous.visit == visit,
+           previous.query == query, previous.kind == kind, let cached = previous.task {
+            task = cached
+        } else {
+            indexedSearch?.task?.cancel()
+            task = Task {
+                let rooms = try await account.roomsForSearch()
+                if let kind {
+                    let matches = try await account.searchMessages(kind: kind, query, using: rooms)
+                    return (matches, [])
+                }
+                let found = try await account.searchMessages(query, using: rooms)
+                return (found.messages, found.links)
+            }
+            indexedSearch = (owner, visit, query, kind, task)
+        }
+        do {
+            return try await task.value
+        } catch {
+            // Retain the latest visit and clear only this attempt, even if another has started.
+            if indexedSearch?.task == task { indexedSearch?.task = nil }
+            throw error
+        }
     }
 
     /// Logs the search index's size and its backfill's time, for a large account's numbers: each
@@ -1140,7 +1153,7 @@ final class Matrix: ExactModule {
     @MainActor private func signOut() async throws {
         conversationRevision += 1
         typing = nil
-        indexedSearch?.task.cancel()
+        indexedSearch?.task?.cancel()
         indexedSearch = nil
         // resolving first refuses sign-out when the actual store cannot be reached.
         // read the metadata after migration, so deletion always names its actual directory.
