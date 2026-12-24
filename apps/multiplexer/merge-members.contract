@@ -104,7 +104,7 @@ members Multiplexer
         let initialDefault = m.mergeDefault != "" ? m.mergeDefault : m.open
         mergeEditing = openChatId
         mergeDefault = initialDefault
-        mergeDefaultInitial = initialDefault
+        mergeDefaultInitial = m.mergeDefault
         mergeDefaultChanged = false
         mergeAlways = m.mergeAlways
         mergeAlwaysInitial = m.mergeAlways

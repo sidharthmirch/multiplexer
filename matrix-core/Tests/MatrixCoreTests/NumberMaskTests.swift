@@ -4,6 +4,7 @@ import XCTest
 final class NumberMaskTests: XCTestCase {
     func testMasksEmbeddedNumbersAndPreservesSurroundingText() {
         let name = "Work +14155550101"
+        XCTAssertEqual(NumberMask.mask("Work 415.555.0101", using: [:]), "Work ··0101")
         let profileName = "Alex 📱 +1 (650) 555-0199 (personal)"
         let masks = NumberMask.suffixes(NumberMask.phoneNumbers(in: name) + NumberMask.phoneNumbers(in: profileName))
         XCTAssertEqual(NumberMask.mask(name, using: masks), "Work ··0101")

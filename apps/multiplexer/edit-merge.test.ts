@@ -12,7 +12,7 @@ test('merged chat info edits the current default and flag together', async () =>
   expect(sheet).toContain('button press=save disabled=cannotSave');
   const members = await contract('merge-members');
   expect(members).toContain('let initialDefault = m.mergeDefault != "" ? m.mergeDefault : m.open');
-  expect(members).toMatch(/action editMergeOpen[\s\S]*?mergeDefault = initialDefault\s+mergeDefaultInitial = initialDefault\s+mergeDefaultChanged = false\s+mergeAlways = m.mergeAlways\s+mergeAlwaysInitial = m.mergeAlways/);
+  expect(members).toMatch(/action editMergeOpen[\s\S]*?mergeDefault = initialDefault\s+mergeDefaultInitial = m\.mergeDefault\s+mergeDefaultChanged = false\s+mergeAlways = m.mergeAlways\s+mergeAlwaysInitial = m.mergeAlways/);
   expect(members).toMatch(/action chooseMergeDefault\(id: string\)\s+mergeDefault = id\s+mergeDefaultChanged = id != mergeDefaultInitial/);
   expect(app).toContain('defaultChanged=mergeDefaultChanged');
   expect(app).toContain('alwaysInitial=mergeAlwaysInitial');

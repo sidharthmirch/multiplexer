@@ -1,9 +1,9 @@
 import Foundation
 
 enum NumberMask {
-    // Match digit groups with optional country prefix, parentheses, spaces or hyphens.
+    // Match digit groups with optional country prefix, parentheses, spaces, dots or hyphens.
     private static let phone = try! NSRegularExpression(
-        pattern: #"\+?(?:\([0-9]+\)|[0-9]+)(?:[ \t-]*(?:\([0-9]+\)|[0-9]+))*"#)
+        pattern: #"\+?(?:\([0-9]+\)|[0-9]+)(?:[ \t.-]*(?:\([0-9]+\)|[0-9]+))*"#)
 
     static func suffixes(_ numbers: [String]) -> [String: String] {
         let unique = Set(numbers).sorted()
