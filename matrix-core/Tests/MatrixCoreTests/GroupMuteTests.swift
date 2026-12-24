@@ -204,6 +204,41 @@ final class GroupMuteTests: XCTestCase {
 }
 
 extension GroupMuteTests {
+    func testPartialMembershipOnlyDeletesOnExplicitEdit() throws {
+        let target = try desired(#"{"space":{"home":{"mute":"muted"}}}"#)
+        let rules = try applying(G.plan(target, current: defaults), to: defaults)
+        XCTAssertTrue(G.plan(.init(), current: rules, allowDeletes: false).isEmpty)
+        XCTAssertEqual(try applying(G.plan(.init(), current: rules, allowDeletes: true), to: rules), defaults)
+        let additions = G.plan(target, current: defaults, allowDeletes: false)
+        XCTAssertEqual(try applying(additions, to: defaults), rules)
+    }
+
+    func testFailedResetResumesOnceAfterRelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sync = GroupMuteSync(storeDirectory: directory)
+        do {
+            try await sync.reconcile(reset: true) { throw URLError(.timedOut) }
+            XCTFail("Expected a failed reset")
+        } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+
+        let stale = GroupMuteSync(storeDirectory: directory)
+        try await stale.reconcile(allowDeletes: false) {}
+        let resumed = GroupMuteSync(storeDirectory: directory)
+        XCTAssertFalse(resumed.observe(nil))
+        resumed.enable()
+        XCTAssertTrue(resumed.observe(nil))
+        XCTAssertTrue(resumed.takeWork())
+        XCTAssertTrue(resumed.needsReset)
+        try await resumed.reconcile(reset: true) {}
+        XCTAssertFalse(resumed.takeWork())
+        let clean = GroupMuteSync(storeDirectory: directory)
+        clean.enable()
+        XCTAssertFalse(clean.observe(nil))
+        XCTAssertFalse(clean.retry())
+    }
+
     func testNewScopeMemberAndStableRefresh() throws {
         for json in [#"{"number":{"whatsapp:123":{"mute":"muted"}}}"#,
                      #"{"label":{"work":{"mute":"muted"}}}"#, #"{"space":{"home":{"mute":"muted"}}}"#] {

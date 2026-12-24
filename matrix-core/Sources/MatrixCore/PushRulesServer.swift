@@ -98,7 +98,7 @@ extension MatrixAccount {
                 guard self.groupMuteSync.takeWork() else { return }
                 do {
                     try await self.chats.serially {
-                        try await self.applyGroupMutes(self.scopeSettings())
+                        try await self.applyGroupMutes(self.scopeSettings(), allowDeletes: false)
                     }
                 } catch {
                     self.groupMuteSync.record(success: false)
@@ -107,16 +107,20 @@ extension MatrixAccount {
         }
     }
 
-    func applyGroupMutes(_ settings: ScopeSettings) async throws {
-        try await groupMuteSync.reconcile {
+    func applyGroupMutes(_ settings: ScopeSettings, allowDeletes: Bool = true) async throws {
+        // Room, space and receiver membership can still be incomplete during sync.
+        // Only a previously requested reset can authorize background cleanup.
+        let reset = !settings.hasMutedScopes
+        guard !reset || allowDeletes || groupMuteSync.needsReset else { return }
+        try await groupMuteSync.reconcile(reset: reset, allowDeletes: allowDeletes) {
             let server = PushRulesServer(session: try savedSession())
             let current = try await server.snapshot()
-            guard settings.hasMutedScopes else {
+            if reset {
                 try await server.apply(GroupMute.clearGroupMutes(current.overrides))
                 return
             }
             let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
-            try await server.apply(GroupMute.plan(desired, current: current.overrides))
+            try await server.apply(GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes))
         }
     }
 

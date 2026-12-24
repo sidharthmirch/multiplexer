@@ -169,7 +169,7 @@ enum GroupMute {
         rules.filter(\.owned).reversed().map { .delete($0.id) }
     }
 
-    static func plan(_ desired: Desired, current: [Rule]) -> [Operation] {
+    static func plan(_ desired: Desired, current: [Rule], allowDeletes: Bool = true) -> [Operation] {
         let grouped = !desired.rooms.isEmpty || !desired.networks.isEmpty
         // Anchors cannot match an event even between creation and disabling.
         let top = Rule(anchor, [impossible], [], enabled: false)
@@ -177,8 +177,11 @@ enum GroupMute {
         let tiers = grouped ? [top, net] + desired.rooms + desired.networks : []
         let wanted = Set((tiers + desired.exceptions.flatMap { $0 } + desired.notifications.flatMap { $0 }).map(\.id))
         var list = current.filter { !$0.isDefault }
-        var ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
-        list.removeAll { $0.owned && !wanted.contains($0.id) }
+        var ops: [Operation] = []
+        if allowDeletes {
+            ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
+            list.removeAll { $0.owned && !wanted.contains($0.id) }
+        }
 
         func ensure(_ rule: Rule, after parent: String?, before boundary: String? = nil) {
             let old = list.firstIndex { $0.id == rule.id }
@@ -236,6 +239,18 @@ final class GroupMuteSync: @unchecked Sendable {
     private var running = false
     private var dirty = false
 
+    private let marker: URL?
+    private var pendingReset: Bool
+    private var firstObservation = true
+
+    init(storeDirectory: URL? = nil) {
+        marker = storeDirectory?.appendingPathComponent("group-mute-pending.json")
+        pendingReset = marker.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        groupMutePendingRetry = pendingReset
+    }
+
+    var needsReset: Bool { lock.withLock { pendingReset } }
+
     func enable() { lock.withLock { enabled = true } }
 
     func observe(_ desired: GroupMute.Desired?) -> Bool {
@@ -245,7 +260,9 @@ final class GroupMuteSync: @unchecked Sendable {
                 Set((group.rooms + group.networks + group.exceptions.flatMap { $0 } +
                      group.notifications.flatMap { $0 }).map(\.id))
             }
-            guard next != membership else { return false }
+            let resume = firstObservation && pendingReset && next == nil
+            firstObservation = false
+            guard resume || next != membership else { return false }
             membership = next
             return enqueue()
         }
@@ -270,9 +287,18 @@ final class GroupMuteSync: @unchecked Sendable {
         }
     }
 
-    func reconcile(_ apply: () async throws -> Void) async throws {
+    func reconcile(reset: Bool = false, allowDeletes: Bool = true, _ apply: () async throws -> Void) async throws {
         do {
+            if reset {
+                lock.withLock { pendingReset = true }
+                if let marker { try Data("true".utf8).write(to: marker, options: .atomic) }
+            }
             try await apply()
+            // An add-only pass may still see pre-reset account data on relaunch.
+            if (reset || allowDeletes) && needsReset {
+                if let marker { try FileManager.default.removeItem(at: marker) }
+                lock.withLock { pendingReset = false }
+            }
             record(success: true)
         } catch {
             record(success: false)
