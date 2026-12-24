@@ -50,6 +50,19 @@ final class NewestMessages: @unchecked Sendable {
 
     func newest(_ roomId: String) -> Found? { lock.withLock { found[roomId] } }
 
+    static func needsLookup(content: TimelineItemContent, preview: String) -> Bool {
+        guard preview != "Message deleted" else { return false }
+        guard !preview.isEmpty else { return true }
+        guard case .msgLike(let like) = content else { return true }
+        switch like.kind {
+        case .message(let message): return message.isEdited
+        case .poll(_, _, _, _, _, _, let edited): return edited
+        case .sticker, .redacted: return false
+        // An encrypted event's edit relation is unknown. Other kinds may be non-message events.
+        case .unableToDecrypt, .liveLocation, .other: return true
+        }
+    }
+
     func pendingTime(_ request: Request) -> UInt64? {
         lock.withLock {
             guard !failed.contains(request), let previous = found[request.id], (previous.seen ?? 0) > 0 else { return nil }

@@ -214,25 +214,19 @@ public final class MatrixAccount: @unchecked Sendable {
                 }
                 // Detect deletions against the raw event before resolving the message time.
                 latest.fill(&summary)
-                if summary.lastMessage != "Message deleted" {
-                    switch content {
-                    case .callInvite, .rtcNotification:
-                        break
-                    case .msgLike, .roomMembership, .profileChange, .state,
-                         .failedToParseMessageLike, .failedToParseState:
-                        if let found = newestMessages.newest(summary.id), found.seen == timestamp {
-                            if case .msgLike = content {
-                                // The fetched event may still contain the text before an edit.
-                                summary.lastTimestamp = found.timestamp
-                            } else {
-                                found.fill(&summary)
-                            }
+                if NewestMessages.needsLookup(content: content, preview: summary.lastMessage) {
+                    if let found = newestMessages.newest(summary.id), found.seen == timestamp {
+                        if case .msgLike = content, !summary.lastMessage.isEmpty {
+                            // The fetched event may still contain the text before an edit.
+                            summary.lastTimestamp = found.timestamp
                         } else {
-                            let request = NewestMessages.Request(id: summary.id, raw: timestamp)
-                            // An edit changes the raw time. Keep the resolved time for both order and receipts.
-                            summary.lastTimestamp = newestMessages.pendingTime(request) ?? timestamp
-                            unknown.append(request)
+                            found.fill(&summary)
                         }
+                    } else {
+                        let request = NewestMessages.Request(id: summary.id, raw: timestamp)
+                        // An edit changes the raw time. Keep the resolved time for both order and receipts.
+                        summary.lastTimestamp = newestMessages.pendingTime(request) ?? timestamp
+                        unknown.append(request)
                     }
                 }
                 if summary.lastIsOwn, !summary.lastMessage.isEmpty, summary.lastMessage != "Message deleted" {

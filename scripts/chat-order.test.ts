@@ -7,6 +7,8 @@ function source(name: string) {
   return readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore', name + '.swift'), 'utf8');
 }
 
+const rooms = source('MatrixAccount').split('public func rooms(')[1].split('return rooms')[0];
+
 test('chat order and newest message cache work without the SDK', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mux-order-'));
   try {
@@ -37,9 +39,36 @@ struct Scan {
         let room = self, me = "me"
         for id in ids {${source('NewestMessages').split('for id in ids {')[1].split('/// The ids of')[0]}
 struct RoomSummary {
+    var id = ""
     var lastTimestamp: UInt64 = 0
     var lastMessage = "", lastSenderName = ""
     var lastIsOwn = false
+}
+
+// The SDK cases used by the production remote-latest-event lookup path.
+struct MessageContent { var isEdited: Bool }
+struct MsgLikeContent { var kind: MsgLikeKind }
+enum MsgLikeKind {
+    case message(MessageContent), sticker, poll(String, Int, Int, Int, Int, Int, Bool)
+    case unableToDecrypt, liveLocation, other, redacted
+}
+enum TimelineItemContent {
+    case msgLike(MsgLikeContent), callInvite, rtcNotification, roomMembership, profileChange, state
+    case failedToParseMessageLike, failedToParseState
+}
+
+func remoteLookup(
+    _ newestMessages: NewestMessages, id: String, timestamp: UInt64, preview: String, content: TimelineItemContent
+) -> [NewestMessages.Request] {
+    var summary = RoomSummary(id: id, lastTimestamp: timestamp, lastMessage: preview)
+    var unknown: [NewestMessages.Request] = []
+    ${rooms.split('latest.fill(&summary)')[1].split('if summary.lastIsOwn')[0]}
+    return unknown
+}
+
+actor LookupCalls {
+    var rooms: [String] = []
+    func record(_ room: String) { rooms.append(room) }
 }
 
 @main struct Checks {
@@ -62,6 +91,30 @@ struct RoomSummary {
         check([10, 20, 10, 20], [1, 3, 0, 2])
         check([0, 0, 10, 0, 0, 30, 0, 20], [0, 1, 5, 6, 7, 2, 3, 4])
         check([0, 0, 0], [0, 1, 2])
+
+        let lookupCache = NewestMessages(file: nil)
+        let normal: TimelineItemContent = .msgLike(.init(kind: .message(.init(isEdited: false))))
+        let edited: TimelineItemContent = .msgLike(.init(kind: .message(.init(isEdited: true))))
+        let requests = [
+            ("ordinary", "Hello", normal), ("new-ordinary", "Next", normal),
+            ("edit", "Edited", edited), ("state", "", .state), ("empty", "", normal),
+            ("sticker", "Sticker", .msgLike(.init(kind: .sticker))),
+            ("poll", "Question?", .msgLike(.init(kind: .poll("Question?", 0, 0, 0, 0, 0, false)))),
+            ("poll-edit", "Changed?", .msgLike(.init(kind: .poll("Changed?", 0, 0, 0, 0, 0, true)))),
+            ("encrypted", "Encrypted message", .msgLike(.init(kind: .unableToDecrypt))),
+            ("deleted", "Message deleted", normal)
+        ].enumerated().flatMap { index, row in
+            remoteLookup(lookupCache, id: row.0, timestamp: UInt64(index + 1), preview: row.1, content: row.2)
+        }
+        let calls = LookupCalls()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            lookupCache.ask(requests, batch: requests.count + 1, fetch: { id in
+                await calls.record(id)
+                return .init(eventId: id, timestamp: 1, sender: "s", senderName: "S", isOwn: false, preview: "Found")
+            }, done: { done.resume() })
+        }
+        let lookedUp = await calls.rooms.sorted()
+        precondition(lookedUp == ["edit", "empty", "encrypted", "poll-edit", "state"], String(describing: lookedUp))
 
         let file = URL(fileURLWithPath: CommandLine.arguments[1])
         let json = #"{"r":{"eventId":"a","timestamp":1,"sender":"s","senderName":"S","isOwn":false,"preview":"old"}}"#
@@ -137,13 +190,11 @@ struct RoomSummary {
 }, 60_000);
 
 test('rooms resolves after raw deletion checks and before receipts and merges', () => {
-  const rooms = source('MatrixAccount').split('public func rooms(')[1].split('return rooms')[0];
   let offset = 0;
   for (const step of [
     'case .remote(', 'summary.fillLast(timestamp: timestamp', 'latest.fill(&summary)',
-    'if summary.lastMessage != "Message deleted"', 'case .callInvite, .rtcNotification:',
-    'break', 'case .msgLike, .roomMembership, .profileChange, .state,',
-    '.failedToParseMessageLike, .failedToParseState:', 'found.seen == timestamp', 'if case .msgLike = content',
+    'if NewestMessages.needsLookup(content: content, preview: summary.lastMessage)',
+    'found.seen == timestamp', 'if case .msgLike = content, !summary.lastMessage.isEmpty',
     'summary.lastTimestamp = found.timestamp', 'found.fill(&summary)', 'raw: timestamp',
     'summary.lastTimestamp = newestMessages.pendingTime(request) ?? timestamp', 'unknown.append(request)',
     'previewStatus(room, info: info, timestamp: summary.lastTimestamp', 'case .local(',
