@@ -13,8 +13,12 @@ members Multiplexer
   derive viewStart = away ? (topVisible == "~older" ? 0 : (topIndex >= 0 ? topIndex : max(0, thread.messages.length - 13))) : max(0, thread.messages.length - 13)
   derive onScreenLinks = thread.messages.slice(viewStart, viewStart + 13).filter(m => m.previewUrl != "").map(m => m.previewUrl)
   derive fetchLinks = threadShown ? onScreenLinks : []
+  // the loaded messages' links that came without a ready card: their previews stay in
+  // `linkPreviews` once ready, so a card scrolled away keeps its height. The view holds this list,
+  // as app.ts keeps nothing between calls.
+  derive cardlessLinks = thread.messages.filter(m => m.previewUrl != "" and m.card.state != "ready").map(m => m.previewUrl)
   // its answer updates visible cards directly without reloading the transcript.
-  resource linkPreviews = loadLinkPreviews(openRoom, fetchLinks) as shape LinkPreviews else empty()
+  resource linkPreviews = loadLinkPreviews(openRoom, fetchLinks, cardlessLinks) as shape LinkPreviews else empty()
 
   // the lifted copy of a held card opens nothing: a tap there lets go of the message.
   action letGoLink(url: string)
