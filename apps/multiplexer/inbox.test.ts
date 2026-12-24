@@ -1,4 +1,4 @@
-import { expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
@@ -6,6 +6,12 @@ mock.module('@exact/notifications', () => ({
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
 const { answer, threadOf } = await import('./app');
+
+// app.ts keeps the signed-in store for the whole process, across test files too: a store left signed in
+// makes a later test save snapshots. Sign out on both sides of each test.
+const signOut = () => answer('signOut', [], {} as never, {} as never, { later: async () => ({}) } as never);
+beforeEach(signOut);
+afterEach(signOut);
 
 test('opening and leaving the sample inbox never touches a store or the native account', async () => {
   const unexpected = () => { throw new Error('the sample accessed an account or store'); };

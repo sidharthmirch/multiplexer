@@ -50,16 +50,39 @@ function extractTask(source: string, name: string): {
   };
 }
 
-function extractActionGuard(source: string, name: string): string {
+// Each statement of an action, as JavaScript. Blocks follow the contract's indentation.
+function extractAction(source: string, name: string): string {
   const lines = source.split('\n');
   const start = lines.findIndex((line) => line.trim() === `action ${name}`);
   if (start < 0) throw new Error(`missing action ${name}`);
-  const guardLine = lines.slice(start + 1, start + 6).find((line) => line.trimStart().startsWith('if '));
-  if (!guardLine) throw new Error(`missing guard in action ${name}`);
-  return guardLine.trim().slice(3).trim();
+  const margin = (line: string) => line.length - line.trimStart().length;
+  const out: string[] = [], blocks: number[] = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    const code = lines[i].trim(), indent = margin(lines[i]);
+    if (code === '' || code.startsWith('//')) continue;
+    if (indent <= margin(lines[start])) break;
+    while (blocks.length && indent <= blocks[blocks.length - 1]) { blocks.pop(); out.push('}'); }
+    let m: RegExpExecArray | null;
+    if (code.startsWith('if ')) { out.push(`if (${toJs(code.slice(3))}) {`); blocks.push(indent); }
+    else if ((m = /^send (\w+) = (\w+)\((.*)\)$/.exec(code))) out.push(`send('${m[1]}', '${m[2]}', ${toJs(m[3])});`);
+    else if ((m = /^let (\w+) = (.+)$/.exec(code))) out.push(`const ${m[1]} = ${toJs(m[2])};`);
+    else if ((m = /^(\w+) = (.+)$/.exec(code))) out.push(`write('${m[1]}', ${toJs(m[2])});`);
+    else out.push(`${toJs(code).replace(/, \w+=(?!=)/g, ', ')};`);
+  }
+  return out.join('\n') + blocks.map(() => '\n}').join('');
+}
+
+function toJs(expr: string): string {
+  return expr
+    .replace(/\bpending\((\w+)\)/g, 'pending_$1')
+    .replace(/\bfailed\((\w+)\)/g, 'failed_$1')
+    .replace(/\band\b/g, '&&')
+    .replace(/\bor\b/g, '||')
+    .replace(/\bnot\b/g, '!');
 }
 
 const contract = {
+  olderVisible: extractDerive(detailsSource, 'olderVisible'),
   olderFailed: extractDerive(detailsSource, 'olderFailed'),
   olderStalled: extractDerive(detailsSource, 'olderStalled'),
   olderRetry: extractDerive(detailsSource, 'olderRetry'),
@@ -69,19 +92,17 @@ const contract = {
   olderLanded: extractTask(detailsSource, 'olderLanded'),
   olderNoMore: extractTask(detailsSource, 'olderNoMore'),
   olderLoadFailed: extractTask(detailsSource, 'olderLoadFailed'),
-  loadOlderGuard: extractActionGuard(appSource, 'loadOlder'),
-  retryOlderGuard: extractActionGuard(appSource, 'retryOlder'),
+  actions: {
+    loadOlder: extractAction(appSource, 'loadOlder'),
+    retryOlder: extractAction(appSource, 'retryOlder'),
+    keepPlace: extractAction(detailsSource, 'keepPlace'),
+    noteOlderEmpty: extractAction(detailsSource, 'noteOlderEmpty'),
+    clearOlderFirst: extractAction(detailsSource, 'clearOlderFirst'),
+  } as Record<string, string>,
 };
 
 function evalBool(expr: string, env: Record<string, unknown>): boolean {
-  const js = expr
-    .replace(/\bpending\((\w+)\)/g, 'pending_$1')
-    .replace(/\bfailed\((\w+)\)/g, 'failed_$1')
-    .replace(/\bthread\.([A-Za-z0-9_]+)/g, 'thread_$1')
-    .replace(/\band\b/g, '&&')
-    .replace(/\bor\b/g, '||')
-    .replace(/\bnot\b/g, '!');
-  return Boolean(new Function(...Object.keys(env), `return (${js});`)(...Object.values(env)));
+  return Boolean(new Function(...Object.keys(env), `return (${toJs(expr)});`)(...Object.values(env)));
 }
 
 interface SimState {
@@ -92,6 +113,7 @@ interface SimState {
   threadShown: boolean;
   threadAtStart: boolean;
   threadSettling: boolean;
+  latestVisit: string;
   pendingThread: boolean;
   failedThread: boolean;
   pendingOlder: boolean;
@@ -122,6 +144,7 @@ function makeState(overrides: Partial<SimState> = {}): SimState {
     threadShown: true,
     threadAtStart: false,
     threadSettling: false,
+    latestVisit: '',
     pendingThread: false,
     failedThread: false,
     pendingOlder: false,
@@ -146,15 +169,13 @@ function makeState(overrides: Partial<SimState> = {}): SimState {
 }
 
 function envOf(s: SimState): Record<string, unknown> {
-  const olderVisible = s.olderVisit !== '' && s.olderVisit === s.roomVisit;
   const base: Record<string, unknown> = {
     roomVisit: s.roomVisit,
     openRoom: s.openRoom,
     liveChat: s.liveChat,
     threadShown: s.threadShown,
-    thread_atStart: s.threadAtStart,
-    latestVisit: "",
-    thread_settling: s.threadSettling,
+    thread: { atStart: s.threadAtStart, settling: s.threadSettling, messages: [] },
+    latestVisit: s.latestVisit,
     pending_thread: s.pendingThread,
     failed_thread: s.failedThread,
     pending_older: s.pendingOlder,
@@ -165,18 +186,17 @@ function envOf(s: SimState): Record<string, unknown> {
     jumpRoom: s.jumpRoom,
     jumpEvent: s.jumpEvent,
     jumpedTo: s.jumpedTo,
-    olderVisible,
+    olderVisit: s.olderVisit,
     olderAsked: s.olderAsked,
     olderFirst: s.olderFirst,
     olderEmptyVisit: s.olderEmptyVisit,
     olderEmpty: s.olderEmpty,
     firstKey: s.firstKey,
   };
-  base.olderFailed = evalBool(contract.olderFailed, base);
-  base.olderStalled = evalBool(contract.olderStalled, base);
-  base.olderRetry = evalBool(contract.olderRetry, base);
-  base.olderInJump = evalBool(contract.olderInJump, base);
-  base.canLoadOlder = evalBool(contract.canLoadOlder, base);
+  // in this order: each may read the ones before it.
+  for (const name of ['olderVisible', 'olderFailed', 'olderStalled', 'olderRetry', 'olderInJump', 'canLoadOlder'] as const) {
+    base[name] = evalBool(contract[name], base);
+  }
   return base;
 }
 
@@ -184,41 +204,25 @@ function isHold(s: SimState): boolean {
   return s.olderFirst !== '' && s.olderAsked === s.roomVisit;
 }
 
+// The contract's own action runs, so a change to it fails these tests.
 function runAction(s: SimState, name: string) {
-  const env = envOf(s);
-  if (name === 'loadOlder') {
-    if (evalBool(contract.loadOlderGuard, env)) {
-      s.olderAsked = s.roomVisit;
-      s.olderFirst = s.firstKey;
-      s.pendingOlder = true;
-      s.failedOlder = false;
-      s.olderRequests++;
-    }
-  } else if (name === 'retryOlder') {
-    s.olderEmpty = 0;
-    s.olderEmptyVisit = '';
-    if (evalBool(contract.retryOlderGuard, envOf(s))) {
-      s.olderAsked = s.roomVisit;
-      s.olderFirst = s.firstKey;
-      s.pendingOlder = true;
-      s.failedOlder = false;
-      s.olderRequests++;
-    }
-  } else if (name === 'keepPlace') {
-    s.olderEmpty = 0;
-    s.olderEmptyVisit = '';
-    s.olderFirst = '';
-    s.olderAsked = '';
-  } else if (name === 'noteOlderEmpty') {
-    if (!s.threadAtStart) {
-      s.olderEmpty = s.olderEmptyVisit === s.roomVisit ? s.olderEmpty + 1 : 1;
-      s.olderEmptyVisit = s.roomVisit;
-    }
-    s.olderFirst = '';
-    s.olderAsked = '';
-  } else if (name === 'clearOlderFirst') {
-    s.olderFirst = '';
-  }
+  const writes: Record<string, unknown> = {};
+  const write = (key: string, value: unknown) => {
+    if (!(key in s)) throw new Error(`action ${name} writes unknown state ${key}`);
+    writes[key] = value;
+  };
+  const send = (action: string, source: string, roomId: string) => {
+    expect([action, source, roomId]).toEqual(['older', 'loadOlderMessages', s.openRoom]);
+    Object.assign(writes, { pendingOlder: true, failedOlder: false, olderRequests: s.olderRequests + 1 });
+  };
+  const env = {
+    ...envOf(s), write, send, scrollIntoView: () => {},
+    // no row is drawn here, so keepPlace has no place to restore.
+    frame: () => ({ unavailable: true }),
+  };
+  new Function('env', `with (env) { ${contract.actions[name]} }`)(env);
+  // As in Exact, an action reads the state from before it: its writes land when it ends.
+  Object.assign(s, writes);
 }
 
 function syncGates(s: SimState) {
@@ -393,6 +397,9 @@ test('advancing firstKey while older is in flight cannot clear hold early or all
   expect(s.olderRequests).toBe(1);
 
   s.pendingOlder = false;
+  // answered but not yet cleared: the hold alone stops a second request.
+  runAction(s, 'loadOlder');
+  expect(s.olderRequests).toBe(1);
   advance(s, 10);
   expect(isHold(s)).toBe(false);
 });
