@@ -178,13 +178,19 @@ extension MatrixAccount {
 
     /// Whether each chat is muted, then whether it is archived or deleted now: a mark holds only
     /// until a newer message, unless the chat is muted and that message is not our own.
-    func fillChatStates(_ rooms: inout [RoomSummary]) async {
+    func fillChatStates(_ rooms: inout [RoomSummary]) async -> Bool {
+        var reconcile = false
         var quiet = await quietRooms()
-        if let scopes = try? await scopeSettings(), scopes.hasMutes {
-            let stored = try? await client.accountData(eventType: "m.push_rules")
-            let snapshot = stored.flatMap { try? GroupMute.Snapshot(data: Data($0.utf8)) } ?? .init()
-            if let group = try? await groupMutes(rooms, settings: scopes, current: snapshot) {
-                quiet.formUnion(group.muted)
+        if let scopes = try? await scopeSettings() {
+            if scopes.hasMutedScopes {
+                let stored = try? await client.accountData(eventType: "m.push_rules")
+                let snapshot = stored.flatMap { try? GroupMute.Snapshot(data: Data($0.utf8)) } ?? .init()
+                if let group = try? await groupMutes(rooms, settings: scopes, current: snapshot) {
+                    quiet.formUnion(group.muted)
+                    reconcile = groupMuteSync.observe(group)
+                }
+            } else {
+                reconcile = groupMuteSync.observe(nil)
             }
         }
         let marks = await chatMarks()
@@ -212,6 +218,7 @@ extension MatrixAccount {
                 self.chats.doneDropping()
             }
         }
+        return reconcile
     }
 
     /// The chats whose messages do not notify: muted, or left to mentions only (a bridge mutes

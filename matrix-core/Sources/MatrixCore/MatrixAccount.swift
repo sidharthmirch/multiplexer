@@ -26,6 +26,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let serverAccountData = ServerAccountData()
     let mergeStates = MergeStates()
     let scopeStates = ScopeStates()
+    let groupMuteSync: GroupMuteSync
     let contactBook = ContactBook()
 
     /// The newest message each chat's preview showed, and the watch on other devices' archives,
@@ -69,6 +70,7 @@ public final class MatrixAccount: @unchecked Sendable {
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
         roomKinds = RoomKinds.stored(in: storeDirectory)
+        groupMuteSync = GroupMuteSync(storeDirectory: storeDirectory)
         whoamiNames = WhoamiNames.stored(in: storeDirectory)
         deliveries = Deliveries(file: storeDirectory.appendingPathComponent("delivered-messages.json"))
         // a photo or file on its way tells how much of it is uploaded (`Message.uploadProgress`).
@@ -316,8 +318,9 @@ public final class MatrixAccount: @unchecked Sendable {
             }, done: { [weak self] in self?.notify(.rooms) })
         }
         await fillMerges(&rooms)
-        await fillChatStates(&rooms)
+        let reconcile = await fillChatStates(&rooms)
         lock.withLock { lastRooms = rooms }
+        if reconcile { scheduleGroupMutes() }
         return rooms
     }
 

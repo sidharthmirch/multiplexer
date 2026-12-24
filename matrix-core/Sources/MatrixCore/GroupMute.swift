@@ -169,7 +169,7 @@ enum GroupMute {
         rules.filter(\.owned).reversed().map { .delete($0.id) }
     }
 
-    static func plan(_ desired: Desired, current: [Rule]) -> [Operation] {
+    static func plan(_ desired: Desired, current: [Rule], allowDeletes: Bool = true) -> [Operation] {
         let grouped = !desired.rooms.isEmpty || !desired.networks.isEmpty
         // Anchors cannot match an event even between creation and disabling.
         let top = Rule(anchor, [impossible], [], enabled: false)
@@ -177,8 +177,11 @@ enum GroupMute {
         let tiers = grouped ? [top, net] + desired.rooms + desired.networks : []
         let wanted = Set((tiers + desired.exceptions.flatMap { $0 } + desired.notifications.flatMap { $0 }).map(\.id))
         var list = current.filter { !$0.isDefault }
-        var ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
-        list.removeAll { $0.owned && !wanted.contains($0.id) }
+        var ops: [Operation] = []
+        if allowDeletes {
+            ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
+            list.removeAll { $0.owned && !wanted.contains($0.id) }
+        }
 
         func ensure(_ rule: Rule, after parent: String?, before boundary: String? = nil) {
             let old = list.firstIndex { $0.id == rule.id }
@@ -223,5 +226,96 @@ enum GroupMute {
         tier(desired.rooms, anchor, netAnchor)
         tier(desired.networks, netAnchor, nil)
         return ops
+    }
+}
+
+// Per account. Only the app opts in, after checking its drive mutation policy.
+// Compare effective rule membership, independent of room recency or unread counts.
+final class GroupMuteSync: @unchecked Sendable {
+    private let lock = NSLock()
+    private var enabled = false
+    private var membership: Set<String>?
+    private var groupMutePendingRetry = false
+    private var running = false
+    private var dirty = false
+
+    private let marker: URL?
+    private var pendingReset: Bool
+    private var firstObservation = true
+
+    init(storeDirectory: URL? = nil) {
+        marker = storeDirectory?.appendingPathComponent("group-mute-pending.json")
+        pendingReset = marker.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        groupMutePendingRetry = pendingReset
+    }
+
+    var needsReset: Bool { lock.withLock { pendingReset } }
+
+    func enable() { lock.withLock { enabled = true } }
+
+    func observe(_ desired: GroupMute.Desired?) -> Bool {
+        lock.withLock {
+            guard enabled else { return false }
+            let next = desired.map { group in
+                Set((group.rooms + group.networks + group.exceptions.flatMap { $0 } +
+                     group.notifications.flatMap { $0 }).map(\.id))
+            }
+            let resume = firstObservation && pendingReset && next == nil
+            firstObservation = false
+            guard resume || next != membership else { return false }
+            membership = next
+            return enqueue()
+        }
+    }
+
+    func retry() -> Bool {
+        lock.withLock { enabled && groupMutePendingRetry && enqueue() }
+    }
+
+    private func enqueue() -> Bool {
+        dirty = true
+        guard !running else { return false }
+        running = true
+        return true
+    }
+
+    func takeWork() -> Bool {
+        lock.withLock {
+            guard dirty else { running = false; return false }
+            dirty = false
+            return true
+        }
+    }
+
+    func reconcile(reset: Bool = false, allowDeletes: Bool = true, _ apply: () async throws -> Void) async throws {
+        do {
+            if reset {
+                lock.withLock { pendingReset = true }
+                if let marker { try Data("true".utf8).write(to: marker, options: .atomic) }
+            }
+            try await apply()
+            // An add-only pass may still see pre-reset account data on relaunch.
+            if (reset || allowDeletes) && needsReset {
+                if let marker { try FileManager.default.removeItem(at: marker) }
+                lock.withLock { pendingReset = false }
+            }
+            record(success: true)
+        } catch {
+            record(success: false)
+            throw error
+        }
+    }
+
+    func record(success: Bool) {
+        lock.withLock { groupMutePendingRetry = !success }
+    }
+
+    // The label mutation has already committed. Its caller must not retry it.
+    func afterLabelSave(_ refresh: () async throws -> Void) async {
+        do { try await refresh() }
+        catch {
+            record(success: false)
+            NSLog("Label saved. Group mute refresh failed and will retry on foreground.")
+        }
     }
 }
