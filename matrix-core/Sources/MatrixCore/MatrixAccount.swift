@@ -56,6 +56,8 @@ public final class MatrixAccount: @unchecked Sendable {
     private var timelines: [String: Task<LiveTimeline, Error>] = [:]
     /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
     private var readyTimelines: [String: LiveTimeline] = [:]
+    private var lastRooms: [RoomSummary]?
+    private var openingSearchRooms: Task<[RoomSummary], Error>?
 
     private init(client: Client, storeDirectory: URL) {
         self.client = client
@@ -264,7 +266,24 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         await fillMerges(&rooms)
         await fillChatStates(&rooms)
+        lock.withLock { lastRooms = rooms }
         return rooms
+    }
+
+    /// Searches reuse the unfiltered inbox summaries. If search opens before the inbox
+    /// has loaded, its sections share one initial load.
+    public func roomsForSearch() async throws -> [RoomSummary] {
+        if let rooms = lock.withLock({ lastRooms }) { return rooms }
+        let opening = lock.withLock {
+            if let openingSearchRooms { return openingSearchRooms }
+            let task = Task {
+                defer { self.lock.withLock { self.openingSearchRooms = nil } }
+                return try await self.rooms()
+            }
+            openingSearchRooms = task
+            return task
+        }
+        return try await opening.value
     }
 
     /// releases a timeline after a serialized snapshot consumer has finished reading it.
