@@ -1658,7 +1658,7 @@ component Multiplexer
           LabelEditor(appearance=appearance, route=`${e.id}`, editing=(labelEditing != ""), draft=labelDraft, problem=labelEditError,
             saving=pending(labelEdited), typeName=typeLabelName, save=saveLabel, close=closeLabelEditor)
         if e.name == "labelPick"
-          LabelPicker(route=`${e.id}`, labels=labelsShown, rooms=labelRooms, chatCount=labelChatCount, loaded=(labelList.owner == session.userId),
+          LabelPicker(route=`${e.id}`, labels=pickerLabels, rooms=labelRooms, chatCount=labelChatCount, loaded=(labelList.owner == session.userId),
             loadFailed=(failed(labelList) and not pending(labelList)), retry=retryLabels,
             saving=pending(labelAssigned), problem=labelAssignError, toggle=toggleLabel, create=newLabel, close=closeLabelPicker)
         // Send Later's list, and its time sheet for the composer's text or a waiting message.

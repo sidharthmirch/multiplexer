@@ -7,12 +7,21 @@ members Multiplexer
   state labelDraft = ""
   state labelContext = ""
   state labelRooms: string[] = []
+  state labelAdds: string[] = []
+  state labelRemoves: string[] = []
   state labelChatCount = 0
   resource labelList = loadLabels(session.userId) as shape LabelList else empty()
   mutation labelEdited as shape LabelWrite refreshes labelList, roomList then afterLabelEdit
   mutation labelAssigned as shape LabelWrite refreshes labelList, roomList
   mutation labelDeleted as shape LabelWrite refreshes labelList, roomList then afterLabelDelete
   derive labelsShown = labelList.owner == session.userId ? labelList.labels : []
+  // The picker and the next tap share the last intent until the refreshed list arrives.
+  derive pickerLabels = labelsShown.map(l => labelAdds.includes(l.id) ? ChatLabel(l, rooms=labelRooms) : (labelRemoves.includes(l.id) ? ChatLabel(l, rooms=[]) : l))
+  task labelsSettled when (labelAdds.length > 0 or labelRemoves.length > 0) and not pending(labelAssigned) and (not pending(labelList) or labelAssignError != "")
+    after(1, clearLabelChanges)
+  action clearLabelChanges
+    labelAdds = []
+    labelRemoves = []
   // keep the choice during loading; a label deleted on another device returns to the list.
   derive labelsLoaded = labelList.owner == session.userId
   derive labelFilter = labelOwner == session.userId and (not labelsLoaded or labelsShown.filter(l => l.id == activeLabel).length > 0) ? activeLabel : ""
@@ -57,19 +66,24 @@ members Multiplexer
   action labelAimed
     labelChatCount = 1
     labelRooms = match first(roomList.rooms.filter(r => r.id == aimed)) { case some(r) => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id], case none => [aimed] }
+    clearLabelChanges()
     labelAssigned = none
     nav = push(nav, path("labelPick"))
   action labelSelected
     if chosenIds.length > 0
       labelChatCount = chosenIds.length
       labelRooms = chosenRooms.map(r => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id]).flat()
+      clearLabelChanges()
       labelAssigned = none
       nav = push(nav, path("labelPick"))
   action toggleLabel(id: string)
     if not pending(labelAssigned) and not failed(labelList)
-      let members = match first(labelsShown.filter(l => l.id == id)) { case some(l) => l.rooms, case none => [] }
+      let members = match first(pickerLabels.filter(l => l.id == id)) { case some(l) => l.rooms, case none => [] }
+      let included = labelRooms.filter(r => members.includes(r)).length != labelRooms.length
+      labelAdds = included ? labelAdds.concat([id]) : labelAdds.filter(x => x != id)
+      labelRemoves = included ? labelRemoves.filter(x => x != id) : labelRemoves.concat([id])
       observe("label.assign.requested")
-      send labelAssigned = assignLabel(id, labelRooms, labelRooms.filter(r => members.includes(r)).length != labelRooms.length)
+      send labelAssigned = assignLabel(id, labelRooms, included)
   action closeLabelPicker
     if not pending(labelAssigned)
       nav = back(nav)
