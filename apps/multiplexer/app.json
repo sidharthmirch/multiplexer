@@ -58,7 +58,8 @@
         "/spaces/new",
         "/spaces/add",
         "/remind/:id",
-        "/merge"
+        "/merge",
+        "/merge/edit"
       ]
     }
   },
