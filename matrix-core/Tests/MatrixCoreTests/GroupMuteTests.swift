@@ -239,6 +239,84 @@ extension GroupMuteTests {
         XCTAssertFalse(clean.retry())
     }
 
+    func testFailedPartialUnmutePersistsExactDeletesAndClearsEachSuccess() async throws {
+        try await checkPartialUnmute(relaunch: false)
+    }
+
+    func testFailedPartialUnmuteResumesAfterRelaunch() async throws {
+        try await checkPartialUnmute(relaunch: true)
+    }
+
+    private func checkPartialUnmute(relaunch: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sync = GroupMuteSync(storeDirectory: directory)
+        let both = try desired(#"{"space":{"home":{"mute":"muted"}},"network":{"signal":{"mute":"muted"}}}"#)
+        let signal = try desired(#"{"network":{"signal":{"mute":"muted"}}}"#)
+        var rules = try applying(G.plan(both, current: defaults), to: defaults)
+        let mention = G.prefix + "mention." + id
+        let mute = G.prefix + "room." + id
+        let edit = G.plan(signal, current: rules)
+
+        do {
+            try await sync.reconcile {
+                try await sync.apply(edit) { operation in
+                    XCTAssertEqual(GroupMuteSync(storeDirectory: directory).pendingDeleteIDs, [mention, mute])
+                    XCTAssertEqual(operation, .delete(mute))
+                    throw URLError(.timedOut)
+                }
+            }
+            XCTFail("Expected a failed partial unmute")
+        } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+        XCTAssertEqual(sync.pendingDeleteIDs, [mention, mute])
+
+        let retry = relaunch ? GroupMuteSync(storeDirectory: directory) : sync
+        retry.enable()
+        if relaunch { XCTAssertTrue(retry.observe(signal)) }
+        else { XCTAssertTrue(retry.retry()) }
+        XCTAssertTrue(retry.takeWork())
+        XCTAssertFalse(retry.needsReset)
+        let other = G.Rule(G.prefix + "room.!unrelated:example.org", [G.impossible], [])
+        rules.insert(other, at: rules.count - 1)
+        let expected = rules.filter { $0.id != mention && $0.id != mute }
+        let background = G.plan(signal, current: rules, allowDeletes: false, pendingDeleteIDs: retry.pendingDeleteIDs)
+        XCTAssertEqual(background, [.delete(mute), .delete(mention)])
+        try await retry.reconcile(allowDeletes: false) {
+            try await retry.apply(background) { operation in
+                if operation == .delete(mention) {
+                    XCTAssertEqual(GroupMuteSync(storeDirectory: directory).pendingDeleteIDs, [mention])
+                }
+                rules = try applying([operation], to: rules)
+            }
+        }
+        XCTAssertEqual(rules, expected)
+        XCTAssertTrue(retry.pendingDeleteIDs.isEmpty)
+        XCTAssertFalse(retry.takeWork())
+        XCTAssertFalse(retry.retry())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("group-mute-pending.json").path))
+    }
+
+    func testRetryCancelsDeletesForRulesWantedAgain() async throws {
+        let sync = GroupMuteSync()
+        let target = try desired(#"{"space":{"home":{"mute":"muted"}}}"#)
+        let rules = try applying(G.plan(target, current: defaults), to: defaults)
+        do {
+            try await sync.reconcile {
+                try await sync.apply(G.plan(.init(), current: rules)) { _ in throw URLError(.timedOut) }
+            }
+            XCTFail("Expected a failed partial unmute")
+        } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+        XCTAssertFalse(sync.pendingDeleteIDs.isEmpty)
+
+        let retry = G.plan(target, current: rules, allowDeletes: false, pendingDeleteIDs: sync.pendingDeleteIDs)
+        XCTAssertTrue(retry.isEmpty)
+        try await sync.reconcile(allowDeletes: false) {
+            try await sync.apply(retry) { _ in XCTFail("No writes needed") }
+        }
+        XCTAssertTrue(sync.pendingDeleteIDs.isEmpty)
+    }
+
     func testNewScopeMemberAndStableRefresh() throws {
         for json in [#"{"number":{"whatsapp:123":{"mute":"muted"}}}"#,
                      #"{"label":{"work":{"mute":"muted"}}}"#, #"{"space":{"home":{"mute":"muted"}}}"#] {

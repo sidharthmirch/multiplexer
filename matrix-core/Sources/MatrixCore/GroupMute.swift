@@ -169,7 +169,8 @@ enum GroupMute {
         rules.filter(\.owned).reversed().map { .delete($0.id) }
     }
 
-    static func plan(_ desired: Desired, current: [Rule], allowDeletes: Bool = true) -> [Operation] {
+    static func plan(_ desired: Desired, current: [Rule], allowDeletes: Bool = true,
+                     pendingDeleteIDs: Set<String> = []) -> [Operation] {
         let grouped = !desired.rooms.isEmpty || !desired.networks.isEmpty
         // Anchors cannot match an event even between creation and disabling.
         let top = Rule(anchor, [impossible], [], enabled: false)
@@ -177,11 +178,11 @@ enum GroupMute {
         let tiers = grouped ? [top, net] + desired.rooms + desired.networks : []
         let wanted = Set((tiers + desired.exceptions.flatMap { $0 } + desired.notifications.flatMap { $0 }).map(\.id))
         var list = current.filter { !$0.isDefault }
-        var ops: [Operation] = []
-        if allowDeletes {
-            ops = clearGroupMutes(list.filter { !wanted.contains($0.id) })
-            list.removeAll { $0.owned && !wanted.contains($0.id) }
-        }
+        let stale = Set(list.filter {
+            $0.owned && !wanted.contains($0.id) && (allowDeletes || pendingDeleteIDs.contains($0.id))
+        }.map(\.id))
+        var ops = clearGroupMutes(list.filter { stale.contains($0.id) })
+        list.removeAll { stale.contains($0.id) }
 
         func ensure(_ rule: Rule, after parent: String?, before boundary: String? = nil) {
             let old = list.firstIndex { $0.id == rule.id }
@@ -235,21 +236,30 @@ final class GroupMuteSync: @unchecked Sendable {
     private let lock = NSLock()
     private var enabled = false
     private var membership: Set<String>?
-    private var groupMutePendingRetry = false
     private var running = false
     private var dirty = false
 
+    private struct Pending: Codable, Equatable {
+        var pendingReset = false
+        var pendingRetry = false
+        var pendingDeleteIDs: Set<String> = []
+    }
+
     private let marker: URL?
-    private var pendingReset: Bool
+    private var pending = Pending()
     private var firstObservation = true
 
     init(storeDirectory: URL? = nil) {
         marker = storeDirectory?.appendingPathComponent("group-mute-pending.json")
-        pendingReset = marker.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-        groupMutePendingRetry = pendingReset
+        if let marker, let data = try? Data(contentsOf: marker) {
+            // Older versions stored a bare `true` for a pending reset.
+            if data == Data("true".utf8) { pending = Pending(pendingReset: true, pendingRetry: true) }
+            else if let saved = try? JSONDecoder().decode(Pending.self, from: data) { pending = saved }
+        }
     }
 
-    var needsReset: Bool { lock.withLock { pendingReset } }
+    var needsReset: Bool { lock.withLock { pending.pendingReset } }
+    var pendingDeleteIDs: Set<String> { lock.withLock { pending.pendingDeleteIDs } }
 
     func enable() { lock.withLock { enabled = true } }
 
@@ -260,7 +270,7 @@ final class GroupMuteSync: @unchecked Sendable {
                 Set((group.rooms + group.networks + group.exceptions.flatMap { $0 } +
                      group.notifications.flatMap { $0 }).map(\.id))
             }
-            let resume = firstObservation && pendingReset && next == nil
+            let resume = firstObservation && pending.pendingRetry
             firstObservation = false
             guard resume || next != membership else { return false }
             membership = next
@@ -269,7 +279,7 @@ final class GroupMuteSync: @unchecked Sendable {
     }
 
     func retry() -> Bool {
-        lock.withLock { enabled && groupMutePendingRetry && enqueue() }
+        lock.withLock { enabled && pending.pendingRetry && enqueue() }
     }
 
     private func enqueue() -> Bool {
@@ -290,31 +300,64 @@ final class GroupMuteSync: @unchecked Sendable {
     func reconcile(reset: Bool = false, allowDeletes: Bool = true, _ apply: () async throws -> Void) async throws {
         do {
             if reset {
-                lock.withLock { pendingReset = true }
-                if let marker { try Data("true".utf8).write(to: marker, options: .atomic) }
+                try updatePending { $0.pendingReset = true; $0.pendingRetry = true }
             }
             try await apply()
             // An add-only pass may still see pre-reset account data on relaunch.
-            if (reset || allowDeletes) && needsReset {
-                if let marker { try FileManager.default.removeItem(at: marker) }
-                lock.withLock { pendingReset = false }
+            try updatePending {
+                if reset || allowDeletes { $0.pendingReset = false }
+                $0.pendingRetry = $0.pendingReset || !$0.pendingDeleteIDs.isEmpty
             }
-            record(success: true)
         } catch {
-            record(success: false)
+            recordFailure()
             throw error
         }
     }
 
-    func record(success: Bool) {
-        lock.withLock { groupMutePendingRetry = !success }
+    func apply(_ operations: [GroupMute.Operation], perform: (GroupMute.Operation) async throws -> Void) async throws {
+        // A fresh plan cancels deletes for wanted rules and confirms rules already absent.
+        // Save the remaining exact deletes before sending any writes.
+        try updatePending {
+            $0.pendingDeleteIDs = Set(operations.compactMap {
+                if case .delete(let id) = $0 { return id }
+                return nil
+            })
+            if !$0.pendingDeleteIDs.isEmpty { $0.pendingRetry = true }
+        }
+        for operation in operations {
+            try await perform(operation)
+            if case .delete(let id) = operation {
+                try updatePending { $0.pendingDeleteIDs.remove(id) }
+            }
+        }
+    }
+
+    private func updatePending(_ change: (inout Pending) -> Void) throws {
+        try lock.withLock {
+            var next = pending
+            change(&next)
+            guard next != pending else { return }
+            if let marker {
+                if next != Pending() {
+                    try JSONEncoder().encode(next).write(to: marker, options: .atomic)
+                } else if FileManager.default.fileExists(atPath: marker.path) {
+                    try FileManager.default.removeItem(at: marker)
+                }
+            }
+            pending = next
+        }
+    }
+
+    func recordFailure() {
+        do { try updatePending { $0.pendingRetry = true } }
+        catch { lock.withLock { pending.pendingRetry = true } }
     }
 
     // The label mutation has already committed. Its caller must not retry it.
     func afterLabelSave(_ refresh: () async throws -> Void) async {
         do { try await refresh() }
         catch {
-            record(success: false)
+            recordFailure()
             NSLog("Label saved. Group mute refresh failed and will retry on foreground.")
         }
     }

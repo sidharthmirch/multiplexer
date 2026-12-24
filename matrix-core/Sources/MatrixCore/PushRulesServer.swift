@@ -58,12 +58,14 @@ struct PushRulesServer {
     }
 
     func apply(_ operations: [GroupMute.Operation]) async throws {
-        for operation in operations {
-            switch operation {
-            case .delete(let id): try await request("DELETE", id: id)
-            case .put(let rule, let position): try await request("PUT", id: rule.id, position: position, body: rule.body)
-            case .enable(let id, let value): try await request("PUT", id: id, enabled: true, body: ["enabled": value])
-            }
+        for operation in operations { try await apply(operation) }
+    }
+
+    func apply(_ operation: GroupMute.Operation) async throws {
+        switch operation {
+        case .delete(let id): try await request("DELETE", id: id)
+        case .put(let rule, let position): try await request("PUT", id: rule.id, position: position, body: rule.body)
+        case .enable(let id, let value): try await request("PUT", id: id, enabled: true, body: ["enabled": value])
         }
     }
 }
@@ -101,7 +103,7 @@ extension MatrixAccount {
                         try await self.applyGroupMutes(self.scopeSettings(), allowDeletes: false)
                     }
                 } catch {
-                    self.groupMuteSync.record(success: false)
+                    self.groupMuteSync.recordFailure()
                 }
             }
         }
@@ -109,18 +111,22 @@ extension MatrixAccount {
 
     func applyGroupMutes(_ settings: ScopeSettings, allowDeletes: Bool = true) async throws {
         // Room, space and receiver membership can still be incomplete during sync.
-        // Only a previously requested reset can authorize background cleanup.
-        let reset = !settings.hasMutedScopes
-        guard !reset || allowDeletes || groupMuteSync.needsReset else { return }
+        // Background deletes require a previously requested reset or exact rule IDs.
+        let reset = !settings.hasMutedScopes && (allowDeletes || groupMuteSync.needsReset)
+        let pendingDeleteIDs = groupMuteSync.pendingDeleteIDs
+        guard settings.hasMutedScopes || reset || !pendingDeleteIDs.isEmpty else { return }
         try await groupMuteSync.reconcile(reset: reset, allowDeletes: allowDeletes) {
             let server = PushRulesServer(session: try savedSession())
             let current = try await server.snapshot()
+            let operations: [GroupMute.Operation]
             if reset {
-                try await server.apply(GroupMute.clearGroupMutes(current.overrides))
-                return
+                operations = GroupMute.clearGroupMutes(current.overrides)
+            } else {
+                let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
+                operations = GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes,
+                                            pendingDeleteIDs: pendingDeleteIDs)
             }
-            let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
-            try await server.apply(GroupMute.plan(desired, current: current.overrides, allowDeletes: allowDeletes))
+            try await groupMuteSync.apply(operations, perform: server.apply)
         }
     }
 
