@@ -14,7 +14,7 @@ extension MatrixAccount {
     @discardableResult
     public func sendAttachment(roomId: String, attachment: Attachment, caption: String? = nil, replyTo: String? = nil,
                                timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         let inReplyTo = live.items.replyEventId(replyTo)
         // the sdk names the media after the file's last path component, so a file whose name is
         // not the one to show goes as a link of that name (no copy), until the queue holds it.

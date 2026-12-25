@@ -494,6 +494,14 @@ public final class MatrixAccount: @unchecked Sendable {
         }
     }
 
+    /// The chat's live timeline to send in. A send that failed for now (no network, a busy server) stops
+    /// the room's send queue, and nothing more goes until it starts again.
+    func sendingTimeline(_ roomId: String, timeout: TimeInterval) async throws -> LiveTimeline {
+        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
+        return live
+    }
+
     private func openTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
         let target = try await room(roomId, timeout: timeout)
         let timeline = try await target.timeline()
@@ -575,7 +583,7 @@ public final class MatrixAccount: @unchecked Sendable {
     @discardableResult
     public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "",
                      timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         let id = try await live.items.enqueue(.text, presentationId: presentationId) {
             let content = messageEventContentFromMarkdown(md: text)
             if let eventId = live.items.replyEventId(replyTo) {
@@ -593,7 +601,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Adds this account's reaction `key` (an emoji) to a message, or takes it back when it
     /// is there. An added one counts among the frequent emojis (`frequentEmojis`).
     public func toggleReaction(roomId: String, messageId: String, key: String, timeout: TimeInterval = 30) async throws {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         guard let event = live.items.event(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
         // the sdk adds or takes back from its own state at the call, and says which (true: added).
         if try await live.timeline.toggleReaction(itemId: event.eventOrTransactionId, key: key) {
@@ -618,8 +626,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// the room's send queue, so it starts the queue again; a message the server refused
     /// waits until it is retried.
     public func retry(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         if let itemId = live.items.eventOrTransactionId(of: messageId) {
             _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
         }

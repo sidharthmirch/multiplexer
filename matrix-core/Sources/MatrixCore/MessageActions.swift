@@ -9,7 +9,7 @@ extension MatrixAccount {
     /// Changes the text of your own text message (`Message.isEditable`). Everyone in the chat sees
     /// the new text, marked edited; a bridge passes the edit on where its network allows one.
     public func edit(roomId: String, messageId: String, text: String, timeout: TimeInterval = 30) async throws {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         guard let event = live.items.event(of: messageId), case .msgLike(let like) = event.content,
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
@@ -22,7 +22,7 @@ extension MatrixAccount {
     /// (`Message.isDeleted`), here, for the others and in the list's preview. A message still in
     /// the send queue is not sent.
     public func delete(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { return }
         try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
     }
@@ -37,7 +37,7 @@ extension MatrixAccount {
             throw MatrixCoreError.notForwardable(messageId)
         }
         let content = try contentWithoutRelationFromMessage(message: message)
-        let target = try await liveTimeline(targetRoomId, limit: 20, timeout: timeout)
+        let target = try await sendingTimeline(targetRoomId, timeout: timeout)
         _ = try await target.timeline.send(msg: content)
     }
 

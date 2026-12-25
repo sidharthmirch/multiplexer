@@ -56,7 +56,7 @@ extension MatrixAccount {
     /// message's id, or the event id a draft keeps) it answers that message.
     @discardableResult
     public func sendVoice(roomId: String, note: VoiceNote, replyTo: String? = nil, presentationId: String = "", timeout: TimeInterval = 30) async throws -> String? {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         let params = UploadParameters(source: .file(filename: note.file.path), caption: nil, formattedCaption: nil, mentions: nil,
                                       inReplyTo: live.items.replyEventId(replyTo))
         // the bridge needs audio/ogg, and the voice mark, to send a voice note. The sdk cuts the seconds
