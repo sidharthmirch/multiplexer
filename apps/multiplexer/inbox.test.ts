@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { contract } from './contract-harness.ts';
 import { NativeState, onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -658,4 +659,28 @@ test('group mute reset requires confirmation and foreground retry skips hidden o
   await answer('retryGroupMutes', ['user', 'visible'], ...params);
   await answer('resetGroupMutes', [], ...params);
   expect(calls).toEqual([{ op: 'retryGroupMutes' }, { op: 'resetGroupMutes' }]);
+});
+
+test('a row action blocks opening and repeat swipes until it finishes, even if it fails', () => {
+  const ui = contract({
+    composer: { text: '', replyTo: '', attachments: [] }, composerReady: false,
+    roomList: { rooms: [{ id: '!a', open: '!a' }, { id: '!b', open: '!b' }] },
+  });
+  ui.act('swipeChat', '!a', 'archive');
+  expect(ui.read('changingRow')).toBe('!a');
+  const before = ui.read('nav');
+  ui.act('openChat', '!a');
+  expect(ui.read('nav')).toEqual(before);
+  ui.act('openChat', '!b');
+  expect(ui.read('nav')).not.toEqual(before);
+  ui.act('swipeChat', '!a', 'archive');
+  expect(ui.sends).toHaveLength(1);
+
+  const mutation = ui.sends[0]!.mutation;
+  ui.fail(mutation);
+  expect(ui.read('changingRow')).toBe('');
+  ui.act('swipeChat', '!a', 'archive');
+  expect(ui.sends).toHaveLength(2);
+  ui.answer(mutation, { ok: true });
+  expect(ui.read('changingRow')).toBe('');
 });
