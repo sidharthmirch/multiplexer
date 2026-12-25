@@ -41,3 +41,30 @@ test('a send that never became a bubble keeps its text in the composer', () => {
   app.pass(10);
   expect(text()).toBe('See you at 9');
 });
+
+const unread = { id: '!a', unread: 30, markedUnread: false };
+const opened = (thread: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+  contract(screen(thread, { roomList: { rooms: [unread] }, ...more }), { thread: { value: undefined } });
+
+test('a chat that showed its kept copy opens at its "New" line', () => {
+  const app = opened({ cached: true, settling: true });
+  expect(app.read('awaitingNew')).toBe(true);
+  app.set({ thread: { ...screen().thread, firstUnread: 'm41', messages: rows(21, 70) } });
+  app.act('keepNewLine');
+  expect(scrolls(app)).toEqual([['scrollIntoView', 'transcript', 'm41', { offset: -202, behavior: 'instant' }]]);
+  expect(app.read('newLine')).toBe('m41');
+  expect(app.read('awaitingNew')).toBe(false);
+});
+
+test('a reader who left the end of the kept copy stays there when the "New" line arrives', () => {
+  const app = opened({ firstUnread: 'm41', messages: rows(21, 70) }, { atTranscriptEnd: false });
+  app.act('keepNewLine');
+  expect(scrolls(app)).toEqual([]);
+  expect(app.read('newLine')).toBe('m41');
+});
+
+test('a chat opened at a found message does not move to its "New" line', () => {
+  const app = opened({ firstUnread: 'm41', messages: rows(21, 70) }, { jumpRoom: '!a', jumpedTo: 'm25', jumpEvent: '' });
+  app.act('keepNewLine');
+  expect(scrolls(app).filter(c => c[2] === 'm41')).toEqual([]);
+});

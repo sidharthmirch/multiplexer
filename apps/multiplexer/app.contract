@@ -589,6 +589,8 @@ component Multiplexer
   derive unsavedComposer = composerOf(composers, unsaved, savedDraft)
   derive lastId = match thread.messages.at(-1) { case some(m) => m.id, case none => "" }
   derive lastKey = match thread.messages.at(-1) { case some(m) => m.presentationId, case none => "" }
+  // room above the first message for the chat bar.
+  derive transcriptTop = composerSurface.desktop ? 8 : ((viewport.accessibilityTextSize ? 178 : 162) + (openMerge == none ? 0 : 56))
   // the transcript's rows: a line above the oldest loaded message first (a spinner while older ones
   // load, then where the chat starts), as one more row of the list, so `reachstart` still sees the top.
   derive transcriptRows = match thread.messages.at(0) {
@@ -2224,8 +2226,8 @@ component Multiplexer
                 // bar's soft edge blurs real messages there, not empty page colour; padding clears
                 // the floating controls below the clock.
                 column flex=1 min-height=0 margin-bottom=(composerSurface.desktop ? 0 : -100) margin-top=(composerSurface.desktop ? 0 : -62)
-                  list id="transcript" inert=(held != "" or replying) appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=((catchingUp == "" or catchingUp != roomVisit) and not olderLanding) scroll-behavior=(viewport.prefersReducedMotion ? "auto" : "smooth")
-                    reachstart=loadOlder reachend=loadNewer scroll=scrolled flex=1 min-height=0 padding-top=(composerSurface.desktop ? 8 : ((viewport.accessibilityTextSize ? 178 : 162) + (openMerge == none ? 0 : 56)))
+                  list id="transcript" inert=(held != "" or replying) appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=((catchingUp == "" or catchingUp != roomVisit) and not olderLanding) scroll-behavior=(viewport.prefersReducedMotion or awaitingNew ? "auto" : "smooth")
+                    reachstart=loadOlder reachend=loadNewer scroll=scrolled flex=1 min-height=0 padding-top=transcriptTop
                     padding-bottom=(composerSurface.desktop ? 8 : 100)
                     // no UIKit edge effect: the chat bar and the composer draw their own soft edges; UIKit's
                     // under the status bar ended in a dark line at the status bar's foot.

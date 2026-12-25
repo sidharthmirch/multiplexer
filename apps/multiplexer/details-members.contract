@@ -78,7 +78,11 @@ members Multiplexer
   derive unclaimedLink = match appLinked { case some(a) => (a.opened ? "" : a.url), case none => "" }
   // the line is the live answer's: a kept copy has none, and while more is on its way it may be
   // further back than the first answer shows.
-  derive placeUnread = thread.openAtUnread and (jumpEvent == "" or jumpRoom != openRoom)
+  // a chat that showed its kept copy first moves to it too, while the reader still rests at the copy's end.
+  derive placeUnread = (thread.openAtUnread or (thread.firstUnread != "" and newLineRoom != openRoom and atTranscriptEnd)) and not olderInJump
+  // until the line is known, a chat with unread messages follows its end at once: on the way there it would
+  // seem that the reader left the end.
+  derive awaitingNew = roomUnread > 0 and newLineRoom != openRoom
   task keepNew when threadShown and newLineRoom != openRoom and (thread.firstUnread != "" or not thread.settling) key=openRoom
     after(1, keepNewLine)
   task forgetNew when openRoom == "" and newLineRoom != ""
@@ -94,7 +98,8 @@ members Multiplexer
     if placeUnread
       placing = true
       let key = match first(thread.messages.filter(m => m.id == thread.firstUnread)) { case some(m) => m.presentationId, case none => thread.firstUnread }
-      scrollIntoView("transcript", key, block="center", behavior="instant")
+      // under the chat bar, with a little of what was read; unread messages that all fit stop at the end.
+      scrollIntoView("transcript", key, offset=-transcriptTop - 40, behavior="instant")
   action forgetNewLine
     newLine = ""
     newLineRoom = ""
