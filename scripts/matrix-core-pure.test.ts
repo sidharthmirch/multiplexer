@@ -37,6 +37,9 @@ ${bridgePeople}
 enum SearchIndex {
 ${fold}
 }
+enum MatrixAccount {
+${coreSource('Search').match(/^    public static func chatsNamed\([\s\S]*?^    \}/m)![0]}
+}
 `);
     // a message's html as text, without the sdk's message kinds.
     const formattedText = join(directory, 'FormattedText.swift');

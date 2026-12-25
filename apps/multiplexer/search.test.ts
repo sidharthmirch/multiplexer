@@ -81,7 +81,7 @@ test('inbox sync cannot reissue a global query, and an empty field only requests
 
 test('open search refreshes matching previews from the inbox without rerunning the query', async () => {
   const chat: SearchAnswer['chats'][number] = {
-    id: 'match', name: 'Harbour', lastMessage: 'Before', lastSender: 'Ana', isDirect: false,
+    id: 'match', open: 'match', name: 'Harbour', lastMessage: 'Before', lastSender: 'Ana', isDirect: false,
     lastIsOwn: false, lastTime: 5, network: 'whatsapp', unread: 1, muted: false, markedUnread: false, mentions: 0, avatar: '',
   };
   const watch = mock(() => {});
@@ -100,7 +100,7 @@ test('open search refreshes matching previews from the inbox without rerunning t
 
 test('open search follows the inbox unread, mention and marked-unread state', async () => {
   const chat: SearchAnswer['chats'][number] = {
-    id: 'match', name: 'Harbour', lastMessage: 'Hello', lastSender: 'Ana', isDirect: false,
+    id: 'match', open: 'match', name: 'Harbour', lastMessage: 'Hello', lastSender: 'Ana', isDirect: false,
     lastIsOwn: false, lastTime: 5, network: 'whatsapp', unread: 0, muted: false, markedUnread: false, mentions: 0, avatar: '',
   };
   const later = mock(async () => ({ ...answer([]), chats: [chat, { ...chat, id: 'second', unread: 4, mentions: 1 }] }));
@@ -125,10 +125,20 @@ test('open search follows the inbox unread, mention and marked-unread state', as
 
 test('channel search uses the chat identity without a sender prefix', () => {
   const results = answer([hit({ isDirect: false, chatName: 'News', senderName: '', senderPicture: '' })]);
-  results.chats.push({ id: '!news:example.org', name: 'News', lastMessage: 'Post', lastSender: '', isDirect: false,
+  results.chats.push({ id: '!news:example.org', open: '!news:example.org', name: 'News', lastMessage: 'Post', lastSender: '', isDirect: false,
     lastIsOwn: false, lastTime: 1, network: 'whatsapp', unread: 0, muted: false, markedUnread: false, mentions: 0, avatar: '' });
   const global = searchFound(results, 'harbour', initials);
   expect(global.chats[0].preview).toBe('Post');
   expect(global.messages[0].sender).toBe('');
   expect(searchFound(results, 'harbour', initials, true).messages[0]).toMatchObject({ sender: 'News', senderAvatar: 'app:/chat.jpg' });
+});
+
+test('a merged search row opens its selected room even before the inbox loads', async () => {
+  const source = await Bun.file(new URL('./search.contract', import.meta.url)).text();
+  const press = source.match(/press=(open\(chat\.\w+\)) aria-label=chatLabel/)![1];
+  const row = { id: 'merge:m', open: '!b', name: 'Alex', isDirect: true, lastMessage: '', lastSender: '',
+    lastIsOwn: false, lastTime: 0, unread: 0, network: '', markedUnread: false, muted: false, mentions: 0, avatar: '' };
+  const [chat] = searchFound({ ...answer([]), chats: [row] }, 'alex', initials).chats;
+  expect(chat.id).toBe('merge:m');
+  expect(new Function('chat', 'open', 'return ' + press)(chat, (room: string) => room)).toBe('!b');
 });

@@ -163,6 +163,10 @@ final class ContactBook: @unchecked Sendable {
         var ranked: [(rank: Int, at: Int, person: FoundPerson)] = []
         var chatIds: [String] = []
         var seenChats = Set<String>()
+        func include(_ room: String) {
+            let id = visible[room]?.foldedInto.map { MergeStore.prefix + $0 } ?? room
+            if seenChats.insert(id).inserted { chatIds.append(id) }
+        }
         var taken = Set<String>()
         for (i, contact) in book.enumerated() {
             if Task.isCancelled { return ([], []) }
@@ -172,7 +176,7 @@ final class ContactBook: @unchecked Sendable {
                 let bridged = peopleByPhone.matches(phone).first
                 if let bridged { taken.insert(bridged.userId) }
                 if let room = chat(of: bridged) ?? chatsByPhone.matches(phone).first {
-                    if seenChats.insert(room).inserted { chatIds.append(room) }
+                    include(room)
                     continue
                 }
                 ranked.append((rank, i, FoundPerson(id: "book:" + contact.id + ":" + String(slot), name: contact.name,
@@ -184,7 +188,7 @@ final class ContactBook: @unchecked Sendable {
             if Task.isCancelled { return ([], []) }
             guard let rank = named(bridged.name) ?? (dialed(bridged.phones) ? 1 : nil) else { continue }
             if let room = chat(of: bridged) {
-                if seenChats.insert(room).inserted { chatIds.append(room) }
+                include(room)
                 continue
             }
             ranked.append((rank, book.count + i, FoundPerson(id: "bridge:" + bridged.userId, name: bridged.name, accountId: bridged.accountId, identifier: bridged.identifier.isEmpty ? bridged.userId : bridged.identifier,

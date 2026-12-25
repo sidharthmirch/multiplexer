@@ -382,7 +382,7 @@ extension MatrixAccount {
             let name = SearchIndex.fold(chat.name)
             let aliases = SearchIndex.fold(chat.roomName)
             let phone = digits.map { digits in chat.phones.contains { PhoneNumber.parse($0).digits.contains(digits) } } ?? false
-            guard !chat.isHidden, words.allSatisfy(name.contains) || words.allSatisfy(aliases.contains) || phone else { return nil }
+            guard !chat.isHidden, chat.foldedInto == nil, words.allSatisfy(name.contains) || words.allSatisfy(aliases.contains) || phone else { return nil }
             let nameWords = name.split { !$0.isLetter && !$0.isNumber }
             let starts = words.allSatisfy { w in nameWords.contains { $0.hasPrefix(w) } }
             return (name.hasPrefix(whole) ? 0 : (starts ? 1 : 2), i, chat)

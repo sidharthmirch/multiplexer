@@ -26,6 +26,7 @@ shape SnippetRun
 // loud: unread and not muted (a bolder name, the time in the accent).
 shape FoundChat
   id: string
+  open: string
   name: string
   avatar: string
   initials: string
@@ -190,7 +191,7 @@ component ChatResult
     offset: number
     largeText: bool
   view
-    button appearance="none" press=open(chat.id) aria-label=chatLabel(chat) testId=`found-chat-${chat.id}`
+    button appearance="none" press=open(chat.open) aria-label=chatLabel(chat) testId=`found-chat-${chat.id}`
       display="flex" flex-direction="row" align-items="center" width="100%" text-align="start"
       view position="relative" flex-shrink=0 margin-right=12
         Face(picture=chat.avatar, initials=chat.initials, size=48)

@@ -112,9 +112,9 @@ members Multiplexer
     personChoosingNetwork = account == ""
     conversationAccount = account
     follow(path("newConversation"))
-  action openFoundChat(id: string)
+  action openFoundChat(room: string)
     rememberSearch()
-    follow(path("room", id))
+    follow(path("room", room))
   action openFoundMessage(room: string, event: string)
     rememberSearch()
     follow(path("room", room))

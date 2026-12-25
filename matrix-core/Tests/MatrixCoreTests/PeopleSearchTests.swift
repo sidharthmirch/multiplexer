@@ -3,6 +3,18 @@ import XCTest
 
 /// people search by number: pure, no account, no server (`scripts/matrix-core-pure.test.ts` runs it offline).
 final class PeopleSearchTests: XCTestCase {
+    func testFoldedMatchesShowOneMergedChat() {
+        var a = chat("Alex A", ["+14155550101"])
+        var b = chat("Alex B")
+        a.foldedInto = "m"
+        b.foldedInto = "m"
+        let chats = [a, b, chat("merge:m")]
+        XCTAssertTrue(MatrixAccount.chatsNamed("Alex", in: chats).isEmpty)
+        let found = ContactBook.find("Alex", book: [contact("a", a.phones)],
+                                     people: [person("@b", [], room: b.id, name: "Alex")], chats: chats)
+        XCTAssertEqual(found.chatIds, ["merge:m"])
+    }
+
     private func chat(_ id: String, _ phones: [String] = [], hidden: Bool = false) -> RoomSummary {
         var c = RoomSummary(id: id, name: id, isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
         c.phones = phones

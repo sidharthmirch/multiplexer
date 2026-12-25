@@ -5,7 +5,7 @@ import type { Result } from './app.contract.d.ts';
 type Found = Result<'loadSearch'>;
 // a chat, as the module's rooms answer it.
 type Chat = {
-  id: string; name: string; isDirect: boolean; lastMessage: string; lastSender: string; lastIsOwn: boolean; lastTime: number;
+  id: string; open: string; name: string; isDirect: boolean; lastMessage: string; lastSender: string; lastIsOwn: boolean; lastTime: number;
   unread: number; network: string; markedUnread: boolean; muted: boolean; mentions: number; avatar: string;
 };
 // a found message, with its chat's name, picture and network. kind: text, image, video, audio,
@@ -23,7 +23,7 @@ const previewOf = (c: Chat): string => c.lastMessage === '' ? '' : c.lastIsOwn ?
 
 // What a found chat's row takes from the chat, and the inbox keeps current. loud: unread and not muted.
 const rowState = (c: Chat) => ({
-  preview: previewOf(c), lastTime: c.lastTime, unread: c.unread, muted: c.muted, mentions: c.mentions,
+  open: c.open, preview: previewOf(c), lastTime: c.lastTime, unread: c.unread, muted: c.muted, mentions: c.mentions,
   markedUnread: c.markedUnread, loud: (c.unread > 0 || c.markedUnread) && !c.muted,
 });
 
