@@ -31,8 +31,11 @@ actor AvatarDownloads {
     private var downloads: [URL: Task<URL, Error>] = [:]
     private var retryAfter: [URL: Date] = [:]
     private var stopped = false
-    private var active = 0
-    private var queued: [CheckedContinuation<Void, Never>] = []
+    /// The picture server of each transfer under way, and of each that waits for a slot.
+    private var active: [String] = []
+    private var queued: [(server: String, start: CheckedContinuation<Void, Never>)] = []
+    /// Servers whose last picture failed after a long wait. They share one slot until one answers.
+    private var slow: Set<String> = []
 
     init(configuration: URLSessionConfiguration = .ephemeral) {
         // Give the homeserver time to generate a thumbnail within the overall transfer cap.
@@ -49,7 +52,7 @@ actor AvatarDownloads {
         stopped = true
         for task in downloads.values { task.cancel() }
         transport.invalidateAndCancel()
-        for waiter in queued { waiter.resume() }
+        for waiter in queued { waiter.start.resume() }
         queued.removeAll()
     }
 
@@ -79,24 +82,40 @@ actor AvatarDownloads {
         return try await task.value
     }
 
-    // Hand each slot to the oldest waiter. Retries rejoin after sleeping, behind other pictures.
+    private func hasSlot(_ server: String) -> Bool {
+        active.count < 4 && !(slow.contains(server) && active.contains(where: slow.contains))
+    }
+
+    // Hand each slot to the oldest waiter that may have it. Retries rejoin after sleeping, behind other pictures.
     private func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        if active == 4 {
-            await withCheckedContinuation { queued.append($0) }
-            guard !stopped else { throw CancellationError() }
+        // the path ends with the picture's server and its id there.
+        let server = request.url?.deletingLastPathComponent().lastPathComponent ?? ""
+        if hasSlot(server) {
+            active.append(server)
         } else {
-            active += 1
+            await withCheckedContinuation { queued.append((server, $0)) }
+            guard !stopped else { throw CancellationError() }
         }
+        let started = ContinuousClock.now
+        var answered = false
         defer {
-            if queued.isEmpty { active -= 1 } else { queued.removeFirst().resume() }
+            if answered { slow.remove(server) } else if started.duration(to: .now) >= .seconds(5) { slow.insert(server) }
+            active.remove(at: active.firstIndex(of: server)!)
+            while let next = queued.firstIndex(where: { hasSlot($0.server) }) {
+                let waiter = queued.remove(at: next)
+                active.append(waiter.server)
+                waiter.start.resume()
+            }
         }
         try Task.checkCancellation()
         // stop() cancels both the shared jobs and their URLSession tasks.
-        return try await withCheckedThrowingContinuation { completion in
+        let result: (Data, URLResponse) = try await withCheckedThrowingContinuation { completion in
             let task = transport.dataTask(with: request)
             task.delegate = Transfer(queue: transferQueue, completion: completion)
             task.resume()
         }
+        answered = (result.1 as? HTTPURLResponse).map { $0.statusCode < 500 } ?? false
+        return result
     }
 
     private func download(_ request: URLRequest, original: URLRequest?, to file: URL, marker: URL) async throws {

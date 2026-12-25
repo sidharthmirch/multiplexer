@@ -52,6 +52,14 @@ final class Server: URLProtocol, @unchecked Sendable {
             return Self.hits[id]!
         }
         if id.hasPrefix("stall") { return }
+        if id.hasPrefix("dead") {
+            // the homeserver gives up on a remote server that does not answer.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) { [self] in
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 504, httpVersion: nil, headerFields: [:])!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            return
+        }
         if id == "late" || id.hasPrefix("body-stall") {
             let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
                                          headerFields: ["Content-Type": "image/jpeg", "Content-Length": id == "late" ? "\(gif.count)" : "4096"])!
@@ -167,6 +175,20 @@ final class MatrixAccount {
             await congested.avatars.stop()
         }
 
+        // A server that never answers keeps one slot once it is known, not all four of each round.
+        let starved = Task {
+            let account = MatrixAccount()
+            for i in 0..<12 {
+                Task { _ = try? await account.pictureFile(url: "mxc://dead.invalid/dead\(i)", directory: directory) }
+            }
+            for _ in 0..<100 where Server.lock.withLock({ Server.hits.keys.filter { $0.hasPrefix("dead") }.count < 4 }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let started = ContinuousClock.now
+            _ = try await account.avatarFile(roomId: "healthy", directory: directory)
+            precondition(started.duration(to: .now) < .seconds(9), "a dead server kept a healthy one's picture waiting")
+            await account.avatars.stop()
+        }
         let next = MatrixAccount()
         await withTaskGroup(of: Void.self) { group in
             for id in ["late", "slow", "400", "429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
@@ -176,6 +198,7 @@ final class MatrixAccount {
                 }
             }
         }
+        try await starved.value
         for id in ["400", "429", "503", "timeout", "lost"] {
             precondition(Server.lock.withLock { Server.hits[id] == 2 })
         }
