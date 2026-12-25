@@ -171,10 +171,14 @@ extension MatrixAccount {
     /// the child link belongs to the space. no write to the chat, or its network, is needed.
     public func addToSpace(roomId: String, spaceId: String) async throws {
         try await startSync(timeout: 30)
+        let children = await roomsOf(roomId)
+        for child in children {
+            guard try client.getRoom(roomId: child) != nil else { throw MatrixCoreError.noRoom(child) }
+        }
         let service = await client.spaceService()
-        // a failure can leave earlier additions on the server; refresh them and allow an idempotent retry.
+        // a server failure can leave earlier additions; refresh them and allow an idempotent retry.
         defer { notify(.rooms) }
-        for child in await roomsOf(roomId) {
+        for child in children {
             try await service.addChildToSpace(childId: child, spaceId: spaceId)
         }
     }

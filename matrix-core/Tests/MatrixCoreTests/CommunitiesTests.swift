@@ -199,9 +199,8 @@ final class CommunitiesTests: XCTestCase {
         }
         XCTAssertTrue(partial?.rooms.contains(ids[0]) ?? false)
         XCTAssertFalse(Set(ids).isSubset(of: partial?.rooms ?? []))
-        // while the account's rooms load, a later child this device does not have yet fails after its
-        // earlier child succeeds, so the person hears that the chat was not added whole.
-        let stale = ChatMerge(id: "partial-space-test", name: "Stale pair", rooms: [ids[1], "not-a-room"], defaultRoom: ids[1])
+        // While rooms are loading, one missing member must prevent every write.
+        let stale = ChatMerge(id: "partial-space-test", name: "Stale pair", rooms: [ids[1], "!missing:example.org"], defaultRoom: ids[1])
         let currentMerges = await account.merges(), listed = account.listedRooms
         account.mergeStates.wrote([stale])
         account.listedRooms = .max
@@ -209,6 +208,15 @@ final class CommunitiesTests: XCTestCase {
             try await account.addToSpace(roomId: stale.chatId, spaceId: space)
             XCTFail("a later child that is still loading should fail the addition")
         } catch {}
+        // Read the server directly so a delayed sync can't hide a partial write.
+        let session = try account.savedSession()
+        let childURL = URL(string: session.homeserverUrl)!.appendingPathComponent("_matrix/client/v3/rooms")
+            .appendingPathComponent(space).appendingPathComponent("state/m.space.child")
+            .appendingPathComponent(ids[1])
+        var request = URLRequest(url: childURL)
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404, "the loaded member was added before the missing member was checked")
         // once they are in, it is a room this account left: the chat no longer has it, so nothing is missing.
         account.listedRooms = 0
         try await account.addToSpace(roomId: stale.chatId, spaceId: space)
@@ -221,7 +229,7 @@ final class CommunitiesTests: XCTestCase {
             try await Task.sleep(nanoseconds: 500_000_000)
         }
         XCTAssertTrue(afterFailure?.rooms.contains(ids[0]) ?? false)
-        XCTAssertTrue(afterFailure?.rooms.contains(ids[1]) ?? false, "the successful new child survives the later failure")
+        XCTAssertTrue(afterFailure?.rooms.contains(ids[1]) ?? false, "retry adds the loaded member once the missing room is known to be gone")
         XCTAssertFalse(Set(ids).isSubset(of: afterFailure?.rooms ?? []))
         try await account.addToSpace(roomId: merged, spaceId: space)
         try await account.addToSpace(roomId: merged, spaceId: space)
