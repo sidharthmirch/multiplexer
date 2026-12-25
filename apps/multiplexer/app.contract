@@ -786,9 +786,9 @@ component Multiplexer
   // so an app that ends under the alert tells it again.
   task editTurnedDown when thread.refusedEdit.message != "" and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
     after(300, tellRefusedEdit)
-  // the edit could not leave the queue, and holds what waits behind it: the chat tells it again.
+  // Only retry the withdrawal the user answered, and only in that visit.
   task withdrawFailed when failed(withdrawnEdit)
-    after(1000, forgetWithdrawal)
+    after(1000, retryWithdrawal)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
   task readUnsent when session.userId != "" and keptUnsent.owner == session.userId and not pending(keptUnsent) and unsentOwner != session.userId
@@ -1532,6 +1532,7 @@ component Multiplexer
     editRevision = ""
     editDraftBeforeSave = ""
   action editRefused
+    refusedEditMessage = ""
     refusedEditText = editRevision
     tellingRefusedEdit = true
     if openRoom == editRoom and editing == "" and composer.text == editDraftBeforeSave
@@ -1560,9 +1561,13 @@ component Multiplexer
     tellingRefusedEdit = false
     if refusedEditMessage != "" and refusedEditVisit == roomVisit
       send withdrawnEdit = withdrawEdit(openRoom, refusedEditMessage)
-    refusedEditMessage = ""
-  action forgetWithdrawal
-    withdrawnEdit = none
+    else
+      refusedEditMessage = ""
+  action retryWithdrawal
+    if liveChat and refusedEditVisit == roomVisit and refusedEditMessage != "" and refusedEditMessage == thread.refusedEdit.message and refusedEditText == thread.refusedEdit.text
+      send withdrawnEdit = withdrawEdit(openRoom, refusedEditMessage)
+    else
+      withdrawnEdit = none
   action cancelEdit
     editing = ""
     editText = ""
@@ -2681,6 +2686,8 @@ component Multiplexer
                   ScheduledBar(count=openScheduled.length, first=m.at, now=shown, offset=time.utcOffset, open=openScheduledList)
                 case none
                   view
+              if threadShown and thread.refusedEdit.message != ""
+                text "An unsaved edit is holding up later messages." role="alert" font="-exact-footnote" padding="6px 12px" testId="edit-holds-queue"
               if not composerReady and failed(savedDraft) and not pending(savedDraft)
                 row align-items="center" gap=8 margin="6px 12px 0" testId="draft-load-error"
                   text "Couldn’t load your draft." font="-exact-footnote" color="-exact-secondary-label" flex=1
@@ -3006,7 +3013,7 @@ component Multiplexer
         button press=back destructive=true commandfor="discard-edit" command="close"
           text "Discard Edit"
       dialog id="edit-refused" role="alertdialog" aria-label="Couldn’t Save Edit" close=closeRefusedEdit
-        text "Couldn’t save your edit."
+        text (refusedEditMessage != "" ? "Couldn’t save your edit. Later messages wait until you answer." : "Couldn’t save your edit.")
         button press=copyRefusedEdit commandfor="edit-refused" command="close" testId="edit-refused-copy"
           text "Copy Edit"
         button commandfor="edit-refused" command="close" testId="edit-refused-ok"

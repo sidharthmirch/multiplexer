@@ -614,25 +614,37 @@ test('a second refused edit waits until the alert with the first one\'s text clo
   expect(app.calls).toContainEqual(['copyText', 'Second']);
 });
 
-test('a refused edit that could not be withdrawn is told again, each time, without a relaunch', () => {
+test('a refused edit retries withdrawal without taking over the chat again', () => {
   const app = refusedChat({ composer: { ...chat().composer, text: 'A new draft' } });
   app.set({});
   app.pass(400);
-  for (const told of [2, 3]) {
-    app.act('closeRefusedEdit');
+  app.act('closeRefusedEdit');
+  for (const attempts of [2, 3]) {
     app.fail('withdrawnEdit');
     app.pass(5000);
-    // once: the next one waits for this alert's answer.
-    expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(told);
+    expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(1);
+    expect(app.sends).toHaveLength(attempts);
+    expect(app.sends.at(-1)?.args).toEqual(['!a', 'm1']);
   }
   app.act('copyRefusedEdit');
   expect(app.calls).toContainEqual(['copyText', '**Revised**']);
-  app.act('closeRefusedEdit');
   expect(app.sends).toHaveLength(3);
   app.set({ thread: { messages: [], refusedEdit: { message: '', text: '' } } });
   app.answer('withdrawnEdit', { ok: true });
   app.pass(5000);
-  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(3);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(1);
+});
+
+test('a failed withdrawal never retries in another chat', () => {
+  const app = refusedChat();
+  app.set({});
+  app.pass(400);
+  app.act('closeRefusedEdit');
+  app.fail('withdrawnEdit');
+  app.set({ openRoom: '!b', roomVisit: 'other' });
+  app.pass(5000);
+  expect(app.sends).toHaveLength(1);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(2);
 });
 
 test('a refused edit whose chat was left under the alert stays in the queue and is told there again', () => {
