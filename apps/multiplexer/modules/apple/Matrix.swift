@@ -525,7 +525,7 @@ final class Matrix: ExactModule {
                     let failed = try await account.forward(roomId: request["roomId"] as? String ?? "", messageId: request["messageId"] as? String ?? "",
                                                            to: request["to"] as? [String] ?? [])
                     reply.send(["ok": failed.isEmpty, "failed": failed])
-                case "edit", "deleteMessage", "resetEmojis":
+                case "edit", "withdrawEdit", "deleteMessage", "resetEmojis":
                     // a held message's actions (MatrixCore's MessageActions.swift); a drive makes them
                     // only as a test user, as it reacts.
                     try await messageAction(request)
@@ -684,6 +684,7 @@ final class Matrix: ExactModule {
              "audio": $0.audio.map { ["isVoice": $0.isVoice, "duration": $0.duration, "waveform": $0.waveform, "key": $0.fileName] } ?? [:],
              "readers": $0.readBy.map { ["name": $0.name, "time": Double($0.timestamp ?? 0)] }]
         }]
+        if let edit = opening.refusedEdit { record["refusedEdit"] = ["message": edit.messageId, "text": edit.text] }
         // optional edit/delete time limits from com.beeper.room_features, in seconds.
         if let limits = opening.limits, limits.edit != nil || limits.delete != nil {
             var roomLimits: [String: Int] = [:]
@@ -917,6 +918,7 @@ final class Matrix: ExactModule {
         let roomId = request["roomId"] as? String ?? "", messageId = request["messageId"] as? String ?? ""
         switch request["op"] as? String {
         case "edit": try await account.edit(roomId: roomId, messageId: messageId, text: request["text"] as? String ?? "")
+        case "withdrawEdit": try await account.withdrawEdit(roomId: roomId, messageId: messageId)
         case "deleteMessage": try await account.delete(roomId: roomId, messageId: messageId)
         default: try await account.resetFrequentEmojis()
         }

@@ -162,7 +162,7 @@ test('pending replies keep only the newest pending label per exchange through ov
   const b = raw('b');
   const root = await transcript('focus-send', [a, b])();
   const base: Result<'loadMessages'> = {
-    room: 'focus-send', atStart: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: root,
+    room: 'focus-send', atStart: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: { message: '', text: '' }, messages: root,
   };
   const send = (id: number, parent: string): Write => ({
     id, mutation: 'sent', source: 'sendMessage', args: [base.room, 'Yes', parent, 'send-' + id, 'me', 4100],

@@ -51,7 +51,9 @@ struct Timeline {
     func fetchDetailsForEvent(eventId: String) async throws {}
 }
 struct TaskHandle { func cancel() {} }
+public struct RefusedEdit: Sendable {}
 final class TimelineItems {
+    let refusedEdit: RefusedEdit? = nil
     var since = 0, resetCount = 0, reads = 0, made: Set<String> = []
     let names = 0, reachesCut = false
     var loaded = (1...21).map { Message(id: String($0)) }

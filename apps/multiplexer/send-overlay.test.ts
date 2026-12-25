@@ -12,7 +12,7 @@ const answer = onDevice(app.answer);
 const { overlay } = app;
 const args = ['room', true, 'Test room', 0, 'matrix', 'thread'] as const;
 const empty: Result<'loadMessages'> = {
-  room: 'room', atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [],
+  room: 'room', atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: { message: '', text: '' }, messages: [],
 };
 const send = (token: string, body = 'Same text', room = 'room', replyTo = ''): Write => ({
   id: Number(token.slice(-1)), mutation: 'sent', source: 'sendMessage',

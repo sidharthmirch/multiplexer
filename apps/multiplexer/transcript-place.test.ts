@@ -8,7 +8,7 @@ const rows = (from: number, to: number) => Array.from({ length: to - from + 1 },
 const screen = (thread: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => ({
   openRoom: '!a', page: { visibilityState: 'visible' }, showingDots: false, replying: false,
   viewport: { prefersReducedMotion: false, accessibilityTextSize: false }, composerSurface: { desktop: false }, openMerge: undefined,
-  thread: { room: '!a', group: false, atStart: false, atEnd: true, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: rows(21, 40), ...thread },
+  thread: { room: '!a', group: false, atStart: false, atEnd: true, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: { message: '', text: '' }, messages: rows(21, 40), ...thread },
   frame: () => ({ unavailable: true }), ...more,
 });
 const scrolls = (app: ReturnType<typeof contract>) => app.calls.filter(c => c[0] === 'scrollIntoView');

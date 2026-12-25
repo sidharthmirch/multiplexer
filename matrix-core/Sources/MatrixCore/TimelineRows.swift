@@ -29,6 +29,8 @@ final class LoadedItem: Sendable {
         let unnamedQuote: String?
         /// It quotes a message the sdk has not loaded.
         let missesQuote: Bool
+        /// The text of this account's edit of it that the server refused for good, as it was typed.
+        let refusedEdit: String?
 
         init(_ event: EventTimelineItem) {
             sender = event.sender
@@ -38,11 +40,12 @@ final class LoadedItem: Sendable {
             isRemote = event.isRemote
             receipts = event.readReceipts
             var isMessage = false, canBeUnread = false, quotes = false, isUnsent = false
-            var quote: EmbeddedEventDetails?
+            var quote: EmbeddedEventDetails?, refusedEdit: String?
             if case .msgLike(let like) = event.content {
                 quote = like.inReplyTo?.event()
                 switch like.kind {
-                case .message:
+                case .message(let message):
+                    if event.refusedChanges.contains(.edit) { refusedEdit = message.body }
                     (isMessage, canBeUnread, quotes) = (true, true, true)
                     switch event.localSendState {
                     case .notSentYet, .sendingFailed: isUnsent = event.isOwn
@@ -57,6 +60,7 @@ final class LoadedItem: Sendable {
             self.isMessage = isMessage
             self.canBeUnread = canBeUnread
             self.isUnsent = isUnsent
+            self.refusedEdit = refusedEdit
             switch quote {
             case nil:
                 (unnamedQuote, missesQuote) = (nil, false)

@@ -166,6 +166,10 @@ public struct DraftReply: Equatable, Sendable {
     public var isOwn: Bool
 }
 
+public struct RefusedEdit: Equatable, Sendable {
+    public var messageId: String, text: String
+}
+
 public struct MessageReaction: Equatable, Sendable {
     public var key: String
     public var count: Int

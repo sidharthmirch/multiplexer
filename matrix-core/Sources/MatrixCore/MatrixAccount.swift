@@ -442,7 +442,6 @@ public final class MatrixAccount: @unchecked Sendable {
     /// do not call while another operation is opening or using this room.
     public func closeMessages(roomId: String) {
         lock.withLock {
-            readyTimelines[roomId]?.items.cancelWaitingForEdits()
             timelines[roomId] = nil
             readyTimelines[roomId] = nil
         }
@@ -759,7 +758,6 @@ public final class MatrixAccount: @unchecked Sendable {
         let (service, keeper) = lock.withLock {
             roomEntries = nil
             roomOrder = nil
-            for live in readyTimelines.values { live.items.cancelWaitingForEdits() }
             timelines = [:]
             readyTimelines = [:]
             syncStart = nil
@@ -830,7 +828,6 @@ public final class MatrixAccount: @unchecked Sendable {
     func stopSync() async {
         let (service, keeper) = lock.withLock {
             loginEnded = true
-            for live in readyTimelines.values { live.items.cancelWaitingForEdits() }
             return (openedSync, syncKeeper)
         }
         await keeper?.stop()
@@ -1322,7 +1319,6 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var onRefused: (@Sendable (EventOrTransactionId, SendTarget) -> Void)?
     private let lock = NSLock()
     private var refused: [(EventOrTransactionId, SendTarget)] = []
-    private var editReplies: [EventOrTransactionId: (previous: EventSendState?, echoId: String?, reply: AsyncStream<Bool>.Continuation)] = [:]
     private var items: [LoadedItem] = []
     /// The time of the chat's newest message when it was deleted (`ChatMarks.cleared`): messages
     /// up to it do not show. 0 for none.
@@ -1529,32 +1525,11 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         lock.withLock { item(of: messageId)?.item.asEvent() }
     }
 
-    /// The sdk reports edit state on the original item, rather than returning the edit's transaction id.
-    /// Watch before queuing and allow just one unsettled edit on that item, so its state refers to our save.
-    func waitForEdit(_ messageId: String) throws -> AsyncStream<Bool> {
-        try lock.withLock {
-            guard let event = item(of: messageId)?.item.asEvent(),
-                  case .eventId = event.eventOrTransactionId, editReplies[event.eventOrTransactionId] == nil else {
-                throw MatrixCoreError.notEditable(messageId)
-            }
-            switch event.editSendState {
-            case .notSentYet, .sendingFailed: throw MatrixCoreError.notEditable(messageId)
-            case .sent, nil: break
-            }
-            let (stream, reply) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            editReplies[event.eventOrTransactionId] = (event.editSendState, latestEditEcho(event)?["event_id"] as? String, reply)
-            return stream
-        }
-    }
-
-    func finishWaitingForEdit(_ id: EventOrTransactionId) {
-        lock.withLock { editReplies.removeValue(forKey: id)?.reply.finish() }
-    }
-
-    func cancelWaitingForEdits() {
+    /// The first edit the server refused for good and the person has not been told of yet. The send queue
+    /// keeps it, also over a relaunch, until `MatrixAccount.withdrawEdit`.
+    var refusedEdit: RefusedEdit? {
         lock.withLock {
-            for edit in editReplies.values { edit.reply.finish() }
-            editReplies.removeAll()
+            items.lazy.compactMap { item in item.event?.refusedEdit.map { RefusedEdit(messageId: item.id, text: $0) } }.first
         }
     }
 
@@ -1571,35 +1546,11 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         let event = item.asEvent(), loaded = LoadedItem(item, event: event)
         if let event {
             remember(event, id: loaded.id)
-            let id = event.eventOrTransactionId
-            let edit = editReplies[id]
-            refused += event.refusedChanges.filter { edit == nil || $0 != .edit }.map { (id, $0) }
-            if let edit, let sent = editAnswered(event, previous: edit.previous, echoId: edit.echoId) {
-                edit.reply.yield(sent)
-                edit.reply.finish()
-            }
+            // a refused edit waits to be told: its text is kept nowhere else (`refusedEdit`).
+            refused += event.refusedChanges.filter { $0 != .edit || loaded.event?.refusedEdit == nil }
+                .map { (event.eventOrTransactionId, $0) }
         }
         return loaded
-    }
-
-    private func editAnswered(_ event: EventTimelineItem, previous: EventSendState?, echoId: String?) -> Bool? {
-        switch event.editSendState {
-        case .sendingFailed(_, isRecoverable: false): return false
-        case .sent: return event.editSendState == previous ? nil : true
-        case nil:
-            // Sync can deliver the server echo before the send response. Only this device's
-            // new edit has a transaction id in its unsigned data.
-            guard let echo = latestEditEcho(event), let id = echo["event_id"] as? String, id != echoId,
-                  let unsigned = echo["unsigned"] as? [String: Any], unsigned["transaction_id"] is String else { return nil }
-            if case .sent(let earlier)? = previous, id == earlier { return nil }
-            return true
-        default: return nil
-        }
-    }
-
-    private func latestEditEcho(_ event: EventTimelineItem) -> [String: Any]? {
-        guard let json = event.lazyProvider.debugInfo().latestEditJson else { return nil }
-        return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
     }
 
     private func remember(_ event: EventTimelineItem, id: String) {

@@ -464,3 +464,50 @@ test('a late failure offers the failed edit for copying without disturbing a new
     expect(app.calls).toContainEqual(['copyText', ' Revised ']);
   }
 });
+
+// an edit refused after it was queued: the chat holds it, and tells it once it is open.
+function refusedChat(more: Record<string, unknown> = {}) {
+  const composer = { ...chat().composer, text: '' };
+  return contract(chat({ liveChat: true, composer, recording: 'idle', thread: { messages: [], refusedEdit: { message: 'm1', text: '**Revised**' } }, ...more }),
+    { withdrawnEdit: {} });
+}
+
+test('an edit refused after it was queued returns to a free composer once and is withdrawn', () => {
+  const app = refusedChat();
+  app.set({});
+  app.pass(400);
+  expect([app.read('editing'), app.read('editText')]).toEqual(['m1', '**Revised**']);
+  expect(app.sends).toMatchObject([{ mutation: 'withdrawnEdit', args: ['!a', 'm1'] }]);
+  app.answer('withdrawnEdit', { ok: true });
+  app.pass(400);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toEqual([['showModal', 'edit-refused']]);
+});
+
+test('a second refused edit waits until the alert with the first one\'s text closes', () => {
+  const app = refusedChat({ composer: { ...chat().composer, text: 'A new draft' } });
+  app.set({});
+  app.pass(400);
+  expect(app.read('editing')).toBe('');
+  app.answer('withdrawnEdit', { ok: true });
+  app.set({ thread: { messages: [], refusedEdit: { message: 'm2', text: 'Second' } } });
+  app.pass(400);
+  app.act('copyRefusedEdit');
+  expect(app.calls).toContainEqual(['copyText', '**Revised**']);
+  expect(app.sends).toHaveLength(1);
+  app.act('closeRefusedEdit');
+  app.pass(400);
+  expect(app.sends.at(-1)).toMatchObject({ mutation: 'withdrawnEdit', args: ['!a', 'm2'] });
+  app.act('copyRefusedEdit');
+  expect(app.calls).toContainEqual(['copyText', 'Second']);
+});
+
+test('a refused edit is not told while another chat, a kept copy or the inbox shows', () => {
+  const app = refusedChat({ liveChat: false });
+  app.set({});
+  app.pass(400);
+  expect(app.sends).toEqual([]);
+  expect(app.calls).toEqual([]);
+  app.set({ liveChat: true });
+  app.pass(400);
+  expect(app.calls).toContainEqual(['showModal', 'edit-refused']);
+});

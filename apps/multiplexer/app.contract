@@ -195,6 +195,11 @@ shape Photo
   message: string
   path: string
 
+// an edit the server refused, kept in the chat until the person is told; message "" for none.
+shape RefusedEdit
+  message: string
+  text: string
+
 // room is the chat the messages belong to, so a chat never shows another's. atStart:
 // the chat shows the room's first message, so there is nothing older to load. group: others'
 // messages show their sender's name and picture. firstUnread: the first message after this
@@ -210,6 +215,7 @@ shape Thread
   // cached: this is the chat's last answer kept in this session, and the live one is asked for.
   settling: bool
   cached: bool
+  refusedEdit: RefusedEdit
   messages: Message[]
 
 shape Time
@@ -408,6 +414,7 @@ component Multiplexer
   state editRevision = ""
   state editDraftBeforeSave = ""
   state refusedEditText = ""
+  state tellingRefusedEdit = false
   // the message the delete alert asks about.
   state deleting = ""
   // the message whose photo or file is downloaded to share.
@@ -534,6 +541,7 @@ component Multiplexer
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
   mutation copiedPhoto as shape Reply
   mutation edited as shape Reply then forgetEdit
+  mutation withdrawnEdit as shape Reply refreshes thread
   mutation deletedMessage as shape Reply
   mutation forwarded as shape ForwardReply then forwardAnswered
   mutation fetched as shape OpenedFile then shareFetched
@@ -730,6 +738,10 @@ component Multiplexer
     after(1, failSendVia)
   task editFailed when editRoom != "" and failed(edited)
     after(1, editRefused)
+  // the server refuses an edit after it was queued, maybe once the chat or the app was closed: the chat
+  // tells it when it is next open, one alert at a time: the alert may hold the only copy of the text.
+  task editTurnedDown when thread.refusedEdit.message != "" and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
+    after(300, tellRefusedEdit)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
   // a refused answer stands until the next one, so the gate closes while that is on its way.
@@ -954,6 +966,7 @@ component Multiplexer
     unsaved = ""
     forgetEdit()
     refusedEditText = ""
+    tellingRefusedEdit = false
     mediaRoom = ""
     mediaText = ""
     mediaReply = ""
@@ -1451,6 +1464,7 @@ component Multiplexer
     editDraftBeforeSave = ""
   action editRefused
     refusedEditText = editRevision
+    tellingRefusedEdit = true
     if openRoom == editRoom and editing == "" and composer.text == editDraftBeforeSave
       editing = editMessageId
       editOld = editOriginal
@@ -1458,8 +1472,20 @@ component Multiplexer
     forgetEdit()
     haptic("error")
     showModal("edit-refused")
+  action tellRefusedEdit
+    refusedEditText = thread.refusedEdit.text
+    tellingRefusedEdit = true
+    if editing == "" and composer.text == "" and composer.attachments.length == 0 and recording == "idle"
+      editing = thread.refusedEdit.message
+      editOld = ""
+      editText = thread.refusedEdit.text
+    send withdrawnEdit = withdrawEdit(openRoom, thread.refusedEdit.message)
+    haptic("error")
+    showModal("edit-refused")
   action copyRefusedEdit
     copyText(refusedEditText)
+  action closeRefusedEdit
+    tellingRefusedEdit = false
   action cancelEdit
     editing = ""
     editText = ""
@@ -2848,7 +2874,7 @@ component Multiplexer
         text sendViaProblem
         button commandfor="send-via-refused" command="close"
           text "OK"
-      dialog id="edit-refused" role="alertdialog" aria-label="Couldn’t Save Edit"
+      dialog id="edit-refused" role="alertdialog" aria-label="Couldn’t Save Edit" close=closeRefusedEdit
         text "Couldn’t save your edit."
         button press=copyRefusedEdit commandfor="edit-refused" command="close" testId="edit-refused-copy"
           text "Copy Edit"

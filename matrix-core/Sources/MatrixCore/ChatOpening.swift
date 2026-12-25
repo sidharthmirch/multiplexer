@@ -14,6 +14,8 @@ public struct ChatOpening: Sendable {
     public var limits: RoomLimits? = nil
     /// False while anchored in history, with newer messages outside the page.
     public var atEnd: Bool = true
+    /// An edit in this chat the server refused, to tell the person of; nil for none.
+    public var refusedEdit: RefusedEdit? = nil
 }
 
 extension MatrixAccount {
@@ -38,13 +40,15 @@ extension MatrixAccount {
             let firstUnread = try? await firstUnread(roomId: roomId, pageBack: false, timeout: timeout)
             let now = await pageNow(live, roomId: roomId, limit: limit, windowed: true)
             return ChatOpening(messages: now.messages, firstUnread: MessageWindow.firstUnread(firstUnread, in: now.messages),
-                               atStart: false, settling: true, limits: roomKinds.limits(roomId), atEnd: now.atEnd)
+                               atStart: false, settling: true, limits: roomKinds.limits(roomId), atEnd: now.atEnd,
+                               refusedEdit: live.items.refusedEdit)
         }
         // first, as it may page the chat back to it: the messages then hold it.
         let firstUnread = try? await firstUnread(roomId: roomId, timeout: timeout)
         await live.waitForFill()
         let page = await pageNow(live, roomId: roomId, limit: limit, windowed: true)
         return ChatOpening(messages: page.messages, firstUnread: MessageWindow.firstUnread(firstUnread, in: page.messages),
-                           atStart: page.atStart, settling: false, limits: roomKinds.limits(roomId), atEnd: page.atEnd)
+                           atStart: page.atStart, settling: false, limits: roomKinds.limits(roomId), atEnd: page.atEnd,
+                           refusedEdit: live.items.refusedEdit)
     }
 }

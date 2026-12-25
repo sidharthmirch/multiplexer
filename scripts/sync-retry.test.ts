@@ -139,12 +139,7 @@ final class MatrixAccount: @unchecked Sendable {
     let newestMessages = AccountDataWatch(), roomKinds = AccountDataWatch()
     var heldByTests = false, changes = 0
     var changeHandler: (() -> Void)?
-    struct LiveTimeline { var items: Items }
-    final class Items {
-        var stopped = false
-        func cancelWaitingForEdits() { stopped = true }
-    }
-    var timelines: [String:Int] = [:], readyTimelines: [String:LiveTimeline] = [:]
+    var timelines: [String:Int] = [:], readyTimelines: [String:Int] = [:]
     var roomEntries: SyncService?, roomOrder: RoomEntries?, listedRooms = 0, backfillStart: Task<Void, Never>?
     var scopes = ScopeSettings()
     func scopeSettings() async throws -> ScopeSettings { scopes }
@@ -202,10 +197,7 @@ final class MatrixAccount: @unchecked Sendable {
         // the sdk's backfill pages back the chats it finds at its start, so it waits for the next ones.
         first.answer(.running)
         try await poll(timeout: 2, what: "the search backfill") { newest.search.starts == 1 }
-        let openChat = MatrixAccount.Items()
-        newest.readyTimelines["chat"] = .init(items: openChat)
         try await newest.signOut()
-        precondition(openChat.stopped, "an edit still awaited an answer after sign-out")
         // the command line answers once and exits: it waits for the next chats too.
         let once = MatrixAccount()
         once.client.services = [SyncService(.firstAnswer)]
@@ -283,10 +275,7 @@ final class MatrixAccount: @unchecked Sendable {
         resumed.setBridgeHealthForeground(false)
         resumed.setBridgeHealthForeground(true)
         try await resumed.client.waitForSendQueueStarts(3)
-        let revokedChat = MatrixAccount.Items()
-        resumed.readyTimelines["chat"] = .init(items: revokedChat)
         await resumed.stopSync()
-        precondition(revokedChat.stopped, "an edit still awaited an answer after the login ended")
         resumed.setBridgeHealthForeground(false)
         resumed.setBridgeHealthForeground(true)
         try await Task.sleep(nanoseconds: 100_000_000)

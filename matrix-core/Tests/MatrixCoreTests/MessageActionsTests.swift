@@ -48,36 +48,52 @@ final class MessageActionsTests: XCTestCase {
         _ = try await summary(sender, roomId) { $0.lastMessage == "Message deleted" }
     }
 
-    func testARefusedEditReportsFailureAndCanBeRetried() async throws {
+    /// The server refuses an edit after the queue took it. Its text stays, also when the chat opens anew (a
+    /// relaunch reads the same queue), until it is taken back; then the message behind it goes.
+    func testARefusedEditKeepsItsTextUntilItIsTakenBack() async throws {
         let (homeserver, user, password, user2, password2) = try twoUsers()
         let owner = try await signIn(homeserver, user, password)
         let sender = try await signIn(homeserver, user2, password2)
         let rooms = try await testRooms(owner, sender, user2: user2)
         let roomId = try XCTUnwrap(rooms[menuName])
-        let original = "Original \(UUID().uuidString)", revised = "Revised \(UUID().uuidString)"
+        let original = "Original \(UUID().uuidString)", revised = "**Revised** \(UUID().uuidString)", later = "Later \(UUID().uuidString)"
         try await sender.sendAndWait(roomId: roomId, text: original)
         let target = try await message(sender, roomId) { $0.body == original && !$0.eventId.isEmpty }
 
         let session = try owner.savedSession()
         let path = ["rooms", roomId, "state", "m.room.power_levels"]
-        let originalLevels = try await api("GET", path, session: session)
-        var restricted = originalLevels
-        var events = (originalLevels["events"] as? [String: Int]) ?? [:]
-        events["m.room.message"] = 50
-        restricted["events"] = events
-        addTeardownBlock { _ = try await self.api("PUT", path, originalLevels, session: session) }
+        let levels = try await api("GET", path, session: session)
+        var restricted = levels
+        restricted["events"] = ((levels["events"] as? [String: Int]) ?? [:]).merging(["m.room.message": 50]) { $1 }
+        addTeardownBlock { _ = try await self.api("PUT", path, levels, session: session) }
         let restriction = try await api("PUT", path, restricted, session: session)
         XCTAssertNotNil(restriction["event_id"], "the server must restrict m.room.message")
-        do {
-            try await sender.edit(roomId: roomId, messageId: target.id, text: revised)
-            XCTFail("queue acceptance was reported as a successful edit")
-        } catch MatrixCoreError.sendFailed {}
 
-        let restored = try await api("PUT", path, originalLevels, session: session)
-        XCTAssertNotNil(restored["event_id"])
+        func refusedEdit() async throws -> RefusedEdit? {
+            for _ in 0..<50 {
+                if let edit = try await sender.opening(roomId: roomId, limit: 20).refusedEdit { return edit }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            return nil
+        }
         try await sender.edit(roomId: roomId, messageId: target.id, text: revised)
-        let seen = try await message(owner, roomId) { $0.eventId == target.eventId && $0.body == revised }
-        XCTAssertTrue(seen.isEdited)
+        let first = try await refusedEdit()
+        XCTAssertEqual(first?.text, revised)
+        let restored = try await api("PUT", path, levels, session: session)
+        XCTAssertNotNil(restored["event_id"])
+        sender.closeMessages(roomId: roomId)
+        let again = try await refusedEdit()
+        XCTAssertEqual(again?.text, revised, "the text is lost when the chat opens anew")
+
+        try await sender.send(roomId: roomId, text: later)
+        try await sender.withdrawEdit(roomId: roomId, messageId: try XCTUnwrap(again?.messageId))
+        _ = try await message(owner, roomId) { $0.body == later }
+        let after = try await sender.opening(roomId: roomId, limit: 20)
+        XCTAssertNil(after.refusedEdit)
+        let own = try XCTUnwrap(after.messages.last { $0.eventId == target.eventId })
+        XCTAssertEqual(own.body, original)
+        try await sender.edit(roomId: roomId, messageId: own.id, text: revised)
+        _ = try await message(owner, roomId) { $0.eventId == target.eventId && $0.isEdited }
     }
 
     /// The list says "Message deleted" when the newest message is deleted, with the chat never

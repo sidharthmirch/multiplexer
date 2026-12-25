@@ -148,6 +148,8 @@ type MessagesAnswer = {
   firstUnread: string;
   // optional edit/delete time limits from com.beeper.room_features, in seconds; absent in older kept copies.
   limits?: RoomLimits;
+  // an edit of yours in this chat that the server refused, until the person is told.
+  refusedEdit?: { message: string; text: string };
   messages: {
     // event: its event id once the server has it, else "".
     id: string; presentationId?: string; event: string; sender: string; senderName: string; body: string; time: number; isOwn: boolean; state: string;
@@ -427,6 +429,7 @@ function focusReceipts(rows: Result<'loadMessages'>['messages'], group: boolean)
 }
 
 const MESSAGE_BATCH = 40;
+const noEdit = { message: '', text: '' };
 
 function threadMeta(answer: MessagesAnswer, isDirect: boolean, roomName: string) {
   // a bridged one-to-one chat is often not marked direct, but it is named after the other person.
@@ -492,7 +495,7 @@ export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boole
   const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
   const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
   return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
-    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages: focusReceipts(withReplyThreads(rows), group) };
+    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages: focusReceipts(withReplyThreads(rows), group) };
 }
 
 /** Builds a large chat's rows across turns so long histories stay within the turn budget. */
@@ -522,7 +525,8 @@ async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: b
   }
   const messages = focusReceipts(threaded, group);
   return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
-    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages };
+    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached,
+    refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages };
 }
 
 // the web has no Matrix SDK: it shows the sign-in screen and refuses to sign in.
@@ -910,7 +914,7 @@ const sources: Sources = {
   loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen], _store, _storage, native) => {
     if (roomId === '' || !native?.available) {
       if (native?.available) native.call({ op: 'threadShow', screen, roomId: '' });
-      return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
+      return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: noEdit, messages: [] };
     }
     native.watch(`thread:${roomId}`);
     const store = openStore(native);
@@ -1151,6 +1155,10 @@ const sources: Sources = {
   // chats when their timelines do.
   editMessage: async ([roomId, messageId, text], _store, _storage, native): Promise<Result<'editMessage'>> => {
     await native!.later({ op: 'edit', roomId, messageId, text });
+    return { ok: true };
+  },
+  withdrawEdit: async ([roomId, messageId], _store, _storage, native): Promise<Result<'withdrawEdit'>> => {
+    await native!.later({ op: 'withdrawEdit', roomId, messageId });
     return { ok: true };
   },
   deleteMessage: async ([roomId, messageId], _store, _storage, native): Promise<Result<'deleteMessage'>> => {
