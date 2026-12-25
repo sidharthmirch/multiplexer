@@ -256,47 +256,52 @@ test('one unscoped rooms answer serves network, space and overlapping label choi
   expect(requests).toEqual([{ op: 'rooms', filter: 'all' }]);
 });
 
-// a native account whose timelines take their waits only on the first ask, as MatrixCore's do.
-const coldAccount = (store: string, unread: string[] = []) => {
-  const asked: string[] = [], open = new Set<string>(), disk = new Map<string, string>();
-  const gates = new Map<string, Promise<void>>();
+const realm = async () => (await import(`./app.ts?realm=${crypto.randomUUID()}`)).answer as typeof answer;
+
+test('fresh JS realms leave what is warm to native, and an empty list still stops the older one', async () => {
+  const lists: string[][] = [];
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const native = { available: true, later: async ({ op, roomIds }: { op: string; roomIds: string[] }) => {
+    expect(op).toBe('warmThreads');
+    lists.push(roomIds);
+    if (lists.length === 1) { await waiting; throw new Error('offline'); }
+    return { ok: true };
+  } } as never;
+  // no realm has asked who is signed in: only native knows.
+  const warm = async (rooms: string[]) => (await realm())('warmThreads', [rooms], {} as never, {} as never, native);
+  const first = warm(['a', 'b']);
+  while (lists.length === 0) await Bun.sleep(0);
+  expect(await warm(['b', 'a'])).toEqual({ ok: true });
+  expect(await warm([])).toEqual({ ok: true });
+  finish();
+  expect(await first).toEqual({ ok: true });
+  expect(lists).toEqual([['a', 'b'], ['b', 'a'], []]);
+});
+
+test('a chat warmed in one JS realm opens in another from its copy, without the native timeline', async () => {
+  const disk = new Map<string, string>();
   const native = {
-    available: true, watch: () => {}, call: () => ({ userId: 'owner', store }),
-    later: async ({ op, roomId = '', text = '' }: { op: string; roomId?: string; text?: string }) => {
+    available: true, watch: () => {}, call: () => ({ userId: 'owner', store: 'warm' }),
+    later: async ({ op, roomId = '', roomIds = [] }: { op: string; roomId?: string; roomIds?: string[] }) => {
+      // as ThreadWarming.swift: the first screens go to disk (scripts/thread-warming.test.ts).
+      if (op === 'warmThreads') for (const id of roomIds) disk.set(id, JSON.stringify({
+        atStart: true, atEnd: true, settling: false, firstUnread: '', messages: [{
+          id: 'm', event: '$m', senderName: 'First', body: `hello ${id}`, time: 1, video: {}, audio: {}, file: {}, reply: {}, readers: [],
+        }] }));
       if (op === 'readSnapshot') return { text: disk.get(roomId) ?? '' };
-      if (op === 'saveSnapshot') disk.set(roomId, text);
-      if (op !== 'messages') return {};
-      asked.push(roomId);
-      await gates.get(roomId);
-      if (roomId === 'broken') throw new Error('offline');
-      open.add(roomId);
-      return { atStart: true, settling: false, firstUnread: unread.includes(roomId) ? 'm' : '', messages: [{
-        id: 'm', event: '$m', senderName: 'First', body: `hello ${roomId}`, time: 1, video: {}, audio: {}, file: {}, reply: {}, readers: [],
-      }] };
+      // the live answer never comes: only the kept copy can answer.
+      if (op === 'latest' || op === 'messages') return new Promise(() => {});
+      return {};
     },
   };
   const params = [{} as never, {} as never, native as never] as const;
-  return { asked, open, disk, gates,
-    start: () => answer('currentSession', [], ...params),
-    warm: (...rooms: string[]) => answer('warmThreads', [rooms], ...params),
-    chat: (room: string) => answer('loadMessages', [room, true, 'First', 0, 'matrix', 'thread'], ...params),
-    signOut: () => answer('signOut', [], ...params) };
-};
-
-test('a first open of a warmed chat shows its messages without waiting for the native timeline', async () => {
-  const account = coldAccount('warm');
-  await account.start();
-  await account.warm('a', 'broken', 'b');
-  expect(account.asked).toEqual(['a', 'broken', 'b']);
-  // the live answer never comes: only the kept copy can answer.
-  account.gates.set('b', new Promise(() => {}));
-  const first = await account.chat('b');
+  const list = await realm(), screen = await realm();
+  await list('warmThreads', [['a']], ...params);
+  await screen('currentSession', [], ...params);
+  const first = await screen('loadMessages', ['a', true, 'First', 0, 'matrix', 'thread'], ...params);
   expect(first.cached).toBe(true);
-  expect(first.messages.map(m => m.body)).toEqual(['hello b']);
-  // a new order asks only for what is not ready yet.
-  await account.warm('b', 'a', 'broken', 'c');
-  expect(account.asked).toEqual(['a', 'broken', 'b', 'broken', 'c']);
-  await account.signOut();
+  expect(first.messages.map(m => m.body)).toEqual(['hello a']);
 });
 
 test('a cold chat shows its disk snapshot before a delayed or failing session restore', async () => {
@@ -343,63 +348,6 @@ test('a cold chat shows its disk snapshot before a delayed or failing session re
   } finally {
     await answer('signOut', [], ...params);
   }
-});
-
-test('a warmed chat with unread messages still opens live at its New line', async () => {
-  const account = coldAccount('warm-unread', ['a']);
-  await account.start();
-  await account.warm('a');
-  expect(account.open.has('a')).toBe(true);
-  expect(account.disk.has('a')).toBe(false);
-  const first = await account.chat('a');
-  expect(first.cached).toBe(false);
-  expect(first.openAtUnread).toBe(true);
-  expect(first.firstUnread).toBe('m');
-  await account.signOut();
-});
-
-test('sign-out and a newer list stop warming, and a late answer is not kept', async () => {
-  const account = coldAccount('warm-stop');
-  let release!: () => void;
-  account.gates.set('a', new Promise<void>(resolve => { release = resolve; }));
-  await account.start();
-  const older = account.warm('a', 'b');
-  await Bun.sleep(0);
-  await account.warm('c');
-  const last = account.warm('a', 'd');
-  await Bun.sleep(0);
-  await account.signOut();
-  release();
-  await Promise.all([older, last]);
-  expect(account.asked).toEqual(['a', 'c', 'a']);
-  expect([...account.disk.keys()]).toEqual(['c']);
-});
-
-test('warming leaves a chat its screen is loading alone, and its own older answer is not kept', async () => {
-  const account = coldAccount('warm-race');
-  let releaseWarm!: () => void, releaseChat!: () => void;
-  await account.start();
-  account.gates.set('a', new Promise<void>(resolve => { releaseWarm = resolve; }));
-  const warming = account.warm('a');
-  await Bun.sleep(0);
-  // the chat opens while warming still waits for it.
-  account.gates.set('a', new Promise<void>(resolve => { releaseChat = resolve; }));
-  const opened = account.chat('a');
-  await Bun.sleep(0);
-  releaseWarm();
-  await warming;
-  expect(account.disk.has('a')).toBe(false);
-
-  account.gates.set('b', new Promise<void>(resolve => { const go = releaseChat; releaseChat = () => { go(); resolve(); }; }));
-  const second = account.chat('b');
-  await Bun.sleep(0);
-  await account.warm('b');
-  expect(account.asked).toEqual(['a', 'a', 'b']);
-  releaseChat();
-  expect((await opened).cached).toBe(false);
-  await second;
-  expect([...account.disk.keys()].sort()).toEqual(['a', 'b']);
-  await account.signOut();
 });
 
 test('only the inbox and requests watch room pictures', async () => {

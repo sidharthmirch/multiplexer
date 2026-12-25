@@ -12,7 +12,7 @@ test('com.beeper.room_features parsing, stale cache re-ask, and messages limits 
   try {
     const file = join(dir, 'Checks.swift');
     const apple = readFileSync(join(import.meta.dir, '../apps/multiplexer/modules/apple/Matrix.swift'), 'utf8');
-    const limitsBlock = apple.split('if let limits = opening.limits')[1]?.split('\n                    reply.send(payload)')[0];
+    const limitsBlock = apple.split('if let limits = opening.limits')[1]?.split('\n        return record')[0];
     expect(limitsBlock).toBeDefined();
     writeFileSync(file, `
 ${source('RoomKinds').split('extension MatrixAccount')[0]}
@@ -34,9 +34,9 @@ struct MatrixAccount {
 struct Opening { var limits: RoomLimits? }
 func serializeLimits(_ limits: RoomLimits?) -> [String: Any] {
     let opening = Opening(limits: limits)
-    var payload: [String: Any] = [:]
+    var record: [String: Any] = [:]
     if let limits = opening.limits${limitsBlock}
-    return payload
+    return record
 }
 
 @main struct Checks {

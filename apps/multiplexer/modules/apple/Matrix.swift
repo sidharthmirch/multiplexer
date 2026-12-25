@@ -141,11 +141,13 @@ final class Matrix: ExactModule {
     }
 
     private let pushQueue = PushQueue()
+    @MainActor private lazy var warming = ThreadWarming()
 
     override func later(_ request: [String: Any], reply: ExactReply) {
         pushQueue.submit(request["op"] as? String) { [self] in
             do {
                 let operation = request["op"] as? String
+                for room in [request["roomId"] as? String].compactMap({ $0 }) + (request["to"] as? [String] ?? []) { warming.use(room) }
                 if operation == "send" || operation == "sendMedia" || operation == "sendVoice" || operation == "latest" {
                     let roomId = request["roomId"] as? String ?? ""
                     let account = try await signedIn()
@@ -374,39 +376,19 @@ final class Matrix: ExactModule {
                     }
                     reply.send(["room": room, "active": typing?.active ?? false])
                 case "messages":
-                    let roomId = request["roomId"] as? String ?? "", account = try await signedIn()
+                    let roomId = request["roomId"] as? String ?? ""
+                    warming.asked(roomId)
+                    defer { warming.answered(roomId) }
+                    let account = try await signedIn()
                     // the chat's messages at once, with its "New" line (the first message after this
                     // account's read receipt) when known; settling: more comes, and the chat hears of it.
                     // early: the app has a kept copy to show in front; else it waits for the full first screen.
                     let opening = try await account.opening(roomId: roomId, limit: request["limit"] as? Int ?? 20,
                                                             early: request["early"] as? Bool ?? true)
-                    let messages = opening.messages
-                    var payload: [String: Any] = ["atStart": opening.atStart, "atEnd": opening.atEnd, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
-                                "messages": messages.map {
-                        ["id": $0.id, "presentationId": $0.presentationId, "event": $0.eventId, "sender": $0.sender, "senderName": $0.senderName, "body": $0.body,
-                         "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
-                         "waitingForKey": $0.waitingForKey, "isEdited": $0.isEdited,
-                         "isDeleted": $0.isDeleted, "isEditable": $0.isEditable, "isDelivered": $0.isDelivered,
-                         "isImage": $0.image != nil, "image": thumbnail(account, roomId: roomId, message: $0),
-                         "imageWidth": $0.image?.width ?? 0, "imageHeight": $0.image?.height ?? 0,
-                         "senderPicture": senderPicture(account, roomId: roomId, message: $0),
-                         "reply": $0.reply.map { ["senderName": $0.senderName, "body": $0.body, "isOwn": $0.isOwn, "event": $0.eventId] } ?? [:],
-                         "reactions": $0.reactions.map { ["key": $0.key, "count": $0.count, "isMine": $0.isMine] },
-                         "file": $0.file.map { ["name": $0.name, "size": $0.size, "mimetype": $0.mimetype] } ?? [:],
-                         "progress": $0.uploadProgress ?? -1, "isSticker": $0.isSticker,
-                         "video": $0.video.map { ["width": $0.width, "height": $0.height, "duration": $0.duration] } ?? [:],
-                         "poster": poster(account, roomId: roomId, message: $0),
-                         "audio": $0.audio.map { ["isVoice": $0.isVoice, "duration": $0.duration, "waveform": $0.waveform, "key": $0.fileName] } ?? [:],
-                         "readers": $0.readBy.map { ["name": $0.name, "time": Double($0.timestamp ?? 0)] }]
-                    }]
-                    // optional edit/delete time limits from com.beeper.room_features, in seconds.
-                    if let limits = opening.limits, limits.edit != nil || limits.delete != nil {
-                        var roomLimits: [String: Int] = [:]
-                        if let edit = limits.edit { roomLimits["edit"] = edit }
-                        if let delete = limits.delete { roomLimits["delete"] = delete }
-                        payload["limits"] = roomLimits
-                    }
-                    reply.send(payload)
+                    reply.send(threadRecord(account, roomId: roomId, opening))
+                case "warmThreads":
+                    try await warmThreads(request)
+                    reply.send(["ok": true])
                 case "clearChatNotifications":
                     #if os(iOS)
                     let owner = request["owner"] as? String ?? ""
@@ -575,7 +557,7 @@ final class Matrix: ExactModule {
                     try await signOut()
                     reply.send(["ok": true])
                 default:
-                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, markRead, draft, saveDraft, older, newer, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
+                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, warmThreads, markRead, draft, saveDraft, older, newer, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
                 }
             } catch {
                 reply.fail(String(describing: error))
@@ -647,6 +629,77 @@ final class Matrix: ExactModule {
             if op == "startConversation" { result["room"] = "" }
         }
         return result
+    }
+
+    /// A chat's screen as app.ts reads it, live or from its kept copy.
+    @MainActor private func threadRecord(_ account: MatrixAccount, roomId: String, _ opening: ChatOpening) -> [String: Any] {
+        var record: [String: Any] = ["atStart": opening.atStart, "atEnd": opening.atEnd, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
+                    "messages": opening.messages.map {
+            ["id": $0.id, "presentationId": $0.presentationId, "event": $0.eventId, "sender": $0.sender, "senderName": $0.senderName, "body": $0.body,
+             "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
+             "waitingForKey": $0.waitingForKey, "isEdited": $0.isEdited,
+             "isDeleted": $0.isDeleted, "isEditable": $0.isEditable, "isDelivered": $0.isDelivered,
+             "isImage": $0.image != nil, "image": thumbnail(account, roomId: roomId, message: $0),
+             "imageWidth": $0.image?.width ?? 0, "imageHeight": $0.image?.height ?? 0,
+             "senderPicture": senderPicture(account, roomId: roomId, message: $0),
+             "reply": $0.reply.map { ["senderName": $0.senderName, "body": $0.body, "isOwn": $0.isOwn, "event": $0.eventId] } ?? [:],
+             "reactions": $0.reactions.map { ["key": $0.key, "count": $0.count, "isMine": $0.isMine] },
+             "file": $0.file.map { ["name": $0.name, "size": $0.size, "mimetype": $0.mimetype] } ?? [:],
+             "progress": $0.uploadProgress ?? -1, "isSticker": $0.isSticker,
+             "video": $0.video.map { ["width": $0.width, "height": $0.height, "duration": $0.duration] } ?? [:],
+             "poster": poster(account, roomId: roomId, message: $0),
+             "audio": $0.audio.map { ["isVoice": $0.isVoice, "duration": $0.duration, "waveform": $0.waveform, "key": $0.fileName] } ?? [:],
+             "readers": $0.readBy.map { ["name": $0.name, "time": Double($0.timestamp ?? 0)] }]
+        }]
+        // optional edit/delete time limits from com.beeper.room_features, in seconds.
+        if let limits = opening.limits, limits.edit != nil || limits.delete != nil {
+            var roomLimits: [String: Int] = [:]
+            if let edit = limits.edit { roomLimits["edit"] = edit }
+            if let delete = limits.delete { roomLimits["delete"] = delete }
+            record["limits"] = roomLimits
+        }
+        return record
+    }
+
+    /// The first screens of the chats at the top of the list, kept before they are opened
+    /// (ThreadWarming.swift). It marks nothing read.
+    @MainActor private func warmThreads(_ request: [String: Any]) async throws {
+        let limit = request["limit"] as? Int ?? 20
+        try await warming.warm(request["roomIds"] as? [String] ?? []) {
+            let account = try await signedIn()
+            guard let directory = try stored()?.directory else { throw ExactNativeRefusal("the session changed") }
+            return ThreadWarming.Source(
+                isKept: { [snapshots] room in
+                    await withCheckedContinuation { kept in
+                        snapshots.async { kept.resume(returning: Self.keepsMessages(in: directory, room: room)) }
+                    }
+                },
+                isOpen: { account.openRoomIds().contains($0) },
+                load: { [self] room in
+                    let opening = try await account.opening(roomId: room, limit: limit, early: false)
+                    // made for every chat, as it also starts its pictures' downloads.
+                    let record = threadRecord(account, roomId: room, opening)
+                    return try Self.threadCopy(record)
+                },
+                keep: { [snapshots] room, text in
+                    snapshots.async { _ = try? Self.snapshot(in: directory, room: room, saving: text) }
+                },
+                close: { account.closeMessages(roomId: $0) })
+        }
+    }
+
+    /// The text to keep of a warmed chat, nil for none. A chat with unread messages keeps no copy: only a
+    /// live first answer opens it at its "New" line.
+    private static func threadCopy(_ record: [String: Any]) throws -> String? {
+        guard record["settling"] as? Bool == false, record["atEnd"] as? Bool == true, record["firstUnread"] as? String == "",
+              (record["messages"] as? [Any])?.isEmpty == false, JSONSerialization.isValidJSONObject(record) else { return nil }
+        return String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
+    }
+
+    private static func keepsMessages(in directory: URL, room: String) -> Bool {
+        guard let text = try? snapshot(in: directory, room: room, saving: nil),
+              let kept = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return false }
+        return (kept["messages"] as? [Any])?.isEmpty == false
     }
 
     // serialize reads and atomic replacements off main. never recreate a signed-out store.
@@ -1176,6 +1229,7 @@ final class Matrix: ExactModule {
     /// could not be reached, the session waits to be signed out there later.
     @MainActor private func signOut() async throws {
         conversationRevision += 1
+        warming.end()
         typing = nil
         indexedSearch?.task?.cancel()
         indexedSearch = nil

@@ -320,11 +320,6 @@ const cards = new Map<string, Card>();
 type ThreadVisit = { roomId: string; needsLatest: boolean; latest?: Promise<unknown> };
 const showingLive = new Map<string, ThreadVisit>();
 const threadGenerations = new Map<string, number>();
-// the chats whose screen waits for its latest native answer: warming leaves them alone.
-const inFlightThreads = new Set<string>();
-// the chats made ready before their first open (warmThreads), and its latest run.
-const warmed = new Set<string>();
-let warming = 0;
 let snapshotStore = '';
 let triedInbox = false;
 function useStore(store: string) {
@@ -336,9 +331,6 @@ function useStore(store: string) {
   cards.clear();
   showingLive.clear();
   threadGenerations.clear();
-  inFlightThreads.clear();
-  warmed.clear();
-  warming++;
 }
 
 async function readSnapshot<T>(native: Native, store: string, roomId: string): Promise<T | undefined> {
@@ -931,26 +923,20 @@ const sources: Sources = {
     const generation = (threadGenerations.get(roomId) ?? 0) + 1;
     threadGenerations.set(roomId, generation);
     const isCurrent = () => generation === threadGenerations.get(roomId);
-    inFlightThreads.add(roomId);
-    let answer: MessagesAnswer;
-    try {
-      // Native timelines outlive a visit. Reset when the visit first loads live,
-      // after any kept copy has been shown. A preview preserves an active reader's position.
-      if (visit.needsLatest) {
-        if (screen === 'thread' || showingLive.get('thread')?.roomId !== roomId) {
-          visit.latest ??= native.later({ op: 'latest', roomId }).catch(error => {
-            visit.latest = undefined;
-            throw error;
-          });
-          await visit.latest;
-          if (store !== snapshotStore) throw new Error('session changed');
-        }
-        visit.needsLatest = false;
+    // Native timelines outlive a visit. Reset when the visit first loads live,
+    // after any kept copy has been shown. A preview preserves an active reader's position.
+    if (visit.needsLatest) {
+      if (screen === 'thread' || showingLive.get('thread')?.roomId !== roomId) {
+        visit.latest ??= native.later({ op: 'latest', roomId }).catch(error => {
+          visit.latest = undefined;
+          throw error;
+        });
+        await visit.latest;
+        if (store !== snapshotStore) throw new Error('session changed');
       }
-      answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
-    } finally {
-      if (store === snapshotStore && isCurrent()) inFlightThreads.delete(roomId);
+      visit.needsLatest = false;
     }
+    const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
     if (store !== snapshotStore) throw new Error('session changed');
     if (answer.settling && !answer.messages.length && copy) {
       return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
@@ -982,31 +968,12 @@ const sources: Sources = {
     return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
   },
   // the chats at the top of the list get their first screen before they are opened, one at a time,
-  // so a first open shows its messages at once, as a later one does. It marks nothing read. Its own
-  // answer, as Exact refuses native work that no answer waits for; new args let the old run go.
+  // so a first open shows its messages at once, as a later one does. It marks nothing read. Swift
+  // (ThreadWarming.swift) knows what is ready or loading and keeps the copies on disk; a newer list,
+  // also an empty one, stops the older. Its own answer, as Exact refuses native work that no answer waits for.
   warmThreads: async ([roomIds], _store, _storage, native): Promise<Result<'warmThreads'>> => {
-    const run = ++warming;
-    const store = snapshotStore;
-    if (!store || !native?.available) return { ok: true };
-    for (const roomId of roomIds) {
-      if (warmed.has(roomId) || inFlightThreads.has(roomId)) continue;
-      try {
-        if (!await keptThread(native, store, roomId)) {
-          if (run !== warming) break;
-          const gen = threadGenerations.get(roomId) ?? 0;
-          const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: false }) as MessagesAnswer;
-          // signing out, or a newer list, lets this answer go.
-          if (run !== warming || store !== snapshotStore) break;
-          // a chat with unread messages keeps no copy: only a live first answer opens it at its "New"
-          // line, and its timeline, open now, gives one without the fill's waits. Nor does a chat whose
-          // screen asked meanwhile: that answer is the newer.
-          if (!answer.settling && answer.messages.length > 0 && answer.firstUnread === '' &&
-              !threadCopies.has(roomId) && (threadGenerations.get(roomId) ?? 0) === gen) keepThread(native, store, roomId, answer);
-        }
-        if (store === snapshotStore) warmed.add(roomId);
-      } catch { /* offline, or let go: the next run tries it again */ }
-      if (run !== warming) break;
-    }
+    // offline or signed out: the next list tries again.
+    if (native?.available) await native.later({ op: 'warmThreads', roomIds, limit: MESSAGE_COUNT }).catch(() => {});
     return { ok: true };
   },
   // link previews (R11): `fetch`, the links on screen, are fetched on the phone when no preview is
@@ -1280,7 +1247,6 @@ const sources: Sources = {
     return { userId: p.userId, name: p.name, avatar: p.avatar, initials: initials(p.name), version: p.version };
   },
   signOut: async (_args, _store, storage, native): Promise<Result<'signOut'>> => {
-    warming++;
     await native!.later({ op: 'signOut' });
     useStore('');
     // a reminder's notification says a chat's name and last message: none may come after the account left.
