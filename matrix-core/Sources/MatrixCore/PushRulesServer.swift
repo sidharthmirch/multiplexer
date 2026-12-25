@@ -126,7 +126,7 @@ extension MatrixAccount {
                 return (server, GroupMute.plan(desired, current: current.overrides, allowDeletes: canDelete,
                                                pendingDeleteIDs: pendingDeleteIDs))
             }
-            try await groupMuteSync.apply(operations, beforeWrites: beforeWrites, perform: server.apply)
+            try await groupMuteSync.apply(operations, beforeWrites: beforeWrites) { try await server.apply($0) }
         }
     }
 

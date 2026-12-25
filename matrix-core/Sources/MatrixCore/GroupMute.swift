@@ -168,7 +168,7 @@ enum GroupMute {
         return result
     }
 
-    enum Position: Equatable { case top, after(String), before(String) }
+    enum Position: Hashable { case top, after(String), before(String) }
     enum Operation: Equatable {
         case put(Rule, Position)
         case enable(String, Bool)
@@ -234,9 +234,85 @@ enum GroupMute {
             }
         }
         for rules in desired.notifications { ordered(rules, after: anchor, before: netAnchor) }
+        let placed = list
+        let serial = ops.count
         tier(desired.rooms, anchor, netAnchor)
+        ops.replaceSubrange(serial..., with: spread(ops[serial...], from: placed, to: list))
         tier(desired.networks, netAnchor, nil)
         return ops
+    }
+
+    // Reach the same final list, but place each pair relative to one written about half as
+    // many pairs away instead of all at the anchor, so most writes need not wait for each other.
+    // The rules written are one run right after the anchor: every insert above goes there.
+    private static func spread(_ ops: ArraySlice<Operation>, from old: [Rule], to new: [Rule]) -> [Operation] {
+        let written = Set(ops.compactMap { if case .put(let rule, _) = $0 { return rule.id } else { return nil } })
+        guard let top = new.firstIndex(where: { $0.id == anchor }) else { return Array(ops) }
+        let run = new[(top + 1)...].prefix { written.contains($0.id) }
+        guard run.count == written.count, run.endIndex < new.endIndex else { return Array(ops) }
+
+        var units: [[Rule]] = []
+        for rule in run {
+            if let mention = units.last?.last, mention.id.hasPrefix(prefix + "mention."),
+               rule.id == prefix + "room." + mention.id.dropFirst((prefix + "mention.").count) {
+                units[units.count - 1].append(rule)
+            } else { units.append([rule]) }
+        }
+        let below = new[run.endIndex].id
+        let above = Set(old.prefix { $0.id != below }.map(\.id))
+        var result: [Operation] = []
+        var gaps = [(units.indices, below)]
+        var next = 0
+        while next < gaps.count {
+            let (gap, end) = gaps[next]
+            next += 1
+            guard !gap.isEmpty else { continue }
+            let middle = gap.lowerBound + gap.count / 2
+            let unit = units[middle]
+            if unit.count == 2, above.contains(unit[1].id) {
+                // An active mute above the run moves down first, or its mention rule would pass it.
+                result += [.put(unit[1], .before(end)), .put(unit[0], .before(unit[1].id))]
+            } else {
+                // Otherwise the mention rule goes first, so its mute is never active alone.
+                result.append(.put(unit[0], .before(end)))
+                if unit.count == 2 { result.append(.put(unit[1], .after(unit[0].id))) }
+            }
+            gaps.append((gap.lowerBound..<middle, unit[0].id))
+            gaps.append(((middle + 1)..<gap.upperBound, end))
+        }
+        // Rare: another client disabled one of our rules. Mention rules come back first, mutes last.
+        let enables = ops.filter { if case .enable = $0 { return true } else { return false } }
+        func isMention(_ op: Operation) -> Bool {
+            if case .enable(let id, _) = op { return id.hasPrefix(prefix + "mention.") }
+            return false
+        }
+        return enables.filter(isMention) + result + enables.filter { !isMention($0) }
+    }
+
+    // Only a room pair's placement may overlap other writes.
+    static func canOverlap(_ operation: Operation) -> Bool {
+        guard case .put(let rule, let position) = operation, position != .top else { return false }
+        return rule.id.hasPrefix(prefix + "mention.") || rule.id.hasPrefix(prefix + "room.")
+    }
+
+    // For each write, the earlier writes that must finish first. Two relative inserts give the same
+    // list in either order unless one places the other's reference, or both use the same side of one rule.
+    static func prerequisites(_ operations: [Operation]) -> [Set<Int>] {
+        var placed: [String: Int] = [:]
+        var used: [Position: Int] = [:]
+        return operations.enumerated().map { index, operation in
+            guard case .put(let rule, let position) = operation else { return Set(0..<index) }
+            var reference: String?
+            switch position {
+            case .top: return Set(0..<index)
+            case .after(let id), .before(let id): reference = id
+            }
+            let waits = [placed[rule.id], reference.flatMap { placed[$0] }, used[position],
+                         used[.after(rule.id)], used[.before(rule.id)]].compactMap { $0 }
+            placed[rule.id] = index
+            used[position] = index
+            return Set(waits)
+        }
     }
 }
 
@@ -335,7 +411,7 @@ final class GroupMuteSync: @unchecked Sendable {
     }
 
     func apply(_ operations: [GroupMute.Operation], beforeWrites: () async throws -> Void = {},
-               perform: (GroupMute.Operation) async throws -> Void) async throws {
+               perform: @escaping @Sendable (GroupMute.Operation) async throws -> Void) async throws {
         // Cleanup must still be possible for scopes created before the limit.
         if operations.count > GroupMuteBatchLimit.maximumWrites, operations.contains(where: {
             if case .delete = $0 { return false }
@@ -356,12 +432,55 @@ final class GroupMuteSync: @unchecked Sendable {
             })
             if !$0.pendingDeleteIDs.isEmpty { $0.pendingRetry = true }
         }
-        for operation in operations {
+        var rest = operations[...]
+        while let operation = rest.first {
+            let batch = Array(rest.prefix(while: GroupMute.canOverlap))
+            if !batch.isEmpty {
+                try await Self.overlapping(batch, perform)
+                rest = rest.dropFirst(batch.count)
+                continue
+            }
+            rest = rest.dropFirst()
             try await perform(operation)
             if case .delete(let id) = operation {
                 try updatePending { $0.pendingDeleteIDs.remove(id) }
             }
         }
+    }
+
+    static let maximumOverlap = 8
+
+    // Start each write once those it depends on have succeeded. After the first failure or a
+    // cancellation, start nothing more, let the running writes finish, then throw.
+    private static func overlapping(_ operations: [GroupMute.Operation],
+                                    _ perform: @escaping @Sendable (GroupMute.Operation) async throws -> Void) async throws {
+        let prerequisites = GroupMute.prerequisites(operations)
+        let failure = await withTaskGroup(of: (Int, Error?).self) { group -> Error? in
+            var waiting = Array(operations.indices)
+            var done = Set<Int>()
+            var running = 0
+            var failure: Error?
+            while true {
+                if failure == nil, !waiting.isEmpty, Task.isCancelled { failure = CancellationError() }
+                if failure == nil {
+                    waiting.removeAll { index in
+                        guard running < maximumOverlap, prerequisites[index].isSubset(of: done) else { return false }
+                        running += 1
+                        let operation = operations[index]
+                        group.addTask {
+                            do { try await perform(operation); return (index, nil) }
+                            catch { return (index, error) }
+                        }
+                        return true
+                    }
+                }
+                guard let (index, error) = await group.next() else { break }
+                running -= 1
+                if let error { failure = failure ?? error } else { done.insert(index) }
+            }
+            return failure
+        }
+        if let failure { throw failure }
     }
 
     private func updatePending(_ change: (inout Pending) -> Void) throws {
