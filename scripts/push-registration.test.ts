@@ -50,6 +50,26 @@ func moduleLog(_ line: String) {}
 }
 @main struct Regression {
     @MainActor static func main() async throws {
+        // Hold APNs while a disable, sign-out and new session arrive. Unrelated work
+        // must still run, and deletion must see the key written by registration.
+        let queue = PushQueue(), ordered = Matrix()
+        ordered.keychain.value?.pushkey = nil
+        var token: CheckedContinuation<Data, Never>?
+        PushToken.requestBody = { await withCheckedContinuation { token = $0 } }
+        queue.submit("registerPush") { _ = try! await ordered.registerPush() }
+        while token == nil { await Task.yield() }
+        queue.submit("unregisterPush") { try! await ordered.unregisterPush() }
+        queue.submit("signOut") { ordered.account.operations.append("out") }
+        queue.submit("signIn") { ordered.account.operations.append("in") }
+        let last = queue.submit("registerPush") { _ = try! await ordered.registerPush() }
+        await queue.submit("rooms") { ordered.account.operations.append("rooms") }.value
+        precondition(ordered.account.operations == ["rooms"])
+        PushToken.requestBody = { Data([1]) }
+        token!.resume(returning: Data([1]))
+        await last.value
+        precondition(ordered.account.operations == ["rooms", "set", "delete", "out", "in", "set"])
+        precondition(ordered.keychain.value?.pushkey == Pusher.pushkey(apnsToken: Data([1])))
+
         let failed = Matrix(); failed.account.failsSet = true
         do { _ = try await failed.registerPush() } catch {}
         precondition(failed.account.operations == ["set"], "a failed replacement deleted the working route")

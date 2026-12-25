@@ -138,8 +138,10 @@ final class Matrix: ExactModule {
         }
     }
 
+    private let pushQueue = PushQueue()
+
     override func later(_ request: [String: Any], reply: ExactReply) {
-        Task { @MainActor in
+        pushQueue.submit(request["op"] as? String) { [self] in
             do {
                 let operation = request["op"] as? String
                 if operation == "send" || operation == "sendMedia" || operation == "sendVoice" || operation == "latest" {

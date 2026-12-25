@@ -3,6 +3,28 @@ import Foundation
 import UIKit
 #endif
 
+// Exact calls later on the main thread. Chain requests at entry, before a task can
+// suspend for APNs or the server. Sign-out also deletes a pusher for this device.
+final class PushQueue {
+    private var tail: Task<Void, Never>?
+
+    @discardableResult
+    func submit(_ op: String?, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        switch op {
+        case "registerPush", "unregisterPush", "signOut", "signIn":
+            let previous = tail
+            let task = Task { @MainActor in
+                await previous?.value
+                await work()
+            }
+            tail = task
+            return task
+        default:
+            return Task { @MainActor in await work() }
+        }
+    }
+}
+
 // bare exact agent hosts have no packaging metadata; keep their established session service.
 enum IOSPushConfiguration {
     static let legacyBundle = "com.ramimaalouf.multiplexer"
