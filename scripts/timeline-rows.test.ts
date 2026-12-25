@@ -307,6 +307,15 @@ func reads() {
     var chat = Chat(r: Random(state: 1))
     let items = TimelineItems(me: me), live = LiveTimeline(timeline: Timeline(), items: items, handle: TaskHandle())
     items.onUpdate(diff: [.reset(values: (0..<5000).map { _ in chat.item() })])
+    // Sizing and rendering the same snapshot share one conversion per row.
+    let snapshot = items.rows()
+    let pair = snapshot.all.suffix(2)
+    TimelineItem.reads = 0
+    for row in pair { check(row.windowBytes > 0) }
+    let rendered = snapshot.all.suffix(2).compactMap(\\.message)
+    check(rendered.map(\\.id) == pair.map(\\.windowId))
+    check(TimelineItem.reads == 2, "sizing and rendering converted a row twice")
+
     live.show(last: 5000)
     TimelineItem.reads = 0
     let shown = live.page(limit: 20, windowed: true).messages.count
