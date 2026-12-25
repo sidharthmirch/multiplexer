@@ -805,6 +805,8 @@ public final class MatrixAccount: @unchecked Sendable {
         lock.withLock { (openedSync, syncKeeper) = (service, keeper) }
         keeper.start(service)
         do {
+            // the login may have ended while the service was built, with nothing yet for `stopSync` to stop.
+            if lock.withLock({ loginEnded }) { throw MatrixCoreError.loginEnded }
             try await installSync(service, timeout: timeout)
         } catch {
             // Keep the shared start pending until the failed service has stopped.

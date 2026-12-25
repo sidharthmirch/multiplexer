@@ -87,7 +87,9 @@ final class Client {
     private let lock = NSLock()
     private var sendQueueStarts = 0
     func syncService() -> Client { self }
+    var whileBuilding: (() async -> Void)?
     func finish() async throws -> SyncService {
+        await whileBuilding?()
         defer { attempts += 1 }
         return services[attempts]
     }
@@ -226,6 +228,15 @@ final class MatrixAccount: @unchecked Sendable {
         try await Task.sleep(nanoseconds: 100_000_000)
         try await resumed.client.waitForSendQueueStarts(3)
         try await resumed.signOut()
+
+        // the login ends while the sync service is still being built: it is never started.
+        let early = MatrixAccount(), unbuilt = SyncService(.ready)
+        early.client.services = [unbuilt]
+        early.client.whileBuilding = { await early.stopSync() }
+        do { try await early.startSync(timeout: 1); fatalError("an ended login started to sync") } catch MatrixCoreError.loginEnded {}
+        precondition(unbuilt.starts == 0 && unbuilt.stops == 1 && !unbuilt.watched, "an ended login was asked")
+        early.checkClean()
+        try await early.signOut()
 
         let account = MatrixAccount(), pending = SyncService(.timeout)
         account.client.services = [pending]
