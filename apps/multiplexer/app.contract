@@ -1011,11 +1011,18 @@ component Multiplexer
         if not sendViaBusy and replyVia != none
           sendVia(replyRoom, replyLabel)
       else if editing != ""
-        if editText.trim() != "" and editText.trim() != editOld
-          observe("message.edit.requested")
-          send edited = editMessage(openRoom, editing, editText.trim())
-        editing = ""
-        editText = ""
+        let changed = editText.trim() != "" and editText.trim() != editOld
+        // the network's limit can pass while the edit is typed: the text stays, to copy.
+        if changed and thread.messages.filter(m => m.id == editing and not within(m.editUntil, shown)).length > 0
+          sendViaProblem = "It’s too late to edit this message. Copy your text to send it as a new one."
+          haptic("error")
+          showModal("send-via-refused")
+        else
+          if changed
+            observe("message.edit.requested")
+            send edited = editMessage(openRoom, editing, editText.trim())
+          editing = ""
+          editText = ""
       else if composer.attachments.length > 0
         if not pending(sentMedia)
           // the text is the caption: it goes with the last photo or file, the reply with the first.
