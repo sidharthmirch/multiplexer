@@ -17,6 +17,8 @@ members Multiplexer
   state remindRefused = ""
   mutation reminded as shape Reminded refreshes roomList then afterRemind
   derive remindName = match first(roomList.rooms.filter(r => r.id == remindFor)) { case some(r) => r.name, case none => "" }
+  // the room its notification opens (a merged chat's chosen one).
+  derive remindOpens = match first(roomList.rooms.filter(r => r.id == remindFor)) { case some(r) => r.open, case none => remindFor }
   // when the held chat's and the open chat's reminders are due (ms since 1970; 0 for none).
   derive aimedReminder = match aimedRoom { case some(r) => r.reminder, case none => 0 }
   derive openReminderAt = match openChatInfo { case some(r) => r.reminder, case none => 0 }
@@ -48,7 +50,7 @@ members Multiplexer
         if r.ok
           haptic("success")
           showNotification(title=`Reply to ${remindName}`, body="You asked to be reminded.", tag=`reminder-${remindFor}`,
-            data=remindFor, showTrigger=r.at)
+            data=remindOpens, showTrigger=r.at)
           if top(nav).name == "remind"
             nav = back(nav)
         else

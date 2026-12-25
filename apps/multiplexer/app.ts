@@ -84,7 +84,7 @@ type RoomsAnswer = {
 // a reminder answered or cleared on another device has its notification taken away here.
 const REMINDERS = 'app:/data/reminders', SCHEDULED = `${REMINDERS}/scheduled.json`;
 export const reminderTag = (roomId: string) => `reminder-${roomId}`;
-type ReminderChat = { id: string; name: string; reminder: number; lastMessage: string; lastSender: string; lastIsOwn: boolean; merge: string };
+type ReminderChat = { id: string; open: string; name: string; reminder: number; lastMessage: string; lastSender: string; lastIsOwn: boolean; merge: string };
 let syncing: Promise<void> = Promise.resolve();
 let roomRequest = 0;
 let latestRoomSnapshot = 0;
@@ -117,7 +117,8 @@ const reminderNotice = (r: ReminderChat) => ({
   title: `Reply to ${r.name}`,
   body: r.lastMessage === '' ? 'You asked to be reminded.'
     : !r.lastIsOwn && !r.lastSender ? r.lastMessage : `${r.lastIsOwn ? 'You' : r.lastSender}: ${r.lastMessage}`,
-  tag: reminderTag(r.id), data: r.id, showTrigger: r.reminder,
+  // the room a tap opens: a cold launch has no inbox yet to look a merged chat up in.
+  tag: reminderTag(r.id), data: r.open, showTrigger: r.reminder,
 });
 
 // ends an answer's turn on the phone, so a long answer goes on in a new one with its own budget
@@ -536,8 +537,8 @@ const sources: Sources = {
       : { available: false, x: 0, width: 0, height: 0, bottom: 0 },
   resolveNotification: ([tag, room], _store, _storage, native): Result<'resolveNotification'> => {
     const owner = native?.available ? (native.call({ op: 'session' }) as { userId: string }).userId : '';
-    // grouped desktop notifications identify the merge in their tag and open its underlying room.
-    const matches = tag === reminderTag(room) || tag === `chat:${owner}:${room}` || tag.startsWith(`chat:${owner}:merge:`);
+    // a merged chat's notifications identify the merge in their tag and open its underlying room.
+    const matches = tag === reminderTag(room) || tag.startsWith(reminderTag('merge:')) || tag === `chat:${owner}:${room}` || tag.startsWith(`chat:${owner}:merge:`);
     return { owner, room: owner && matches ? room : '' };
   },
   importDroppedFiles: async ([owner, room, paths, limit], _store, storage, native): Promise<Result<'importDroppedFiles'>> => {

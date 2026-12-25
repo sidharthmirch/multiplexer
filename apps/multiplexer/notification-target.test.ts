@@ -1,10 +1,11 @@
 import { expect, mock, test } from 'bun:test';
 import type { Answer } from './app.contract.d.ts';
 
+const shown: { tag: string; data: string }[] = [];
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
-  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
-  setAppBadge: async () => {}, showNotification: async () => {},
+  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({ state: 'granted' }),
+  setAppBadge: async () => {}, showNotification: async (notice: { tag: string; data: string }) => { shown.push(notice); },
 }));
 const { answer } = await import('./app.ts');
 const room = '!room:example.org', owner = '@test1:example.org';
@@ -25,6 +26,21 @@ test('old account and signed-out banners cannot open a chat', () => {
 
 test('existing local reminder destinations keep working', () => {
   expect(resolveTarget(`reminder-${room}`, owner)).toEqual({ owner, room });
+});
+
+// a cold launch has no inbox yet to say which room merge:pair opens.
+test('a merged chat\'s reminder opens its room without the inbox', async () => {
+  const merged = { id: 'merge:pair', merge: 'merge:pair', open: room, name: 'Maya', reminder: 5000, lastMessage: 'hi', lastSender: 'Maya', lastIsOwn: false };
+  const native = { available: true, watch: () => {}, call: () => ({ userId: owner, store: 'first' }),
+    later: async ({ op }: { op: string }) => op === 'rooms'
+      ? { rooms: [merged], pinned: [], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 1 }
+      : { text: '' } } as unknown as Parameters<Answer>[4];
+  const storage = { fs: { readFile: async () => { throw new Error('ENOENT'); }, mkdir: async () => {}, atomicWriteFile: async () => {} } } as unknown as Parameters<Answer>[3];
+  await answer('loadRoomsByRecency', [owner, 'all'], {} as Parameters<Answer>[2], storage, native);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const { tag, data } = shown[0];
+  expect(tag).toBe('reminder-merge:pair');
+  expect(answer('resolveNotification', [tag, data], {} as Parameters<Answer>[2], storage, native)).toEqual({ owner, room });
 });
 
 test('opening a visible chat clears delivered notifications without waiting for unread messages', async () => {
