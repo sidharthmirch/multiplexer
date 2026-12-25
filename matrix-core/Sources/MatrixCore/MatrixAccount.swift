@@ -1294,6 +1294,11 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
 
     func messages() -> [Message] { rows().all.compactMap(\.message) }
 
+    /// The time of the newest message the chat shows, 0 for none.
+    func newestTime() -> UInt64 {
+        lock.withLock { items.compactMap(\.event).filter { $0.isMessage && $0.timestamp > cut }.map(\.timestamp).max() ?? 0 }
+    }
+
     /// The chat's messages as they are now, each made when it is asked for (TimelineRows.swift).
     /// Making one holds no lock, so the sdk's diffs do not wait for it.
     func rows() -> ChatRows {

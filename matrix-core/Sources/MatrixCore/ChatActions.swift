@@ -296,7 +296,7 @@ extension MatrixAccount {
         // the open chat's timeline can be ahead of the room's latest event, which the sdk computes
         // after the same sync: a chat deleted right after a message came must hide that one too.
         if let live = readyTimeline(room.id()) {
-            newest = max(newest, live.items.messages().map(\.timestamp).max() ?? 0)
+            newest = max(newest, live.items.newestTime())
         }
         return newest
     }
