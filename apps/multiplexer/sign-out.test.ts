@@ -20,7 +20,7 @@ const reminder = { id: '!chat:example.org', merge: '', name: 'Maya', reminder: 5
 const native = (rooms: object[] = [reminder]) => ({
   available: true, watch: () => {}, call: () => ({ userId: '@test1:example.org', store: 'first' }),
   later: async ({ op }: { op: string }) => op === 'readSnapshot' ? { text: '' }
-    : op === 'rooms' ? { rooms, pinned: [], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 1 } : { ok: true },
+    : op === 'rooms' ? { now: 6000, rooms, pinned: [], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 1 } : { ok: true },
 }) as never;
 const signIn = () => answer('currentSession', [], {} as never, storage, native());
 const load = () => answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, storage, native());
@@ -61,8 +61,9 @@ test('a sign-out that failed leaves the reminders', async () => {
 
 test('a surviving merge replaces its reminder when only the opening room changes', async () => {
   signIn();
+  let due = 7000;
   const refresh = async (open: string) => {
-    const merged = { ...reminder, id: 'merge:pair', merge: 'pair', open };
+    const merged = { ...reminder, id: 'merge:pair', merge: 'pair', open, reminder: due };
     await answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, storage, native([merged]));
     await settled();
     return scheduled.get('reminder-merge:pair');
@@ -71,4 +72,17 @@ test('a surviving merge replaces its reminder when only the opening room changes
   const replacement = await refresh('remaining');
   expect(replacement?.data).toBe('remaining');
   expect(await refresh('remaining')).toBe(replacement);
+  // one that was shown at its time is not shown again: a past time posts at once.
+  due = 5000;
+  const shown = await refresh('remaining');
+  expect(await refresh('departed')).toBe(shown);
+});
+
+test('a merged reminder saved as a bare time is not shown again once it is due', async () => {
+  signIn();
+  const merged = { ...reminder, id: 'merge:pair', merge: 'pair', open: '!chat:example.org' };
+  files.set('app:/data/reminders/scheduled.json', new TextEncoder().encode(JSON.stringify({ 'merge:pair': merged.reminder })));
+  await answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, storage, native([merged]));
+  await settled();
+  expect([...scheduled.keys()]).toEqual([]);
 });

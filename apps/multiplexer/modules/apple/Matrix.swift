@@ -256,7 +256,7 @@ final class Matrix: ExactModule {
                        "unread": rooms.filter { !hidden.contains($0.id) && $0.list == .inbox && $0.isLoudlyUnread }.count,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
-                       "connections": connections,
+                       "connections": connections, "now": UInt64(Date().timeIntervalSince1970 * 1000),
                        "networks": inbox.networks.map { ["network": $0.network, "unread": $0.unread, "disconnected": bad.contains($0.network)] },
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread, "isMine": c.isMine,
