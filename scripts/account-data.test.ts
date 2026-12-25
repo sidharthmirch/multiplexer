@@ -42,6 +42,8 @@ final class Server: @unchecked Sendable {
     /// The access token it takes, and how many reads it answered.
     var token = "t"
     var reads = 0
+    /// What a proxy or a login page in front of the server answers instead of it.
+    var foreign: (status: Int, body: String)?
 }
 final class FakeHomeserver: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "home.test" }
@@ -50,10 +52,10 @@ final class FakeHomeserver: URLProtocol {
         let server = Server.shared, content = server.events[request.url!.lastPathComponent]
         server.reads += 1
         let known = request.value(forHTTPHeaderField: "Authorization") == "Bearer " + server.token
-        let response = HTTPURLResponse(url: request.url!, statusCode: server.down ? 500 : !known ? 401 : content == nil ? 404 : 200,
+        let response = HTTPURLResponse(url: request.url!, statusCode: server.foreign?.status ?? (server.down ? 500 : !known ? 401 : content == nil ? 404 : 200),
                                        httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data((content ?? "{}").utf8))
+        client?.urlProtocol(self, didLoad: Data((server.foreign?.body ?? content ?? #"{"errcode": "M_NOT_FOUND"}"#).utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -188,6 +190,24 @@ let values: [String: Value] = [
             server.token = "refreshed"
             try await value.add(account, "mine")
             check("a change with an expired token", value.type, value.entries, ["old", "mine"])
+        case "foreign-answers":
+            for (name, value) in values {
+                let kept = value.json(["old"])
+                server.events[value.type] = kept
+                for answer in [(200, "<html>Sign in to this Wi-Fi</html>"), (200, ""), (200, "[]"), (404, "<html>Not found</html>"),
+                               (404, #"{"errcode": "M_UNRECOGNIZED"}"#)] {
+                    server.foreign = answer
+                    do { try await value.add(account, "mine"); lost.append("\\(name): \\(answer) did not fail") } catch {}
+                    if server.events[value.type] != kept { lost.append("\\(name): \\(answer) replaced the event") }
+                }
+                // no event yet, and one that is empty.
+                server.foreign = nil
+                for none in [nil, "{}"] {
+                    server.events[value.type] = none
+                    try await value.add(account, "mine")
+                    check("\\(name): the first change of all", value.type, value.entries, ["mine"])
+                }
+            }
         case "clear-mutes":
             let type = ScopeSettings.type
             account.client.store[type] = scopes(["old"], "mute", "muted")
@@ -230,7 +250,7 @@ test('a change of account data keeps what other devices saved since the last syn
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', main, ...sources, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
-      'expired-token']
+      'expired-token', 'foreign-answers']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];

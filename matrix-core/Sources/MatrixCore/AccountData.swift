@@ -47,7 +47,8 @@ final class ServerAccountData: @unchecked Sendable {
 }
 
 /// A global account data event's content on the server (`GET /user/{userId}/account_data/{type}`),
-/// as JSON; nil when the account has none.
+/// as JSON; nil when the account has none. An answer that is not the server's own (a proxy's or a
+/// login page's) throws: a change made from it would replace everything saved.
 func accountDataOnServer(_ type: String, session: SavedSession) async throws -> String? {
     guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
     let url = base.appendingPathComponent("_matrix/client/v3/user").appendingPathComponent(session.userId)
@@ -55,10 +56,11 @@ func accountDataOnServer(_ type: String, session: SavedSession) async throws -> 
     var request = URLRequest(url: url, timeoutInterval: 10)
     request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
     let (data, response) = try await URLSession.shared.data(for: request)
+    let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     switch (response as? HTTPURLResponse)?.statusCode {
-    case 200: return String(decoding: data, as: UTF8.self)
+    case 200 where answer != nil: return String(decoding: data, as: UTF8.self)
     case 401: throw URLError(.userAuthenticationRequired)
-    case 404: return nil
+    case 404 where answer?["errcode"] as? String == "M_NOT_FOUND": return nil
     default: throw URLError(.badServerResponse)
     }
 }
