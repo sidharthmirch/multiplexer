@@ -132,7 +132,7 @@ component SearchBar
     reduced: bool
   view
     row position=(desktop ? "relative" : "absolute") order=(desktop ? -1 : 0) z-index=1 flex-shrink=0 left=0 right=0 bottom=0 padding=(desktop ? "8px 12px" : "0 16px") align-items="center" gap=12 glassGroup=12
-      translate=(focused and not desktop ? "0px -10px" : "0px 0px") transition="translate -exact-spring(400, 36, 1)"
+      translate=(focused and not desktop ? "0px -10px" : "0px 0px") transition=(reduced ? "none" : "translate -exact-spring(400, 36, 1)")
       pointer-events="none" testId="search-bar"
       // the field's own fill and border give way to the glass; a chat search takes the plain
       // keyboard with Search, not the web's address keyboard.
