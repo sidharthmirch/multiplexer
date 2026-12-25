@@ -122,9 +122,10 @@ extension MatrixAccount {
                 let server = PushRulesServer(session: try savedSession())
                 let current = try await server.snapshot()
                 if reset { return (server, GroupMute.clearGroupMutes(current.overrides)) }
-                let desired = try await groupMutes(roomsForSearch(), settings: settings, current: current)
+                let rooms = try await roomsForSearch()
+                let desired = try await groupMutes(rooms, settings: settings, current: current)
                 return (server, GroupMute.plan(desired, current: current.overrides, allowDeletes: canDelete,
-                                               pendingDeleteIDs: pendingDeleteIDs))
+                                               pendingDeleteIDs: pendingDeleteIDs.union(GroupMute.mergedMuteIDs(rooms))))
             }
             try await groupMuteSync.apply(operations, beforeWrites: beforeWrites) { try await server.apply($0) }
         }

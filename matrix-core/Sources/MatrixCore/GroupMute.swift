@@ -184,6 +184,14 @@ enum GroupMute {
         case delete(String)
     }
 
+    // A merge once shared one member's mute with every room in it. A background pass may lift what
+    // is left of that: the chat shows as unmuted, and a mute still wanted comes back by itself.
+    static func mergedMuteIDs(_ rooms: [RoomSummary]) -> Set<String> {
+        Set(rooms.filter { $0.foldedInto != nil }.flatMap { room in
+            [prefix + "mention.", prefix + "room."].map { $0 + component(room.id) }
+        })
+    }
+
     static func clearGroupMutes(_ rules: [Rule]) -> [Operation] {
         rules.filter(\.owned).reversed().map { .delete($0.id) }
     }

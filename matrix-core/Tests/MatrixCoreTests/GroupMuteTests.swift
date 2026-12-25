@@ -197,6 +197,28 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertTrue(choice(space).notifications.isEmpty)
     }
 
+    func testUpgradeLiftsAMergedMembersStaleMuteInBackground() throws {
+        // Older versions gave every room of a merge the mute of one of them.
+        func mute(_ room: String) -> [G.Rule] {
+            [G.Rule(G.prefix + "mention." + room, [G.roomMatch(room)], []), G.Rule(G.prefix + "room." + room, [G.roomMatch(room)], [])]
+        }
+        var old = G.Desired()
+        old.rooms = mute("!a") + mute("!b") + mute("!unloaded")
+        let before = try applying(G.plan(old, current: defaults), to: defaults)
+        var target = G.Desired()
+        target.rooms = mute("!a")
+        func chat(_ id: String, merge: String?) -> RoomSummary {
+            var chat = room
+            chat.id = id
+            chat.foldedInto = merge
+            return chat
+        }
+        let stale = G.mergedMuteIDs([chat("!a", merge: "m"), chat("!b", merge: "m"), chat("!c", merge: nil)])
+        let plan: [G.Operation] = G.plan(target, current: before, allowDeletes: false, pendingDeleteIDs: stale)
+        XCTAssertEqual(plan, [.delete(G.prefix + "room.!b"), .delete(G.prefix + "mention.!b")])
+        XCTAssertTrue(G.plan(target, current: try applying(plan, to: before), allowDeletes: false, pendingDeleteIDs: stale).isEmpty)
+    }
+
     func testCleanAccountPlacement() throws {
         let target = try desired(#"{"network":{"whatsapp":{"mute":"muted"}}}"#)
         let ops = G.plan(target, current: defaults)
