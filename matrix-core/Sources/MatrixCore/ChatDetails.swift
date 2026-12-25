@@ -174,6 +174,7 @@ extension MatrixAccount {
         let file = directory.appendingPathComponent(video.posterName)
         if FileManager.default.fileExists(atPath: file.path) { return file }
         let data = try await client.getMediaContent(mediaSource: source)
+        guard isDrawable(data) else { throw MatrixCoreError.noVideo(messageId) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)
         return file

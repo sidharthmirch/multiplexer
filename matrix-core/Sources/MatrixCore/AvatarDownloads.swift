@@ -1,4 +1,11 @@
 import Foundation
+import ImageIO
+
+/// Whether a downloaded picture is safe for a chat to draw. ImageIO reads no SVG, which Exact would
+/// draw on a background thread that leaves a Core Animation transaction open: that can freeze the app.
+func isDrawable(_ data: Data) -> Bool {
+    CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil
+}
 
 /// One transport per account. A stalled remote thumbnail never occupies an SDK request.
 actor AvatarDownloads {
@@ -77,7 +84,7 @@ actor AvatarDownloads {
                 case 200:
                     let type = http.mimeType ?? ""
                     // The original keeps the type its uploader gave, which can be generic.
-                    guard type.hasPrefix("image/") || (original == nil && type == "application/octet-stream"), !data.isEmpty else { throw URLError(.badServerResponse) }
+                    guard type.hasPrefix("image/") || (original == nil && type == "application/octet-stream"), isDrawable(data) else { throw URLError(.badServerResponse) }
                     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try data.write(to: file, options: .atomic)
                     return

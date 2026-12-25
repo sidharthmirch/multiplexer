@@ -28,6 +28,9 @@ public struct MergedRoom: Equatable, Sendable { var id: String, network: String,
 extension RoomSummary { var networks: [String] { [network] }; var opensRoom: String { opens ?? id } }
 func mediaKey${core('MatrixAccount').split('func mediaKey')[1].split('extension MessageImage')[0]}
 
+let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
+let svg = Data("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><path d='M0 0h9v9z'/></svg>".utf8)
+
 // A synthetic homeserver at the URL loading boundary. Unanswered requests stay open until cancelled.
 final class Server: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
@@ -54,7 +57,7 @@ final class Server: URLProtocol, @unchecked Sendable {
             client!.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
             for step in 1...5 {
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1.2 * Double(step)) { [self] in
-                    client?.urlProtocol(self, didLoad: Data([1]))
+                    client?.urlProtocol(self, didLoad: step == 5 ? gif.dropFirst(32) : gif[(step * 8 - 8)..<(step * 8)])
                     if step == 5 { client?.urlProtocolDidFinishLoading(self) }
                 }
             }
@@ -71,7 +74,7 @@ final class Server: URLProtocol, @unchecked Sendable {
         if id == "429" && count == 2 { precondition(Self.lock.withLock { -Self.first[id]!.timeIntervalSinceNow >= 0.99 }) }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
         client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client!.urlProtocol(self, didLoad: Data([1,2,3]))
+        client!.urlProtocol(self, didLoad: id == "svg" ? svg : gif)
         client!.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() { Self.lock.withLock { Self.cancelled += 1 } }
@@ -150,6 +153,10 @@ final class MatrixAccount {
         precondition(Server.lock.withLock { Server.hits["401"] == 1 })
         let missing = try? await next.avatarFile(roomId: "404", directory: directory)
         precondition(missing == nil)
+        // Exact can freeze the app after it draws an SVG, so one never reaches the cache.
+        let vector = try? await next.avatarFile(roomId: "svg", directory: directory)
+        precondition(vector == nil && Server.lock.withLock { Server.hits["svg"] == 1 })
+        precondition(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(avatarFileName("mxc://remote.invalid/svg")).path))
         await next.avatars.stop()
         // A new account object over the same signed-in cache simulates a relaunch.
         let restored = MatrixAccount()

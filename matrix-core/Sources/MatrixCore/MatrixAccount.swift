@@ -674,6 +674,7 @@ public final class MatrixAccount: @unchecked Sendable {
                 data = try await client.getMediaContent(mediaSource: source)
             }
         }
+        guard full || isDrawable(data) else { throw MatrixCoreError.noImage(messageId) }
         try data.write(to: file, options: .atomic)
         return file
     }
