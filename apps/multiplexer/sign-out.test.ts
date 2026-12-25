@@ -58,3 +58,17 @@ test('a sign-out that failed leaves the reminders', async () => {
   await expect(answer('signOut', [], {} as never, storage, refusing)).rejects.toThrow();
   expect([...scheduled.keys()]).toEqual(['reminder-!chat:example.org']);
 });
+
+test('a surviving merge replaces its reminder when only the opening room changes', async () => {
+  signIn();
+  const refresh = async (open: string) => {
+    const merged = { ...reminder, id: 'merge:pair', merge: 'pair', open };
+    await answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, storage, native([merged]));
+    await settled();
+    return scheduled.get('reminder-merge:pair');
+  };
+  expect((await refresh('departed'))?.data).toBe('departed');
+  const replacement = await refresh('remaining');
+  expect(replacement?.data).toBe('remaining');
+  expect(await refresh('remaining')).toBe(replacement);
+});

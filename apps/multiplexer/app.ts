@@ -87,7 +87,7 @@ let roomRequest = 0;
 let latestRoomSnapshot = 0;
 const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage) => (syncing = syncing.then(() => syncNow(wanted, storage), () => syncNow(wanted, storage)));
 async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage) {
-  let scheduled: Record<string, number> = {};
+  let scheduled: Record<string, number | { at: number; open: string }> = {};
   try { scheduled = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(SCHEDULED))); } catch { /* none yet */ }
   let changed = false;
   for (const id of Object.keys(scheduled)) {
@@ -96,13 +96,18 @@ async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage) {
     delete scheduled[id];
     changed = true;
   }
-  const missing = [...wanted.values()].filter((r) => scheduled[r.id] !== r.reminder);
+  const missing = [...wanted.values()].filter((r) => {
+    const saved = scheduled[r.id];
+    // Older schedules stored only the time. A merge needs its target recorded once.
+    if (typeof saved === 'number') return saved !== r.reminder || r.merge !== '';
+    return saved?.at !== r.reminder || saved.open !== r.open;
+  });
   // a post asks for the permission while it is not given yet: here only when it is, as the
   // first reminder's press asks for it (app.contract's afterRemind).
   if (missing.length && (await notificationStatus({})).state === 'granted') {
     for (const r of missing) {
       await showNotification(reminderNotice(r));
-      scheduled[r.id] = r.reminder;
+      scheduled[r.id] = r.merge === '' ? r.reminder : { at: r.reminder, open: r.open };
       changed = true;
     }
   }
