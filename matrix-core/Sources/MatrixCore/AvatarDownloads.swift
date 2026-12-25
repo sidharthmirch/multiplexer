@@ -10,7 +10,8 @@ actor AvatarDownloads {
     private var queued: [CheckedContinuation<Void, Never>] = []
 
     init(configuration: URLSessionConfiguration = .ephemeral) {
-        configuration.timeoutIntervalForResource = 5
+        // Each request gives up after 5 silent seconds. A slow link that still delivers gets longer.
+        configuration.timeoutIntervalForResource = 30
         configuration.urlCache = nil
         transport = URLSession(configuration: configuration, delegate: ConversationRedirects(), delegateQueue: nil)
     }

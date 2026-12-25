@@ -48,6 +48,18 @@ final class Server: URLProtocol, @unchecked Sendable {
             return Self.hits[id]!
         }
         if id.hasPrefix("stall") { return }
+        if id == "slow" {
+            // A picture that keeps arriving for longer than the wait for a silent server.
+            let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!
+            client!.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+            for step in 1...5 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1.2 * Double(step)) { [self] in
+                    client?.urlProtocol(self, didLoad: Data([1]))
+                    if step == 5 { client?.urlProtocolDidFinishLoading(self) }
+                }
+            }
+            return
+        }
         if count == 1 && (id == "timeout" || id == "lost") {
             client!.urlProtocol(self, didFailWithError: URLError(id == "timeout" ? .timedOut : .networkConnectionLost))
             return
@@ -118,7 +130,7 @@ final class MatrixAccount {
 
         let next = MatrixAccount(), directory = inbox.media
         await withTaskGroup(of: Void.self) { group in
-            for id in ["400", "429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
+            for id in ["slow", "400", "429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
                 group.addTask {
                     let result = try? await next.avatarFile(roomId: id, directory: directory)
                     precondition((result == nil) == (id == "down" || id == "403"))
@@ -128,6 +140,7 @@ final class MatrixAccount {
         for id in ["400", "429", "503", "timeout", "lost"] {
             precondition(Server.lock.withLock { Server.hits[id] == 2 })
         }
+        precondition(Server.lock.withLock { Server.hits["slow"] == 1 })
         precondition(Server.lock.withLock { Server.hits["down"] == 3 && Server.hits["403"] == 1 })
         let cached = inbox.cached(avatarFileName("mxc://remote.invalid/503"), topic: "rooms") { fatalError() }
         precondition(cached.hasPrefix("app:/cache/matrix-media/"))
