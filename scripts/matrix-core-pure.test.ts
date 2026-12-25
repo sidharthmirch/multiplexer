@@ -38,6 +38,7 @@ enum SearchIndex {
 ${fold}
 }
 enum MatrixAccount {
+${coreSource('Search').match(/^    static func recentChats\([\s\S]*?^    \}/m)![0]}
 ${coreSource('Search').match(/^    static func searchable\([\s\S]*?^    \}/m)![0]}
 ${coreSource('Search').match(/^    public static func chatsNamed\([\s\S]*?^    \}/m)![0]}
 }

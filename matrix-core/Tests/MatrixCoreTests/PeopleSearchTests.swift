@@ -23,6 +23,14 @@ final class PeopleSearchTests: XCTestCase {
         XCTAssertFalse(MatrixAccount.searchable(chat("!a", hidden: true), at: 11, cleared: cleared))
     }
 
+    func testRecentSearchFoldsOldRoomIdsInVisitOrder() {
+        let merge = ChatMerge(id: "m", name: "Alex", rooms: ["!a", "!b"], defaultRoom: "!a")
+        let chats = MergeStore.fold([chat("!a"), chat("!b"), chat("!c"), chat("!hidden", hidden: true)], [merge])
+        let recent = MatrixAccount.recentChats(["!b", "!gone", "!c", "!hidden", "!a", merge.chatId], in: chats)
+        XCTAssertEqual(recent.map(\.id), [merge.chatId, "!c"])
+        XCTAssertEqual(recent.first?.opensRoom, "!a")
+    }
+
     private func chat(_ id: String, _ phones: [String] = [], hidden: Bool = false) -> RoomSummary {
         var c = RoomSummary(id: id, name: id, isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
         c.phones = phones

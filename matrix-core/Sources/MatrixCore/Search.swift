@@ -366,8 +366,19 @@ extension MatrixAccount {
     /// The chats with these ids, in this order, but those deleted from this app or gone: the
     /// recent chats a search shows before any word.
     public func chats(_ ids: [String], timeout: TimeInterval = 30) async throws -> [RoomSummary] {
-        let byId = Dictionary(try await rooms(timeout: timeout).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return ids.compactMap { byId[$0] }.filter { !$0.isHidden }
+        Self.recentChats(ids, in: try await rooms(timeout: timeout))
+    }
+
+    static func recentChats(_ ids: [String], in chats: [RoomSummary]) -> [RoomSummary] {
+        let byId = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Visits remember the physical room. Several visits may now belong to one merge.
+        var seen = Set<String>()
+        return ids.compactMap { id in
+            guard let room = byId[id], !room.isHidden else { return nil }
+            let chatId = room.foldedInto.map { MergeStore.prefix + $0 } ?? id
+            guard let chat = byId[chatId], !chat.isHidden, seen.insert(chatId).inserted else { return nil }
+            return chat
+        }
     }
 
     /// The chats whose name has every word of `text`, the best first: the name starts with the
