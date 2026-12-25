@@ -29,6 +29,11 @@ entry_is_good() {
   )
 }
 
+# a killed setup cannot remove the folder it was filling: drop those a day old, which nothing fills now.
+if [ -d "$cache" ]; then
+  find "$cache/" -mindepth 1 -maxdepth 1 -type d -name '.fill.??????' -mmin +1440 -exec rm -rf {} + || true
+fi
+
 if [ ! -d "$vendor/unpacked/MatrixSDKFFI.xcframework" ] || [ ! -d "$vendor/src" ]; then
   mkdir -p "$cache" "$vendor"
   tmp=""
