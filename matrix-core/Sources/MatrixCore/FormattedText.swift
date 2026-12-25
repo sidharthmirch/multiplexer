@@ -52,7 +52,20 @@ enum FormattedText {
             return "\(text) (\(href))"
         }
         s = replace(s, Pattern.lineBreak) { _ in "\n" }
-        s = replace(s, Pattern.listItem) { _ in "• " }
+        // an item's mark: a dot, or its number in the numbered list it is in (the last open one).
+        var numbers: [Int?] = []
+        s = replace(s, Pattern.list) { m in
+            switch m[1].lowercased() {
+            case "ol": numbers.append(Int(m[2]) ?? 1)
+            case "ul": numbers.append(nil)
+            case "li":
+                guard let last = numbers.indices.last, let number = numbers[last] else { return "• " }
+                numbers[last] = number &+ 1
+                return "\(number). "
+            default: _ = numbers.popLast()
+            }
+            return m[0]
+        }
         // a paragraph or a block starts and ends its own line.
         s = replace(s, Pattern.blockStart) { _ in "\n" }
         s = replace(s, Pattern.blockEnd) { _ in "\n" }
@@ -77,7 +90,7 @@ enum FormattedText {
         static let spaces = regex(#"[ \t\r\n]+"#)
         static let link = regex(#"(?is)<a\s[^>]*href\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a>"#)
         static let lineBreak = regex(#"(?i)<br\s*/?>"#)
-        static let listItem = regex(#"(?i)<li[^>]*>"#)
+        static let list = regex(#"(?i)<(/?[ou]l|li)\b(?:[^>]*\sstart\s*=\s*["']?([0-9]+))?[^>]*>"#)
         static let blockStart = regex(#"(?i)<(p|div|blockquote|h[1-6]|tr|ul|ol)(\s[^>]*)?>"#)
         static let blockEnd = regex(#"(?i)</(p|div|li|blockquote|h[1-6]|tr)>"#)
         static let lineEnds = regex(#" *\n *"#)
