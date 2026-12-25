@@ -374,6 +374,11 @@ public final class MatrixAccount: @unchecked Sendable {
 
     public func setBridgeHealthForeground(_ foreground: Bool) {
         lock.withLock {
+            // a short loss of the network stops a chat's send queue, and the room list may not notice it:
+            // the queues start again as the app comes back to the front.
+            if foreground, !bridgeHealthForeground, !loginEnded, !signingOut {
+                Task { [weak self] in await self?.client.enableAllSendQueues(enable: true) }
+            }
             bridgeHealthForeground = foreground
             updateBridgeHealthPoller()
         }

@@ -119,6 +119,8 @@ final class MatrixAccount: @unchecked Sendable {
     let accountDataWatch = AccountDataWatch(), search = AccountDataWatch()
     let whoamiPoller = AccountDataWatch()
     func updateBridgeHealthPoller() {}
+    var bridgeHealthForeground = false
+    ${section('public func setBridgeHealthForeground', '/// Called with the account lock held.')}
     let newestMessages = AccountDataWatch(), roomKinds = AccountDataWatch()
     var heldByTests = false, changes = 0
     var changeHandler: (() -> Void)?
@@ -204,6 +206,27 @@ final class MatrixAccount: @unchecked Sendable {
             } } }
             try await group.waitForAll()
         }
+        // back in front after a blip the room list never noticed: the queues start again, once per return,
+        // and not for an ended login.
+        let resumed = MatrixAccount()
+        resumed.client.services = [SyncService(.ready)]
+        try await resumed.startSync(timeout: 1)
+        try await resumed.client.waitForSendQueueStarts(1)
+        resumed.setBridgeHealthForeground(true)
+        try await resumed.client.waitForSendQueueStarts(2)
+        resumed.setBridgeHealthForeground(true)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try await resumed.client.waitForSendQueueStarts(2)
+        resumed.setBridgeHealthForeground(false)
+        resumed.setBridgeHealthForeground(true)
+        try await resumed.client.waitForSendQueueStarts(3)
+        await resumed.stopSync()
+        resumed.setBridgeHealthForeground(false)
+        resumed.setBridgeHealthForeground(true)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try await resumed.client.waitForSendQueueStarts(3)
+        try await resumed.signOut()
+
         let account = MatrixAccount(), pending = SyncService(.timeout)
         account.client.services = [pending]
         let start = Task { try await account.startSync(timeout: 5) }
