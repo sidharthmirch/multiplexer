@@ -45,6 +45,33 @@ final class MessageWindowTests: XCTestCase {
         XCTAssertFalse(result.capped)
     }
 
+    func testOneByteOverTheLimitKeepsExactlyThreeQuarters() {
+        var all = rows(4, body: "")
+        for i in all.indices {
+            all[i].body = String(repeating: "x", count: MessageWindow.byteLimit / 4 - all[i].windowBytes)
+        }
+        var cursor = MessageWindow.Cursor()
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, all)
+        all[0].body += "x"
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all.dropFirst()))
+        all[0].body = ""
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all.dropFirst()))
+    }
+
+    func testOneRowOverTheLimitTrimsAndSlidingBackRestoresTheSameHistoryPage() {
+        let all = rows(401)
+        var cursor = MessageWindow.Cursor()
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all.suffix(300)))
+        cursor.older(all, before: 101, count: 101)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all.prefix(400)))
+        cursor.newer(all, count: 1)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all.suffix(400)))
+        XCTAssertTrue(cursor.atEnd)
+        cursor.older(all, before: 1, count: 1)
+        XCTAssertEqual(cursor.page(all, atStart: true).messages, Array(all.prefix(400)))
+        XCTAssertFalse(cursor.atEnd)
+    }
+
     func testManyMessagesCapToThreeQuartersAndKeepTheNewest() {
         let all = rows(1_800)
         let result = MessageWindow.trim(all)
