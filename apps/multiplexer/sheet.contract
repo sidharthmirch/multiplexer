@@ -172,7 +172,7 @@ component InboxSheet
           chosen=(list == "lowPriority"), value="lowPriority", choose=chooseList, largeText=largeText, identifier="inboxes-low-priority")
         for n in networks key=n.network
           view contextPopover=`network-menu-${n.network}` display="flex" flex-direction="column" width="100%"
-            SheetRow(alert=n.disconnected, rounded=false, picture=`assets/networks/${n.network}.svg`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
+            SheetRow(alert=n.disconnected, rounded=false, picture=`assets/networks/${n.network}.png`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
               chosen=(chosen == n.network), value=n.network, choose=choose, largeText=largeText, identifier=`inboxes-${n.network}`)
         // the communities after the networks, by name, as Beeper lists WhatsApp's; one with no
         // picture shows the people symbol.

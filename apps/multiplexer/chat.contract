@@ -162,7 +162,7 @@ component ChatBar
                   testId=`merge-tab-${t.numberLabel != "" or tabs.filter(tab => tab.network == t.network).length > 1 ? t.id : t.network}`
                   display="flex" flex-direction="row" align-items="center" justify-content="center" gap=5 min-height=44 min-width=44 padding="4px 8px" border-radius=22
                   background-color=(t.id == shown ? "-exact-tertiary-fill" : "transparent")
-                  image `assets/networks/${t.network}.svg` width=(largeText ? 22 : 16) height=(largeText ? 22 : 16) aria-hidden=true
+                  image `assets/networks/${t.network}.png` width=(largeText ? 22 : 16) height=(largeText ? 22 : 16) aria-hidden=true
                   // At accessibility sizes, keep number labels and use the logo alone for other networks.
                   if not largeText or t.numberLabel != ""
                     text (t.numberLabel != "" ? t.numberLabel : networkName(t.network)) font="-exact-footnote" font-size="min(-exact-footnote, 17px)" font-weight=(t.id == shown ? 600 : 400)
@@ -188,4 +188,4 @@ component ComposerNetwork
   view
     row align-items="center" flex-shrink=0 margin="0 8px 13px 0" aria-hidden=true testId="composer-network"
       text "M" font="-exact-body" width=0 overflow="hidden" visibility="hidden"
-      image `assets/networks/${network}.svg` width=20 height=20
+      image `assets/networks/${network}.png` width=20 height=20

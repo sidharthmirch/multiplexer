@@ -102,7 +102,7 @@ component MergeSheet
             for c in chosen key=c.id
               button role="radio" aria-checked=(c.id == defaultRoom) press=chooseDefault(c.id) testId=`merge-default-${c.id}`
                 display="flex" flex-direction="row" align-items="center" gap=10
-                image `assets/networks/${c.network}.svg` width=22 height=22 aria-hidden=true
+                image `assets/networks/${c.network}.png` width=22 height=22 aria-hidden=true
                 text `${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}: ${c.name}` flex=1 min-width=0 line-clamp=2
                 if c.id == defaultRoom
                   image "symbol:checkmark" color="AccentColor" aria-hidden=true
@@ -165,7 +165,7 @@ component EditMergeSheet
           for c in chats key=c.id
             button role="radio" aria-checked=(c.id == defaultRoom) press=chooseDefault(c.id) testId=`edit-merge-default-${c.id}`
               display="flex" flex-direction="row" align-items="center" gap=10
-              image `assets/networks/${c.network}.svg` width=22 height=22 aria-hidden=true
+              image `assets/networks/${c.network}.png` width=22 height=22 aria-hidden=true
               text `${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}: ${c.name}` flex=1 min-width=0 line-clamp=2
               if c.id == defaultRoom
                 image "symbol:checkmark" color="AccentColor" aria-hidden=true

@@ -1,5 +1,5 @@
 // a chat's network as a small logo on the bottom right corner of its picture, as Beeper shows
-// it. The logos are assets/networks/<network>.svg (their sources: assets/networks/SOURCES.md).
+// it. The logos are assets/networks/<network>.png (their sources: assets/networks/SOURCES.md).
 
 // a network's name, as the filter sheet shows it and VoiceOver says it.
 fn networkName(network: string): string = network == "whatsapp" ? "WhatsApp" : (network == "instagram" ? "Instagram"
@@ -15,7 +15,7 @@ component NetworkBadge
   view
     view position="absolute" right=-2 bottom=-2 padding=1.5 border-radius=5 background-color="-exact-background" display="flex"
       testId=identifier
-      image `assets/networks/${network}.svg` width=15 height=15 aria-label=networkName(network)
+      image `assets/networks/${network}.png` width=15 height=15 aria-label=networkName(network)
 
 // a merged chat's networks (Merge Chats): each one's logo side by side, at the picture's corner.
 component NetworkBadges
@@ -26,4 +26,4 @@ component NetworkBadges
     row position="absolute" right=-6 bottom=-2 gap=1 padding=1.5 border-radius=5 background-color="-exact-background"
       testId=identifier
       for n in networks key=n
-        image `assets/networks/${n}.svg` width=15 height=15 aria-label=networkName(n)
+        image `assets/networks/${n}.png` width=15 height=15 aria-label=networkName(n)

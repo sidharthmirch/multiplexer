@@ -148,7 +148,7 @@ component BottomBar
           else if network == ""
             image "symbol:icon.tray" font-size="min(-exact-title3, 24px)" color="-exact-label"
           else
-            image `assets/networks/${network}.svg` width=19 height=19 aria-hidden=true
+            image `assets/networks/${network}.png` width=19 height=19 aria-hidden=true
         button appearance="none" press=archive flex=1 min-width=0 height=34 border-radius=6
           display="flex" align-items="center" justify-content="center" background-color=(inArchive ? "-exact-secondary-fill" : "transparent")
           aria-label="Archive" aria-selected=inArchive title="Archive" testId="archive"
@@ -194,7 +194,7 @@ component BottomBar
               else if network == ""
                 image "symbol:icon.tray" font-size=symbolSize color="-exact-label"
               else
-                image `assets/networks/${network}.svg` width=(symbolSize + 4) height=(symbolSize + 4) aria-hidden=true
+                image `assets/networks/${network}.png` width=(symbolSize + 4) height=(symbolSize + 4) aria-hidden=true
             button appearance="none" press=archive aria-label="Archive" aria-selected=inArchive testId="archive"
               min-width=68 height=44 border-radius=22 background-color=(inArchive ? "-exact-tertiary-fill" : "transparent")
               display="flex" align-items="center" justify-content="center"

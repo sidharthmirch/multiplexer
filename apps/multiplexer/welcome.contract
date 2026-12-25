@@ -22,7 +22,7 @@ component Welcome
               text "All your chats in one inbox." font="-exact-title3" color="-exact-secondary-label" text-align="center"
             row gap=14 justify-content="center" flex-wrap="wrap"
               for network in networks key=network
-                image `assets/networks/${network}.svg` width=30 height=30 aria-label=networkName(network)
+                image `assets/networks/${network}.png` width=30 height=30 aria-label=networkName(network)
           column gap=12 align-items="stretch"
             button appearance="none" press=signIn backgroundMaterial="glass" -exact-tint-color=appearance.bubble -exact-press-opacity=1
               min-height=54 border-radius=28 display="flex" align-items="center" justify-content="center" padding="12px 16px" box-sizing="border-box" testId="open-login"
