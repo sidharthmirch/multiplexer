@@ -89,6 +89,8 @@ component ScheduledScreen
     route: string
     messages: ScheduledItem[]
     loaded: bool
+    loadFailed: bool
+    retry: action
     busy: bool
     refused: string
     now: number
@@ -104,13 +106,18 @@ component ScheduledScreen
         button id="back" press=close aria-label="Back" testId="scheduled-back"
           image "symbol:back"
         text "Send Later" role="heading" aria-level=1
-      if messages.length == 0
+      if loadFailed
+        column flex-grow=(messages.length == 0 ? 1 : 0) flex-shrink=0 justify-content="center" align-items="center" gap=12 padding=24 text-align="center"
+          text "Couldn’t load scheduled messages." color="-exact-secondary-label" role="alert" testId="scheduled-load-error"
+          button press=retry buttonStyle="bordered" testId="scheduled-retry"
+            text "Retry"
+      else if messages.length == 0
         if loaded
           EmptyLater()
         else
           column flex=1 justify-content="center" align-items="center"
             progress aria-label="Loading scheduled messages" testId="scheduled-loading"
-      else
+      if messages.length > 0
         // each row's menu, beside the list: a popover inside a section would be its cells.
         for m in messages key=m.id
           column id=`scheduled-menu-${m.id}` popover="auto" role="menu"

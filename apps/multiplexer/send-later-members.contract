@@ -35,6 +35,7 @@ members Multiplexer
     and sendViaChoices.length > 0)
   derive canHoldSend = canLater or canSendVia
   derive scheduledShown = scheduledList.owner == session.userId ? scheduledList.messages : []
+  derive scheduledLoadFailed = failed(scheduledList) and not pending(scheduledList)
   derive openScheduled = scheduledShown.filter(m => m.room == openRoom)
   derive laterSaving = pending(scheduledSend) or pending(rescheduled)
   // Monday's choice would be tomorrow's on a Sunday.
@@ -121,6 +122,8 @@ members Multiplexer
   action openScheduledList
     laterRefused = ""
     nav = go(nav, path("scheduled"))
+  action retryScheduled
+    refresh scheduledList
   action sendScheduledNow(id: string)
     observe("schedule.change.requested")
     send scheduledChanged = changeScheduled(id, "send")

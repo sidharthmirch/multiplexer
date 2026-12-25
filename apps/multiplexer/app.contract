@@ -1968,7 +1968,7 @@ component Multiplexer
             saving=pending(labelAssigned), problem=labelAssignError, toggle=toggleLabel, create=newLabel, close=closeLabelPicker)
         // Send Later's list, and its time sheet for the composer's text or a waiting message.
         if e.name == "scheduled"
-          ScheduledScreen(route=`${e.id}`, messages=scheduledShown, loaded=(scheduledList.owner == session.userId),
+          ScheduledScreen(route=`${e.id}`, messages=scheduledShown, loaded=(scheduledList.owner == session.userId), loadFailed=scheduledLoadFailed, retry=retryScheduled,
             busy=pending(scheduledChanged), refused=laterRefused, now=shown, offset=time.utcOffset, close=back,
             sendNow=sendScheduledNow, change=changeLaterTime, cancel=cancelScheduled)
         if e.name == "newSpace"

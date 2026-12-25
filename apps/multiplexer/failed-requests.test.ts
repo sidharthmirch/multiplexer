@@ -312,3 +312,13 @@ test('Requests that could not load offer Retry instead of spinning', () => {
   app.resource('requestList', { failed: true, pending: true });
   expect(app.read('requestsLoadFailed')).toBe(false);
 });
+
+test('Send Later that could not load offers Retry instead of spinning', () => {
+  const app = contract({ session: { userId: '@test1:example.org' } });
+  app.resource('scheduledList', { failed: true });
+  expect(app.read('scheduledLoadFailed')).toBe(true);
+  app.act('retryScheduled');
+  expect(app.refreshed).toEqual(['scheduledList']);
+  app.resource('scheduledList', { failed: true, pending: true });
+  expect(app.read('scheduledLoadFailed')).toBe(false);
+});
