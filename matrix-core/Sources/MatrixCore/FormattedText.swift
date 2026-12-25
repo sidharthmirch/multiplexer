@@ -30,10 +30,11 @@ enum FormattedText {
         return text.isEmpty ? caption : text
     }
 
+    /// the reply fallback quotes the answered message; the bubble shows its own quote.
+    static func withoutReplyFallback(_ html: String) -> String { replace(html, Pattern.reply) { _ in "" } }
+
     static func plain(html: String) -> String {
-        var s = html
-        // the reply fallback quotes the answered message; the bubble shows its own quote.
-        s = replace(s, Pattern.reply) { _ in "" }
+        var s = withoutReplyFallback(html)
         // a code block keeps its own lines and spaces: set aside here, put back at the end.
         var code: [String] = []
         s = replace(s, Pattern.codeBlock) { m in
@@ -105,7 +106,7 @@ enum FormattedText {
 
     private static func strip(_ s: String) -> String { replace(s, Pattern.tag) { _ in "" } }
 
-    private static func decode(_ s: String) -> String {
+    static func decode(_ s: String) -> String {
         guard s.contains("&") else { return s }
         let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{00A0}"]
         return replace(s, Pattern.entity) { m in

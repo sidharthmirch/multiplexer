@@ -172,6 +172,8 @@ type MessagesAnswer = {
     isEdited: boolean; senderPicture: string;
     // deleted for everyone (body ""); your own text message, which an edit can change.
     isDeleted: boolean; isEditable: boolean;
+    // what an edit starts from (a formatted message's Markdown), and whether that leaves formatting out.
+    editText?: string; editLosesFormatting?: boolean;
     // empty when the message answers none.
     reply: { senderName?: string; body?: string; isOwn?: boolean; event?: string };
     // empty when the message is no file message.
@@ -492,7 +494,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
     ...link, card: cards.get(link.previewUrl) ?? noCard,
     waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
-    isDeleted: m.isDeleted, isEditable: m.isEditable,
+    isDeleted: m.isDeleted, isEditable: m.isEditable, editText: m.editText ?? m.body, editLosesFormatting: m.editLosesFormatting ?? false,
     editUntil: editUntil(network, m.time, limits?.edit), deleteUntil: deleteUntil(network, m.time, limits?.delete),
     replyOwn: m.reply.isOwn ?? false,
     hasReply: (m.reply.body ?? '') !== '',

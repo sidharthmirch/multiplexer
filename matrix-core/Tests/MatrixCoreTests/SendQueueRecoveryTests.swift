@@ -137,6 +137,19 @@ final class SendQueueRecoveryTests: XCTestCase {
         XCTAssertFalse(received.contains { $0.contains("edited") })
     }
 
+    /// what Edit puts in the composer for a formatted message, with a word added, keeps the formatting.
+    func testEditingAFormattedMessageKeepsItsFormatting() async throws {
+        let (account, room, _) = try await openRoom()
+        try await account.sendAndWait(roomId: room, text: "**bold3** and _it3_")
+        let sent = try await account.messages(roomId: room, limit: 20)
+        let message = try XCTUnwrap(sent.first { $0.body == "bold3 and it3" })
+        XCTAssertEqual(message.editText, "**bold3** and *it3*")
+        try await account.edit(roomId: room, messageId: message.id, text: message.editText + " more")
+        try await waitUntil { try await serverContents(account, room).count == 2 }
+        let edited = try await serverContents(account, room)[1]
+        XCTAssertEqual(edited["formatted_body"] as? String, "<strong>bold3</strong> and <em>it3</em> more")
+    }
+
     private func refusedEdit(_ account: MatrixAccount, _ room: String, _ text: String) async throws -> RefusedEdit {
         var found: RefusedEdit?
         try await waitUntil {

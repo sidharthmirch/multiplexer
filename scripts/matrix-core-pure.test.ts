@@ -52,14 +52,14 @@ struct FormattedBody {
     var body: String
 }
 `);
-    sources.push(formattedText, addressBook, join(core, 'Sources/MatrixCore/RoomName.swift'));
+    sources.push(formattedText, addressBook, join(core, 'Sources/MatrixCore/EditableText.swift'), join(core, 'Sources/MatrixCore/RoomName.swift'));
     const compile = Bun.spawnSync([...swiftc, '-D', 'MATRIX_CORE_PURE_TESTS', '-module-name', 'MatrixCore',
       '-emit-module', '-emit-library', '-enable-testing', ...sources, '-o', join(directory, 'libMatrixCore.dylib')]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
 
     const runner = join(directory, 'main.swift');
     const suites = ['InboxStateTests', 'GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests', 'RoomKindsTests',
-      'PeopleSearchTests', 'LabelSnapshotTests', 'FormattedTextTests'];
+      'PeopleSearchTests', 'LabelSnapshotTests', 'FormattedTextTests', 'EditableTextTests'];
     writeFileSync(runner, `
 import XCTest
 

@@ -1879,6 +1879,11 @@ extension Message {
         self.audio = audio
         uploadProgress = uploaded
         isEditable = Message.isEditable(event, message)
+        guard isEditable else { return }
+        editText = body
+        if case .text(let content) = message.msgType, let formatted = content.formatted, case .html = formatted.format {
+            if let markdown = EditableText.markdown(html: formatted.body) { editText = markdown } else { editLosesFormatting = true }
+        }
     }
 }
 

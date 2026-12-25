@@ -58,6 +58,10 @@ public struct Message: Equatable, Sendable {
     public var isDeleted: Bool = false
     /// Your own text message, which `MatrixAccount.edit` can change.
     public var isEditable: Bool = false
+    /// What an edit starts from: `body`, or a formatted message's Markdown, which sends its formatting again.
+    public var editText: String = ""
+    /// The message has formatting that Markdown cannot say, so an edit starts from its plain words and drops it.
+    public var editLosesFormatting: Bool = false
     /// The message this one answers; nil when it answers none.
     public var reply: QuotedMessage?
     /// Each emoji someone reacted with, in the order the first reaction came.

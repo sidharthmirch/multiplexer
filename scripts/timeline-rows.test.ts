@@ -429,7 +429,7 @@ test('a chat window has the messages that converting the whole timeline gives', 
       reference,
       checks,
     ].join('\n'));
-    const sources = ['MatrixCore', 'TimelineRows', 'SendEchoes', 'MessageWindow', 'FormattedText', 'TimelineJump'].map(name => join(core, `${name}.swift`));
+    const sources = ['MatrixCore', 'TimelineRows', 'SendEchoes', 'MessageWindow', 'FormattedText', 'EditableText', 'TimelineJump'].map(name => join(core, `${name}.swift`));
     const build = Bun.spawnSync(['swiftc', '-O', '-swift-version', '5', '-parse-as-library', fixture, ...sources, '-o', binary]);
     if (build.exitCode !== 0) throw new Error(build.stderr.toString());
     const run = Bun.spawnSync([binary], { timeout: 60_000 });

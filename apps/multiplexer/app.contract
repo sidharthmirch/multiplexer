@@ -114,7 +114,8 @@ shape RoomList
 // "Delivered", "Seen" or "Seen by Ana, Ben" ("" for none); statusTime: when a direct chat's other
 // person saw it, or 0; ticks: the marks before your own status (0 none, 1 sent, 2 delivered, 3 read).
 // isDeleted: deleted for everyone, so it has no text, picture or file (no balloon). isEditable:
-// your own text message, which an edit can change. editUntil, deleteUntil: when its network stops
+// your own text message, which an edit can change. editText: what the edit starts from, a formatted
+// message's Markdown; editLosesFormatting: Markdown cannot say its formatting, so an edit drops it. editUntil, deleteUntil: when its network stops
 // taking an edit or a delete for everyone (0: no limit). A voice message or an audio file (isAudio) has its
 // length in seconds and its waveform's bars, each from 0 to 1.
 shape Message
@@ -144,6 +145,8 @@ shape Message
   isEdited: bool
   isDeleted: bool
   isEditable: bool
+  editText: string
+  editLosesFormatting: bool
   editUntil: number
   deleteUntil: number
   hasReply: bool
@@ -655,6 +658,8 @@ component Multiplexer
   // network still takes them.
   derive heldMessage = first(thread.messages.filter(m => m.id == held))
   derive heldText = match heldMessage { case some(m) => m.body, case none => "" }
+  derive heldEditText = match heldMessage { case some(m) => m.editText, case none => "" }
+  derive editLoses = editing != "" and thread.messages.filter(m => m.id == editing and m.editLosesFormatting).length > 0
   derive heldCanForward = match heldMessage { case some(m) => m.state == "sent" and not m.isSticker, case none => false }
   derive heldCanShare = heldKind != "sticker"
   derive heldCanCopy = heldKind == "photo" or heldText != ""
@@ -1506,8 +1511,8 @@ component Multiplexer
   action startEdit
     if composerReady
       editing = held
-      editText = heldText
-      editOld = heldText
+      editText = heldEditText
+      editOld = heldEditText
       revealing = held
       held = ""
       panel = false
@@ -2671,7 +2676,7 @@ component Multiplexer
                     text "Retry"
               // an edit's bar takes the reply bar's place, in its look; the reply waits with the draft.
               if editing != ""
-                ComposerNote(title="Editing", body=editOld, cancel=cancelEdit, cancelLabel="Cancel Editing", locked=false,
+                ComposerNote(title=(editLoses ? "Editing. Saving removes its formatting." : "Editing"), body=editOld, cancel=cancelEdit, cancelLabel="Cancel Editing", locked=false,
                   identifier="edit-bar", cancelIdentifier="cancel-edit")
               else if replying
                 ReplyFocus(shiftX=replyX, shiftY=replyY, phase=replyPhase, reduced=viewport.prefersReducedMotion)

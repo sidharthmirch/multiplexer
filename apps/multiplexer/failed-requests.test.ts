@@ -470,7 +470,7 @@ test('unpicking a chat with the merge name cleared takes the first chat still pi
 });
 
 function editingChat() {
-  const app = contract(chat({ held: 'm1', heldText: 'Original', thread: { messages: [] }, replyRoom: '', composerFocus: false }));
+  const app = contract(chat({ held: 'm1', heldEditText: 'Original', thread: { messages: [] }, replyRoom: '', composerFocus: false }));
   app.act('startEdit');
   app.act('editDraft', ' Revised ');
   app.act('post');
@@ -497,7 +497,7 @@ test('a late failure offers the failed edit for copying without disturbing a new
     const app = editingChat();
     if (change === 'switch') app.set({ openRoom: '!b' });
     if (change === 'edit') {
-      app.set({ held: 'm2', heldText: 'Second' });
+      app.set({ held: 'm2', heldEditText: 'Second' });
       app.act('startEdit');
     }
     if (change === 'draft') app.set({ composer: { ...chat().composer, text: 'A new draft' } });
@@ -508,6 +508,24 @@ test('a late failure offers the failed edit for copying without disturbing a new
     expect(app.read('composer')).toEqual(before);
     app.act('copyRefusedEdit');
     expect(app.calls).toContainEqual(['copyText', ' Revised ']);
+  }
+});
+
+test('editing a formatted message starts from its Markdown, and says when saving drops the formatting', () => {
+  const message = (more: object) => ({ id: 'm1', body: 'bold3', editText: 'bold3', editLosesFormatting: false, editUntil: 0, ...more });
+  for (const [row, text, loses] of [[message({ editText: '**bold3**' }), '**bold3**', false], [message({ editLosesFormatting: true }), 'bold3', true], [message({}), 'bold3', false]] as const) {
+    const app = contract(chat({ held: 'm1', thread: { messages: [row] }, replyRoom: '', composerFocus: false }));
+    app.act('startEdit');
+    expect([app.read('editText'), app.read('editLoses')]).toEqual([text, loses]);
+    // nothing changed, so nothing goes, and the formatting stays.
+    app.act('post');
+    expect(app.sends).toEqual([]);
+    app.act('startEdit');
+    app.set({ held: 'm1' });
+    app.act('startEdit');
+    app.act('editDraft', `${text} now`);
+    app.act('post');
+    expect(app.sends.at(-1)).toMatchObject({ mutation: 'edited', args: ['!a', 'm1', `${text} now`] });
   }
 });
 
