@@ -178,16 +178,32 @@ final class MatrixAccount: @unchecked Sendable {
             do { try await account.startSync(timeout: -1); fatalError("unexpected success") }
             catch MatrixCoreError.timedOut("the first sync") where outcome == .timeout {}
             catch MatrixCoreError.listFailed where outcome == .listFailure {}
-            failed.checkStopped()
+            // A timeout ends this wait. The same sync can answer before the next caller arrives.
+            if outcome == .timeout {
+                precondition(failed.stops == 0 && failed.watched, "discarded a slow first sync")
+                failed.answer(.running)
+            } else { failed.checkStopped() }
             account.checkClean()
             async let first: Void = account.startSync(timeout: 1)
             async let second: Void = account.startSync(timeout: 1)
             _ = try await (first, second)
             try await account.startSync(timeout: 1)
-            precondition(account.client.attempts == 2)
-            try await account.checkLive(ready)
+            precondition(account.client.attempts == (outcome == .timeout ? 1 : 2))
+            let installed = outcome == .timeout ? failed : ready
+            try await account.checkLive(installed)
             try await account.signOut()
-            ready.checkStopped()
+            installed.checkStopped()
+        }
+        for revoked in [false, true] {
+            let account = MatrixAccount(), slow = SyncService(.timeout)
+            account.client.services = [slow]
+            do { try await account.startSync(timeout: -1); fatalError() }
+            catch MatrixCoreError.timedOut("the first sync") {}
+            if revoked {
+                await account.stopSync()
+                do { try await account.startSync(timeout: 1); fatalError() } catch MatrixCoreError.loginEnded {}
+            } else { try await account.signOut() }
+            slow.checkStopped()
         }
         // the first answer's chats show without the next ones, in the service's order. An account whose
         // rules need more than that answer still waits.
