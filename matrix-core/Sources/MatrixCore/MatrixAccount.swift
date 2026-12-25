@@ -1377,7 +1377,11 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         case .popBack: if !items.isEmpty { items.removeLast() }
         case .insert(let index, _): items.insert(values.removeFirst(), at: Int(index))
         case .set(let index, _): items[Int(index)] = values.removeFirst()
-        case .remove(let index): items.remove(at: Int(index))
+        case .remove(let index):
+            // the sdk clears a timeline that holds an unsent message row by row, to keep that message.
+            if items.remove(at: Int(index)).event?.isRemote == true, !items.contains(where: { $0.event?.isRemote == true }) {
+                resets += 1
+            }
         case .truncate(let length): items = Array(items.prefix(Int(length)))
         case .reset:
             items = values

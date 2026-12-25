@@ -138,6 +138,22 @@ final class OlderMessagesTests: XCTestCase {
         XCTAssertEqual(shown(live), Array(shown(live)[0]...70))
     }
 
+    func testATimelineClearedAroundAFailedSendPagesBackAgain() async throws {
+        let (live, pages) = open(loaded: 1...5, showing: 20, older: 1...35)
+        // the chat reached its first message, and a send failed.
+        live.items.onUpdate(diff: [.pushBack(value: Row(unsent: 99))])
+        pages.hold = true
+        try await live.showOlder(20)
+        XCTAssertTrue(live.atStart)
+        pages.hold = false
+        // the sdk clears a timeline that holds an unsent message row by row, then adds the newest one.
+        live.items.onUpdate(diff: (0..<5).map { _ in .remove(index: 0) } + [.insert(index: 0, value: Row(36))])
+        XCTAssertFalse(live.atStart)
+        try await live.showOlder(20)
+        XCTAssertEqual(pages.asked, 2)
+        XCTAssertGreaterThan(shown(live).count, 20)
+    }
+
     func testMessagesUpToTheDeleteStayHidden() async throws {
         let (live, pages) = open(loaded: 1...70, showing: 20)
         live.items.since = 40
@@ -168,6 +184,8 @@ private final class Pages: Timeline, @unchecked Sendable {
     private let reachesStart: Bool
     private var failLeft: Int
     private(set) var asked = 0
+    /// Answers without the older page, which stays for a later ask.
+    var hold = false
 
     init(_ items: TimelineItems, _ older: ClosedRange<Int>?, reachesStart: Bool = true, failCount: Int = 0) {
         self.items = items
@@ -182,7 +200,7 @@ private final class Pages: Timeline, @unchecked Sendable {
     override func paginateBackwards(numEvents: UInt16) async throws -> Bool {
         asked += 1
         if failLeft > 0 { failLeft -= 1; throw PageError.offline }
-        guard let page = older else { return reachesStart }
+        guard !hold, let page = older else { return reachesStart }
         older = nil
         Task { [items] in
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -199,10 +217,16 @@ private final class Handle: TaskHandle, @unchecked Sendable {
 /// Message `number`, sent at that time.
 private final class Row: TimelineItem, @unchecked Sendable {
     private let number: Int
+    private var isRemote = true
 
     init(_ number: Int) {
         self.number = number
         super.init(noHandle: .init())
+    }
+
+    convenience init(unsent number: Int) {
+        self.init(number)
+        isRemote = false
     }
 
     required init(unsafeFromHandle handle: UInt64) { fatalError("not a real item") }
@@ -217,7 +241,7 @@ private final class Row: TimelineItem, @unchecked Sendable {
     override func asEvent() -> EventTimelineItem? {
         let text = MessageContent(msgType: .text(content: .init(body: "\(number)", formatted: nil)), body: "\(number)", isEdited: false, mentions: nil)
         return EventTimelineItem(
-            isRemote: true, eventOrTransactionId: .eventId(eventId: "$\(number)"), sender: "@them:example.org", senderProfile: .pending,
+            isRemote: isRemote, eventOrTransactionId: isRemote ? .eventId(eventId: "$\(number)") : .transactionId(transactionId: "\(number)"), sender: "@them:example.org", senderProfile: .pending,
             forwarder: nil, forwarderProfile: nil, isOwn: false, isEditable: false,
             content: .msgLike(content: .init(kind: .message(content: text), inReplyTo: nil, threadRoot: nil, threadSummary: nil)),
             reactions: [], eventTypeRaw: "m.room.message", timestamp: UInt64(number), localSendState: nil, editSendState: nil,

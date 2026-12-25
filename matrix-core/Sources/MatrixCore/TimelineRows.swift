@@ -16,6 +16,8 @@ final class LoadedItem: Sendable {
         let timestamp: UInt64
         /// "" while the server does not have it.
         let eventId: String
+        /// It came from the server, unlike an echo of a send.
+        let isRemote: Bool
         /// The chat shows it as a message (`Message.init` gives one).
         let isMessage: Bool
         /// It can be unread: a message that is not deleted.
@@ -33,6 +35,7 @@ final class LoadedItem: Sendable {
             if case .ready(let name?, _, _, _, _) = event.senderProfile { senderName = name } else { senderName = nil }
             timestamp = event.timestamp
             if case .eventId(let id) = event.eventOrTransactionId { eventId = id } else { eventId = "" }
+            isRemote = event.isRemote
             receipts = event.readReceipts
             var isMessage = false, canBeUnread = false, quotes = false, isUnsent = false
             var quote: EmbeddedEventDetails?
