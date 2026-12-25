@@ -2158,7 +2158,7 @@ component Multiplexer
               problem=failed(video), retry=retryVideo)
         // the chat's info page (info.contract), full screen, zoomed out of the chat bar's picture and name.
         if e.name == "info"
-          InfoPage(addToSpace=openAddToSpace(openRoom), route=`${e.id}`, info=infoShown, loaded=infoLoaded, members=chatMembers.members, total=chatMembers.total,
+          InfoPage(addToSpace=openAddToSpace(openChatId), route=`${e.id}`, info=infoShown, loaded=infoLoaded, members=chatMembers.members, total=chatMembers.total,
             viewPicture=viewPicture, copiedField=copiedField, copyField=copyField, mediaFailed=failed(chatMedia), retryMedia=retryMedia,
             media=chatMedia.items, mediaLoaded=(chatMedia.room == openRoom), moreMedia=allMedia, pinned=openPinned, archived=openArchived, lowPriority=openLowPriority,
             muted=openMuted, unread=(openChatUnread > 0), close=closeInfo, archive=archiveOpen, moveLowPriority=lowPriorityOpen,

@@ -109,3 +109,11 @@ test('Info offers and sends the read change for the whole merge', () => {
   }
   expect(run(tab, tab, 'merge:m', change)).toEqual([false, ['merge:m', 'unread'], 0]);
 });
+
+test('Info adds the merged chat or the standalone room to a space', () => {
+  const press = app.match(/InfoPage\(addToSpace=([^,]+)/)![1];
+  const run = new Function('openRoom', 'openChatId', 'openAddToSpace', 'return ' + press);
+  const choose = (id: string) => id;
+  expect(run('!tab', 'merge:m', choose)).toBe('merge:m');
+  expect(run('!single', '!single', choose)).toBe('!single');
+});
