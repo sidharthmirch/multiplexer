@@ -2590,18 +2590,18 @@ component Multiplexer
                     opacity=(recording != "idle" ? 0 : 1) height=(recording != "idle" ? 0 : "auto") overflow="hidden"
                     pointer-events=(recording != "idle" ? "none" : "auto") aria-hidden=(recording != "idle")
                     // the network's logo only while the field is empty, as Beeper's: typing takes its room.
-                    if openNetwork != "matrix" and not viewport.accessibilityTextSize and recording == "idle" and voiceOffered
+                    if sendNetwork != "matrix" and not viewport.accessibilityTextSize and recording == "idle" and voiceOffered
                       view flex-shrink=0 -exact-exit-animation="logoOut 150ms ease-in both"
-                        ComposerNetwork(network=openNetwork)
+                        ComposerNetwork(network=sendNetwork)
                     if composerSurface.desktop
                       textarea id="composer" key=composeKey paste=composerPaste appearance="none" outline="none" disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
-                        placeholder=composerPlaceholder(openNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize)
-                        aria-label=replyPlaceholder(openNetwork) testId="composer" flex=1 min-width=0 padding="13px 0"
+                        placeholder=composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize)
+                        aria-label=replyPlaceholder(sendNetwork) testId="composer" flex=1 min-width=0 padding="13px 0"
                         border="none" background-color="transparent" line-height=1.25
                     else
                       textarea id="composer" key=composeKey paste=composerPaste disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
-                        placeholder=(replying and composer.attachments.length == 0 ? "Reply" : composerPlaceholder(openNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
-                        aria-label=(replying ? (thread.group ? `Replying to ${composer.replyName}` : "Reply") : replyPlaceholder(openNetwork)) testId="composer" flex=1 min-width=0 padding="13px 0"
+                        placeholder=(replying and composer.attachments.length == 0 ? "Reply" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
+                        aria-label=(replying ? (thread.group ? `Replying to ${composer.replyName}` : "Reply") : replyPlaceholder(sendNetwork)) testId="composer" flex=1 min-width=0 padding="13px 0"
                         border="none" background-color="transparent" line-height=1.25
                   // Send (or an edit's checkmark): the accent's liquid glass (a tinted glass view), 32
                   // points, 8 from the field's end and bottom, over the field's right padding. It floats:

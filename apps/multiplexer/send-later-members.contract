@@ -19,6 +19,8 @@ members Multiplexer
   derive replyRoom = match openMerge { case some(m) => (m.mergeAlways and m.mergeDefault != "" and m.mergeDefault != openRoom ? m.mergeDefault : ""), case none => "" }
   derive replyVia = first(sendViaChoices.filter(c => c.id == replyRoom))
   derive replyLabel = match replyVia { case some(c) => c.label, case none => "" }
+  // the network Send uses, which the field names; a reply and an edit stay in the open room.
+  derive sendNetwork = editing == "" and composer.replyTo == "" ? (match replyVia { case some(c) => c.network, case none => openNetwork }) : openNetwork
   derive sendViaTargetIds = sendViaChoices.map(c => c.id)
   mutation scheduledSend as shape Scheduled refreshes scheduledList then afterSend
   mutation rescheduled as shape Scheduled refreshes scheduledList then afterMove

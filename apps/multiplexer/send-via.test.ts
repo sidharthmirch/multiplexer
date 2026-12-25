@@ -654,3 +654,23 @@ test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments 
   expect(scope.unsaved).toBe('!wa');
   expect(modals).toEqual(['send-via-refused']);
 });
+
+test('the field names the network that Send uses, with Always Reply on Default Network too', () => {
+  const field = appContract.slice(appContract.indexOf('ComposerRow(ready=composerReady'));
+  const shown = field.match(/ComposerNetwork\(network=(\w+)\)/)![1]!;
+  const named = [...field.matchAll(/omposerPlaceholder\((\w+),|replyPlaceholder\((\w+)\)/g)].map(m => m[1] ?? m[2]);
+  const network = (state: Record<string, unknown>, name: string) => {
+    const scope = { openNetwork: 'whatsapp', none: undefined, replyVia: undefined, editing: '', composer: { replyTo: '' }, ...state };
+    const expr = name === 'openNetwork' ? name : toJsExpr(deriveExpr(sendLaterMembers, name))
+      .replace(/match (\w+) \{ case some\(c\) => \(?c\.network\)?, case none => openNetwork \}/g, '($1?.network ?? openNetwork)');
+    return new Function('s', `with (s) { return (${expr}); }`)(scope);
+  };
+  const signal = { replyVia: { id: '!sig', network: 'signal', label: 'Signal' } };
+  expect(named.length).toBe(4);
+  for (const name of [shown, ...named] as string[]) {
+    expect(network({}, name)).toBe('whatsapp');
+    expect(network(signal, name)).toBe('signal');
+    expect(network({ ...signal, editing: 'm1' }, name)).toBe('whatsapp');
+    expect(network({ ...signal, composer: { replyTo: '$e' } }, name)).toBe('whatsapp');
+  }
+});
