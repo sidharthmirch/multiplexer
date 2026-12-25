@@ -3,6 +3,7 @@ import Foundation
 import MatrixRustSDK
 #endif
 
+#if !MATRIX_CORE_PURE_TESTS
 /// A chat's long-press actions: mark unread, mute, Low Priority, Archive and Delete (from this
 /// app only). How each is kept on the server, and why: `matrix-core/NOTES.md`, "A chat's actions".
 extension MatrixAccount {
@@ -194,24 +195,11 @@ extension MatrixAccount {
             }
         }
         let marks = await chatMarks()
-        var returned = false
-        var folded: [String: RoomSummary] = [:]
         for i in rooms.indices where rooms[i].mergeRooms.isEmpty {
             rooms[i].isMuted = chats.value(.muted, of: rooms[i].id, onServer: quiet.contains(rooms[i].id))
-            rooms[i].fillMarks(marks)
-            if rooms[i].foldedInto != nil { folded[rooms[i].id] = rooms[i] }
-            if rooms[i].isMuted, let ts = marks.archived[rooms[i].id], !rooms[i].isArchived, rooms[i].lastTimestamp > ts { returned = true }
         }
-        // Merged rows inherit marks from the newest member, as in MergeStore.fold.
-        for i in rooms.indices where !rooms[i].mergeRooms.isEmpty {
-            let members = rooms[i].mergeRooms.compactMap { folded[$0.id] }
-            guard let lead = members.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else { continue }
-            rooms[i].isMuted = members.allSatisfy(\.isMuted)
-            rooms[i].isArchived = lead.isArchived
-            rooms[i].isHidden = lead.isHidden
-        }
-        // our own message brought a muted chat back: its mark goes, so the next message from
-        // someone else does not archive it again.
+        let returned = marks.apply(to: &rooms)
+        // Clear returned chats' marks before a later mute can revive them.
         if returned, chats.startDropping() {
             Task {
                 try? await self.changeMarks { _ in }
@@ -311,6 +299,10 @@ extension RoomSummary {
         isMarkedUnread = chats.value(.markedUnread, of: id, onServer: info.isMarkedUnread)
     }
 
+}
+#endif
+
+extension RoomSummary {
     /// Archived until a newer message (a muted chat stays), deleted until a newer message.
     mutating func fillMarks(_ marks: ChatMarks) {
         isArchived = marks.archived[id].map { lastTimestamp <= $0 || (isMuted && !lastIsOwn) } ?? false
@@ -364,6 +356,26 @@ struct ChatMarks: Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Apply marks after mute resolution and report whether archive cleanup is needed.
+    func apply(to rooms: inout [RoomSummary]) -> Bool {
+        var returned = false
+        var folded: [String: RoomSummary] = [:]
+        for i in rooms.indices where rooms[i].mergeRooms.isEmpty {
+            rooms[i].fillMarks(self)
+            if rooms[i].foldedInto != nil { folded[rooms[i].id] = rooms[i] }
+            if archived[rooms[i].id] != nil && !rooms[i].isArchived { returned = true }
+        }
+        // Merged rows inherit marks from the newest member, as in MergeStore.fold.
+        for i in rooms.indices where !rooms[i].mergeRooms.isEmpty {
+            let members = rooms[i].mergeRooms.compactMap { folded[$0.id] }
+            guard let lead = members.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else { continue }
+            rooms[i].isMuted = members.allSatisfy(\.isMuted)
+            rooms[i].isArchived = lead.isArchived
+            rooms[i].isHidden = lead.isHidden
+        }
+        return returned
+    }
+
     /// Drops the marks of chats a newer message brought back (a muted chat's only by our own); a
     /// chat not in `rooms` keeps its mark. A delete's cut stays.
     mutating func dropReturned(_ rooms: [RoomSummary]) {
@@ -376,6 +388,7 @@ struct ChatMarks: Equatable, Sendable {
     static func == (a: ChatMarks, b: ChatMarks) -> Bool { a.archived == b.archived && a.hidden == b.hidden && a.cleared == b.cleared }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 /// What this device asked for and the server has not confirmed yet, so the list shows it at once.
 final class ChatStates: @unchecked Sendable {
     enum Field: Hashable { case markedUnread, muted, lowPriority }
@@ -468,3 +481,4 @@ private final class SettingsChanged: NotificationSettingsDelegate, @unchecked Se
 
     func settingsDidChange() { changed() }
 }
+#endif
