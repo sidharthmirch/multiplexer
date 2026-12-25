@@ -117,6 +117,8 @@ public final class MatrixAccount: @unchecked Sendable {
     public static func restore(_ saved: SavedSession, storeDirectory: URL, searchIndexKey: String? = nil,
                                sessionStorage: SessionStorage? = nil) async throws -> MatrixAccount {
         let client = try await builder(storeDirectory, role: .app(searchIndexKey: searchIndexKey), sessionStorage: sessionStorage ?? .memory(saved))
+            // the session names its sync; asking the server again would fail a launch without the network.
+            .slidingSyncVersionBuilder(versionBuilder: .none)
             .homeserverUrl(url: saved.homeserverUrl).build()
         try await client.restoreSession(session: saved.sdkSession)
         return MatrixAccount(client: client, storeDirectory: storeDirectory)
