@@ -64,6 +64,30 @@ test('photos and a caption that did not go wait under a new draft, on disk, and 
   }
 });
 
+test('queueing the first photo after a new draft was saved cannot clear it on disk', async () => {
+  const app = launch();
+  const gifs = [a, b].map(item => ({ ...item, file: { ...item.file, type: 'image/gif' } }));
+  app.write({ text: 'Caption', attachments: gifs });
+  app.act('post');
+  const send = app.sends.find(s => s.mutation === 'sentMedia')!;
+  app.act('editDraft', 'New');
+  app.act('keepDraftNow');
+  let saved = app.sends.find(s => s.source === 'saveDraft')!.args[1];
+  let count = 0;
+  const native = { later: async ({ keepDraft }: { keepDraft: boolean }) => {
+    if (++count === 2) return { ok: false };
+    // SendMedia.swift clears the room draft after each accepted attachment unless asked to keep it.
+    if (!keepDraft) saved = '';
+    return { ok: true };
+  } };
+  const result = await answer('sendMedia', send.args as never, {} as never, {} as never, native as never);
+  expect(result).toMatchObject({ ok: false, queued: 1 });
+  app.answer('sentMedia', result);
+  app.pass(10);
+  expect(app.disk()).toMatchObject([{ text: 'Caption', attachments: gifs.slice(1) }]);
+  expect(saved).toBe('New');
+});
+
 test('a late photo failure saves its caption without taking the other chat’s draft timer', () => {
   const app = launch();
   app.write({ text: 'Caption', attachments: [a] });

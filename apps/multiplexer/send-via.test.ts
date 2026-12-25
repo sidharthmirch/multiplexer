@@ -492,7 +492,7 @@ test('Send Via rejects stale targets, replies, edits and another in-flight Send 
 
   scope.composer = { ...draft, attachments: [file] };
   post();
-  expect(sentMediaCalls).toEqual([['!wa', [file], 'Draft text', '', false]]);
+  expect(sentMediaCalls).toEqual([['!wa', [file], 'Draft text', '', true]]);
 });
 
 test('send sources carry the destination draft flag into native calls and report media refusal', async () => {

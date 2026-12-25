@@ -1150,7 +1150,8 @@ component Multiplexer
           mediaReplyBody = composer.replyBody
           mediaAttachments = composer.attachments
           catchingUp = ""
-          send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, false)
+          // The composer below saves its cleared state. A later upload must not erase a newer draft.
+          send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, true)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           unsaved = openRoom
           tooLarge = ""
