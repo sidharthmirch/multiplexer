@@ -134,6 +134,8 @@ final class MatrixAccount: @unchecked Sendable {
     let accountDataWatch = AccountDataWatch(), search = AccountDataWatch()
     let whoamiPoller = AccountDataWatch()
     func updateBridgeHealthPoller() {}
+    func watchSendQueue() async throws {}
+    func stopSendQueueWatch() {}
     var bridgeHealthForeground = false
     ${section('public func setBridgeHealthForeground', '/// Called with the account lock held.')}
     let newestMessages = AccountDataWatch(), roomKinds = AccountDataWatch()

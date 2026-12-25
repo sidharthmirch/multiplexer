@@ -59,6 +59,13 @@ public final class MatrixAccount: @unchecked Sendable {
     private var syncConnection: TaskHandle?
     /// Listens for the server ending this login.
     private var loginWatch: TaskHandle?
+    private var sendQueueWatch: TaskHandle?
+    private struct SendRetry {
+        let transaction: String
+        let delay: Duration
+        let task: Task<Void, Never>
+    }
+    private var sendRetries: [String: SendRetry] = [:]
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
@@ -101,6 +108,7 @@ public final class MatrixAccount: @unchecked Sendable {
         backfillStart?.cancel()
         bridgeHealthPoller?.cancel()
         whoamiPoller.cancelRefresh()
+        stopSendQueueWatch()
     }
 
     /// Signs in with a user name and password. `homeserver` is a server name
@@ -508,7 +516,10 @@ public final class MatrixAccount: @unchecked Sendable {
     /// the room's send queue, and nothing more goes until it starts again.
     func sendingTimeline(_ roomId: String, timeout: TimeInterval) async throws -> LiveTimeline {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
+        let target = try await room(roomId, timeout: timeout)
+        lock.withLock {
+            if sendRetries[roomId] == nil { target.enableSendQueue(enable: true) }
+        }
         return live
     }
 
@@ -755,6 +766,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // Drain startup before tearing down any observers it may be installing.
         start?.cancel()
         _ = await start?.result
+        stopSendQueueWatch()
         let (service, keeper) = lock.withLock {
             roomEntries = nil
             roomOrder = nil
@@ -830,6 +842,7 @@ public final class MatrixAccount: @unchecked Sendable {
             loginEnded = true
             return (openedSync, syncKeeper)
         }
+        stopSendQueueWatch()
         await keeper?.stop()
         await service?.stop()
         // the list says so.
@@ -838,6 +851,7 @@ public final class MatrixAccount: @unchecked Sendable {
 
     private func installSync(_ service: SyncService, timeout: TimeInterval) async throws {
         try Task.checkCancellation()
+        try await watchSendQueue()
         // a lost connection stops each chat's send queue, and messages left by an earlier launch wait
         // for theirs: they go once the server answers.
         let state = RoomListState { [weak self] in
@@ -916,6 +930,77 @@ public final class MatrixAccount: @unchecked Sendable {
         guard let found else { throw MatrixCoreError.noRoom(roomId) }
         return found
     }
+
+    private func watchSendQueue() async throws {
+        guard lock.withLock({ sendQueueWatch == nil }) else { return }
+        let observer = SendQueueObserver { [weak self] room, update in
+            self?.sendQueueUpdated(room, update: update)
+        }
+        let watch = try await client.subscribeToSendQueueUpdates(listener: observer)
+        let installed = lock.withLock {
+            guard !loginEnded, !signingOut else { return false }
+            sendQueueWatch = watch
+            return true
+        }
+        if !installed { watch.cancel() }
+    }
+
+    private func stopSendQueueWatch() {
+        let watch = lock.withLock {
+            for retry in sendRetries.values { retry.task.cancel() }
+            sendRetries.removeAll()
+            defer { sendQueueWatch = nil }
+            return sendQueueWatch
+        }
+        watch?.cancel()
+    }
+
+    private func sendQueueUpdated(_ room: String, update: RoomSendQueueUpdate) {
+        lock.withLock {
+            guard !loginEnded, !signingOut else { return }
+            switch update {
+            case .sendError(let transaction, _, true):
+                let previous = sendRetries[room]
+                previous?.task.cancel()
+                // The SDK uses Retry-After during HTTP retries. Its queue update exposes
+                // recoverability, but carries no structured retry time for the next round.
+                let delay = if let previous, previous.transaction == transaction {
+                    min(previous.delay * 2, .seconds(30))
+                } else {
+                    Duration.seconds(5)
+                }
+                let task = Task { [weak self] in
+                    do { try await Task.sleep(for: delay) }
+                    catch { return }
+                    self?.resumeSendQueue(room)
+                }
+                sendRetries[room] = SendRetry(transaction: transaction, delay: delay, task: task)
+            case .cancelledLocalEvent(let transaction) where sendRetries[room]?.transaction == transaction:
+                sendRetries.removeValue(forKey: room)?.task.cancel()
+            case .sentEvent, .sendError(_, _, false):
+                sendRetries.removeValue(forKey: room)?.task.cancel()
+            default: break
+            }
+        }
+    }
+
+    // Re-enable the SDK queue in place. It keeps the request's position and transaction ID.
+    private func resumeSendQueue(_ room: String) {
+        lock.withLock {
+            guard !Task.isCancelled, !loginEnded, !signingOut else { return }
+            if let target = try? client.getRoom(roomId: room), !target.isSendQueueEnabled() {
+                target.enableSendQueue(enable: true)
+            }
+        }
+    }
+}
+
+private final class SendQueueObserver: SendQueueRoomUpdateListener {
+    private let update: @Sendable (String, RoomSendQueueUpdate) -> Void
+
+    init(_ update: @escaping @Sendable (String, RoomSendQueueUpdate) -> Void) { self.update = update }
+
+    func onUpdate(roomId: String, update: RoomSendQueueUpdate) { self.update(roomId, update) }
 }
 
 private func poll(timeout: TimeInterval, what: String, _ done: () async throws -> Bool) async throws {

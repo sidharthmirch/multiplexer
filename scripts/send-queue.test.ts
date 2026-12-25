@@ -54,6 +54,7 @@ final class Items {
 struct LiveTimeline { let timeline: Timeline, items = Items() }
 final class MatrixAccount {
     let chat = Room()
+    let lock = NSLock(), sendRetries: [String: Bool] = [:]
     func room(_ roomId: String, timeout: TimeInterval) async throws -> Room { chat }
     func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline { LiveTimeline(timeline: Timeline(chat)) }
     ${method('MatrixAccount', 'func sendingTimeline(')}
@@ -120,6 +121,7 @@ final class Items {
 struct LiveTimeline { let timeline: Timeline, items = Items() }
 final class MatrixAccount {
     let chat = Room()
+    let lock = NSLock(), sendRetries: [String: Bool] = [:]
     func room(_ roomId: String, timeout: TimeInterval) async throws -> Room { chat }
     func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline { LiveTimeline(timeline: Timeline(chat)) }
     ${method('MatrixAccount', 'func sendingTimeline(')}
