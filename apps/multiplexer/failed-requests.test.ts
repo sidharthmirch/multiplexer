@@ -511,3 +511,12 @@ test('a refused edit is not told while another chat, a kept copy or the inbox sh
   app.pass(400);
   expect(app.calls).toContainEqual(['showModal', 'edit-refused']);
 });
+
+test('the first message that failed says it holds later ones, only while some wait', () => {
+  const holder = (...states: string[]) =>
+    contract(chat({ thread: { messages: states.map((state, i) => ({ id: `m${i}`, state })) } })).read('holdsQueue');
+  expect(holder('sent', 'failed', 'sending', 'sending')).toBe('m1');
+  expect(holder('failed', 'failed', 'sending')).toBe('m0');
+  expect(holder('sent', 'failed')).toBe('');
+  expect(holder('sent', 'sending')).toBe('');
+});

@@ -698,6 +698,8 @@ component Multiplexer
   // the chat is in front, not behind its photo viewer, and the app is too.
   // a chat's kept copy is not what is new on it: reading waits for the live answer (it comes at once).
   derive liveChat = top(nav).name == "room" and threadShown and not thread.cached and page.visibilityState == "visible"
+  // a chat's messages go in order: the first one that failed holds every later one, also after a relaunch.
+  derive holdsQueue = thread.messages.filter(m => m.state == "sending").length > 0 ? (match first(thread.messages.filter(m => m.state == "failed")) { case some(m) => m.id, case none => "" }) : ""
   derive reading = liveChat and thread.atEnd and not replying
   // a chat shown from its kept copy asks for the live answer at once (R04).
   task freshenThread when threadShown and thread.cached key=openRoom
@@ -2470,6 +2472,8 @@ component Multiplexer
                                 text "Try Again"
                               button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`
                                 text "Delete"
+                            if m.id == holdsQueue
+                              text "Later messages wait until you try again or delete this one." font="-exact-footnote" color="-exact-secondary-label" text-align=(m.isOwn ? "right" : "left") testId=`holds-${m.id}`
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.status, m.statusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.ticks, network=openNetwork,
                             indent=(replyInset(m) + (thread.group and not m.isOwn ? 36 : 0)), identifier=`status-${m.presentationId}`,
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),
