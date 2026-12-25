@@ -35,6 +35,7 @@ struct SessionKeychain {
         return Self.stored
     }
     func write(_ value: StoredSession) throws {}
+    func save(_ session: SavedSession) throws -> Bool { false }
 }
 struct SessionStorage {
     init(load: @escaping () -> SavedSession?, save: @escaping (SavedSession) -> Void) {}

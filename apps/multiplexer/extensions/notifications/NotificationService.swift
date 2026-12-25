@@ -129,9 +129,7 @@ final class NotificationService: UNNotificationServiceExtension {
         guard FileManager.default.fileExists(atPath: store.path) else { throw ExtensionProblem.storeNotShared }
         // a token refreshed here goes back into the app's item.
         let storage = SessionStorage(load: { try? keychain.read()?.session }, save: { session in
-            guard var current = try? keychain.read() else { return }
-            current.session = session
-            try? keychain.write(current)
+            _ = try? keychain.save(session)
         })
         guard let content = try await MatrixPush.content(session: stored.session, storeDirectory: store, roomId: roomId, eventId: eventId,
                                                         sessionStorage: storage),

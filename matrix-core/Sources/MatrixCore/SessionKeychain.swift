@@ -77,6 +77,17 @@ public struct SessionKeychain: Sendable {
         try Self.update(read: read, write: put, change)
     }
 
+    /// Keeps a token the sdk refreshed, over the kept session of its own account and device only: the sdk
+    /// of an account signed out since can save late. False when nothing was written.
+    @discardableResult
+    public func save(_ session: SavedSession) throws -> Bool {
+        try update { stored in
+            guard stored.session.userId == session.userId, stored.session.deviceId == session.deviceId else { return false }
+            stored.session = session
+            return true
+        }
+    }
+
     /// Held for each change of an item.
     private static let changes = NSLock()
 

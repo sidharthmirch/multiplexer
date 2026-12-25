@@ -11,6 +11,13 @@ function member(file: string, from: string) {
   return source.slice(start, end + 7);
 }
 
+function coreMember(file: string, from: string) {
+  const source = readFileSync(join(root, 'matrix-core/Sources/MatrixCore', file + '.swift'), 'utf8');
+  const start = source.indexOf(from), end = source.indexOf('\n    }\n', start);
+  if (start < 0 || end < 0) throw new Error('Missing Swift member ' + from);
+  return source.slice(start, end + 7);
+}
+
 // the module's own signOut, on a stand-in account, Keychain and notification centre.
 test('signing out leaves nothing of the account on the phone, also without the server', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mux-sign-out-'));
@@ -183,6 +190,7 @@ final class SessionKeychain {
         value = current
         return true
     }
+${coreMember('SessionKeychain', '    public func save(_ session')}
 }
 struct SessionStore { let newStoreLocation = 0; func directory(store: String, location: Int) -> URL? { URL(fileURLWithPath: "/nonexistent/" + store) } }
 struct Visits { func end() {} }
