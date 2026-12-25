@@ -650,7 +650,9 @@ public final class MatrixAccount: @unchecked Sendable {
     /// the room's send queue, so it starts the queue again; a message the server refused
     /// waits until it is retried.
     public func retry(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
-        let live = try await sendingTimeline(roomId, timeout: timeout)
+        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        // the person asks for it now: the automatic retry's wait (`sendRetries`) does not hold it.
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
         if let itemId = live.items.eventOrTransactionId(of: messageId) {
             _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
         }

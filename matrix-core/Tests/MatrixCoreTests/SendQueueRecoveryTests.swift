@@ -69,6 +69,22 @@ final class SendQueueRecoveryTests: XCTestCase {
         try await expectDelivery(account, room, ["first", "second"])
     }
 
+    func testRetryByHandDoesNotWaitForTheBackoff() async throws {
+        let (account, room, _) = try await openRoom()
+        _ = try await control("event/500")
+        try await account.send(roomId: room, text: "retried by hand")
+        try await waitForPausedQueue(account, room)
+        let paused = ContinuousClock.now
+        _ = try await control("pass")
+        let messages = try await account.messages(roomId: room, limit: 20)
+        let waiting = try XCTUnwrap(messages.first { $0.body == "retried by hand" })
+
+        try await account.retry(roomId: room, messageId: waiting.id)
+        try await waitUntil { try await serverBodies(account, room).contains("retried by hand") }
+        XCTAssertLessThan(paused.duration(to: .now), .seconds(4), "the automatic retry comes after 5 s")
+        try await expectDelivery(account, room, ["retried by hand"])
+    }
+
     func testTextRecoversWhenConnectionReturns() async throws {
         let (account, room, _) = try await openRoom()
         _ = try await account.messages(roomId: room, limit: 20)
