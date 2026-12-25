@@ -304,14 +304,15 @@ extension MatrixAccount {
 
     private func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) throws -> Void) async throws {
         try await mergeStates.serially {
-            var all = MergeStore.merges(json: try await self.accountDataForChange(MergeStore.type))
+            let content = try await self.accountDataForChange(MergeStore.type)
+            var all = MergeStore.merges(json: content)
             let before = all
             try change(&all)
             guard all != before else { return }
             self.mergeStates.wrote(all)
             self.notify(.rooms)
             do {
-                try await self.client.setAccountData(eventType: MergeStore.type, content: MergeStore.json(all))
+                try await self.saveAccountData(MergeStore.type, on: content, from: MergeStore.json(before), to: MergeStore.json(all))
             } catch {
                 self.mergeStates.wrote(nil)
                 self.notify(.rooms)

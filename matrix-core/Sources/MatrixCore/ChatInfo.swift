@@ -204,13 +204,15 @@ extension MatrixAccount {
     func writeName(roomId: String, key: String, name: String, type: String, states: ChatInfoStates) async throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         try await states.serially {
-            var names = CustomNames.names(json: try await self.accountDataForChange(type))
+            let content = try await self.accountDataForChange(type)
+            let before = CustomNames.names(json: content)
+            var names = before
             names[key] = RoomName.visible(trimmed)
             states.wrote(names)
             self.notify(.rooms)
             self.notify(.info(roomId))
             do {
-                try await self.client.setAccountData(eventType: type, content: CustomNames.json(names))
+                try await self.saveAccountData(type, on: content, from: CustomNames.json(before), to: CustomNames.json(names))
             } catch {
                 states.wrote(nil)
                 self.notify(.rooms)

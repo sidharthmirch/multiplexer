@@ -257,7 +257,8 @@ extension MatrixAccount {
         try await chats.serially {
             // the rooms first: nothing slow comes between the read and the write.
             let rooms = try await self.rooms()
-            let before = ChatMarks(json: try await self.accountDataForChange(ChatMarks.type))
+            let content = try await self.accountDataForChange(ChatMarks.type)
+            let before = ChatMarks(json: content)
             var marks = before
             change(&marks)
             marks.dropReturned(rooms)
@@ -265,7 +266,7 @@ extension MatrixAccount {
             self.chats.wrote(marks)
             self.notify(.rooms)
             do {
-                try await self.client.setAccountData(eventType: ChatMarks.type, content: marks.json())
+                try await self.saveAccountData(ChatMarks.type, on: content, from: before.json(), to: marks.json())
             } catch {
                 self.chats.wrote(nil)
                 self.notify(.rooms)

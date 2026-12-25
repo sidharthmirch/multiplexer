@@ -208,6 +208,52 @@ let values: [String: Value] = [
                     check("\\(name): the first change of all", value.type, value.entries, ["mine"])
                 }
             }
+        case "newer-version":
+            // what a newer version of the app adds, beside and in the entries, stays.
+            func object(_ json: String?) -> [String: Any] { try! JSONSerialization.jsonObject(with: Data(json!.utf8)) as! [String: Any] }
+            func text(_ object: [String: Any]) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self) }
+            for (name, value) in values {
+                var content = object(value.json(["old"]))
+                content["later"] = ["key": 1]
+                for (key, entries) in content where key != "later" {
+                    if var list = entries as? [[String: Any]] {
+                        for i in list.indices { list[i]["later"] = 1 }
+                        content[key] = list
+                    } else if var map = entries as? [String: Any] {
+                        for (id, entry) in map { if var entry = entry as? [String: Any] { entry["later"] = 1; map[id] = entry } }
+                        // an entry of a kind this version cannot read.
+                        if name != "scopes" { map["unread"] = ["kind": "later"] }
+                        content[key] = map
+                    }
+                }
+                server.events[value.type] = text(content)
+                try await value.add(account, "mine")
+                check("\\(name)", value.type, value.entries, ["old", "mine"])
+                let after = object(server.events[value.type])
+                if after["later"] == nil { lost.append("\\(name) lost a newer key") }
+                for (key, entries) in content where key != "later" {
+                    for (id, entry) in entries as? [String: Any] ?? [:]
+                    where !((after[key] as! [String: Any])[id] as? NSObject == entry as? NSObject) { lost.append("\\(name) lost a newer \\(id)") }
+                    for entry in entries as? [[String: Any]] ?? []
+                    where !(after[key] as! [NSObject]).contains(entry as NSObject) { lost.append("\\(name) lost a newer entry's key") }
+                }
+                // entries kept in a way this version cannot read: the change fails.
+                for later: Any in ["v2", [["v2": 1]]] {
+                    let kept = text(Dictionary(uniqueKeysWithValues: content.map { ($0.key, $0.key == "later" ? $0.value : later) }))
+                    if later is [Any], !(content.values.contains { $0 is [Any] }) { continue }
+                    server.events[value.type] = kept
+                    do { try await value.add(account, "mine") } catch {}
+                    if name != "scopes", server.events[value.type] != kept { lost.append("\\(name) replaced entries it cannot read") }
+                }
+            }
+            // a changed merge keeps its newer keys, and removing what is there still works.
+            server.events[MergeStore.type] = #"{"merges": [{"id": "a", "name": "", "rooms": ["!1", "!2"], "default": "!1", "later": 1}, {"id": "b", "name": "", "rooms": ["!3", "!4"], "default": "!3"}]}"#
+            try await account.changeMerges { $0[0].defaultRoom = "!2"; $0.remove(at: 1) }
+            let merges = object(server.events[MergeStore.type])["merges"] as! [[String: Any]]
+            if merges.count != 1 || merges[0]["default"] as? String != "!2" || merges[0]["later"] == nil { lost.append("a changed merge: \\(merges)") }
+            server.events[ReminderStore.type] = values["reminders"]!.json(["old", "other"])
+            try await account.changeReminders { $0["old"] = nil }
+            if values["reminders"]!.entries(server.events[ReminderStore.type]) != ["other"] { lost.append("a cleared reminder stayed") }
         case "clear-mutes":
             let type = ScopeSettings.type
             account.client.store[type] = scopes(["old"], "mute", "muted")
@@ -250,7 +296,7 @@ test('a change of account data keeps what other devices saved since the last syn
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', main, ...sources, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
-      'expired-token', 'foreign-answers']
+      'expired-token', 'foreign-answers', 'newer-version']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];

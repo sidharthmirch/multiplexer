@@ -72,14 +72,15 @@ extension MatrixAccount {
     /// both stay. The list shows a change at once, also one another device already made.
     private func changeBookmarks(_ change: @escaping @Sendable (inout Bookmarks) -> Void) async throws {
         try await bookmarkStates.serially {
-            let before = Bookmarks(json: try await self.accountDataForChange(Bookmarks.type))
+            let content = try await self.accountDataForChange(Bookmarks.type)
+            let before = Bookmarks(json: content)
             var list = before
             change(&list)
             self.bookmarkStates.wrote(list)
             self.notify(.bookmarks)
             if list == before { return }
             do {
-                try await self.client.setAccountData(eventType: Bookmarks.type, content: list.json())
+                try await self.saveAccountData(Bookmarks.type, on: content, from: before.json(), to: list.json())
             } catch {
                 self.bookmarkStates.wrote(nil)
                 self.notify(.bookmarks)

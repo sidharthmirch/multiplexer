@@ -23,11 +23,41 @@ extension MatrixAccount {
         }
     }
 
+    /// Saves a change of `type` on the server's `content`: only what differs between `before`, this
+    /// version's reading of it, and `after` changes, so what a newer version keeps there stays.
+    func saveAccountData(_ type: String, on content: String?, from before: String, to after: String) async throws {
+        func object(_ json: String) throws -> Any { try JSONSerialization.jsonObject(with: Data(json.utf8)) }
+        let next = try applyingChange(from: object(before), to: object(after), on: object(content ?? "{}")) ?? [String: Any]()
+        let data = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
+        try await client.setAccountData(eventType: type, content: String(decoding: data, as: UTF8.self))
+    }
+
     /// The content a list shows: the store's, else the server's (a new device's store has none yet).
     func accountDataForList(_ type: String) async throws -> String? {
         if let stored = try? await client.accountData(eventType: type) { return stored }
         return try await serverAccountData.content(type) { try await accountDataForChange(type) }
     }
+}
+
+/// `content` with the change from `before`, what this version reads of it, to `after`. Throws for a
+/// list or a map that this version cannot read whole: writing it would lose the rest.
+func applyingChange(from before: Any?, to after: Any?, on content: Any?) throws -> Any? {
+    func same(_ a: Any?, _ b: Any?) -> Bool { a as? NSObject == b as? NSObject }
+    guard !same(before, after), let content else { return same(before, after) ? content : after }
+    if let old = before as? [String: Any], let new = after as? [String: Any] {
+        guard var kept = content as? [String: Any] else { throw CocoaError(.propertyListReadCorrupt) }
+        for key in Set(old.keys).union(new.keys) { kept[key] = try applyingChange(from: old[key], to: new[key], on: kept[key]) }
+        return kept
+    }
+    if let old = before as? [Any], let new = after as? [Any] {
+        guard let kept = content as? [Any], kept.count == old.count else { throw CocoaError(.propertyListReadCorrupt) }
+        func id(_ entry: Any) -> String? { (entry as? [String: Any])?["id"] as? String }
+        return try new.map { entry in
+            guard let i = old.firstIndex(where: { same($0, entry) }) ?? old.firstIndex(where: { id($0) != nil && id($0) == id(entry) }) else { return entry }
+            return try applyingChange(from: old[i], to: entry, on: kept[i]) ?? entry
+        }
+    }
+    return after
 }
 
 /// The server's events a list read while the store had none, each kept a short while: a burst of
