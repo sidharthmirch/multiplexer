@@ -906,11 +906,11 @@ final class Matrix: ExactModule {
         var people: [FoundPerson] = []
         var chats: [RoomSummary] = [], messages: [FoundMessage] = [], links: [FoundMessage] = []
         if !room.isEmpty {
-            if let kind {
-                messages = try await account.chatKind(kind, query, roomId: room)
-            } else if !query.isEmpty {
+            (messages, links) = try await newestSearch("room", visit: request["visit"] as? Int ?? 0) {
+                if let kind { return (try await account.chatKind(kind, query, roomId: room), []) }
+                guard !query.isEmpty else { return ([], []) }
                 let found = try await account.search(query, in: room)
-                (messages, links) = (found.messages, found.links)
+                return (found.messages, found.links)
             }
         } else if part == "chats" {
             if query.isEmpty {

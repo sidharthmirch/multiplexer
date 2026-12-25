@@ -127,7 +127,7 @@ final class MatrixAccount: @unchecked Sendable {
 `);
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-module-cache-path', join(tmpdir(), 'mux-swift-module-cache'), source, '-o', binary]);
     expect(compile.exitCode, compile.stderr.toString()).toBe(0);
-    for (const place of ['people']) {
+    for (const place of ['people', 'room']) {
       const run = Bun.spawnSync([binary, place]);
       expect(run.exitCode, `${place}: ${run.stderr.toString()}`).toBe(0);
     }

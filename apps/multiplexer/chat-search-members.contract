@@ -9,17 +9,20 @@ members Multiplexer
   state chatSearching = false
   state chatQuery = ""
   state chatKind = ""
+  // each edit of the words or the kind is a visit: the newest stops the search before it.
+  state chatSearchVisit = 0
   state chatSearchFocused = false
   // the search was closed on this visit of the page: the page fades back in.
   state chatSearchClosed = false
   // the search in a chat shows no recent chats: an empty list of their ids, typed for the source.
   state noChats: string[] = []
-  resource chatFound = loadSearch(session.userId, chatSearching and infoRoom != "", chatQuery.trim(), chatKind, noChats, infoRoom, "", 0) as shape SearchFound else empty()
+  resource chatFound = loadSearch(session.userId, chatSearching and infoRoom != "", chatQuery.trim(), chatKind, noChats, infoRoom, "", chatSearchVisit) as shape SearchFound else empty()
   derive chatFoundShown = (chatFound.owner == session.userId and chatFound.room == infoRoom and chatFound.query == chatQuery.trim()
     and chatFound.kind == chatKind)
 
   action openChatSearch
     observe("search.conversation.opened")
+    chatSearchVisit = chatSearchVisit + 1
     chatSearching = true
     chatQuery = ""
     chatKind = ""
@@ -32,6 +35,8 @@ members Multiplexer
     chatSearchFocused = false
     blur()
   action typeChatSearch(v: string)
+    if v.trim() != chatQuery.trim()
+      chatSearchVisit = chatSearchVisit + 1
     chatQuery = v
   action chatSearchFocus
     chatSearchFocused = true
@@ -43,6 +48,7 @@ members Multiplexer
   // a second press on the kind chosen clears it. A kind is for looking through: the keyboard goes.
   action chooseChatKind(k: string)
     let chosen = chatKind == k ? "" : k
+    chatSearchVisit = chatSearchVisit + 1
     chatKind = chosen
     if chosen != ""
       blur()
