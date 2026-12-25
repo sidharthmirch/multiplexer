@@ -95,7 +95,7 @@ final class ScopeSettingsTests: XCTestCase {
         XCTAssertEqual(ScopeSettings.hiddenFromInbox(rooms, settings: settings, labels: [], spaces: [:]), ["group", "hidden"])
     }
 
-    func testMergeUnionsEveryTier() throws {
+    func testMergeResolvesEachMemberIndependently() throws {
         var left = room("left", "whatsapp")
         left.isOneToOne = true
         left.receiver = "123"
@@ -106,10 +106,21 @@ final class ScopeSettingsTests: XCTestCase {
                 labels: [ChatLabel(id: "work", name: "Work", roomIds: ["right"])],
                 spaces: ["left": ["home"]]).contains(merge.chatId)
         }
-        XCTAssertTrue(try hidden(#"{"network":{"signal":{"inbox":"none"}}}"#))
+        XCTAssertFalse(try hidden(#"{"network":{"signal":{"inbox":"none"}}}"#))
         XCTAssertFalse(try hidden(#"{"network":{"signal":{"inbox":"none"},"whatsapp":{"inbox":"all"}}}"#))
-        XCTAssertTrue(try hidden(#"{"label":{"work":{"inbox":"none"}}}"#))
-        XCTAssertTrue(try hidden(#"{"space":{"home":{"inbox":"none"}}}"#))
-        XCTAssertTrue(try hidden(#"{"number":{"whatsapp:123":{"inbox":"none"}},"label":{"work":{"inbox":"all"}}}"#))
+        XCTAssertFalse(try hidden(#"{"label":{"work":{"inbox":"none"}}}"#))
+        XCTAssertFalse(try hidden(#"{"space":{"home":{"inbox":"none"}}}"#))
+        XCTAssertFalse(try hidden(#"{"number":{"whatsapp:123":{"inbox":"none"}},"label":{"work":{"inbox":"all"}}}"#))
+        XCTAssertTrue(try hidden(#"{"space":{"home":{"inbox":"none"}},"label":{"work":{"inbox":"none"}}}"#))
+        for json in [
+            #"{"network":{"whatsapp":{"mute":"muted"}}}"#,
+            #"{"number":{"whatsapp:123":{"mute":"muted"}}}"#,
+            #"{"space":{"home":{"mute":"muted"}}}"#,
+        ] {
+            let desired = GroupMute.desired(rooms, settings: try ScopeSettings(json: json), labels: [],
+                                            spaces: ["left": ["home"]], user: "@me:example.org", current: .init())
+            XCTAssertEqual(desired.muted, ["left"])
+            XCTAssertFalse(desired.rooms.contains { $0.id.hasSuffix("right") })
+        }
     }
 }

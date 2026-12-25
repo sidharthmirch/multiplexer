@@ -109,10 +109,9 @@ public struct ScopeSettings: Sendable {
         func rules(_ kind: String, _ ids: [String]) -> [Rule] {
             ids.compactMap { settings.rules[kind]?[$0] }
         }
-        let receivers = room.mergeRooms.isEmpty ? [room.receiver] : room.mergeRooms.map(\.receiver)
-        let numbers = receivers.filter { !$0.isEmpty }.map { "whatsapp:" + $0 }
+        let numbers = room.receiver.isEmpty ? [] : ["whatsapp:" + room.receiver]
         let tiers = [rules("number", numbers), rules("label", labelsOf) + rules("space", spacesOf),
-                     rules("network", room.networks)]
+                     rules("network", [room.network])]
         // Each field inherits independently. An absent field casts no vote.
         var inbox: Inbox?
         var mute: Mute?
@@ -128,16 +127,16 @@ public struct ScopeSettings: Sendable {
     public static func hiddenFromInbox(_ rooms: [RoomSummary], settings: ScopeSettings, labels: [ChatLabel],
                                        spaces: [String: [String]]) -> Set<String> {
         guard !settings.rules.isEmpty else { return [] }
-        return Set(rooms.compactMap { room -> String? in
-            guard !room.isPinned else { return nil }
-            let memberships = (spaces[room.id] ?? []) + room.mergeRooms.flatMap { spaces[$0.id] ?? [] }
+        var hidden = Set<String>()
+        for room in rooms where room.mergeRooms.isEmpty && !room.isPinned {
             let labelsOf = labels.filter { $0.contains(room) }.map(\.id)
-            switch resolve(room, settings: settings, labelsOf: labelsOf, spacesOf: memberships).inbox {
-            case .all: return nil
-            case .dms: return room.isOneToOne ? nil : room.id
-            case .none: return room.id
-            }
-        })
+            let mode = resolve(room, settings: settings, labelsOf: labelsOf, spacesOf: spaces[room.id] ?? []).inbox
+            if mode == .none || (mode == .dms && !room.isOneToOne) { hidden.insert(room.id) }
+        }
+        for room in rooms where !room.mergeRooms.isEmpty && !room.isPinned {
+            if room.mergeRooms.allSatisfy({ hidden.contains($0.id) }) { hidden.insert(room.id) }
+        }
+        return hidden
     }
 }
 

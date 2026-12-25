@@ -135,34 +135,32 @@ enum GroupMute {
                 result.networks.append(Rule(prefix + "net." + component(word), [sender], []))
             }
         }
-        for room in rooms where room.foldedInto == nil {
-            let ids = room.mergeRooms.isEmpty ? [room.id] : room.mergeRooms.map(\.id)
-            let memberships = ([room.id] + ids).flatMap { spaces[$0] ?? [] }
+        // Folded rooms retain their own network, number and memberships.
+        for room in rooms where room.mergeRooms.isEmpty {
+            let id = room.id
+            let network = room.network
             let mode = ScopeSettings.resolve(room, settings: settings, labelsOf: labels.filter { $0.contains(room) }.map(\.id),
-                                             spacesOf: memberships).mute
-            for id in ids {
-                let network = room.mergeRooms.first { $0.id == id }?.network ?? room.network
-                let covered = network != RoomNetwork.matrix && networks.contains(network)
-                let explicit = current.rooms[id]
-                let excepted = exceptions.contains(id) && (covered || mode == .muted)
-                let outcome: ScopeSettings.Mute? = excepted ? .unmuted : (explicit ?? mode)
-                if (current.explicit[id] ?? outcome) == .muted {
-                    result.muted.insert(id)
-                }
-                // Room-kind rules (including bridge mutes) run below overrides.
-                // Mirror any exception to a sender rule above the network tier.
-                let key = component(id)
-                if excepted && !covered {
-                    result.exceptions.append([explicitUnmute(id)])
-                } else if outcome == .muted && !covered && mode == .muted {
-                    result.rooms.append(Rule(prefix + "mention." + key, [roomMatch(id), mention], [highlight]))
-                    result.rooms.append(Rule(prefix + "room." + key, [roomMatch(id)], []))
-                } else if outcome == .unmuted && covered {
-                    let rules = notifications(id, prefix: excepted ? unmutePrefix : prefix + "allow.",
-                                              mention: mention, highlight: highlight, dm: room.isOneToOne || room.isDirect)
-                    if excepted { result.exceptions.append(rules) }
-                    else { result.notifications.append(rules) }
-                }
+                                             spacesOf: spaces[id] ?? []).mute
+            let covered = network != RoomNetwork.matrix && networks.contains(network)
+            let explicit = current.rooms[id]
+            let excepted = exceptions.contains(id) && (covered || mode == .muted)
+            let outcome: ScopeSettings.Mute? = excepted ? .unmuted : (explicit ?? mode)
+            if (current.explicit[id] ?? outcome) == .muted {
+                result.muted.insert(id)
+            }
+            // Room-kind rules (including bridge mutes) run below overrides.
+            // Mirror any exception to a sender rule above the network tier.
+            let key = component(id)
+            if excepted && !covered {
+                result.exceptions.append([explicitUnmute(id)])
+            } else if outcome == .muted && !covered && mode == .muted {
+                result.rooms.append(Rule(prefix + "mention." + key, [roomMatch(id), mention], [highlight]))
+                result.rooms.append(Rule(prefix + "room." + key, [roomMatch(id)], []))
+            } else if outcome == .unmuted && covered {
+                let rules = notifications(id, prefix: excepted ? unmutePrefix : prefix + "allow.",
+                                          mention: mention, highlight: highlight, dm: room.isOneToOne || room.isDirect)
+                if excepted { result.exceptions.append(rules) }
+                else { result.notifications.append(rules) }
             }
         }
         return result
