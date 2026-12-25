@@ -18,6 +18,7 @@ members Multiplexer
   mutation spaceCreated as shape SpaceCreated refreshes roomList then newSpaceDone
   resource spaceChoices = loadSpaceChoices(top(nav).name == "addSpace" ? spaceRoom : "") as shape SpaceChoices else empty()
   mutation spaceAdded as shape SpaceAdded refreshes roomList, spaceChoices
+  derive spaceChoicesFailed = failed(spaceChoices) and not pending(spaceChoices)
   derive spacePicture = match first(spacePictures) { case some(p) => p.path, case none => "" }
   action openNewSpace(v: string)
     spaceName = ""
@@ -48,6 +49,8 @@ members Multiplexer
     spaceRoom = id
     spaceAddAsked = false
     nav = go(nav, path("addSpace"))
+  action retrySpaceChoices
+    refresh spaceChoices
   action addChatToSpace(id: string)
     spaceAddAsked = true
     observe("space.add_chat.requested")

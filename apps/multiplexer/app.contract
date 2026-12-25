@@ -1983,7 +1983,7 @@ component Multiplexer
           RemoveFromSpaceSheet(route=`${e.id}`, chats=directChats.chats, loaded=(directChats.spaceId == managedSpace),
             loadFailed=failed(directChats), saving=pending(spaceRemoved), refused=failed(spaceRemoved), close=back, remove=removeSpaceChat)
         if e.name == "addSpace"
-          AddToSpaceSheet(route=`${e.id}`, spaces=spaceChoices.spaces, loaded=(spaceChoices.room == spaceRoom),
+          AddToSpaceSheet(route=`${e.id}`, spaces=spaceChoices.spaces, loaded=(spaceChoices.room == spaceRoom), loadFailed=spaceChoicesFailed, retry=retrySpaceChoices,
             saving=pending(spaceAdded), refused=(spaceAddAsked and failed(spaceAdded)), close=back, add=addChatToSpace, create=openNewSpace)
         if e.name == "requests"
           RequestsScreen(appearance=appearance, route=`${e.id}`, requests=requestsShown, loaded=(requestList.owner == session.userId),

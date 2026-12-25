@@ -289,3 +289,16 @@ test('a photo from an earlier camera screen does not answer a new one', () => {
   expect(app.route()).toBe('camera');
   expect(attached(app)).toBe(0);
 });
+
+test('Add to Space that could not load offers Retry instead of spinning', () => {
+  const app = contract();
+  app.act('openAddToSpace', '!a');
+  app.resource('spaceChoices', { pending: true });
+  expect(app.read('spaceChoicesFailed')).toBe(false);
+  app.resource('spaceChoices', { failed: true });
+  expect(app.read('spaceChoicesFailed')).toBe(true);
+  app.act('retrySpaceChoices');
+  expect(app.refreshed).toEqual(['spaceChoices']);
+  app.resource('spaceChoices', { failed: true, pending: true });
+  expect(app.read('spaceChoicesFailed')).toBe(false);
+});

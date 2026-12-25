@@ -66,9 +66,11 @@ component AddToSpaceSheet
     route: string
     spaces: SpaceChoice[]
     loaded: bool
+    loadFailed: bool
     saving: bool
     refused: bool
     close: action
+    retry: action
     add: action
     create: action
   view
@@ -82,10 +84,15 @@ component AddToSpaceSheet
         if refused
           section
             text "Couldn’t add the chat. Try again." color="-exact-system-red" testId="add-space-refused"
-        if not loaded
+        if loadFailed
+          section
+            text "Couldn’t load spaces. Check your connection and try again." color="-exact-system-red" role="alert" testId="add-space-load-error"
+            button press=retry testId="add-space-retry"
+              text "Retry"
+        else if not loaded
           section
             progress aria-label="Loading spaces"
-        else
+        if loaded
           section
             if spaces.length == 0
               text "Create a space to group your chats." color="-exact-secondary-label"
