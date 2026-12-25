@@ -11,6 +11,7 @@ test('sync retries install live observers once and sign-out drains a pending sta
     if (start < 0 || end < 0) throw new Error('Missing Swift section ' + from);
     return source.slice(start, end);
   }
+  const keeper = readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore/SyncKeeper.swift'), 'utf8');
   const directory = mkdtempSync(join(tmpdir(), 'mux-sync-'));
   try {
     const fixture = join(directory, 'Fixture.swift');
@@ -19,6 +20,10 @@ import Foundation
 enum MatrixCoreError: Error { case timedOut(String), listFailed }
 enum RoomListServiceState { case initial, running }
 protocol RoomListServiceStateListener {}
+enum SyncServiceState { case idle, running, terminated, error, offline }
+protocol SyncServiceStateObserver: AnyObject { func onUpdate(state: SyncServiceState) }
+final class TaskHandle { let end: () -> Void; init(_ end: @escaping () -> Void) { self.end = end }; func cancel() { end() } }
+${keeper}
 ${section('private func poll(', '/// The room list in the room list service')}
 enum Filter { case any(filters: [Filter]), joined, invite }
 final class RoomEntries {
@@ -36,9 +41,18 @@ final class SyncService {
     func roomListService() -> SyncService { self }
     fileprivate func state(listener: RoomListState) -> SyncService { stateListener = listener; return self }
     func cancel() { stateListener = nil }
+    private var observer: SyncServiceStateObserver?
+    func state(listener: SyncServiceStateObserver) -> TaskHandle {
+        observer = listener
+        return TaskHandle { self.observer = nil }
+    }
+    /// what the sdk does at an error: the sync is over, and only its state says so.
+    func fail(_ state: SyncServiceState = .error) { observer?.onUpdate(state: state) }
+    var watched: Bool { observer != nil }
     func start() async {
         starts += 1
         started.continuation.yield(())
+        observer?.onUpdate(state: .running)
         if outcome != .timeout { stateListener?.onUpdate(state: .running) }
     }
     func stop() async { stops += 1 }
@@ -54,7 +68,7 @@ final class SyncService {
     func controller() -> SyncService { self }
     func setFilter(kind: Filter) -> Bool { true }
     func checkStopped() {
-        precondition(starts == 1 && stops == 1 && stateListener == nil && listener == nil)
+        precondition(starts == 1 && stops == 1 && stateListener == nil && listener == nil && !watched)
     }
 }
 final class Client {
@@ -145,6 +159,29 @@ final class MatrixAccount: @unchecked Sendable {
         do { try await account.startSync(timeout: 1); fatalError() } catch is CancellationError {}
         pending.checkStopped()
         account.checkClean()
+
+        // a lost network, a session the server expired: the sync starts again, on the same room list.
+        let kept = MatrixAccount(), live = SyncService(.ready)
+        kept.client.services = [live]
+        try await kept.startSync(timeout: 1)
+        live.fail()
+        try await poll(timeout: 3, what: "the sync after an error") { live.starts == 2 }
+        precondition(kept.client.attempts == 1 && live.subscriptions == 1 && live.stops == 0)
+        // signing out while it waits to start again: it stays stopped.
+        live.fail(.terminated)
+        try await kept.signOut()
+        try await Task.sleep(nanoseconds: 2_500_000_000)
+        precondition(live.starts == 2 && live.stops == 1 && !live.watched, "the sync started again after sign-out")
+
+        // a server that refuses every sync is asked less and less often.
+        let keeper = SyncKeeper(firstDelay: 0.05, longestDelay: 0.4), refused = SyncService(.ready)
+        keeper.start(refused)
+        let asked = Task { for await _ in refused.started.stream { refused.fail() } }
+        await refused.start()
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        await keeper.stop()
+        asked.cancel()
+        precondition((4...9).contains(refused.starts), "\\(refused.starts) starts in 2 s")
     }
 }
 `);

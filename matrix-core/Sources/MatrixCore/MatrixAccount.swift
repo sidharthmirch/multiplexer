@@ -51,6 +51,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let receiptWatch = PreviewReceiptWatch()
     private var signingOut = false
     private var syncService: SyncService?
+    private var syncKeeper: SyncKeeper?
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
     private var syncStart: Task<Void, Error>?
@@ -727,14 +728,14 @@ public final class MatrixAccount: @unchecked Sendable {
         // Drain startup before tearing down any observers it may be installing.
         start?.cancel()
         _ = await start?.result
-        let service = lock.withLock {
+        let (service, keeper) = lock.withLock {
             roomEntries = nil
             roomOrder = nil
             timelines = [:]
             readyTimelines = [:]
             syncStart = nil
-            defer { syncService = nil }
-            return syncService
+            defer { (syncService, syncKeeper) = (nil, nil) }
+            return (syncService, syncKeeper)
         }
         search.stop()
         accountDataWatch.stop()
@@ -743,6 +744,7 @@ public final class MatrixAccount: @unchecked Sendable {
         await newestMessages.stop()
         await roomKinds.stop()
         await whoamiPoller.stop()
+        await keeper?.stop()
         await service?.stop()
         try await client.logout()
     }
@@ -768,16 +770,19 @@ public final class MatrixAccount: @unchecked Sendable {
     private func openSync(timeout: TimeInterval) async throws {
         try Task.checkCancellation()
         let service = try await client.syncService().finish()
+        let keeper = SyncKeeper()
+        keeper.start(service)
         do {
-            try await installSync(service, timeout: timeout)
+            try await installSync(service, keeper, timeout: timeout)
         } catch {
             // Keep the shared start pending until the failed service has stopped.
+            await keeper.stop()
             await service.stop()
             throw error
         }
     }
 
-    private func installSync(_ service: SyncService, timeout: TimeInterval) async throws {
+    private func installSync(_ service: SyncService, _ keeper: SyncKeeper, timeout: TimeInterval) async throws {
         try Task.checkCancellation()
         let state = RoomListState()
         let handle = service.roomListService().state(listener: state)
@@ -797,6 +802,7 @@ public final class MatrixAccount: @unchecked Sendable {
         try lock.withLock {
             guard !signingOut else { throw CancellationError() }
             syncService = service
+            syncKeeper = keeper
             roomEntries = entries
             roomOrder = order
         }
