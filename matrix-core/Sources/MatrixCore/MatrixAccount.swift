@@ -142,7 +142,27 @@ public final class MatrixAccount: @unchecked Sendable {
         case notifications
     }
 
+    /// Gives the sdk its multi-threaded runtime, once per process; false when it refused. By default
+    /// the sdk runs its sync, requests, stores and search index on one thread, where each index commit
+    /// holds up the first inbox. The sdk reads this only before its first use, and a second
+    /// `initPlatform` throws. No log output is set: the sdk's levels keep some targets at trace
+    /// whatever `logLevel` says, so any output could hold account details.
+    static let multithreadedRuntime: Bool = {
+        do {
+            try initPlatform(config: TracingConfiguration(logLevel: .error, traceLogPacks: [], extraTargets: [],
+                                                          writeToStdoutOrSystem: false, writeToFiles: nil, sentryConfig: nil),
+                             useLightweightTokioRuntime: false)
+            return true
+        } catch {
+            // the sdk still works, on its single-threaded runtime.
+            NSLog("The Matrix SDK kept its single-threaded runtime. %@", error.localizedDescription)
+            return false
+        }
+    }()
+
     static func builder(_ storeDirectory: URL, role: Role, sessionStorage: SessionStorage) throws -> ClientBuilder {
+        // never in the notification extension, whose memory limit has no room for more threads.
+        if case .app = role { _ = multithreadedRuntime }
         let data = storeDirectory.appendingPathComponent("data"), cache = storeDirectory.appendingPathComponent("cache")
         for folder in [data, cache] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         let builder = ClientBuilder()
