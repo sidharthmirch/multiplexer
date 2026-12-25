@@ -528,7 +528,7 @@ component Multiplexer
   mutation copiedPhoto as shape Reply
   mutation edited as shape Reply
   mutation deletedMessage as shape Reply
-  mutation forwarded as shape ForwardReply
+  mutation forwarded as shape ForwardReply then forwardAnswered
   mutation fetched as shape OpenedFile then shareFetched
   mutation resetEmojis as shape Reply refreshes frequentEmojis
   mutation markedRead as shape Reply
@@ -716,6 +716,7 @@ component Multiplexer
     after(1, failSendVia)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
+  // a refused answer stands until the next one, so the gate closes while that is on its way.
   task forwardFailed when not pending(forwarded) and (failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false }))
     after(1, forwardRefused)
   // a failed request runs no `then`. The failure is taken away as it is told, so the next one is told too.
@@ -1398,6 +1399,8 @@ component Multiplexer
       observe("message.forward.requested")
       send forwarded = forwardMessage(openRoom, sheetMessage, forwardChats.filter(c => forwardTo.includes(c.id)).map(c => c.room))
       nav = back(nav)
+  action forwardAnswered
+    if match forwarded { case some(r) => r.ok, case none => false }
       haptic("success")
   action forwardRefused
     let failed = match forwarded { case some(r) => r.failed, case none => [] }

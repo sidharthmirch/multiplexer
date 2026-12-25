@@ -190,3 +190,21 @@ test('a message action that failed says which, and a later one that fails is tol
   }
   expect([app.read('opening'), app.read('sharing')]).toEqual(['', '']);
 });
+
+test('Forward buzzes once the chats have it, and every try that fails is told', () => {
+  const app = contract({ openRoom: '!a', sheetMessage: 'm1', forwardChats: [{ id: 'b', room: '!b', name: 'Ben' }] });
+  const heard = () => app.calls.filter(c => c[0] === 'haptic' && c[1] !== 'selection').map(c => c[1]);
+  const forward = () => { app.act('toggleForward', 'b'); app.act('sendForward'); app.act('toggleForward', 'b'); };
+  forward();
+  expect(heard()).toEqual([]);
+  app.answer('forwarded', { ok: true, failed: [] });
+  app.pass(10);
+  expect(heard()).toEqual(['success']);
+  for (const end of [() => app.answer('forwarded', { ok: false, failed: ['!b'] }), () => app.answer('forwarded', { ok: false, failed: ['!b'] }), () => app.fail('forwarded')]) {
+    forward();
+    end();
+    app.pass(10);
+  }
+  expect(heard()).toEqual(['success', 'error', 'error', 'error']);
+  expect(app.calls.filter(c => c[0] === 'showModal').length).toBe(3);
+});
