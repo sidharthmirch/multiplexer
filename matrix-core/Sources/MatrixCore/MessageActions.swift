@@ -18,12 +18,17 @@ extension MatrixAccount {
                                      newContent: .roomMessage(content: try typedContent(text)))
     }
 
-    /// Takes back an edit the server refused (`ChatOpening.refusedEdit`), once the person has its text: the
+    /// Takes back an edit the server refused (`ChatOpening.refusedEdit`), once the person answered its alert: the
     /// message shows as the server has it, and what waits behind the edit goes.
     public func withdrawEdit(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let event = live.items.event(of: messageId), event.refusedChanges.contains(.edit) else { return }
         _ = try await live.timeline.abortSend(itemId: event.eventOrTransactionId, target: .edit)
+        // the timeline shows it gone a moment after: a chat read before that would tell the same edit again.
+        let start = Date()
+        while live.items.event(of: messageId)?.refusedChanges.contains(.edit) == true, Date().timeIntervalSince(start) < 1 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
     }
 
     /// What a typed text sends: its Markdown as formatting, unless that would drop words of it.

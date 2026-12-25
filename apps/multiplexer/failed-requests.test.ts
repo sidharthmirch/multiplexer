@@ -468,19 +468,41 @@ test('a late failure offers the failed edit for copying without disturbing a new
 // an edit refused after it was queued: the chat holds it, and tells it once it is open.
 function refusedChat(more: Record<string, unknown> = {}) {
   const composer = { ...chat().composer, text: '' };
-  return contract(chat({ liveChat: true, composer, recording: 'idle', thread: { messages: [], refusedEdit: { message: 'm1', text: '**Revised**' } }, ...more }),
+  return contract(chat({ liveChat: true, composer, recording: 'idle', replyRoom: '', composerFocus: false, thread: { messages: [], refusedEdit: { message: 'm1', text: '**Revised**' } }, ...more }),
     { withdrawnEdit: {} });
 }
+
+// the app's end drops the alert and the composer. The queue is on disk, so the edit it still holds is told again.
+test('the queue keeps a refused edit until its alert is answered, with a free composer and with a new draft', () => {
+  for (const text of ['', 'A new draft']) {
+    const app = refusedChat({ composer: { ...chat().composer, text } });
+    app.set({});
+    app.pass(400);
+    expect(app.calls).toContainEqual(['showModal', 'edit-refused']);
+    expect(app.sends).toEqual([]);
+    app.act('copyRefusedEdit');
+    app.act('closeRefusedEdit');
+    expect(app.calls).toContainEqual(['copyText', '**Revised**']);
+    expect(app.sends).toMatchObject([{ mutation: 'withdrawnEdit', args: ['!a', 'm1'] }]);
+  }
+});
 
 test('an edit refused after it was queued returns to a free composer once and is withdrawn', () => {
   const app = refusedChat();
   app.set({});
   app.pass(400);
   expect([app.read('editing'), app.read('editText')]).toEqual(['m1', '**Revised**']);
+  app.act('closeRefusedEdit');
+  // the saved text must not go behind the refused one: Save waits until that is out of the queue.
+  app.act('post');
+  expect(app.read('editing')).toBe('m1');
   expect(app.sends).toMatchObject([{ mutation: 'withdrawnEdit', args: ['!a', 'm1'] }]);
+  app.set({ thread: { messages: [], refusedEdit: { message: '', text: '' } } });
   app.answer('withdrawnEdit', { ok: true });
   app.pass(400);
   expect(app.calls.filter(c => c[0] === 'showModal')).toEqual([['showModal', 'edit-refused']]);
+  app.act('post');
+  expect(app.sends.at(-1)).toMatchObject({ mutation: 'edited', args: ['!a', 'm1', '**Revised**'] });
 });
 
 test('a second refused edit waits until the alert with the first one\'s text closes', () => {
@@ -488,17 +510,36 @@ test('a second refused edit waits until the alert with the first one\'s text clo
   app.set({});
   app.pass(400);
   expect(app.read('editing')).toBe('');
-  app.answer('withdrawnEdit', { ok: true });
   app.set({ thread: { messages: [], refusedEdit: { message: 'm2', text: 'Second' } } });
   app.pass(400);
   app.act('copyRefusedEdit');
   expect(app.calls).toContainEqual(['copyText', '**Revised**']);
-  expect(app.sends).toHaveLength(1);
   app.act('closeRefusedEdit');
+  expect(app.sends).toMatchObject([{ mutation: 'withdrawnEdit', args: ['!a', 'm1'] }]);
   app.pass(400);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(1);
+  app.answer('withdrawnEdit', { ok: true });
+  app.pass(400);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(2);
+  app.act('closeRefusedEdit');
   expect(app.sends.at(-1)).toMatchObject({ mutation: 'withdrawnEdit', args: ['!a', 'm2'] });
   app.act('copyRefusedEdit');
   expect(app.calls).toContainEqual(['copyText', 'Second']);
+});
+
+test('a refused edit whose chat was left under the alert stays in the queue and is told there again', () => {
+  const app = refusedChat();
+  app.set({});
+  app.pass(400);
+  app.set({ openRoom: '!b', roomVisit: 'other', thread: { messages: [], refusedEdit: { message: '', text: '' } } });
+  app.act('closeRefusedEdit');
+  app.pass(400);
+  expect(app.sends).toEqual([]);
+  app.set({ openRoom: '!a', roomVisit: 'back', thread: { messages: [], refusedEdit: { message: 'm1', text: '**Revised**' } } });
+  app.pass(400);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(2);
+  app.act('closeRefusedEdit');
+  expect(app.sends).toMatchObject([{ mutation: 'withdrawnEdit', args: ['!a', 'm1'] }]);
 });
 
 test('a refused edit is not told while another chat, a kept copy or the inbox shows', () => {

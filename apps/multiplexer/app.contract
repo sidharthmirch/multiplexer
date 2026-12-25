@@ -420,6 +420,9 @@ component Multiplexer
   state editDraftBeforeSave = ""
   state refusedEditText = ""
   state tellingRefusedEdit = false
+  // the edit in the send queue that the alert tells ("" for one the queue never took), and the visit to its chat.
+  state refusedEditMessage = ""
+  state refusedEditVisit = ""
   // the message the delete alert asks about.
   state deleting = ""
   // the message whose photo or file is downloaded to share.
@@ -752,7 +755,8 @@ component Multiplexer
   task editFailed when editRoom != "" and failed(edited)
     after(1, editRefused)
   // the server refuses an edit after it was queued, maybe once the chat or the app was closed: the chat
-  // tells it when it is next open, one alert at a time: the alert may hold the only copy of the text.
+  // tells it when it is next open, one alert at a time. The queue keeps the text until the alert is answered,
+  // so an app that ends under the alert tells it again.
   task editTurnedDown when thread.refusedEdit.message != "" and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
     after(300, tellRefusedEdit)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
@@ -980,6 +984,7 @@ component Multiplexer
     forgetEdit()
     refusedEditText = ""
     tellingRefusedEdit = false
+    refusedEditMessage = ""
     mediaRoom = ""
     mediaText = ""
     mediaReply = ""
@@ -1067,7 +1072,7 @@ component Multiplexer
         dropProblem = "Could not attach these files."
   // as Messages does, Send clears the composer at once and scrolls to the end, even from far up.
   action post
-    if composerReady and (editing == "" or not pending(edited))
+    if composerReady and (editing == "" or not (pending(edited) or pending(withdrawnEdit)))
       if replyRoom != "" and editing == "" and composer.replyTo == ""
         if not sendViaBusy and replyVia != none
           sendVia(replyRoom, replyLabel)
@@ -1492,13 +1497,19 @@ component Multiplexer
       editing = thread.refusedEdit.message
       editOld = ""
       editText = thread.refusedEdit.text
-    send withdrawnEdit = withdrawEdit(openRoom, thread.refusedEdit.message)
+    refusedEditMessage = thread.refusedEdit.message
+    refusedEditVisit = roomVisit
     haptic("error")
     showModal("edit-refused")
   action copyRefusedEdit
     copyText(refusedEditText)
+  // answered: the edit leaves the queue. Another chat opened under the alert took the text out of the
+  // composer, so the edit stays, and its chat tells it again.
   action closeRefusedEdit
     tellingRefusedEdit = false
+    if refusedEditMessage != "" and refusedEditVisit == roomVisit
+      send withdrawnEdit = withdrawEdit(openRoom, refusedEditMessage)
+    refusedEditMessage = ""
   action cancelEdit
     editing = ""
     editText = ""
@@ -2748,7 +2759,7 @@ component Multiplexer
                       button appearance="none" press=post backgroundMaterial="glass" -exact-tint-color=appearance.tint
                         border-radius=16 -exact-press-opacity=1 width=32 height=32 retainFocus=true testId="send"
                         display="flex" align-items="center" justify-content="center"
-                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or holdingSentDraft or pending(sentMedia))))
+                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or holdingSentDraft or pending(sentMedia))))
                         aria-label=(editing != "" ? "Save Edit" : "Send")
                         image (editing != "" ? "symbol:checkmark" : "symbol:send") font-size="min(-exact-body, 16px)" color=appearance.onTint
                 // the voice slot: the voice button, Stop while recording, the draft's Send; each liquid glass.

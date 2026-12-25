@@ -111,6 +111,51 @@ final class SendQueueRecoveryTests: XCTestCase {
         XCTAssertFalse(received.contains("forbidden"))
     }
 
+    /// the app ends while an alert tells of a refused edit: the queue on disk still has it, and the one behind it.
+    func testRefusedEditsAreToldAgainAfterARelaunch() async throws {
+        var (account, room, folder) = try await openRoom()
+        var store = folder.appendingPathComponent("store")
+        try await account.sendAndWait(roomId: room, text: "original one")
+        try await account.sendAndWait(roomId: room, text: "original two")
+        let originals = try await account.messages(roomId: room, limit: 20)
+        _ = try await control("event/403")
+        try await account.edit(roomId: room, messageId: try XCTUnwrap(originals.first { $0.body == "original one" }).id, text: "**edited** one")
+        try await account.edit(roomId: room, messageId: try XCTUnwrap(originals.first { $0.body == "original two" }).id, text: "edited two")
+
+        for text in ["**edited** one", "edited two"] {
+            _ = try await refusedEdit(account, room, text)
+            (account, store) = try await relaunched(account, store)
+            let told = try await refusedEdit(account, room, text)
+            if text == "edited two" { _ = try await control("pass") }
+            try await account.withdrawEdit(roomId: room, messageId: told.messageId)
+            let next = try await account.opening(roomId: room, limit: 20).refusedEdit
+            XCTAssertNotEqual(next?.text, text, "the edit is told a second time after its alert was answered")
+        }
+        try await account.send(roomId: room, text: "after both")
+        try await expectDelivery(account, room, ["original one", "original two", "after both"])
+        let received = try await serverBodies(account, room)
+        XCTAssertFalse(received.contains { $0.contains("edited") })
+    }
+
+    private func refusedEdit(_ account: MatrixAccount, _ room: String, _ text: String) async throws -> RefusedEdit {
+        var found: RefusedEdit?
+        try await waitUntil {
+            found = try await account.opening(roomId: room, limit: 20).refusedEdit
+            return found?.text == text
+        }
+        return try XCTUnwrap(found)
+    }
+
+    /// the account as a new launch finds it: from what the ended app left on disk.
+    private func relaunched(_ account: MatrixAccount, _ store: URL) async throws -> (MatrixAccount, URL) {
+        await account.stopSync()
+        let left = store.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.copyItem(at: store, to: left)
+        let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: left)
+        _ = try await again.rooms()
+        return (again, left)
+    }
+
     private func openRoom() async throws -> (MatrixAccount, String, URL) {
         let env = ProcessInfo.processInfo.environment
         let homeserver = try proxy.absoluteString
@@ -152,6 +197,10 @@ final class SendQueueRecoveryTests: XCTestCase {
     }
 
     private func serverBodies(_ account: MatrixAccount, _ room: String) async throws -> [String] {
+        try await serverContents(account, room).compactMap { $0["body"] as? String }
+    }
+
+    private func serverContents(_ account: MatrixAccount, _ room: String) async throws -> [[String: Any]] {
         let path = try proxy.appendingPathComponent("_matrix/client/v3/rooms").appendingPathComponent(room).appendingPathComponent("messages")
         var url = try XCTUnwrap(URLComponents(url: path, resolvingAgainstBaseURL: false))
         url.queryItems = [.init(name: "dir", value: "b"), .init(name: "limit", value: "20")]
@@ -163,9 +212,8 @@ final class SendQueueRecoveryTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let events = try XCTUnwrap(json["chunk"] as? [[String: Any]])
         return events.reversed().compactMap { event in
-            guard let content = event["content"] as? [String: Any] else { return nil }
-            let edited = content["m.new_content"] as? [String: Any]
-            return (edited ?? content)["body"] as? String
+            guard event["type"] as? String == "m.room.message", let content = event["content"] as? [String: Any] else { return nil }
+            return content["m.new_content"] as? [String: Any] ?? content
         }
     }
 
