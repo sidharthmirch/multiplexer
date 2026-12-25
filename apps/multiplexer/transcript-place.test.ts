@@ -68,3 +68,15 @@ test('a chat opened at a found message does not move to its "New" line', () => {
   app.act('keepNewLine');
   expect(scrolls(app).filter(c => c[2] === 'm41')).toEqual([]);
 });
+
+test('a chat is not marked read before its "New" line is known', () => {
+  const app = opened({ settling: true }, { frame: () => ({ unavailable: false, y: 700, height: 40 }) });
+  app.set({ newLineRoom: '' });
+  app.pass(5000);
+  app.act('scrolled', 0, 900, { scrollTop: 900, scrollHeight: 2000, clientHeight: 800, firstVisibleKey: undefined });
+  expect(app.sends).toEqual([]);
+  app.act('scrolled', 0, 1200, { scrollTop: 1200, scrollHeight: 2000, clientHeight: 800, firstVisibleKey: undefined });
+  app.set({ newLineRoom: '!a' });
+  app.pass(1000);
+  expect(app.sends).toMatchObject([{ mutation: 'markedRead', args: ['!a'] }]);
+});

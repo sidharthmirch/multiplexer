@@ -704,7 +704,8 @@ component Multiplexer
     every(60000, step)
   // as Excord does, what the reader sees at the end is read a second after it shows; leaving
   // the end or the chat from there reads it at once (scrolled, back). Older messages read nothing.
-  task markSeen when reading and not away and openUnread > 0 key=`${openRoom}/${lastId}`
+  // Nothing is read before the "New" line is known: the read receipt says where it goes.
+  task markSeen when reading and not away and openUnread > 0 and newLineRoom == openRoom key=`${openRoom}/${lastId}`
     after(1000, readNow)
   task endAfterSend when sentAway != "" and flightRoom == openRoom and flightMessage != none key=sentAway
     after(1, toSent)
@@ -847,7 +848,7 @@ component Multiplexer
       endSeen = ""
     let isAway = remaining > max(1, frame(`row-${lastId}`).height)
     if isAway != away
-      if isAway and reading and openUnread > 0 and not placing
+      if isAway and reading and openUnread > 0 and not placing and not awaitingNew
         send markedRead = markRead(openRoom)
       // at the newest message, every message loaded has been passed: none counts below.
       if not isAway and thread.atEnd
