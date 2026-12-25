@@ -574,7 +574,9 @@ const sources: Sources = {
   ...infoSources,
   ...appLinkSources,
   currentSession: (_args, _store, _storage, native): Result<'currentSession'> => {
-    const session = native?.available ? native.call({ op: 'session' }) as { userId: string; store: string }
+    // asked without testing `available`, which is false at build: that compiled "signed out" into
+    // every launch's first frame. A refused call compiles nothing, so the first frame stays unresolved.
+    const session = native ? native.call({ op: 'session' }) as { userId: string; store: string }
       : { userId: '', store: '' };
     useStore(session.store);
     return { userId: session.userId, resolved: true };

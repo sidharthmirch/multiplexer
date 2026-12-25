@@ -304,6 +304,15 @@ test('a chat warmed in one JS realm opens in another from its copy, without the 
   expect(first.messages.map(m => m.body)).toEqual(['hello a']);
 });
 
+test('only the device or a page without a module says who is signed in, never the build', async () => {
+  // as at build: no module is linked, so Exact refuses the call and compiles no answer.
+  const build = { available: false, call: () => { throw Object.assign(new Error('no module at build'), { code: 'bake' }); } };
+  await expect((async () => answer('currentSession', [], {} as never, {} as never, build as never))()).rejects.toMatchObject({ code: 'bake' });
+  const device = { available: true, call: () => ({ userId: '', store: '' }) };
+  for (const signedOut of [device, null])
+    expect(await answer('currentSession', [], {} as never, {} as never, signedOut as never)).toEqual({ userId: '', resolved: true });
+});
+
 test('a cold chat shows its disk snapshot before a delayed or failing session restore', async () => {
   const message = { id: 'saved', body: 'Saved before relaunch', senderName: 'First', time: 1,
     video: {}, audio: {}, file: {}, reply: {}, readers: [] };
