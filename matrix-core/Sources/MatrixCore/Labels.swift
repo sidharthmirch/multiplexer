@@ -212,10 +212,8 @@ final class LabelStates: @unchecked Sendable {
             self.publish(snapshot, generation: generation, changed: changed)
             let fields = try mutation.fields(in: snapshot)
             do {
-                for field in fields {
-                    try await write(field)
-                    snapshot.fields[field.type] = field
-                }
+                try await Self.write(fields, write)
+                for field in fields { snapshot.fields[field.type] = field }
                 // the marker is an invalidation, not an index. the last of overlapping markers
                 // follows every successful writer's fields, so one discovery sees all of them.
                 // return success only after it is accepted; a crash or failure before it leaves
@@ -230,6 +228,30 @@ final class LabelStates: @unchecked Sendable {
                 throw error
             }
         }
+    }
+
+    static let maximumOverlap = 8
+
+    // each field has its own key, so the order they reach the server in does not matter. fields start
+    // in order, and after a failure no more start. those running finish, so no write lands after the
+    // error is reported, which is the first failed field's, as if they were written one by one.
+    private static func write(_ fields: [LabelStore.Field],
+                              _ write: @escaping @Sendable (LabelStore.Field) async throws -> Void) async throws {
+        let failure = await withTaskGroup(of: (Int, Error)?.self) { group in
+            var failure: (index: Int, error: Error)?
+            for (index, field) in fields.enumerated() {
+                if index >= maximumOverlap, let failed = await group.next() ?? nil {
+                    failure = failed
+                    break
+                }
+                group.addTask {
+                    do { try await write(field); return nil } catch { return (index, error) }
+                }
+            }
+            for await case let failed? in group where failed.0 < failure?.index ?? .max { failure = failed }
+            return failure?.error
+        }
+        if let failure { throw failure }
     }
 
     private func publish(_ snapshot: LabelStore.Snapshot, generation: UInt64, changed: @Sendable () -> Void) {
