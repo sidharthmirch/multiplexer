@@ -829,7 +829,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // the first answer brings the newest chats and all the account's own data. `running` waits for 80
         // more chats, and the sdk's search index holds the sync up for each one.
         try await poll(timeout: timeout, what: "the first sync") { state.hasAnswered }
-        if (try? await scopeSettings())?.hidesByUnsyncedData == true {
+        if (try? await scopeSettings())?.needsUnsyncedData == true {
             try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
         }
         try Task.checkCancellation()

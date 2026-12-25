@@ -82,6 +82,29 @@ final class ScopeSettingsTests: XCTestCase {
         XCTAssertEqual(resolve(["work"], ["home"]).mute, .unmuted)
     }
 
+    /// a chat whose space or number is not known yet reads as unmuted, and an unmuted chat loses its archive mark.
+    func testOnlyScopesTheFirstAnswerDoesNotBringWaitForMoreChats() throws {
+        for field in [#""inbox":"none""#, #""mute":"muted""#] {
+            for kind in ["space", "number"] {
+                XCTAssertTrue(try ScopeSettings(json: "{\"\(kind)\":{\"a\":{\(field)}}}").needsUnsyncedData, "\(kind) \(field)")
+            }
+            for kind in ["network", "label"] {
+                XCTAssertFalse(try ScopeSettings(json: "{\"\(kind)\":{\"a\":{\(field)}}}").needsUnsyncedData, "\(kind) \(field)")
+            }
+        }
+        // what an early list would do to a chat its space mutes, before and after the space is known.
+        let settings = try ScopeSettings(json: #"{"space":{"home":{"mute":"muted"}}}"#)
+        for (spaces, kept) in [([:], false), (["a": ["home"]], true)] as [([String: [String]], Bool)] {
+            var chats = [room("a")]
+            chats[0].lastTimestamp = 20
+            chats[0].isMuted = GroupMute.desired(chats, settings: settings, labels: [], spaces: spaces, user: "@me:example.org",
+                                                 current: .init()).muted.contains("a")
+            var marks = ChatMarks(archived: ["a": 10])
+            marks.dropReturned(chats)
+            XCTAssertEqual(marks.archived["a"] != nil, kept)
+        }
+    }
+
     func testDMsPinsAndDeletedMemberships() throws {
         let settings = try ScopeSettings(json: """
         {"network":{"signal":{"inbox":"dms"},"matrix":{"inbox":"none"}},

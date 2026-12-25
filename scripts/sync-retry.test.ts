@@ -36,7 +36,7 @@ final class RoomEntries {
 }
 enum RoomListLoadingState { case notLoaded, loaded(maximumNumberOfRooms: UInt32?) }
 protocol RoomListLoadingStateListener {}
-struct ScopeSettings { var hidesByUnsyncedData = false }
+struct ScopeSettings { var needsUnsyncedData = false }
 // firstAnswer: the newest chats came, the next ones did not. unordered: nor did their order.
 enum Outcome { case timeout, listFailure, firstAnswer, unordered, ready }
 final class SyncService {
@@ -192,7 +192,7 @@ final class MatrixAccount: @unchecked Sendable {
         newest.checkLive(first)
         precondition(newest.listedRooms == 330)
         try await newest.signOut()
-        for (outcome, scopes) in [(Outcome.firstAnswer, ScopeSettings(hidesByUnsyncedData: true)), (.unordered, ScopeSettings())] {
+        for (outcome, scopes) in [(Outcome.firstAnswer, ScopeSettings(needsUnsyncedData: true)), (.unordered, ScopeSettings())] {
             let waiting = MatrixAccount(), service = SyncService(outcome)
             waiting.scopes = scopes
             waiting.client.services = [service]
