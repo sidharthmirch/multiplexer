@@ -14,14 +14,19 @@ extension MatrixAccount {
     /// The content a change of `type` starts from: the server's, read now. A failed read throws, so
     /// no change starts from content this device does not know.
     func accountDataForChange(_ type: String) async throws -> String? {
-        try await accountDataOnServer(type, session: try savedSession())
+        do {
+            return try await accountDataOnServer(type, session: try savedSession())
+        } catch let error as URLError where error.code == .userAuthenticationRequired {
+            // the token has expired. The sdk refreshes it on a request of its own: this one only reads.
+            _ = try? await client.ignoredUsers()
+            return try await accountDataOnServer(type, session: try savedSession())
+        }
     }
 
     /// The content a list shows: the store's, else the server's (a new device's store has none yet).
     func accountDataForList(_ type: String) async throws -> String? {
         if let stored = try? await client.accountData(eventType: type) { return stored }
-        let session = try savedSession()
-        return try await serverAccountData.content(type) { try await accountDataOnServer(type, session: session) }
+        return try await serverAccountData.content(type) { try await accountDataForChange(type) }
     }
 }
 
@@ -52,6 +57,7 @@ func accountDataOnServer(_ type: String, session: SavedSession) async throws -> 
     let (data, response) = try await URLSession.shared.data(for: request)
     switch (response as? HTTPURLResponse)?.statusCode {
     case 200: return String(decoding: data, as: UTF8.self)
+    case 401: throw URLError(.userAuthenticationRequired)
     case 404: return nil
     default: throw URLError(.badServerResponse)
     }

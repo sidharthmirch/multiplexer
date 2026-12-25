@@ -39,13 +39,18 @@ final class Server: @unchecked Sendable {
     static let shared = Server()
     var events: [String: String] = [:]
     var down = false
+    /// The access token it takes, and how many reads it answered.
+    var token = "t"
+    var reads = 0
 }
 final class FakeHomeserver: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "home.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let content = Server.shared.events[request.url!.lastPathComponent]
-        let response = HTTPURLResponse(url: request.url!, statusCode: Server.shared.down ? 500 : content == nil ? 404 : 200,
+        let server = Server.shared, content = server.events[request.url!.lastPathComponent]
+        server.reads += 1
+        let known = request.value(forHTTPHeaderField: "Authorization") == "Bearer " + server.token
+        let response = HTTPURLResponse(url: request.url!, statusCode: server.down ? 500 : !known ? 401 : content == nil ? 404 : 200,
                                        httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data((content ?? "{}").utf8))
@@ -56,6 +61,9 @@ final class FakeHomeserver: URLProtocol {
 /// The sdk's client: its store is what the last sync brought, its writes go to the server.
 final class Client: @unchecked Sendable {
     var store: [String: String] = [:]
+    var token = "t"
+    /// A request of the sdk's own refreshes an expired token.
+    func ignoredUsers() async throws -> [String] { token = Server.shared.token; return [] }
     func accountData(eventType: String) async throws -> String? { store[eventType] }
     func setAccountData(eventType: String, content: String) async throws { Server.shared.events[eventType] = content }
 }
@@ -66,7 +74,7 @@ final class MatrixAccount: @unchecked Sendable {
     let reminderStates = ReminderStates(), mergeStates = MergeStates(), emojiUses = EmojiUseStates(), scopeStates = ScopeStates()
     var meanwhile: () -> Void = {}
     func savedSession() throws -> SavedSession {
-        SavedSession(userId: "@a:home.test", deviceId: "D", homeserverUrl: "https://home.test", accessToken: "t",
+        SavedSession(userId: "@a:home.test", deviceId: "D", homeserverUrl: "https://home.test", accessToken: client.token,
                      refreshToken: nil, oauthData: nil, nativeSlidingSync: true)
     }
     func notify(_ change: MatrixChange) {}
@@ -174,6 +182,12 @@ let values: [String: Value] = [
             account.meanwhile = { server.events[value.type] = value.json(["old", "other"]) }
             try await value.add(account, "mine")
             check("an archive", value.type, value.entries, ["old", "other", "mine"])
+        case "expired-token":
+            let value = values["reminders"]!
+            server.events[value.type] = value.json(["old"])
+            server.token = "refreshed"
+            try await value.add(account, "mine")
+            check("a change with an expired token", value.type, value.entries, ["old", "mine"])
         case "clear-mutes":
             let type = ScopeSettings.type
             account.client.store[type] = scopes(["old"], "mute", "muted")
@@ -215,7 +229,8 @@ test('a change of account data keeps what other devices saved since the last syn
       .map(name => join(core, name + '.swift'));
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', main, ...sources, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
-    const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms']
+    const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
+      'expired-token']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];
