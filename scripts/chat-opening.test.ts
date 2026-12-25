@@ -142,6 +142,18 @@ public final class MatrixAccount: @unchecked Sendable {
         let latest = try await account.opening(roomId: "room", limit: 20)
         precondition(latest.atEnd && !latest.atStart && latest.messages.last?.id == "1800")
 
+        // A pending event jump must not pull the user back after tapping Latest.
+        try await live.showOlder(200)
+        account.items.onSettle = {
+            account.items.onSettle = nil
+            account.items.loaded.insert(Message(id: "target"), at: 0)
+            precondition(live.showLatest())
+        }
+        let stale = try await live.show(event: "target", context: 5, limit: 0)
+        precondition(stale == nil && account.items.onSettle == nil)
+        let restored = try await account.opening(roomId: "room", limit: 20)
+        precondition(restored.atEnd && restored.messages.map(\\.id) == latest.messages.map(\\.id))
+
         // back to the first message, then down again: the newer step reaches the newest and follows it.
         account.items.loaded = (0..<450).map { Message(id: String($0)) }
         live.show(last: 450)
