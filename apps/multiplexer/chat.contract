@@ -140,7 +140,7 @@ component ChatBar
                     line-clamp=(largeText ? 2 : 1)
                     testId="chat-name"
                   if numberLabel != ""
-                    text numberLabel font="-exact-caption1" line-clamp=1
+                    text numberLabel font="-exact-caption1" font-size="min(-exact-caption1, 17px)" line-clamp=1
           view flex="1 1 0" display="flex" justify-content="flex-end"
             if focused
               button id="back" press=close buttonStyle="glass" width=44 height=44 flex-shrink=0 pointer-events="auto"
