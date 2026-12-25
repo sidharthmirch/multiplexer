@@ -18,7 +18,7 @@ members Multiplexer
   derive chosenMuted = chosenRooms.length > 0 and chosenRooms.filter(r => not r.muted).length == 0
   derive chosenArchived = labelFilter == "" ? chatList == "archive" : chosenRooms.length > 0 and chosenRooms.filter(r => not r.archived).length == 0
   derive chosenLowPriority = labelFilter == "" ? chatList == "lowPriority" : chosenRooms.length > 0 and chosenRooms.filter(r => not r.lowPriority).length == 0
-  derive chosenPinned = chosenIds.length > 0 and chosenIds.filter(id => not pinnedIds.includes(id)).length == 0
+  derive chosenPinned = chosenIds.length > 0 and chosenIds.filter(id => not allPinnedIds.includes(id)).length == 0
 
   action startSelecting
     selecting = true

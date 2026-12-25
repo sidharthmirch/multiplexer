@@ -560,7 +560,8 @@ component Multiplexer
   derive openNumberLabel = match openRoomInfo { case some(r) => r.numberLabel, case none => "" }
   derive openHasCustomNumberName = match openRoomInfo { case some(r) => r.hasCustomNumberName, case none => false }
   derive openNetwork = match openRoomInfo { case some(r) => r.network, case none => "matrix" }
-  derive openPinned = pinnedIds.includes(openChatId)
+  derive allPinnedIds = roomList.pinned.map(p => p.id)
+  derive openPinned = allPinnedIds.includes(openChatId)
   derive openMuted = match openChatInfo { case some(r) => r.muted, case none => false }
   // Back's count: the inbox's unread chats on every network (the filter sheet's Inbox row), but this one.
   derive otherUnread = max(0, roomList.unread - (match openChatInfo { case some(r) => inboxUnread(r) ? 1 : 0, case none => 0 }))
@@ -657,7 +658,7 @@ component Multiplexer
   derive aimedName = match aimedRoom { case some(r) => r.name, case none => "" }
   derive aimedRoomName = match aimedRoom { case some(r) => r.roomName, case none => "" }
   derive aimedIsDirect = match aimedRoom { case some(r) => r.isDirect, case none => false }
-  derive aimedPinned = pinnedIds.includes(aimed)
+  derive aimedPinned = allPinnedIds.includes(aimed)
   derive aimedUnread = match aimedRoom { case some(r) => r.unread > 0 or r.markedUnread, case none => false }
   derive aimedMuted = match aimedRoom { case some(r) => r.muted, case none => false }
   derive aimedLowPriority = match aimedRoom { case some(r) => r.lowPriority, case none => false }

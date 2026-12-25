@@ -97,3 +97,19 @@ test('inboxHidden suppresses only unscoped Inbox rows', async () => {
   }
   expect((await inbox('all', { chatList: 'archive' })).rows).toEqual(['old']);
 });
+
+test('opening a pin outside the grid scope keeps its unpin actions', async () => {
+  const select = await Bun.file(new URL('./select-members.contract', import.meta.url)).text();
+  const chosen = select.match(/^  derive chosenPinned = (.*)$/m)![1];
+  const actions = new Function('roomList', 'network', 'spaceId', 'openChatId', 'aimed', 'chosenIds', [
+    ...['scopedRooms', 'scopedIds', 'shownPins', 'pinnedIds'].map(derive),
+    derive('allPinnedIds'),
+    derive('openPinned'), derive('aimedPinned'),
+    `return [pinnedIds, openPinned, aimedPinned, ${js(chosen)}];`,
+  ].join('\n'));
+  const rooms = { rooms: chats, pinned: pinned.map(id => ({ id })) };
+  expect(actions(rooms, 'signal', '', 'pin-group', 'pin-group', ['pin-group']))
+    .toEqual([['pin-read', 'pin-merged'], true, true, true]);
+  expect(actions(rooms, '', 'home', 'new', 'new', ['pin-group', 'new']))
+    .toEqual([['pin-read', 'pin-merged'], false, false, false]);
+});
