@@ -78,7 +78,12 @@ final class Client: @unchecked Sendable {
     /// A request of the sdk's own refreshes an expired token.
     func ignoredUsers() async throws -> [String] { token = Server.shared.token; return [] }
     func accountData(eventType: String) async throws -> String? { store[eventType] }
-    func setAccountData(eventType: String, content: String) async throws { Server.shared.events[eventType] = content }
+    /// How long a write waits, as the sdk does when the server limits its rate.
+    var writeDelay: UInt64 = 0
+    func setAccountData(eventType: String, content: String) async throws {
+        try await Task.sleep(nanoseconds: writeDelay)
+        Server.shared.events[eventType] = content
+    }
 }
 final class MatrixAccount: @unchecked Sendable {
     let client = Client()
@@ -212,6 +217,17 @@ let values: [String: Value] = [
             account.client.store[ScopeSettings.type] = scopes(["old"], "mute", "muted")
             server.down = true
             do { try await account.refreshScopes(kind: "space", deletedLabel: nil) } catch { lost.append("a saved space change failed") }
+        case "together":
+            // three changes at one moment, the first held by the server's rate limit.
+            for (name, value) in values {
+                server.events[value.type] = value.json(["old"])
+                account.client.writeDelay = 100_000_000
+                async let first: Void = value.add(account, "1")
+                async let second: Void = value.add(account, "2")
+                async let third: Void = value.add(account, "3")
+                _ = try await (first, second, third)
+                check(name, value.type, value.entries, ["old", "1", "2", "3"])
+            }
         case "unmute":
             // another device took the chat out of the archive: unmuting it here does not put it back.
             let marks = values["marks"]!
@@ -361,7 +377,7 @@ test('a change of account data keeps what other devices saved since the last syn
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
       'expired-token', 'foreign-answers', 'newer-version',
-      'done-elsewhere', 'busy-list', 'unmute', 'space-saved']
+      'done-elsewhere', 'busy-list', 'unmute', 'space-saved', 'together']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];
