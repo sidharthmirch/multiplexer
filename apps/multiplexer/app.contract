@@ -255,6 +255,11 @@ shape SentMessage
 shape Reply
   ok: bool
 
+// changeChat's answer: the change it was asked for ("archive:!room"), also when the server refused it.
+shape ChatChanged
+  ok: bool
+  change: string
+
 // a forward's answer: the rooms the message did not go to.
 shape ForwardReply
   ok: bool
@@ -521,10 +526,13 @@ component Multiplexer
   mutation scopeChanged as shape ScopeChange queue refreshes roomList
   derive scopeProblem = pending(scopeChanged) ? "" : (failed(scopeChanged) ? "Settings didn’t finish syncing. Choose the option again to retry." :
     match scopeChanged { case some(r) => r.problem, case none => "" })
-  mutation changedChat as shape Reply queue refreshes roomList
-  mutation changedRow as shape Reply queue refreshes roomList
-  state changedRowId = ""
-  derive changingRow = pending(changedRow) ? changedRowId : ""
+  mutation changedChat as shape ChatChanged queue refreshes roomList
+  mutation changedRow as shape ChatChanged queue refreshes roomList then rowChanged
+  // the rows' changes still on their way ("archive:!room"), one for each send.
+  state rowChanges: string[] = []
+  // archive, unarchive and delete show only once the server's marks are read: until then the row waits,
+  // dimmed. the other changes show at once, so their rows stay usable.
+  derive waitingRows = pending(changedRow) ? roomList.rooms.filter(r => rowChanges.includes(`${r.archived ? "unarchive" : "archive"}:${r.id}`) or rowChanges.includes(`delete:${r.id}`)).map(r => r.id) : []
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session
   mutation sent as shape SentMessage then sentText
@@ -1698,7 +1706,7 @@ component Multiplexer
       peeking = false
   // a merged chat opens the room it chose (Merge Chats).
   action openChat(id: string)
-    if changingRow != id
+    if not waitingRows.includes(id)
       prepareNavigation()
       // chat state belongs to one room; discard a previous chat and its sheets before opening another.
       let room = match first(roomList.rooms.filter(r => r.id == id)) { case some(r) => r.open, case none => id }
@@ -1713,11 +1721,17 @@ component Multiplexer
   // a row's swipe action (its read, archive or mute state flipped); as the long-press menu's, each
   // shows in the list at once, and a merged chat's acts on each of its rooms (Matrix.swift).
   action swipeChat(id: string, change: string)
-    if not pending(changedRow)
-      changedRowId = id
+    if not waitingRows.includes(id)
+      rowChanges = (pending(changedRow) ? rowChanges : []).concat([`${change}:${id}`])
       observe("inbox.chat_change.requested")
       send changedRow = changeChat(id, change)
       haptic("success")
+  action rowChanged
+    match changedRow
+      case some(r)
+        rowChanges = rowChanges.filter(c => c != r.change)
+      case none
+        rowChanges = []
   action markListShown
     send listShownMark = markListShown(session.userId, listOnTop)
   action askDelete
@@ -1884,7 +1898,7 @@ component Multiplexer
                               else if composerSurface.desktop
                                 link href=path("room", r.open) hover=desktopHover(r.id) contextmenu=aim(r.id) contextPopover="chat-menu"
                                   id=`room-${r.id}` testId=`room-${r.id}` width="100%" min-width=0 padding="0 12px" box-sizing="border-box"
-                                  inert=(changingRow == r.id) opacity=(changingRow == r.id ? 0.5 : 1)
+                                  inert=waitingRows.includes(r.id) opacity=(waitingRows.includes(r.id) ? 0.5 : 1)
                                   aria-current=(openRoom == r.open ? "page" : "false")
                                   background-color=(openRoom == r.open ? "-exact-secondary-fill" : (hoveredRoom == r.id ? "-exact-tertiary-fill" : "transparent"))
                                   RoomFace(appearance=appearance, r=r, now=shown, offset=time.utcOffset, picture=true, largeText=viewport.accessibilityTextSize, desktop=true)
@@ -1894,7 +1908,7 @@ component Multiplexer
                                 // link; the actions follow it in the swipe's scroll, and each acts on every room of a merged chat.
                                 scroll swipeContent=`room-${r.id}` swipeLeading=`swipe-read-${r.id}` swipeTrailing=`swipe-archive-${r.id} swipe-mute-${r.id}`
                                   testId=`swipe-${r.id}` display="flex" overflow-x="scroll" overflow-y="hidden" scrollbar-width="none"
-                                  inert=(changingRow == r.id) opacity=(changingRow == r.id ? 0.5 : 1)
+                                  inert=waitingRows.includes(r.id) opacity=(waitingRows.includes(r.id) ? 0.5 : 1)
                                   scroll-snap-type="x mandatory"
                                   // the swipe's scroll is the row, so the list gives its content no margin: the link keeps the
                                   // cell's 16 at each end itself, as the other rows have (Exact puts a row's content at the
@@ -1903,15 +1917,15 @@ component Multiplexer
                                     width="100%" flex-shrink=0 scroll-snap-align="start" padding="0 16px" box-sizing="border-box"
                                     RoomFace(appearance=appearance, r=r, now=shown, offset=time.utcOffset, picture=true, largeText=viewport.accessibilityTextSize, desktop=false)
                                   button id=`swipe-read-${r.id}` press=swipeChat(r.id, rowUnread(r) ? "read" : "unread") accent-color="-exact-system-blue"
-                                    disabled=pending(changedRow) flex-shrink=0 scroll-snap-align="start" testId=`swipe-read-${r.id}`
+                                    flex-shrink=0 scroll-snap-align="start" testId=`swipe-read-${r.id}`
                                     image (rowUnread(r) ? "symbol:messages" : "symbol:icon.mark-unread")
                                     text (rowUnread(r) ? "Read" : "Unread")
                                   button id=`swipe-archive-${r.id}` press=swipeChat(r.id, r.archived ? "unarchive" : "archive") accent-color="-exact-system-green"
-                                    disabled=pending(changedRow) flex-shrink=0 scroll-snap-align="start" testId=`swipe-archive-${r.id}`
+                                    flex-shrink=0 scroll-snap-align="start" testId=`swipe-archive-${r.id}`
                                     image (r.archived ? "symbol:icon.unarchive" : "symbol:icon.archive")
                                     text (r.archived ? "Unarchive" : "Archive")
                                   button id=`swipe-mute-${r.id}` press=swipeChat(r.id, r.muted ? "unmute" : "mute") accent-color="-exact-system-indigo"
-                                    disabled=pending(changedRow) flex-shrink=0 scroll-snap-align="start" testId=`swipe-mute-${r.id}`
+                                    flex-shrink=0 scroll-snap-align="start" testId=`swipe-mute-${r.id}`
                                     image (r.muted ? "symbol:notifications" : "symbol:icon.bell-slash")
                                     text (r.muted ? "Unmute" : "Mute")
                   if not composerSurface.desktop and not searching

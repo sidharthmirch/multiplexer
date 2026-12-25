@@ -661,13 +661,18 @@ test('group mute reset requires confirmation and foreground retry skips hidden o
   expect(calls).toEqual([{ op: 'retryGroupMutes' }, { op: 'resetGroupMutes' }]);
 });
 
-test('a row action blocks opening and repeat swipes until it finishes, even if it fails', () => {
-  const ui = contract({
+const twoChats = () => {
+  const room = (id: string) => ({ id, open: id, archived: false, muted: false });
+  return contract({
     composer: { text: '', replyTo: '', attachments: [] }, composerReady: false,
-    roomList: { rooms: [{ id: '!a', open: '!a' }, { id: '!b', open: '!b' }] },
+    roomList: { rooms: [room('!a'), room('!b')] },
   });
+};
+
+test('a row action blocks opening and repeat swipes until it finishes, even if it fails', () => {
+  const ui = twoChats();
   ui.act('swipeChat', '!a', 'archive');
-  expect(ui.read('changingRow')).toBe('!a');
+  expect(ui.read('waitingRows')).toEqual(['!a']);
   const before = ui.read('nav');
   ui.act('openChat', '!a');
   expect(ui.read('nav')).toEqual(before);
@@ -676,11 +681,50 @@ test('a row action blocks opening and repeat swipes until it finishes, even if i
   ui.act('swipeChat', '!a', 'archive');
   expect(ui.sends).toHaveLength(1);
 
-  const mutation = ui.sends[0]!.mutation;
-  ui.fail(mutation);
-  expect(ui.read('changingRow')).toBe('');
+  ui.fail('changedRow');
+  expect(ui.read('waitingRows')).toEqual([]);
   ui.act('swipeChat', '!a', 'archive');
   expect(ui.sends).toHaveLength(2);
-  ui.answer(mutation, { ok: true });
-  expect(ui.read('changingRow')).toBe('');
+  ui.answer('changedRow', { ok: true, change: 'archive:!a' });
+  expect(ui.read('waitingRows')).toEqual([]);
+});
+
+test('a second chat\'s action is sent while the first waits, and each row waits for its own', () => {
+  const ui = twoChats();
+  ui.act('swipeChat', '!a', 'archive');
+  ui.act('aim', '!b');
+  ui.act('changeAimed', 'delete');
+  expect(ui.sends.map(s => s.args)).toEqual([['!a', 'archive'], ['!b', 'delete']]);
+  expect(ui.read('waitingRows')).toEqual(['!a', '!b']);
+
+  // the first is refused while the second is still on its way: only the first comes back.
+  ui.answer('changedRow', { ok: false, change: 'archive:!a' });
+  ui.resource('changedRow', { pending: true });
+  expect(ui.read('waitingRows')).toEqual(['!b']);
+});
+
+test('a change the list already shows leaves its row usable while the server saves it', () => {
+  const ui = twoChats();
+  ui.act('swipeChat', '!a', 'read');
+  ui.act('swipeChat', '!b', 'archive');
+  expect(ui.read('waitingRows')).toEqual(['!b']);
+  const before = ui.read('nav');
+  ui.act('openChat', '!a');
+  expect(ui.read('nav')).not.toEqual(before);
+
+  // archived in the list, its save still on its way: it can be opened, or unarchived again.
+  const [a, b] = (ui.read('roomList') as { rooms: { id: string }[] }).rooms;
+  ui.set({ roomList: { rooms: [a, { ...b, archived: true }] } });
+  expect(ui.read('waitingRows')).toEqual([]);
+  ui.act('swipeChat', '!b', 'unarchive');
+  expect(ui.sends).toHaveLength(3);
+  expect(ui.read('waitingRows')).toEqual(['!b']);
+});
+
+test('a refused chat change is an answer that names it', async () => {
+  const native = (later: () => Promise<unknown>) => [{} as never, {} as never, { later } as never] as const;
+  expect(await answer('changeChat', ['!a', 'archive'], ...native(async () => ({ ok: true }))))
+    .toEqual({ ok: true, change: 'archive:!a' });
+  expect(await answer('changeChat', ['!a', 'archive'], ...native(async () => { throw new Error('offline'); })))
+    .toEqual({ ok: false, change: 'archive:!a' });
 });

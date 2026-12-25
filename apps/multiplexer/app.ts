@@ -745,8 +745,15 @@ const sources: Sources = {
     return { problem: result.problem ?? '' };
   },
   changeChat: async ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => {
-    await native!.later({ op: 'chat', roomId, action });
-    return { ok: true };
+    // a failed request runs no `then`: a refusal is an answer, so its row (rowChanges) stops waiting.
+    const change = `${action}:${roomId}`;
+    try {
+      await native!.later({ op: 'chat', roomId, action });
+      return { ok: true, change };
+    } catch (e) {
+      console.log(`chat change: ${e}`);
+      return { ok: false, change };
+    }
   },
   // select chats: one of changechat's actions, or pin or unpin, on several chats; the list shows
   // each at once.
