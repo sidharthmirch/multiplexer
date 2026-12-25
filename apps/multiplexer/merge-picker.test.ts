@@ -22,8 +22,10 @@ import Foundation
 ${swift('RoomFilters').split('    /// What the room list service')[0]}
 }
 ${swift('NetworkFilter').split('extension MatrixAccount')[0]}
+enum MatrixCoreError: Error { case loginEnded }
 struct MatrixAccount {
     let chats: [RoomSummary]
+    func storedRooms() async throws -> [RoomSummary] { chats }
     func rooms(timeout: TimeInterval) async throws -> [RoomSummary] { chats }
     static func inPinOrder(_ rooms: [RoomSummary]) -> [RoomSummary] { rooms.filter { $0.isPinned } }
 ${swift('RoomFilters').match(/    public func scopedInbox\([\s\S]*?\n    }/)![0]}

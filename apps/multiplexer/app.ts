@@ -70,6 +70,7 @@ type RoomsAnswer = {
   inboxOverrides: Result<'loadRoomsByRecency'>['inboxOverrides'];
   networks: { network: string; unread: number; disconnected: boolean }[];
   connections?: { network: string; label: string; status: string }[];
+  loginEnded?: boolean;
   communities: Result<'loadRoomsByRecency'>['communities'];
   unread: number;
   archiveUnread: number;
@@ -655,7 +656,9 @@ const sources: Sources = {
     const newest = snapshot === latestRoomSnapshot && store === storeNow(native);
     if (newest) syncReminders(wanted, storage, answer.now).catch((e) => console.log(`reminders: ${e}`));
     const result = {
-      cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [], connectionNotice: connectionNotice(answer.connections ?? []),
+      cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [],
+      connectionNotice: answer.loginEnded ? 'Your server signed you out. Sign out in Settings, then sign in again.'
+        : connectionNotice(answer.connections ?? []),
       networks: answer.networks, communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
       rooms,

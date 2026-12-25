@@ -211,6 +211,11 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Lists that ask at the same time share one read of them (SharedRead.swift).
     public func rooms(timeout: TimeInterval = 30) async throws -> [RoomSummary] {
         try await startSync(timeout: timeout)
+        return try await storedRooms()
+    }
+
+    /// The chats as this device keeps them, without the sync.
+    func storedRooms() async throws -> [RoomSummary] {
         // a read that waited for its turn must not begin on an account that signs out meanwhile.
         let rooms = await roomsRead.value { () -> [RoomSummary]? in
             guard !self.lock.withLock({ self.signingOut }) else { return nil }
@@ -791,6 +796,9 @@ public final class MatrixAccount: @unchecked Sendable {
         }
     }
 
+    /// The server ended this login: the chats stay as they were until a new sign-in.
+    public var loginHasEnded: Bool { lock.withLock { loginEnded } }
+
     /// The server ended this login: neither the keeper nor a later start may ask it again.
     func stopSync() async {
         let (service, keeper) = lock.withLock {
@@ -799,6 +807,8 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         await keeper?.stop()
         await service?.stop()
+        // the list says so.
+        notify(.rooms)
     }
 
     private func installSync(_ service: SyncService, timeout: TimeInterval) async throws {

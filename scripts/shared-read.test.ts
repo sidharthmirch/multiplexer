@@ -6,8 +6,9 @@ import { join } from 'node:path';
 const core = join(import.meta.dir, '../matrix-core/Sources/MatrixCore');
 const account = readFileSync(join(core, 'MatrixAccount.swift'), 'utf8');
 const rooms = account.match(/^    public func rooms\(timeout:[\s\S]*?^    \}/m)?.[0];
+const stored = account.match(/^    func storedRooms\(\)[\s\S]*?^    \}/m)?.[0];
 const shared = account.match(/^    private let roomsRead = .*$/m)?.[0];
-if (!rooms || !shared) throw new Error('missing the rooms read');
+if (!rooms || !stored || !shared) throw new Error('missing the rooms read');
 
 test('lists that ask together share one read of the rooms, and none gets an older one', () => {
   const dir = mkdtempSync(join(tmpdir(), 'mux-shared-read-'));
@@ -51,6 +52,7 @@ ${shared}
     }
     private func readRooms() async -> [RoomSummary] { await world.read(for: length) }
 ${rooms}
+${stored}
 }
 
 @main struct Check {

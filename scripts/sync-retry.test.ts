@@ -197,7 +197,9 @@ final class MatrixAccount: @unchecked Sendable {
                 for await _ in service.started.stream { break }
                 if outcome == .ready { try await start.value }
                 if errorFirst { service.fail() }
+                let told = revoked.changes
                 await revoked.stopSync()
+                precondition(revoked.changes > told, "the list was not told the login ended")
                 if !errorFirst { service.fail() }
                 try await Task.sleep(nanoseconds: 1_500_000_000)
                 precondition(service.starts == 1 && service.stops >= 1, "an ended login was asked again")
@@ -286,6 +288,62 @@ final class MatrixAccount: @unchecked Sendable {
 }
 `);
     const binary = join(directory, 'regression');
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', fixture, '-o', binary]);
+    if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
+    const run = Bun.spawnSync([binary]);
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 60_000);
+
+// the server ended the login: the app's list shows the chats this device keeps, beside its notice to sign in
+// again. every other ask, the command line's among them, still hears that the login ended.
+test('the inbox keeps its stored chats once the login ended', () => {
+  const read = (name: string) => readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore', name + '.swift'), 'utf8');
+  const account = read('MatrixAccount'), filters = read('RoomFilters');
+  const between = (text: string, from: string, to: string) => {
+    const start = text.indexOf(from), end = text.indexOf(to, start);
+    if (start < 0 || end < 0) throw new Error('Missing Swift section ' + from);
+    return text.slice(start, end);
+  };
+  const directory = mkdtempSync(join(tmpdir(), 'mux-ended-inbox-'));
+  try {
+    const fixture = join(directory, 'Fixture.swift'), binary = join(directory, 'check');
+    writeFileSync(fixture, `
+import Foundation
+enum MatrixCoreError: Error { case loginEnded, timedOut(String) }
+enum RoomFilter { case all }
+enum ChatList { case inbox }
+struct RoomSummary {
+    var id = "!a", isHidden = false, foldedInto: String? = nil
+    var list: ChatList? = .inbox
+    func passes(_ filter: RoomFilter) -> Bool { true }
+}
+struct Inbox { var chats: [RoomSummary], listed: Set<String>, pinned: [RoomSummary] }
+final class Shared { func value(_ read: () async -> [RoomSummary]?) async -> [RoomSummary]? { await read() } }
+final class MatrixAccount {
+    let lock = NSLock(), roomsRead = Shared()
+    var signingOut = false, failure: MatrixCoreError? = nil
+    func startSync(timeout: TimeInterval) async throws { if let failure { throw failure } }
+    func readRooms() async -> [RoomSummary] { [RoomSummary()] }
+    static func inPinOrder(_ rooms: [RoomSummary]) -> [RoomSummary] { [] }
+    ${between(account, 'public func rooms(timeout', 'private func readRooms()')}
+    ${between(filters, 'public func scopedInbox(', '\n}')}
+}
+@main struct Check {
+    static func main() async throws {
+        let account = MatrixAccount()
+        account.failure = .loginEnded
+        let inbox = try await account.scopedInbox()
+        precondition(inbox.chats.map(\\.id) == ["!a"], "the stored chats are gone")
+        do { _ = try await account.rooms(); fatalError("an ended login read as a live one") } catch MatrixCoreError.loginEnded {}
+        account.signingOut = true
+        do { _ = try await account.scopedInbox(); fatalError("read an account that signs out") } catch is CancellationError {}
+        account.signingOut = false
+        account.failure = .timedOut("the first sync")
+        do { _ = try await account.scopedInbox(); fatalError("hid a failed sync") } catch MatrixCoreError.timedOut {}
+    }
+}
+`);
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', fixture, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const run = Bun.spawnSync([binary]);
