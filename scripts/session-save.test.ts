@@ -77,6 +77,31 @@ ${lateSaves}
 `);
 }, 60_000);
 
+// each mx command is a new sync that ends with its answer: with the newest chats only, an older one is never found.
+test('mx waits for more than the newest chats', () => {
+  run(`${keychain()}
+struct Failure: Error { init(_ text: String) {} }
+enum Place {
+    static let keychain = SessionKeychain()
+    static func store(_ name: String) -> URL { FileManager.default.temporaryDirectory }
+}
+final class MatrixAccount {
+    var waits = false
+    static func restore(_ saved: SavedSession, storeDirectory: URL, searchIndexKey: String?, sessionStorage: SessionStorage) async throws -> MatrixAccount { MatrixAccount() }
+    func waitForMoreChats() { waits = true }
+}
+let sessionStorage = SessionStorage(load: { nil }, save: { _ in })
+${block(read('cli/Sources/mx/main.swift'), 'func signedIn()', '}')}
+@main struct Check {
+    static func main() async throws {
+        Place.keychain.value = StoredSession(session: SavedSession(userId: "@a", deviceId: "A", accessToken: "t"), store: "one")
+        let (account, _) = try await signedIn()
+        precondition(account.waits, "mx answers with the newest chats only")
+    }
+}
+`);
+}, 60_000);
+
 test('mx keeps its first sign-in, then saves a token only over that session', () => {
   const main = read('cli/Sources/mx/main.swift');
   run(`${keychain()}

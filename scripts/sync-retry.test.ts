@@ -198,6 +198,13 @@ final class MatrixAccount: @unchecked Sendable {
         first.answer(.running)
         try await poll(timeout: 2, what: "the search backfill") { newest.search.starts == 1 }
         try await newest.signOut()
+        // the command line answers once and exits: it waits for the next chats too.
+        let once = MatrixAccount()
+        once.client.services = [SyncService(.firstAnswer)]
+        once.waitForMoreChats()
+        do { try await once.startSync(timeout: 0.2); fatalError("answered with the newest chats only") }
+        catch MatrixCoreError.timedOut("the first sync") {}
+        try await once.signOut()
         // signed out before the next chats came: no backfill starts on the account that left.
         let gone = MatrixAccount(), unfinished = SyncService(.firstAnswer)
         gone.client.services = [unfinished]

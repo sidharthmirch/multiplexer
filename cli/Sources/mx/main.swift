@@ -52,6 +52,7 @@ func signedIn() async throws -> (MatrixAccount, StoredSession) {
     }
     let account = try await MatrixAccount.restore(stored.session, storeDirectory: directory, searchIndexKey: stored.searchKey,
                                                   sessionStorage: sessionStorage)
+    account.waitForMoreChats()
     return (account, stored)
 }
 

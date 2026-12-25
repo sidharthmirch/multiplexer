@@ -63,6 +63,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
     private var syncStart: Task<Void, Error>?
+    private var waitsForMoreChats = false
     private let lock = NSLock()
     private var changeHandler: (@Sendable (MatrixChange) -> Void)?
     /// The room list's listener, kept so that it keeps listening, and the rooms in its order.
@@ -769,6 +770,10 @@ public final class MatrixAccount: @unchecked Sendable {
         try await client.logout()
     }
 
+    /// The first list waits for the chats after the newest ones too. For a caller that asks once and exits
+    /// (the command line), which would never see them. Call before the first ask.
+    public func waitForMoreChats() { lock.withLock { waitsForMoreChats = true } }
+
     /// Starts the sync once, for every caller; a start that failed is tried again at the next call.
     func startSync(timeout: TimeInterval) async throws {
         let start: Task<Void, Error> = try lock.withLock {
@@ -835,7 +840,9 @@ public final class MatrixAccount: @unchecked Sendable {
         // the first answer brings the newest chats and all the account's own data. `running` waits for 80
         // more chats, and the sdk's search index holds the sync up for each one.
         try await poll(timeout: timeout, what: "the first sync") { state.hasAnswered }
-        if (try? await scopeSettings())?.needsUnsyncedData == true {
+        var waits = lock.withLock { waitsForMoreChats }
+        if !waits { waits = (try? await scopeSettings())?.needsUnsyncedData == true }
+        if waits {
             try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
         }
         try Task.checkCancellation()
