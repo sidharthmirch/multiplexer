@@ -690,7 +690,16 @@ public final class MatrixAccount: @unchecked Sendable {
     /// at most `side` pixels a side. Downloaded once; later calls return the same file.
     public func pictureFile(url: String, directory: URL, side: UInt64 = 160, name: String? = nil) async throws -> URL {
         let file = directory.appendingPathComponent(name ?? avatarFileName(url))
-        return try await avatars.load(file: file, avatar: url, side: side, session: savedSession())
+        do {
+            return try await avatars.load(file: file, avatar: url, side: side, session: savedSession())
+        } catch let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection {
+            // iOS lets URLSession reach only local servers over http. The sdk reaches the others.
+            let data = try await sdkPicture(url: url, side: side)
+            guard isDrawable(data) else { throw URLError(.badServerResponse) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+            return file
+        }
     }
 
     /// Sends a read receipt for the room's newest message. Others see it as read; a bridge

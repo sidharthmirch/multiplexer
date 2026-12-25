@@ -51,6 +51,10 @@ final class Server: URLProtocol, @unchecked Sendable {
             if Self.hits[id] == 1 { Self.first[id] = Date() }
             return Self.hits[id]!
         }
+        if id.hasPrefix("ats") {
+            client!.urlProtocol(self, didFailWithError: URLError(.appTransportSecurityRequiresSecureConnection))
+            return
+        }
         if id.hasPrefix("stall") { return }
         if id.hasPrefix("dead") {
             // the homeserver gives up on a remote server that does not answer.
@@ -116,6 +120,7 @@ final class MatrixAccount {
         SavedSession(userId: "fixture", deviceId: "test", homeserverUrl: "https://home.invalid",
                      accessToken: UUID().uuidString, nativeSlidingSync: true)
     }
+    func sdkPicture(url: String, side: UInt64) async throws -> Data { url.hasSuffix("svg") ? svg : gif }
     func avatarFile(roomId: String, directory: URL) async throws -> URL {
         try await pictureFile(url: "mxc://remote.invalid/" + roomId, directory: directory)
     }
@@ -216,6 +221,11 @@ final class MatrixAccount {
         let vector = try? await next.avatarFile(roomId: "svg", directory: directory)
         precondition(vector == nil && Server.lock.withLock { Server.hits["svg"] == 1 })
         precondition(!FileManager.default.fileExists(atPath: directory.appendingPathComponent(avatarFileName("mxc://remote.invalid/svg")).path))
+        // iOS refuses http to a server on the internet: its pictures come through the sdk, SVGs still refused.
+        let plain = try await next.avatarFile(roomId: "ats", directory: directory)
+        precondition((try? Data(contentsOf: plain)) == gif && Server.lock.withLock { Server.hits["ats"] == 1 })
+        let plainVector = try? await next.avatarFile(roomId: "ats-svg", directory: directory)
+        precondition(plainVector == nil)
         await next.avatars.stop()
         // A new account object over the same signed-in cache simulates a relaunch.
         let restored = MatrixAccount()

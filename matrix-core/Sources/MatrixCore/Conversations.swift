@@ -167,10 +167,12 @@ struct ConversationHTTP {
     var saved: SavedSession
     var transport: URLSession = Self.session
 
-    static func trusted(_ url: URL, home: URL) throws {
-        guard url.scheme?.lowercased() == "https", home.scheme?.lowercased() == "https",
+    /// `allowsHTTP`: a homeserver signed in to over plain http is its own origin too.
+    static func trusted(_ url: URL, home: URL, allowsHTTP: Bool = false) throws {
+        let scheme = home.scheme?.lowercased(), port = scheme == "http" ? 80 : 443
+        guard scheme == "https" || (allowsHTTP && scheme == "http"), url.scheme?.lowercased() == scheme,
               url.host?.lowercased() == home.host?.lowercased(), url.host != nil,
-              (url.port ?? 443) == (home.port ?? 443), url.user == nil, url.password == nil,
+              (url.port ?? port) == (home.port ?? port), url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, home.user == nil, home.password == nil else {
             throw ConversationError.untrustedEndpoint
         }

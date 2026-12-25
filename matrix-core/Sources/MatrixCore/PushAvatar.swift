@@ -21,7 +21,7 @@ enum PushAvatar {
         let server = host + (media.port.map { ":\($0)" } ?? "")
         let url = home.appendingPathComponent("_matrix/client/v1/media/" + (side == nil ? "download" : "thumbnail"))
             .appendingPathComponent(server).appendingPathComponent(id)
-        try ConversationHTTP.trusted(url, home: home)
+        try ConversationHTTP.trusted(url, home: home, allowsHTTP: true)
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         let size = side.map {
             [URLQueryItem(name: "width", value: String($0)), URLQueryItem(name: "height", value: String($0)),

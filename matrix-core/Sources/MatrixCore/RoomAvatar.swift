@@ -4,6 +4,16 @@ import MatrixRustSDK
 #endif
 
 extension MatrixAccount {
+    /// A picture through the sdk's own connection. A redirect to another origin loses the access token.
+    func sdkPicture(url: String, side: UInt64) async throws -> Data {
+        let source = try MediaSource.fromUrl(url: url)
+        do {
+            return try await client.getMediaThumbnail(mediaSource: source, width: side, height: side)
+        } catch {
+            return try await client.getMediaContent(mediaSource: source)
+        }
+    }
+
     // bridges can publish the person's profile picture without publishing m.room.avatar.
     // resolve from the same state in the inbox, chat info and image downloads.
     func roomAvatar(_ room: Room, info supplied: RoomInfo? = nil, oneToOne: Bool? = nil) async -> String? {

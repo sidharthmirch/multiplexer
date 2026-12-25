@@ -20,10 +20,23 @@ final class PushAvatarTests: XCTestCase {
         for avatar in ["", "https://external.example.org/photo", "mxc://host/", "mxc://user:password@host/photo", "mxc://host/../photo", "mxc://host/photo?query=1"] {
             XCTAssertNil(try PushAvatar.request(session: session, avatar: avatar))
         }
-        var insecure = session
-        insecure.homeserverUrl = "http://chat.example.org"
-        XCTAssertThrowsError(try PushAvatar.request(session: insecure, avatar: "mxc://host/photo"))
     }
+
+    /// The sign-in and every sync already send the token to this server over http: its pictures may too,
+    /// and only its own origin's.
+    func testAPlainHTTPHomeserverServesItsOwnPictures() throws {
+        var plain = session
+        plain.homeserverUrl = "http://chat.example.org:8008"
+        let request = try XCTUnwrap(PushAvatar.request(session: plain, avatar: "mxc://remote.example.org/photo"))
+        XCTAssertEqual(request.url?.absoluteString.hasPrefix("http://chat.example.org:8008/_matrix/client/v1/media/thumbnail/remote.example.org/photo?"), true)
+        let home = URL(string: plain.homeserverUrl)!
+        for other in ["http://remote.example.org:8008/photo", "http://chat.example.org/photo", "https://chat.example.org:8008/photo"] {
+            XCTAssertThrowsError(try ConversationHTTP.trusted(URL(string: other)!, home: home, allowsHTTP: true), other)
+        }
+        XCTAssertThrowsError(try ConversationHTTP.trusted(URL(string: "http://chat.example.org/photo")!, home: URL(string: "https://chat.example.org")!, allowsHTTP: true))
+        XCTAssertThrowsError(try ConversationHTTP.trusted(home, home: home), "bridge requests stay on https")
+    }
+
     func testUnavailableInvalidAndOversizedPhotosLeaveNoAvatar() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PushAvatarProtocol.self]
