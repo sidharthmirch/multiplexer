@@ -143,6 +143,8 @@ extension MatrixAccount {
 
     private func refreshScopes(kind: String, deletedLabel: String?) async throws {
         try await chats.serially {
+            // nothing to save and no mute to update: the space or label change is done without a read.
+            if deletedLabel == nil, try await !self.scopeSettings().hasMute(kind) { return }
             var settings = try ScopeSettings(json: try await self.accountDataForChange(ScopeSettings.type))
             self.scopeStates.wrote(settings)
             let needsUpdate = settings.hasMute(kind)

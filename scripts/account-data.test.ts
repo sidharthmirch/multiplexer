@@ -121,6 +121,7 @@ ${block('Merges', 'private func changeMerges(')}
     static let recentEmojiType = "io.element.recent_emoji"
 ${block('MessageActions', 'private func changeEmojiUses(')}
 ${block('ScopeSettings', 'public func setScope(')}
+${block('PushRulesServer', 'private func refreshScopes(')}
 ${block('PushRulesServer', 'public func clearGroupMutes()')}
 }
 
@@ -206,6 +207,11 @@ let values: [String: Value] = [
             if await !account.reminders().isEmpty { lost.append("a cleared reminder still shows") }
             if !account.mergeStates.merges(stored: MergeStore.merges(json: store[MergeStore.type])).isEmpty { lost.append("a merge taken apart still shows") }
             if try account.scopeStates.value(stored: ScopeSettings(json: store[ScopeSettings.type])).hasMutes { lost.append("a group mute reset still mutes") }
+        case "space-saved":
+            // a chat just added to a space, which no group mute follows: a failed read must not say it was not.
+            account.client.store[ScopeSettings.type] = scopes(["old"], "mute", "muted")
+            server.down = true
+            do { try await account.refreshScopes(kind: "space", deletedLabel: nil) } catch { lost.append("a saved space change failed") }
         case "unmute":
             // another device took the chat out of the archive: unmuting it here does not put it back.
             let marks = values["marks"]!
@@ -355,7 +361,7 @@ test('a change of account data keeps what other devices saved since the last syn
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
       'expired-token', 'foreign-answers', 'newer-version',
-      'done-elsewhere', 'busy-list', 'unmute']
+      'done-elsewhere', 'busy-list', 'unmute', 'space-saved']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];
