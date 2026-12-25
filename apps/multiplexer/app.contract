@@ -405,6 +405,8 @@ component Multiplexer
   state deleting = ""
   // the message whose photo or file is downloaded to share.
   state sharing = ""
+  // the held message's action that last failed, as its alert names it.
+  state actionProblem = ""
   // the forward sheet's search, and the chats checked.
   state forwardQuery = ""
   state forwardTo: string[] = []
@@ -716,6 +718,9 @@ component Multiplexer
     after(1, mediaRefused)
   task forwardFailed when not pending(forwarded) and (failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false }))
     after(1, forwardRefused)
+  // a failed request runs no `then`. The failure is taken away as it is told, so the next one is told too.
+  task actionFailed when failed(opened) or failed(fetched) or failed(copiedPhoto) or failed(deletedMessage)
+    after(1, actionRefused)
   task hideSendViaToast when sendViaToast != "" key=sendViaToastSerial
     after(2000, clearSendViaToast)
   members "./observe-members.contract"
@@ -1363,6 +1368,20 @@ component Multiplexer
       case none
         sharing = sharing
     sharing = ""
+  action actionRefused
+    actionProblem = failed(opened) ? "Couldn’t Open the File" : (failed(fetched) ? "Couldn’t Share the Message" : (failed(copiedPhoto) ? "Couldn’t Copy the Photo" : "Couldn’t Delete the Message"))
+    if failed(opened)
+      opened = none
+      opening = ""
+    if failed(fetched)
+      fetched = none
+      sharing = ""
+    if failed(copiedPhoto)
+      copiedPhoto = none
+    if failed(deletedMessage)
+      deletedMessage = none
+    haptic("error")
+    showModal("action-failed")
   // the forward sheet rises over the chat; the menu closes under it.
   action forwardHeld
     forwardQuery = ""
@@ -2768,6 +2787,11 @@ component Multiplexer
       dialog id="send-via-refused" role="alertdialog" aria-label="Couldn’t Send"
         text sendViaProblem
         button commandfor="send-via-refused" command="close"
+          text "OK"
+      // opening, sharing, copying or deleting a message failed.
+      dialog id="action-failed" role="alertdialog" aria-label=actionProblem
+        text "Check the connection and try again." testId="action-failed-text"
+        button commandfor="action-failed" command="close" testId="action-failed-ok"
           text "OK"
       dialog id="about-sample" role="alertdialog" aria-label="Sample conversation"
         text "These chats are fictional. Your replies stay on this device until you leave the sample inbox."

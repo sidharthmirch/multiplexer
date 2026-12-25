@@ -168,3 +168,25 @@ test('a recognition started for one message never answers for the next', () => {
   app.answer('recognized', { id: 'for-v1', error: undefined });
   expect(app.read('recognitionId')).toBe('');
 });
+
+test('a message action that failed says which, and a later one that fails is told too', () => {
+  const app = contract({ openRoom: '!a', heldText: '', frame: () => ({ y: 0, width: 0, height: 0 }) });
+  const alerts = () => app.calls.filter(c => c[0] === 'showModal' && c[1] === 'action-failed').length;
+  const actions = [
+    ['opened', 'Couldn’t Open the File', () => app.act('openFile', 'm1')],
+    ['fetched', 'Couldn’t Share the Message', () => { app.act('holdMedia', 'm1', 'video', 'Ana', false, ''); app.act('shareHeld'); }],
+    ['copiedPhoto', 'Couldn’t Copy the Photo', () => { app.act('holdMedia', 'm1', 'photo', 'Ana', false, ''); app.act('copyHeld'); }],
+    ['deletedMessage', 'Couldn’t Delete the Message', () => { app.act('holdMedia', 'm1', 'photo', 'You', true, ''); app.act('askDeleteMessage'); app.act('deleteNow'); }],
+  ] as const;
+  let told = 0;
+  for (const [mutation, title, ask] of [...actions, ...actions]) {
+    ask();
+    app.pass(10);
+    expect(alerts()).toBe(told);
+    app.fail(mutation);
+    app.pass(10);
+    expect(app.read('actionProblem')).toBe(title);
+    expect(alerts()).toBe(++told);
+  }
+  expect([app.read('opening'), app.read('sharing')]).toEqual(['', '']);
+});
