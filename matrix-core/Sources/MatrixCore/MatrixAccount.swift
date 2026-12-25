@@ -1461,6 +1461,16 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     /// The first unread message (`firstUnreadItem`).
     func firstUnread(after receipt: UserReceipt?) -> String? { readLoaded { firstUnreadItem($0, me: me, receipt: receipt) } }
 
+    /// Whether the loaded items go back to something read: the receipt's event (or one before its time,
+    /// when that is a reaction), or this account's own message.
+    func reaches(_ receipt: UserReceipt) -> Bool {
+        readLoaded { $0.contains { item in
+            item.isEvent(receipt.eventId) || item.event.map { event in
+                event.timestamp <= (receipt.receipt.timestamp ?? 0) || (event.sender == me && event.canBeUnread)
+            } ?? false
+        } }
+    }
+
     /// The event ids of replies whose quoted message is not loaded: the sdk loads a quote when
     /// asked with the reply's own id, and only for a reply the server has. A reply read back
     /// from the store can stay pending with nothing loading it, so pending counts.

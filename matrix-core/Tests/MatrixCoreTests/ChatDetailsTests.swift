@@ -101,6 +101,32 @@ final class ChatDetailsTests: XCTestCase {
         _ = try await unread(owner, roomId) { $0 == 0 }
     }
 
+    /// A device that holds only the newest unread messages (just started, after a gap) does not take
+    /// the first of those for the first unread one.
+    func testTheNewLineIsNotTheFirstMessageADeviceHolds() async throws {
+        let (homeserver, user, password, user2, password2) = try twoUsers()
+        let owner = try await signIn(homeserver, user, password)
+        let other = try await signIn(homeserver, user2, password2)
+        let roomId = try await testRooms(owner, other, user2: user2)[seenName]!
+        let read = "Read \(UUID().uuidString)"
+        try await say(read, in: roomId, as: other)
+        _ = try await message(owner, roomId, within: 15) { $0.body == read }
+        try await owner.markRead(roomId: roomId)
+        _ = try await unread(owner, roomId) { $0 == 0 }
+        let run = UUID().uuidString.prefix(8)
+        for n in 1...25 { try await say("Many \(run) \(n)", in: roomId, as: other) }
+
+        let later = try await signIn(homeserver, user, password)
+        _ = try await later.rooms()
+        _ = try await unread(later, roomId) { $0 > 0 }
+        let found = try await later.firstUnread(roomId: roomId)
+        let marked = try XCTUnwrap(found, "no first unread message")
+        let first = try await later.messages(roomId: roomId, limit: 20).first { $0.id == marked }
+        XCTAssertEqual(first?.body, "Many \(run) 1", "the line goes above the first of the 25")
+        try await later.markRead(roomId: roomId)
+        _ = try await unread(owner, roomId) { $0 == 0 }
+    }
+
     /// A video message reaches the other person with its size, length and caption; its poster and
     /// its video download as the sender's bytes.
     func testAVideoReachesTheOtherWithItsSizeLengthAndPoster() async throws {

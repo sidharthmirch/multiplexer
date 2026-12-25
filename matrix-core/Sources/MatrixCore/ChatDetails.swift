@@ -156,7 +156,8 @@ extension MatrixAccount {
             guard let latest else { return nil }
             guard live.items.containsEvent(latest.eventId) else { return nil }
         }
-        if let found = shownFirstUnread() { return found }
+        // newest messages that don't go back to what was read: the first of them may not be the first unread.
+        if let latest, live.items.reaches(latest), let found = shownFirstUnread() { return found }
         // a few read messages above the line, more than half a screen, so the chat placed at the
         // line does not start at the top of what it shows.
         guard pageBack, let latest else { return nil }
