@@ -469,6 +469,9 @@ component Multiplexer
   resource roomList = loadRoomsByRecency(session.userId, filter) as shape RoomList else empty()
   task freshenInbox when roomList.cached and roomList.owner == session.userId key=session.userId
     after(1, reloadRooms)
+  // a kept inbox shows no error and no button: without this it would stay old until the next launch.
+  task askInboxAgain when session.userId != "" and page.visibilityState == "visible" and failed(roomList) and not pending(roomList) and not pending(signedOut)
+    every(10000, retryInbox)
   resource uploadLimit = loadUploadLimit(session.userId) as shape UploadLimit else empty()
   resource frequentEmojis = loadFrequentEmojis(session.userId) as shape EmojiList else empty()
   resource profile = loadProfile(session.userId) as shape Profile else empty()
