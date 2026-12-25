@@ -302,3 +302,13 @@ test('Add to Space that could not load offers Retry instead of spinning', () => 
   app.resource('spaceChoices', { failed: true, pending: true });
   expect(app.read('spaceChoicesFailed')).toBe(false);
 });
+
+test('Requests that could not load offer Retry instead of spinning', () => {
+  const app = contract({ session: { userId: '@test1:example.org' } });
+  app.resource('requestList', { failed: true });
+  expect(app.read('requestsLoadFailed')).toBe(true);
+  app.act('retryRequests');
+  expect(app.refreshed).toEqual(['requestList']);
+  app.resource('requestList', { failed: true, pending: true });
+  expect(app.read('requestsLoadFailed')).toBe(false);
+});

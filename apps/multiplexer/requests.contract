@@ -34,6 +34,8 @@ component RequestsScreen
     route: string
     requests: ChatRequest[]
     loaded: bool
+    loadFailed: bool
+    retry: action
     // a request being answered: its buttons wait.
     answering: string
     // why the last answer failed ("" for none).
@@ -49,14 +51,19 @@ component RequestsScreen
         button id="back" press=close aria-label="Back" testId="requests-back"
           image "symbol:back"
         text "Requests" role="heading" aria-level=1
-      if requests.length == 0
+      if loadFailed
+        column flex-grow=(requests.length == 0 ? 1 : 0) flex-shrink=0 justify-content="center" align-items="center" gap=12 padding=24 text-align="center"
+          text "Couldn’t load requests." color="-exact-secondary-label" role="alert" testId="requests-load-error"
+          button press=retry buttonStyle="bordered" testId="requests-retry"
+            text "Retry"
+      else if requests.length == 0
         if loaded
           EmptyState(symbol="symbol:icon.person-badge-plus", title="No Requests",
             message="When someone invites you to a chat, it waits here until you accept it.")
         else
           column flex=1 justify-content="center" align-items="center"
             progress aria-label="Loading requests" testId="requests-loading"
-      else
+      if requests.length > 0
         list id="requests" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="requests-list"
           if refused != ""
             section

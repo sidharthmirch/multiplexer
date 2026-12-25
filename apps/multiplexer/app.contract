@@ -1986,7 +1986,7 @@ component Multiplexer
           AddToSpaceSheet(route=`${e.id}`, spaces=spaceChoices.spaces, loaded=(spaceChoices.room == spaceRoom), loadFailed=spaceChoicesFailed, retry=retrySpaceChoices,
             saving=pending(spaceAdded), refused=(spaceAddAsked and failed(spaceAdded)), close=back, add=addChatToSpace, create=openNewSpace)
         if e.name == "requests"
-          RequestsScreen(appearance=appearance, route=`${e.id}`, requests=requestsShown, loaded=(requestList.owner == session.userId),
+          RequestsScreen(appearance=appearance, route=`${e.id}`, requests=requestsShown, loaded=(requestList.owner == session.userId), loadFailed=requestsLoadFailed, retry=retryRequests,
             answering=answeringRequest, refused=requestRefused, close=back, accept=acceptRequest, decline=declineRequest,
             largeText=viewport.accessibilityTextSize)
         // the saved messages: every chat's (the filter sheet's row), or the open chat's (its info page's).

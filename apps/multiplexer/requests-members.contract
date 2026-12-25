@@ -8,6 +8,7 @@ members Multiplexer
   resource requestList = loadRequests(session.userId) as shape RequestList else empty()
   mutation requestAnswered as shape RequestAnswered refreshes requestList then requestDone
   derive requestsShown = requestList.owner == session.userId ? requestList.requests : []
+  derive requestsLoadFailed = failed(requestList) and not pending(requestList)
   derive requestRefused = match failure(requestAnswered) { case some(f) => "Couldn’t answer the request. Try again.", case none => "" }
   // a refused answer runs no `then`: the buttons come back here.
   task endFailedAnswer when answeringRequest != "" and requestRefused != "" key=answeringRequest
@@ -16,6 +17,8 @@ members Multiplexer
   // the filter sheet's Requests row: the list of them, as Send Later's row opens its list.
   action openRequests(v: string)
     nav = go(nav, path("requests"))
+  action retryRequests
+    refresh requestList
   action acceptRequest(id: string)
     answeringRequest = id
     observe("request.answer.requested")
