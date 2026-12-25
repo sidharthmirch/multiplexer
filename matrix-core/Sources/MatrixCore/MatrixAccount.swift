@@ -1117,8 +1117,10 @@ final class LiveTimeline: @unchecked Sendable {
             let resets = items.resetCount
             guard startAtReset != resets, fill == nil, filledAtReset != resets else { return }
             if let fullAt, fullAt.resets == resets, fullAt.count >= count { return }
-            let missing = count - shown(items.rows().all, limit: count).count
+            let rows = shown(items.rows().all, limit: count), missing = count - rows.count
             guard missing > 0 else {
+                // a reset can take the first one shown away: older ones load from the one shown now.
+                firstShown = rows.first?.windowId
                 fullAt = (resets, count)
                 return
             }

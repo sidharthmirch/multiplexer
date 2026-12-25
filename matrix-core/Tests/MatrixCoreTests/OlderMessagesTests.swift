@@ -154,6 +154,15 @@ final class OlderMessagesTests: XCTestCase {
         XCTAssertGreaterThan(shown(live).count, 20)
     }
 
+    func testAResetToAFullScreenStillShowsOlder() async throws {
+        let (live, _) = open(loaded: 1...20, showing: 20, older: 21...80)
+        // a sync with a gap leaves a full screen, and none of the messages shown before it.
+        live.items.onUpdate(diff: [.reset(values: (81...100).map(Row.init))])
+        live.startFill(to: 20) {}
+        try await live.showOlder(20)
+        XCTAssertEqual(shown(live), Array(61...100))
+    }
+
     func testMessagesUpToTheDeleteStayHidden() async throws {
         let (live, pages) = open(loaded: 1...70, showing: 20)
         live.items.since = 40
