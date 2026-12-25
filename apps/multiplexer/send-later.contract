@@ -135,7 +135,7 @@ component ScheduledScreen
         list id="scheduled" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="scheduled-list"
           if refused != ""
             section
-              text laterProblem(refused) color="-exact-system-red" testId="scheduled-refused"
+              text laterProblem(refused) color="-exact-system-red" role="alert" testId="scheduled-refused"
           section
             for m in messages key=m.id
               button appearance="none" popovertarget=`scheduled-menu-${m.id}` disabled=busy testId=`scheduled-${m.id}`

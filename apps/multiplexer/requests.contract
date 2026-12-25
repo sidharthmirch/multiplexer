@@ -67,7 +67,7 @@ component RequestsScreen
         list id="requests" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="requests-list"
           if refused != ""
             section
-              text refused color="-exact-system-red" testId="requests-refused"
+              text refused color="-exact-system-red" role="alert" testId="requests-refused"
           section
             for r in requests key=r.id
               // the chat and who asked, and the buttons under them, so a long name keeps its two lines.

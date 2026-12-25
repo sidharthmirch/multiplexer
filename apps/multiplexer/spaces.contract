@@ -83,7 +83,7 @@ component AddToSpaceSheet
       list id="add-space" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
         if refused
           section
-            text "Couldn’t add the chat. Try again." color="-exact-system-red" testId="add-space-refused"
+            text "Couldn’t add the chat. Try again." color="-exact-system-red" role="alert" testId="add-space-refused"
         if loadFailed
           section
             text "Couldn’t load spaces. Check your connection and try again." color="-exact-system-red" role="alert" testId="add-space-load-error"

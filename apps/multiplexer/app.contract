@@ -2612,7 +2612,7 @@ component Multiplexer
                       Tray(items=composer.attachments, stacked=viewport.accessibilityTextSize, remove=unpick)
                     if tooLarge != ""
                       text `${tooLarge} ${tooLarge.includes(", ") ? "are" : "is"} over ${sizeText(uploadLimit.bytes)}, the most this server takes.`
-                        font="-exact-footnote" color="-exact-system-red" padding="8px 12px 0" testId="too-large"
+                        font="-exact-footnote" color="-exact-system-red" padding="8px 12px 0" role="alert" testId="too-large"
                   // the field's own padding makes it as tall as the circles beside it (48 points); the row
                   // adds none above or below. a bridged chat's network logo at the field's start says where
                   // the message goes, as the placeholder does ("Reply on WhatsApp").
