@@ -135,3 +135,38 @@ final class MatrixAccount {
 }
 `);
   }, 60_000);
+
+// a queue started while the message still waits in it would send what the person deleted.
+test.each([['eventId', ['later']], ['transactionId', [] as string[]]])(
+  'a delete the server refuses (%s) starts the send queue only for a sent message', (kind, sent) => {
+    run(`
+import Foundation
+struct Refused: Error {}
+enum EventOrTransactionId { case eventId(eventId: String), transactionId(transactionId: String) }
+final class Room {
+    var running = false
+    var waiting = ["later"], server: [String] = []
+    func enableSendQueue(enable: Bool) { running = enable; while running, !waiting.isEmpty { server.append(waiting.removeFirst()) } }
+}
+final class Timeline {
+    func redactEvent(eventOrTransactionId: EventOrTransactionId, reason: String?) async throws { throw Refused() }
+}
+final class Items {
+    func eventOrTransactionId(of id: String) -> EventOrTransactionId? { .${kind}(${kind}: id) }
+}
+struct LiveTimeline { let timeline = Timeline(), items = Items() }
+final class MatrixAccount {
+    let chat = Room()
+    func room(_ roomId: String, timeout: TimeInterval) async throws -> Room { chat }
+    func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline { LiveTimeline() }
+    ${method('MessageActions', 'public func delete(roomId')}
+}
+@main struct Check {
+    static func main() async throws {
+        let account = MatrixAccount()
+        do { try await account.delete(roomId: "!a", messageId: "m"); fatalError("the refusal was lost") } catch is Refused {}
+        precondition(account.chat.server == ${JSON.stringify(sent)} as [String], "server has \\(account.chat.server)")
+    }
+}
+`);
+  }, 60_000);
