@@ -328,6 +328,10 @@ public final class MatrixAccount: @unchecked Sendable {
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
         roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk,
+                      fetchAll: { [weak self] ids in
+                          guard let self, let session = try? self.savedSession() else { return nil }
+                          return await BridgeInfoServer(session: session).chats(ids)
+                      },
                       fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
                       // An opening can share the inbox's in-flight lookup. Refresh its bylines too.
                       resolved: { [weak self] id, kind in

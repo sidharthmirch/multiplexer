@@ -59,7 +59,13 @@ struct BridgedChat: Codable, Equatable, Sendable {
     }
 
     static func of(state data: Data) -> BridgedChat? {
-        guard let events = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        ((try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]).map(BridgedChat.init(events:))
+    }
+
+    /// The state event types `init(events:)` reads.
+    static let stateTypes = ["m.bridge", "uk.half-shot.bridge", "com.beeper.room_features"]
+
+    init(events: [[String: Any]]) {
         let bridges = events.filter { ["m.bridge", "uk.half-shot.bridge"].contains($0["type"] as? String) }
             .compactMap { $0["content"] as? [String: Any] }
         let receiver = bridges.compactMap { ($0["channel"] as? [String: Any])?["fi.mau.receiver"] as? String }
@@ -81,7 +87,7 @@ struct BridgedChat: Codable, Equatable, Sendable {
             }.first
         }
         let limits = RoomLimits(edit: age("edit_max_age"), delete: age("delete_max_age"))
-        return BridgedChat(kind: bridges.isEmpty ? .unknown : (direct ? .direct : .group), receiver: receiver, limits: limits)
+        self.init(kind: bridges.isEmpty ? .unknown : (direct ? .direct : .group), receiver: receiver, limits: limits)
     }
 }
 
@@ -147,9 +153,15 @@ final class RoomKinds: @unchecked Sendable {
         if changed { save() }
     }
 
-    /// Asks the server for each room's kind not known yet, one request per room at a time.
-    /// Failed lookups can be retried by a later ask; `done` runs after each batch of eight successes and the remainder.
+    /// How many rooms one `fetchAll` reads.
+    static let pageSize = 100
+
+    /// Asks the server for each room's kind not known yet: `fetchAll` reads a page of rooms at a
+    /// time, and `fetch` one room, for those it did not answer (from the first page it fails on, nil).
+    /// Failed lookups can be retried by a later ask; `done` runs after each page, and after each
+    /// batch of eight successes of `fetch` and the remainder.
     func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [],
+             fetchAll: @escaping @Sendable ([String]) async -> [String: BridgedChat]? = { _ in nil },
              fetch: @escaping @Sendable (String) async -> BridgedChat?,
              resolved: @escaping @Sendable (String, BridgedKind) -> Void = { _, _ in }, done: @escaping @Sendable () -> Void) {
         lock.withLock {
@@ -164,34 +176,35 @@ final class RoomKinds: @unchecked Sendable {
             }
             guard !todo.isEmpty else { return }
             let task = Task.detached(priority: .utility) { [weak self] in
+                var alone: [String] = []
+                for start in stride(from: 0, to: todo.count, by: Self.pageSize) {
+                    let page = Array(todo[start..<min(start + Self.pageSize, todo.count)])
+                    let found = await fetchAll(page)
+                    guard let self, !Task.isCancelled else { return }
+                    guard let found else {
+                        alone += todo[start...]
+                        break
+                    }
+                    alone += page.filter { found[$0] == nil }
+                    let read = page.compactMap { id in found[id].map { (id, $0) } }
+                    for (id, chat) in read {
+                        self.keep(id, chat, receivers: receivers, limits: limits)
+                        resolved(id, chat.kind)
+                    }
+                    if !read.isEmpty {
+                        self.save()
+                        done()
+                    }
+                }
                 var pending = 0
                 await withTaskGroup(of: (String, BridgedChat?).self) { group in
-                    var next = todo.makeIterator()
+                    var next = alone.makeIterator()
                     for _ in 0..<4 {
                         if let id = next.next() { group.addTask { (id, await fetch(id)) } }
                     }
                     for await (id, chat) in group {
                         guard let self else { return }
-                        self.lock.withLock {
-                            if let chat {
-                                let existing = self.kinds[id]
-                                var receiver = existing?.receiver
-                                if receivers.contains(id), chat.kind != .group {
-                                    if let found = chat.receiver, receiver == nil || !found.isEmpty { receiver = found }
-                                    // A successful state read can precede the bridge's receiver.
-                                    // Give it time to arrive before an inbox refresh reads state again.
-                                    self.receiverRetryAfter[id] = receiver?.isEmpty != false ? self.uptime() + 60 : nil
-                                } else if chat.kind == .group {
-                                    self.receiverRetryAfter[id] = nil
-                                }
-                                self.kinds[id] = BridgedChat(
-                                    kind: chat.kind,
-                                    receiver: receiver,
-                                    limits: limits.contains(id) ? (chat.limits ?? existing?.limits) : existing?.limits
-                                )
-                            }
-                            self.inFlight.remove(id)
-                        }
+                        self.keep(id, chat, receivers: receivers, limits: limits)
                         if Task.isCancelled { continue }
                         if let chat {
                             resolved(id, chat.kind)
@@ -212,6 +225,30 @@ final class RoomKinds: @unchecked Sendable {
             }
             // stop must see the task before it can return, even if this ask has just begun.
             running.append(task)
+        }
+    }
+
+    /// Keeps what an ask read of a room, nil when it could not.
+    private func keep(_ id: String, _ chat: BridgedChat?, receivers: Set<String>, limits: Set<String>) {
+        lock.withLock {
+            if let chat {
+                let existing = kinds[id]
+                var receiver = existing?.receiver
+                if receivers.contains(id), chat.kind != .group {
+                    if let found = chat.receiver, receiver == nil || !found.isEmpty { receiver = found }
+                    // A successful state read can precede the bridge's receiver.
+                    // Give it time to arrive before an inbox refresh reads state again.
+                    receiverRetryAfter[id] = receiver?.isEmpty != false ? uptime() + 60 : nil
+                } else if chat.kind == .group {
+                    receiverRetryAfter[id] = nil
+                }
+                kinds[id] = BridgedChat(
+                    kind: chat.kind,
+                    receiver: receiver,
+                    limits: limits.contains(id) ? (chat.limits ?? existing?.limits) : existing?.limits
+                )
+            }
+            inFlight.remove(id)
         }
     }
 

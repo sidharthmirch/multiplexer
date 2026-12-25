@@ -247,9 +247,17 @@ service members.
   bridge says: `com.beeper.room_type` (or `.v2`) in its `m.bridge` or `uk.half-shot.bridge` state.
   `dm` is one person; any other value, or none, is a group (bridgev2 writes no room type for a
   group). With no bridge state at all, the count decides: one person.
-- The sync does not bring `m.bridge` (above), so `GET /rooms/{id}/state` asks for it, once per room
-  (the state of a room of at most two people is small). The answer is kept in the store folder
-  (`room-kinds.json`), so the next launch and the notification extension have it.
+- The sync does not bring `m.bridge` (above), and the sdk has no call for a sync that does. So the
+  app sends a sliding sync request of its own (`BridgeInfo.swift`) that subscribes to 100 rooms at
+  a time and asks only for `m.bridge`, `uk.half-shot.bridge` and `com.beeper.room_features`, any
+  state key. Its `conn_id` (`mux-bridge-info`) is not one of the sdk's (`room-list`, `encryption`)
+  and it has no extensions, so the sdk's positions and to-device messages stay as they are. With no
+  `pos`, Synapse replaces the connection each time and keeps one. A room the answer leaves out, and
+  every room left after an error or a timeout, is asked alone with `GET /rooms/{id}/state`. The
+  answers are kept in the store folder (`room-kinds.json`), so the next launch and the notification
+  extension have them.
+- Measured on a local Synapse (2026-12-25): 330 bridged rooms with 4 requests and 436 KB, against
+  330 requests and 2.0 MB; the same kind, receiver and limits for every room.
 - Measured on a real account (2026-11-07, read only): 349 rooms, 340 bridged. Every bridged chat
   with one person (251) is in `m.direct` with room type `dm`; no bridged group is. The bridge's bot
   had joined all 340. So `m.direct` decides nearly every room, and only a few rooms are asked.

@@ -54,6 +54,20 @@ final class RoomKindsTests: XCTestCase {
         await kinds.stop()
     }
 
+    func testALaterAskReadsOnlyTheRoomsJoinedSince() async {
+        let kinds = RoomKinds(file: nil)
+        for (rooms, new) in [(["a", "b"], ["a", "b"]), (["joined", "a", "b"], ["joined"])] {
+            let read = expectation(description: "page read")
+            kinds.ask(rooms, fetchAll: { ids in
+                XCTAssertEqual(ids, new)
+                return Dictionary(uniqueKeysWithValues: ids.map { ($0, BridgedChat(kind: .group)) })
+            }, fetch: { _ in XCTFail("read alone"); return nil }, done: { read.fulfill() })
+            await fulfillment(of: [read], timeout: 2)
+        }
+        await kinds.stop()
+        XCTAssertEqual(kinds.kind("joined"), .group)
+    }
+
     func testOverlappingAsksFetchEachRoomOnceAndCacheSuccess() async {
         let kinds = RoomKinds(file: nil)
         let entered = expectation(description: "first fetch entered")
