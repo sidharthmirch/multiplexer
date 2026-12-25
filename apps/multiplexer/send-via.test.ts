@@ -287,6 +287,10 @@ function sendFixture(attachments: unknown[] = []) {
     session: { userId: '@me:example.org' },
     get canSendVia() { return evalDerives(this).canSendVia; },
     get sendViaTargetIds() { return evalDerives(this).sendViaTargetIds; },
+    mediaRoom: '',
+    mediaText: '',
+    mediaReply: '',
+    mediaAttachments: [] as unknown[],
     sendViaVisit: '',
     sendViaRoom: '',
     sendViaText: '',
@@ -624,4 +628,29 @@ test('an edit finished after its network\'s limit is not sent, and its text stay
   inTime.action('post')();
   expect(inTime.edits).toEqual([['!wa', 'm1', 'Fixed']]);
   expect(inTime.scope).toMatchObject({ editing: '', editText: '' });
+});
+
+test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments that did not go come back with their caption when native %s at %i', async (failure, at) => {
+  const photo = (name: string) => ({ ...file, file: { ...file.file, path: `app:/tmp/picked/${name}.jpg` } });
+  const picked = [photo('a'), photo('b'), photo('c')], later = photo('later');
+  const { scope, action, sentMediaCalls, modals } = sendFixture(picked);
+  scope.composer.replyTo = '$event';
+  action('post')();
+  expect(scope.composers.find(c => c.room === '!wa')).toMatchObject({ text: '', attachments: [] });
+
+  let calls = 0;
+  const native = { later: async () => {
+    if (calls++ === at) { if (failure === 'throws') throw new Error('no file'); return { ok: false }; }
+    return { ok: true };
+  } } as never;
+  const sentMedia = await answer('sendMedia', sentMediaCalls[0] as never, {} as never, {} as never, native).catch(() => undefined);
+  // meanwhile the person is in the other tab, and wrote more in this one.
+  Object.assign(scope, { sentMedia, openRoom: '!sig',
+    composers: scope.composers.map(c => c.room === '!wa' ? { ...c, text: 'More', attachments: [later] } : c) });
+  action('mediaRefused')();
+  action('mediaRefused')();
+  expect(scope.composers.find(c => c.room === '!wa')).toEqual(
+    { room: '!wa', text: 'Draft text\nMore', replyTo: at === 0 ? '$event' : '', attachments: [...picked.slice(at), later] });
+  expect(scope.unsaved).toBe('!wa');
+  expect(modals).toEqual(['send-via-refused']);
 });

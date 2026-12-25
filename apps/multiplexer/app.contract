@@ -417,6 +417,11 @@ component Multiplexer
   // a message sent with no flight, until the chat has scrolled to its row (endAfterSend).
   state sentAway = ""
   state mediaVisit = ""
+  // what the last Send of photos and files took from its chat's composer, until the queue has it all.
+  state mediaRoom = ""
+  state mediaText = ""
+  state mediaReply = ""
+  state mediaAttachments: Attachment[] = []
   // the chat list is scrolled from its top: its header softens the chats under it (InboxHeader, R05).
   state roomsScrolled = false
   state inboxHeaderHeight = 0
@@ -707,6 +712,8 @@ component Multiplexer
     after(1, keepDraftNow)
   task sendViaRefused when sendViaLabel != "" and not sendViaBusy and (sendViaAttachments.length > 0 ? failed(sentViaMedia) : failed(sentVia))
     after(1, failSendVia)
+  task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
+    after(1, mediaRefused)
   task forwardFailed when failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false })
     after(1, forwardRefused)
   task hideSendViaToast when sendViaToast != "" key=sendViaToastSerial
@@ -1028,6 +1035,10 @@ component Multiplexer
           // the text is the caption: it goes with the last photo or file, the reply with the first.
           observe("message.media.requested")
           mediaVisit = roomVisit
+          mediaRoom = openRoom
+          mediaText = composer.text.trim()
+          mediaReply = composer.replyTo
+          mediaAttachments = composer.attachments
           catchingUp = ""
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, false)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
@@ -1427,8 +1438,24 @@ component Multiplexer
   action mediaQueued
     if match sentMedia { case some(r) => r.ok, case none => false }
       observe("message.media.queued")
+      mediaRoom = ""
+      mediaAttachments = []
     if mediaVisit != "" and mediaVisit == roomVisit
       toEnd()
+  // what did not go comes back to its chat's composer: its caption goes with the last one, its reply with the first.
+  action mediaRefused
+    if mediaRoom != ""
+      let queued = match sentMedia { case some(r) => r.queued, case none => 0 }
+      let source = composerOf(composers, mediaRoom, savedDraft)
+      let caption = [mediaText, source.text].filter(t => t != "").join("\n")
+      let answers = source.replyTo == "" and queued == 0 ? mediaReply : source.replyTo
+      composers = withComposer(composers, Composer(source, text=caption, replyTo=answers, attachments=mediaAttachments.slice(queued).concat(source.attachments)))
+      unsaved = mediaRoom
+      mediaRoom = ""
+      mediaAttachments = []
+      sendViaProblem = "What didn’t go is back in the message field. Check it before trying again."
+      haptic("error")
+      showModal("send-via-refused")
   action toEnd
     if replying
       scrollIntoView("reply-list", lastReplyKey, offset=1000000, behavior="smooth")

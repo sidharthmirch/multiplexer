@@ -1134,8 +1134,8 @@ const sources: Sources = {
           }
         }
       } catch (error) {
-        // Send Via needs the progress even when preparing or queuing the next attachment throws.
-        if (!keepDraft || i === 0) throw error;
+        // the composer needs the progress even when preparing or queuing the next attachment throws.
+        if (i === 0) throw error;
         return { ok: false, queued: i };
       }
       if (item.file.path.startsWith('app:/tmp/gifs/') && item.file.name.endsWith('.gif')) {
