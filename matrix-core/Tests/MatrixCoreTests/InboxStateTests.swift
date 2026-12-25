@@ -40,4 +40,19 @@ final class InboxStateTests: XCTestCase {
         XCTAssertTrue(rooms[0].isArchived)
         XCTAssertTrue(rooms[0].isHidden)
     }
+
+    func testReplyOnDefaultRoomAnswersOnlyOlderRemindersInMerge() {
+        let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "b")
+        var rooms = MergeStore.fold([room("a", at: 13), room("b", at: 12, own: true), room("c", at: 10)], [merge])
+        let reminders = [
+            "a": Reminder(roomId: "a", at: 20, setAt: 11),
+            "b": Reminder(roomId: "b", at: 30, setAt: 12),
+            "c": Reminder(roomId: "c", at: 40, setAt: 11),
+        ]
+        XCTAssertEqual(ReminderStore.apply(reminders, to: &rooms), ["a"])
+        XCTAssertEqual(rooms[0].reminderAt, 30)
+        XCTAssertNil(rooms[1].reminderAt)
+        XCTAssertEqual(rooms[2].reminderAt, 30)
+        XCTAssertEqual(rooms[3].reminderAt, 40)
+    }
 }

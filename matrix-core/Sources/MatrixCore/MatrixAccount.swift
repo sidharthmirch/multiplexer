@@ -337,7 +337,6 @@ public final class MatrixAccount: @unchecked Sendable {
         await fillPinOrders(&rooms)
         await fillNumbers(&rooms)
         await fillCustomNames(&rooms)
-        await fillReminders(&rooms)
         lock.withLock {
             bridgeHealthNetworks = Set(rooms.map(\.network)).subtracting([RoomNetwork.matrix])
             updateBridgeHealthPoller()
@@ -346,6 +345,7 @@ public final class MatrixAccount: @unchecked Sendable {
             _ = lock.withLock { refreshWhoami(.names) }
         }
         await fillMerges(&rooms)
+        await fillReminders(&rooms)
         let reconcile = await fillChatStates(&rooms)
         lock.withLock { lastRooms = rooms }
         if reconcile { scheduleGroupMutes() }

@@ -21,7 +21,7 @@ test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
 
     // The Exact build compiles the bindings in the same module, so canImport alone
     // cannot tell the production build from this offline build.
-    const sources = ['ChatActions', 'RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'Labels', 'GroupMute',
+    const sources = ['Reminders', 'ChatActions', 'RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'Labels', 'GroupMute',
       'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
     const roomKinds = join(directory, 'RoomKinds.swift');

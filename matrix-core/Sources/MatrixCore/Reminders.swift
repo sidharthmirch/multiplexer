@@ -38,6 +38,32 @@ enum ReminderStore {
         return out
     }
 
+    static func apply(_ reminders: [String: Reminder], to rooms: inout [RoomSummary]) -> [String] {
+        var members: [String: [RoomSummary]] = [:]
+        for room in rooms {
+            if let merge = room.foldedInto { members[merge, default: []].append(room) }
+        }
+        var answered: [String] = []
+        var soonest: [String: UInt64] = [:]
+        for i in rooms.indices {
+            let room = rooms[i]
+            guard let reminder = reminders[room.id] else { continue }
+            let chats = room.foldedInto.flatMap { members[$0] } ?? [room]
+            if chats.contains(where: reminder.isAnswered(by:)) {
+                answered.append(room.id)
+            } else {
+                rooms[i].reminderAt = reminder.at
+                if let merge = room.foldedInto {
+                    soonest[merge] = min(soonest[merge] ?? reminder.at, reminder.at)
+                }
+            }
+        }
+        for i in rooms.indices {
+            if let merge = rooms[i].mergeId { rooms[i].reminderAt = soonest[merge] }
+        }
+        return answered
+    }
+
     static func json(_ reminders: [String: Reminder]) -> String {
         let all = reminders.mapValues { ["at": $0.at, "set": $0.setAt] }
         let data = (try? JSONSerialization.data(withJSONObject: ["reminders": all], options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -81,6 +107,7 @@ final class ReminderStates: @unchecked Sendable {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension MatrixAccount {
     /// Reminds the account to answer the chat at `at`; a chat has one reminder, so this moves an
     /// earlier one. Other devices of the account see it in its account data.
@@ -117,14 +144,13 @@ extension MatrixAccount {
     func fillReminders(_ rooms: inout [RoomSummary]) async {
         let reminders = await reminders()
         guard !reminders.isEmpty else { return }
-        var answered: [String] = []
-        for i in rooms.indices {
-            guard let reminder = reminders[rooms[i].id] else { continue }
-            if reminder.isAnswered(by: rooms[i]) { answered.append(rooms[i].id) } else { rooms[i].reminderAt = reminder.at }
-        }
+        let answered = ReminderStore.apply(reminders, to: &rooms)
         guard !answered.isEmpty else { return }
-        let ended = answered
-        Task { try? await self.changeReminders { all in for id in ended { all[id] = nil } } }
+        Task {
+            try? await self.changeReminders { all in
+                for id in answered where all[id] == reminders[id] { all[id] = nil }
+            }
+        }
     }
 
     private func changeReminders(_ change: @escaping @Sendable (inout [String: Reminder]) -> Void) async throws {
@@ -146,3 +172,4 @@ extension MatrixAccount {
         }
     }
 }
+#endif
