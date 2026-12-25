@@ -365,13 +365,13 @@ struct ChatMarks: Equatable, Sendable {
             if rooms[i].foldedInto != nil { folded[rooms[i].id] = rooms[i] }
             if archived[rooms[i].id] != nil && !rooms[i].isArchived { returned = true }
         }
-        // Merged rows inherit marks from the newest member, as in MergeStore.fold.
+        // A visible member keeps the merged chat visible.
         for i in rooms.indices where !rooms[i].mergeRooms.isEmpty {
             let members = rooms[i].mergeRooms.compactMap { folded[$0.id] }
-            guard let lead = members.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else { continue }
+            guard !members.isEmpty else { continue }
             rooms[i].isMuted = members.allSatisfy(\.isMuted)
-            rooms[i].isArchived = lead.isArchived
-            rooms[i].isHidden = lead.isHidden
+            rooms[i].isArchived = members.allSatisfy(\.isArchived)
+            rooms[i].isHidden = members.allSatisfy(\.isHidden)
         }
         return returned
     }
