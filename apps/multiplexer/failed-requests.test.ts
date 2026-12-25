@@ -87,7 +87,8 @@ test('a reminder that could not be set shows on its sheet, which stays open', ()
   app.act('remindAt', 'tomorrow');
   app.fail('reminded');
   app.pass(10);
-  expect(app.read('remindRefused')).toBe('failed');
+  const told = (app.read('laterProblem') as (p: unknown) => string)(app.read('remindRefused'));
+  expect(told).toBe('Couldn’t set the reminder. Check the connection and try again.');
   expect(app.route()).toBe('remind');
   expect(app.calls).toContainEqual(['haptic', 'error']);
   expect(app.calls.some(c => c[0] === 'showNotification')).toBe(false);

@@ -99,11 +99,12 @@ function statements(lines: string[]): string {
   return [...out, ...open.reverse().map(o => o.end)].join('\n');
 }
 
+// the contracts' functions of one expression, which can go on over deeper lines.
+for (const file of readdirSync(import.meta.dir).filter(f => f.endsWith('.contract')))
+  for (const m of readFileSync(`${import.meta.dir}/${file}`, 'utf8').matchAll(/^fn (\w+)\((.*?)\): [\w\[\]]+ = (.+(?:\n +\S.*)*)/gm))
+    fns[m[1]!] = { params: m[2]!.split(',').map(p => p.split(':')[0]!.trim()).filter(Boolean), expr: m[3]!.replace(/\n\s+/g, ' ') };
 for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => f.endsWith('-members.contract'))]) {
   const lines = readFileSync(`${import.meta.dir}/${file}`, 'utf8').split('\n');
-  // the file's own functions of one expression, which can go on over deeper lines.
-  for (const m of lines.join('\n').matchAll(/^fn (\w+)\((.*?)\): [\w\[\]]+ = (.+(?:\n +\S.*)*)/gm))
-    fns[m[1]!] = { params: m[2]!.split(',').map(p => p.split(':')[0]!.trim()).filter(Boolean), expr: m[3]!.replace(/\n\s+/g, ' ') };
   const from = lines.findIndex(l => l.startsWith(file === 'app.contract' ? 'component Multiplexer' : 'members Multiplexer'));
   for (let i = from + 1; i < lines.length && !/^(\S(?!\/)|  view$)/.test(lines[i]!); i++) {
     const body: string[] = [];

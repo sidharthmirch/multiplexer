@@ -57,8 +57,9 @@ shape LaterChange
   ok: bool
   problem: string
 
-// why a message could not wait, in the reader's words; the module names the cause.
-fn laterProblem(p: string): string = p == "past" ? "Choose a time later than now." : (p == "far" ? "A message can wait for at most a year." : (p == "encrypted" ? "This chat is end-to-end encrypted, and a message that waits on the server cannot be." : (p == "gone" ? "That message already went, or was cancelled." : "Couldn’t schedule the message. Check the connection and try again.")))
+// why a message could not wait, or a reminder ("reminder") was not set, in the reader's words; the module names the cause.
+fn laterProblem(p: string): string = p == "past" ? "Choose a time later than now." : (p == "far" ? "A message can wait for at most a year." : (p == "encrypted" ? "This chat is end-to-end encrypted, and a message that waits on the server cannot be." : (p == "gone" ? "That message already went, or was cancelled." :
+  (p == "reminder" ? "Couldn’t set the reminder. Check the connection and try again." : "Couldn’t schedule the message. Check the connection and try again."))))
 // the day of the week of a time in the reader's zone: 0 for Sunday (1 January 1970 was a Thursday).
 fn weekdayOf(t: number, offset: number): number = (floor((t + offset * 60000) / 86400000) + 4) % 7
 fn messagesText(n: number): string = n == 1 ? "1 message" : `${n} messages`
