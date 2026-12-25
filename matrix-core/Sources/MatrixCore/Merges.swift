@@ -70,11 +70,12 @@ enum MergeStore {
         if let alwaysReplyOnDefault { merges[i].alwaysReplyOnDefault = alwaysReplyOnDefault }
     }
 
-    /// Inbox activity wins over archived activity. Deleted rooms never contribute.
+    /// Inbox activity wins over Low Priority, which wins over archived. Deleted rooms never contribute.
     static func listedMembers(_ chats: [RoomSummary]) -> [RoomSummary] {
         let shown = chats.filter { !$0.isHidden }
-        let inbox = shown.filter { !$0.isArchived }
-        return inbox.isEmpty ? shown : inbox
+        let current = shown.filter { !$0.isArchived }
+        let inbox = current.filter { !$0.isLowPriority }
+        return [inbox, current].first { !$0.isEmpty } ?? shown
     }
 
     /// Keep every tab and the reply default, but place the row at its listed members' newest activity.

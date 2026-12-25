@@ -54,6 +54,22 @@ final class InboxStateTests: XCTestCase {
         XCTAssertEqual(archive.unreadCount, 2)
     }
 
+    func testLowPriorityMemberNeverTakesMergeOutOfInbox() {
+        let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "a")
+        var chats = [room("a", at: 12), room("b", at: 11)]
+        chats[0].isLowPriority = true
+        chats[0].unreadCount = 5
+        chats[1].unreadCount = 1
+        let row = MergeStore.fold(chats, [merge]).first { $0.id == merge.chatId }!
+        XCTAssertFalse(row.isLowPriority || row.isArchived)
+        XCTAssertEqual(row.unreadCount, 1)
+        XCTAssertEqual(row.opensRoom, "b")
+        chats[1].isArchived = true
+        let low = MergeStore.fold(chats, [merge]).first { $0.id == merge.chatId }!
+        XCTAssertTrue(low.isLowPriority && !low.isArchived)
+        XCTAssertEqual(low.unreadCount, 5)
+    }
+
     func testArchivedAndHiddenMembersPutMergeInArchive() {
         let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "b")
         var rooms = [room("b", at: 12), room("a", at: 11)]
