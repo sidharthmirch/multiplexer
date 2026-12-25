@@ -2386,7 +2386,7 @@ component Multiplexer
                           if m.replyCount > 0 and m.event != "" and (m.replyCount > 1 or (match transcriptRows.at(i + 1) { case some(n) => not n.replyAdjacent or n.startsGroup, case none => true }))
                             ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m) + (thread.group and not m.isOwn ? 36 : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
                           if m.state == "failed"
-                            row gap=12 align-items="center"
+                            row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red" testId=`failed-${m.id}`
                               button press=retry(m.id) disabled=pending(retried) testId=`retry-${m.id}`
                                 text "Try Again"
@@ -2550,7 +2550,7 @@ component Multiplexer
                           if m.balloon
                             view height=6.65
                           if m.state == "failed"
-                            row gap=12 align-items="center"
+                            row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red"
                               button press=retry(m.id) disabled=pending(retried) testId=`focus-retry-${m.id}`
                                 text "Try Again"
