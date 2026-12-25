@@ -4,22 +4,29 @@ import MatrixRustSDK
 #endif
 
 /// The account data only this account sees (its own names, archive and delete marks, reminders,
-/// merged chats, frequent emojis, bookmarks) is one global event of each type, which a change writes whole. A
-/// device just signed in has none of them in its store until some seconds after its first sync
-/// (seen 2026-11-03), so a change made then would start from nothing and replace what the other
-/// devices saved. A change starts from the server's event while the store has none.
+/// merged chats, frequent emojis, bookmarks, scope settings) is one global event of each type, which
+/// a change writes whole. The store is behind the server until the sync catches up: a device just
+/// signed in has no event for some seconds (seen 2026-11-03), and one just launched shows its list
+/// about 45 s before it has what other devices saved. So a change starts from the server's event.
+/// Account data has no compare-and-set: what another device saves between this read and the write,
+/// about one round trip, is still replaced.
 extension MatrixAccount {
-    /// The content a change of `type` starts from: the store's, else the server's. A failed server
-    /// read throws, so no change starts from content this device does not know.
+    /// The content a change of `type` starts from: the server's, read now. A failed read throws, so
+    /// no change starts from content this device does not know.
     func accountDataForChange(_ type: String) async throws -> String? {
+        try await accountDataOnServer(type, session: try savedSession())
+    }
+
+    /// The content a list shows: the store's, else the server's (a new device's store has none yet).
+    func accountDataForList(_ type: String) async throws -> String? {
         if let stored = try? await client.accountData(eventType: type) { return stored }
         let session = try savedSession()
         return try await serverAccountData.content(type) { try await accountDataOnServer(type, session: session) }
     }
 }
 
-/// The server's events read while the store had none, each kept a short while: a burst of changes
-/// reads the server once.
+/// The server's events a list read while the store had none, each kept a short while: a burst of
+/// reads asks the server once.
 final class ServerAccountData: @unchecked Sendable {
     /// After this, the server is asked again (another device may have changed the event).
     private static let patience: TimeInterval = 30

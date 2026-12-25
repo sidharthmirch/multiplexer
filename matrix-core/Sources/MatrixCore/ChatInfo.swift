@@ -204,8 +204,7 @@ extension MatrixAccount {
     func writeName(roomId: String, key: String, name: String, type: String, states: ChatInfoStates) async throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         try await states.serially {
-            // the store's names, else the server's: a new device must not start from none.
-            var names = states.names(stored: CustomNames.names(json: try await self.accountDataForChange(type)))
+            var names = CustomNames.names(json: try await self.accountDataForChange(type))
             names[key] = RoomName.visible(trimmed)
             states.wrote(names)
             self.notify(.rooms)

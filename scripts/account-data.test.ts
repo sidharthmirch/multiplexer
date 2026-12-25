@@ -1,0 +1,208 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const core = resolve(import.meta.dir, '../matrix-core/Sources/MatrixCore');
+const source = (name: string) => readFileSync(join(core, name + '.swift'), 'utf8');
+/** From the line holding `from` to the first line after it that is `}` at the same indentation. */
+function block(name: string, from: string): string {
+  const text = source(name), at = text.indexOf(from);
+  if (at < 0) throw new Error(`Missing Swift block ${from} in ${name}`);
+  const start = text.lastIndexOf('\n', at) + 1, indent = text.slice(start, start + text.slice(start).search(/\S/));
+  const stop = text.indexOf(`\n${indent}}\n`, at);
+  if (stop < 0) throw new Error(`Unclosed Swift block ${from} in ${name}`);
+  return text.slice(start, stop + indent.length + 2).replace(/^(\s*)private /, '$1');
+}
+
+// the account's own change functions, on an account whose store is behind the server.
+const fixture = () => `
+import Foundation
+${block('Bookmarks', 'public struct Bookmark:')}
+${block('Bookmarks', 'struct Bookmarks:')}
+${block('Bookmarks', 'struct SavedBookmark:').replace(/\n    \/\/\/ What the list shows of a message;[\s\S]*?(?=\n    init\?\(json)/, '')}
+${block('Bookmarks', 'final class BookmarkStates:')}
+${block('ChatActions', 'final class ChatStates:')}
+${block('ChatInfo', 'enum CustomNames {')}
+${block('ChatInfo', 'final class ChatInfoStates:')}
+${block('ChatNumbers', 'enum ChatNumbers {')}
+${block('MessageActions', 'struct EmojiUses:')}
+${block('MessageActions', 'final class EmojiUseStates:')}
+
+struct NotificationSettings: Sendable {}
+struct MediaTimeline: Sendable {}
+public enum MatrixCoreError: Error { case noRoom(String), noMerge, notInMerge }
+enum MatrixChange { case rooms, bookmarks, info(String) }
+
+/// The server's account data, and what another device or a failure does to it.
+final class Server: @unchecked Sendable {
+    static let shared = Server()
+    var events: [String: String] = [:]
+    var down = false
+}
+final class FakeHomeserver: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "home.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let content = Server.shared.events[request.url!.lastPathComponent]
+        let response = HTTPURLResponse(url: request.url!, statusCode: Server.shared.down ? 500 : content == nil ? 404 : 200,
+                                       httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((content ?? "{}").utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+/// The sdk's client: its store is what the last sync brought, its writes go to the server.
+final class Client: @unchecked Sendable {
+    var store: [String: String] = [:]
+    func accountData(eventType: String) async throws -> String? { store[eventType] }
+    func setAccountData(eventType: String, content: String) async throws { Server.shared.events[eventType] = content }
+}
+final class MatrixAccount: @unchecked Sendable {
+    let client = Client()
+    let serverAccountData = ServerAccountData()
+    let bookmarkStates = BookmarkStates(), chats = ChatStates(), infoStates = ChatInfoStates(), numberStates = ChatInfoStates()
+    let reminderStates = ReminderStates(), mergeStates = MergeStates(), emojiUses = EmojiUseStates(), scopeStates = ScopeStates()
+    func savedSession() throws -> SavedSession {
+        SavedSession(userId: "@a:home.test", deviceId: "D", homeserverUrl: "https://home.test", accessToken: "t",
+                     refreshToken: nil, oauthData: nil, nativeSlidingSync: true)
+    }
+    func notify(_ change: MatrixChange) {}
+    func rooms() async throws -> [RoomSummary] { [] }
+    func roomsForSearch() async throws -> [RoomSummary] { [] }
+    func startSync(timeout: TimeInterval) async throws {}
+    func applyGroupMutes(_ settings: ScopeSettings, beforeWrites: () async throws -> Void = {}) async throws {
+        try await beforeWrites()
+    }
+}
+extension MatrixAccount {
+${block('Bookmarks', 'private func currentBookmarks()')}
+${block('Bookmarks', 'public func removeBookmark(')}
+${block('Bookmarks', 'private func changeBookmarks(')}
+${block('ChatActions', 'private func changeMarks(')}
+${block('ChatInfo', 'func writeName(')}
+${block('Reminders', 'private func changeReminders(')}
+${block('Merges', 'private func changeMerges(')}
+    static let recentEmojiType = "io.element.recent_emoji"
+${block('MessageActions', 'private func changeEmojiUses(')}
+${block('ScopeSettings', 'public func setScope(')}
+${block('PushRulesServer', 'public func clearGroupMutes()')}
+}
+
+/// One account data event: how to write it with some entries, read its entries, and add one
+/// through the account's own change.
+struct Value {
+    var type: String
+    var json: ([String]) -> String
+    var entries: (String?) -> Set<String>
+    var add: (MatrixAccount, String) async throws -> Void
+}
+
+func saved(_ id: String) -> SavedBookmark {
+    SavedBookmark(roomId: "!r", eventId: id, sender: "@b:x", senderName: "B", body: "", kind: .text, fileName: "", timestamp: 1, savedAt: 2)
+}
+func merge(_ id: String) -> ChatMerge { ChatMerge(id: id, name: id, rooms: ["!a" + id, "!b" + id], defaultRoom: "!a" + id) }
+func reminder(_ id: String) -> Reminder { Reminder(roomId: id, at: 2, setAt: 1) }
+func names(_ type: String, _ states: @escaping (MatrixAccount) -> ChatInfoStates) -> Value {
+    Value(type: type, json: { CustomNames.json(Dictionary(uniqueKeysWithValues: $0.map { ($0, "Name") })) },
+          entries: { Set(CustomNames.names(json: $0).keys) },
+          add: { try await $0.writeName(roomId: $1, key: $1, name: "Name", type: type, states: states($0)) })
+}
+func scopes(_ ids: [String], _ field: String, _ value: String) -> String {
+    ids.reduce("{}") { json, id in try! ScopeSettings(json: json).changing(kind: "network", id: id, field: field, value: value) }
+}
+func scopeIds(_ json: String?) -> Set<String> {
+    let root = try! JSONSerialization.jsonObject(with: Data((json ?? "{}").utf8)) as! [String: Any]
+    return Set((root["network"] as? [String: Any] ?? [:]).keys)
+}
+
+let values: [String: Value] = [
+    "bookmarks": Value(type: Bookmarks.type, json: { ids in var list = Bookmarks(); list.items = ids.map(saved); return list.json() },
+                       entries: { Set(Bookmarks(json: $0).items.map(\\.eventId)) },
+                       add: { account, id in try await account.changeBookmarks { $0.items.insert(saved(id), at: 0) } }),
+    "marks": Value(type: ChatMarks.type, json: { ChatMarks(archived: Dictionary(uniqueKeysWithValues: $0.map { ($0, 1) })).json() },
+                   entries: { Set(ChatMarks(json: $0).archived.keys) },
+                   add: { account, id in try await account.changeMarks { $0.archived[id] = 1 } }),
+    "names": names(CustomNames.type) { $0.infoStates },
+    "numbers": names(ChatNumbers.type) { $0.numberStates },
+    "reminders": Value(type: ReminderStore.type, json: { ReminderStore.json(Dictionary(uniqueKeysWithValues: $0.map { ($0, reminder($0)) })) },
+                       entries: { Set(ReminderStore.reminders(json: $0).keys) },
+                       add: { account, id in try await account.changeReminders { $0[id] = reminder(id) } }),
+    "merges": Value(type: MergeStore.type, json: { MergeStore.json($0.map(merge)) },
+                    entries: { Set(MergeStore.merges(json: $0).map(\\.id)) },
+                    add: { account, id in try await account.changeMerges { $0.append(merge(id)) } }),
+    "emojis": Value(type: MatrixAccount.recentEmojiType,
+                    json: { ids in var uses = EmojiUses(); ids.forEach { uses.add($0) }; return uses.json() },
+                    entries: { Set(EmojiUses(json: $0).frequent(limit: 100)) },
+                    add: { account, id in try await account.changeEmojiUses { $0.add(id) } }),
+    "scopes": Value(type: ScopeSettings.type, json: { scopes($0, "inbox", "none") }, entries: scopeIds,
+                    add: { try await $0.setScope(kind: "network", id: $1, field: "inbox", value: "none") }),
+]
+
+@main struct Check {
+    static func main() async throws {
+        URLProtocol.registerClass(FakeHomeserver.self)
+        let server = Server.shared, account = MatrixAccount()
+        var lost: [String] = []
+        func check(_ what: String, _ type: String, _ entries: (String?) -> Set<String>, _ wanted: Set<String>) {
+            let gone = wanted.subtracting(entries(server.events[type]))
+            if !gone.isEmpty { lost.append(what + " lost " + gone.sorted().joined(separator: ",")) }
+        }
+        switch CommandLine.arguments[1] {
+        case "removed-elsewhere":
+            // the list still shows a bookmark another device removed: removing it updates the list.
+            account.client.store[Bookmarks.type] = values["bookmarks"]!.json(["old"])
+            server.events[Bookmarks.type] = values["bookmarks"]!.json([])
+            try await account.removeBookmark(roomId: "!r", eventId: "old")
+            let shown = account.bookmarkStates.value(stored: Bookmarks(json: account.client.store[Bookmarks.type]))
+            if !shown.items.isEmpty { lost.append("a removed bookmark still shows") }
+        case "clear-mutes":
+            let type = ScopeSettings.type
+            account.client.store[type] = scopes(["old"], "mute", "muted")
+            server.events[type] = scopes(["old", "other"], "mute", "muted")
+            try await account.clearGroupMutes()
+            check("clearing mutes", type, scopeIds, ["old", "other"])
+        case let name:
+            let value = values[name]!
+            // the store is behind: another device has added since its last sync.
+            account.client.store[value.type] = value.json(["old"])
+            server.events[value.type] = value.json(["old", "other"])
+            try await value.add(account, "mine")
+            check("the first change", value.type, value.entries, ["old", "other", "mine"])
+            // and adds again right after this device's own write.
+            server.events[value.type] = value.json(value.entries(server.events[value.type]).sorted() + ["late"])
+            try await value.add(account, "next")
+            check("the next change", value.type, value.entries, ["old", "other", "mine", "late", "next"])
+            // a server that cannot be read gets no write.
+            server.down = true
+            let before = server.events[value.type]
+            do { try await value.add(account, "offline"); lost.append("a change with no server read did not fail") } catch {}
+            if server.events[value.type] != before { lost.append("a change with no server read was written") }
+        }
+        if !lost.isEmpty {
+            FileHandle.standardError.write(Data(lost.joined(separator: "; ").utf8))
+            exit(1)
+        }
+    }
+}
+`;
+
+test('a change of account data keeps what other devices saved since the last sync', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mux-account-data-'));
+  try {
+    const main = join(directory, 'Fixture.swift'), binary = join(directory, 'check');
+    writeFileSync(main, fixture());
+    const sources = ['AccountData', 'RoomSummary', 'ChatActions', 'Reminders', 'Merges', 'ScopeSettings', 'SavedSession', 'RoomName',
+      'RoomNetwork', 'Labels', 'GroupMute', 'PushRulesServer', 'PhoneNumber', 'NumberMask', 'MessageExpiry', 'MessageWindow']
+      .map(name => join(core, name + '.swift'));
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', main, ...sources, '-o', binary]);
+    if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
+    const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere']
+      .flatMap(name => {
+        const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
+        return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];
+      });
+    expect(failures).toEqual([]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 120_000);

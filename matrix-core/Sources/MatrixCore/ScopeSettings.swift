@@ -200,8 +200,7 @@ extension MatrixAccount {
             } else {
                 key = id
             }
-            let stored = try await self.accountDataForChange(ScopeSettings.type)
-            let current = self.scopeStates.value(stored: try ScopeSettings(json: stored))
+            let current = try ScopeSettings(json: try await self.accountDataForChange(ScopeSettings.type))
             let json = try current.changing(kind: kind, id: key, field: field, value: value == "inherit" || value == "default" ? nil : value)
             let next = try ScopeSettings(json: json)
             let save = {

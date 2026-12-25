@@ -63,21 +63,21 @@ extension MatrixAccount {
     }
 
     /// The bookmarks this device just wrote until the store has them, else the store's, else the
-    /// server's (`accountDataForChange`), so a first change does not start from an empty list.
+    /// server's (`accountDataForList`), so a new device's list is not empty.
     private func currentBookmarks() async throws -> Bookmarks {
-        bookmarkStates.value(stored: Bookmarks(json: try await accountDataForChange(Bookmarks.type)))
+        bookmarkStates.value(stored: Bookmarks(json: try await accountDataForList(Bookmarks.type)))
     }
 
-    /// Changes the bookmarks one change at a time, from the newest this device knows, so two
-    /// changes in a row both stay. The list shows a change at once.
+    /// Changes the bookmarks one change at a time, from the server's, so two changes in a row
+    /// both stay. The list shows a change at once, also one another device already made.
     private func changeBookmarks(_ change: @escaping @Sendable (inout Bookmarks) -> Void) async throws {
         try await bookmarkStates.serially {
-            let before = try await self.currentBookmarks()
+            let before = Bookmarks(json: try await self.accountDataForChange(Bookmarks.type))
             var list = before
             change(&list)
-            if list == before { return }
             self.bookmarkStates.wrote(list)
             self.notify(.bookmarks)
+            if list == before { return }
             do {
                 try await self.client.setAccountData(eventType: Bookmarks.type, content: list.json())
             } catch {

@@ -304,8 +304,7 @@ extension MatrixAccount {
 
     private func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) throws -> Void) async throws {
         try await mergeStates.serially {
-            // the store's merges, else the server's: a new device must not start from none.
-            var all = self.mergeStates.merges(stored: MergeStore.merges(json: try await self.accountDataForChange(MergeStore.type)))
+            var all = MergeStore.merges(json: try await self.accountDataForChange(MergeStore.type))
             let before = all
             try change(&all)
             guard all != before else { return }

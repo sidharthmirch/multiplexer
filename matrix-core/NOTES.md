@@ -507,16 +507,19 @@ custom room account data, so they are one global account data event,
   changes go one at a time from the newest list this device knows, so two in a row both stay.
 - **A new device's store has no account data at first**, not even after the first sync (seen
   2026-11-03: `Client.accountData` answered nil after `startSync`, and the event came some seconds
-  later). A list read then was empty, and a change made from it would have replaced every
-  bookmark on the server. So while the store has no bookmarks event, MatrixCore reads it from the
-  server (`GET /user/{userId}/account_data/{type}`, kept 30 s); if that read fails, a change
-  throws instead of writing (`testANewDeviceKeepsTheBookmarksSavedBefore`). The bookmark calls start
-  the sync first, as `rooms()` does: on a new device, a store read before the first sync made that
-  sync time out (three runs of three; none with the sync started first). Every change of the
-  account's own data starts the same way (`AccountData.swift`, `accountDataForChange`): the
-  names (`com.ramimaalouf.multiplexer.names`), the archive and delete marks (`.chats`), the
-  reminders (`.reminders`), the frequent emojis (`io.element.recent_emoji`) and the bookmarks
-  (`testANewDeviceKeepsTheAccountDataSavedBefore`, 2026-11-03).
+  later). A list read then was empty, so while the store has no bookmarks event, MatrixCore reads
+  it from the server (`accountDataForList`, kept 30 s). The bookmark calls start the sync first, as
+  `rooms()` does: on a new device, a store read before the first sync made that sync time out
+  (three runs of three; none with the sync started first).
+- **A change starts from the server's event** (`AccountData.swift`, `accountDataForChange`: `GET
+  /user/{userId}/account_data/{type}`), not from the store, which is behind until the sync catches
+  up (about 45 s on a new device). A change from the store would replace what other devices saved.
+  If the read fails, the change throws instead of writing. The same holds for every event this
+  account writes whole: the names (`com.ramimaalouf.multiplexer.names`), the number names
+  (`.numbers`), the archive and delete marks (`.chats`), the reminders (`.reminders`), the merged
+  chats (`.merges`), the scope settings (`.scopes`), the frequent emojis (`io.element.recent_emoji`)
+  and the bookmarks (`scripts/account-data.test.ts`). Account data has no compare-and-set, so what
+  another device saves between the read and the write (about one round trip) is still replaced.
 - **The first rows do not wait for `running`** (2026-12-25, sdk 26.10.27). A new device's first answer has
   the newest 20 rooms and the account data (names, archive marks and merges were in the first list read,
   in every run). The second brings 80 more, but the sdk asks for it only once its search index has

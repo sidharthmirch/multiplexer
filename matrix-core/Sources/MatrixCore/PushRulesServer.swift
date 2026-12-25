@@ -143,8 +143,7 @@ extension MatrixAccount {
 
     private func refreshScopes(kind: String, deletedLabel: String?) async throws {
         try await chats.serially {
-            let stored = try await self.accountDataForChange(ScopeSettings.type)
-            var settings = self.scopeStates.value(stored: try ScopeSettings(json: stored))
+            var settings = try ScopeSettings(json: try await self.accountDataForChange(ScopeSettings.type))
             let needsUpdate = settings.hasMute(kind)
             if let deletedLabel, let json = try settings.deletingLabel(deletedLabel) {
                 try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
@@ -157,8 +156,7 @@ extension MatrixAccount {
 
     public func clearGroupMutes() async throws {
         try await chats.serially {
-            let stored = try await self.accountDataForChange(ScopeSettings.type)
-            var scopes = self.scopeStates.value(stored: try ScopeSettings(json: stored))
+            var scopes = try ScopeSettings(json: try await self.accountDataForChange(ScopeSettings.type))
             if scopes.hasMutes {
                 let json = try scopes.clearingMutes()
                 try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
