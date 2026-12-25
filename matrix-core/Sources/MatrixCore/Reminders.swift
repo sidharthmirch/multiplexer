@@ -146,6 +146,8 @@ extension MatrixAccount {
         guard !reminders.isEmpty else { return }
         let answered = ReminderStore.apply(reminders, to: &rooms)
         guard !answered.isEmpty else { return }
+        // gone here at once: the list's next refreshes do not each ask the server again.
+        reminderStates.wrote(reminders.filter { !answered.contains($0.key) })
         Task {
             try? await self.changeReminders { all in
                 for id in answered where all[id] == reminders[id] { all[id] = nil }
@@ -159,9 +161,10 @@ extension MatrixAccount {
             var all = ReminderStore.reminders(json: content)
             let before = all
             change(&all)
-            guard all != before else { return }
+            // shown at once, also when another device already made the change.
             self.reminderStates.wrote(all)
             self.notify(.rooms)
+            guard all != before else { return }
             do {
                 try await self.saveAccountData(ReminderStore.type, on: content, from: ReminderStore.json(before), to: ReminderStore.json(all))
             } catch {

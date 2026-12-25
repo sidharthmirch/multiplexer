@@ -252,7 +252,8 @@ extension MatrixAccount {
     }
 
     /// Changes the marks one change at a time, from the server's, so two changes in a row both
-    /// stay. Marks whose chat came back are dropped on the way.
+    /// stay. Marks whose chat came back are dropped on the way. The list shows the result at once,
+    /// also when another device already made the change and the store does not have it yet.
     private func changeMarks(_ change: @escaping @Sendable (inout ChatMarks) -> Void) async throws {
         try await chats.serially {
             // the rooms first: nothing slow comes between the read and the write.
@@ -262,9 +263,9 @@ extension MatrixAccount {
             var marks = before
             change(&marks)
             marks.dropReturned(rooms)
-            if marks == before { return }
             self.chats.wrote(marks)
             self.notify(.rooms)
+            if marks == before { return }
             do {
                 try await self.saveAccountData(ChatMarks.type, on: content, from: before.json(), to: marks.json())
             } catch {

@@ -308,9 +308,10 @@ extension MatrixAccount {
             var all = MergeStore.merges(json: content)
             let before = all
             try change(&all)
-            guard all != before else { return }
+            // shown at once, also when another device already made the change.
             self.mergeStates.wrote(all)
             self.notify(.rooms)
+            guard all != before else { return }
             do {
                 try await self.saveAccountData(MergeStore.type, on: content, from: MergeStore.json(before), to: MergeStore.json(all))
             } catch {

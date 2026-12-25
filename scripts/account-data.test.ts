@@ -96,6 +96,8 @@ ${block('Bookmarks', 'private func changeBookmarks(')}
 ${block('ChatActions', 'private func changeMarks(')}
 ${block('ChatInfo', 'func writeName(')}
 ${block('Reminders', 'private func changeReminders(')}
+${block('Reminders', 'public func reminders()')}
+${block('Reminders', 'func fillReminders(')}
 ${block('Merges', 'private func changeMerges(')}
     static let recentEmojiType = "io.element.recent_emoji"
 ${block('MessageActions', 'private func changeEmojiUses(')}
@@ -170,6 +172,33 @@ let values: [String: Value] = [
             try await account.removeBookmark(roomId: "!r", eventId: "old")
             let shown = account.bookmarkStates.value(stored: Bookmarks(json: account.client.store[Bookmarks.type]))
             if !shown.items.isEmpty { lost.append("a removed bookmark still shows") }
+        case "done-elsewhere":
+            // another device already did it, and this one's store does not know: the list takes the server's.
+            for name in ["marks", "reminders", "merges", "scopes"] {
+                account.client.store[values[name]!.type] = name == "scopes" ? scopes(["old"], "mute", "muted") : values[name]!.json(["old"])
+                server.events[values[name]!.type] = values[name]!.json([])
+            }
+            try await account.changeMarks { $0.archived["old"] = nil }
+            try await account.changeReminders { $0["old"] = nil }
+            try await account.changeMerges { $0.removeAll { $0.id == "old" } }
+            try await account.clearGroupMutes()
+            let store = account.client.store
+            if !account.chats.marks(stored: ChatMarks(json: store[ChatMarks.type])).archived.isEmpty { lost.append("an unarchived chat still shows archived") }
+            if await !account.reminders().isEmpty { lost.append("a cleared reminder still shows") }
+            if !account.mergeStates.merges(stored: MergeStore.merges(json: store[MergeStore.type])).isEmpty { lost.append("a merge taken apart still shows") }
+            if try account.scopeStates.value(stored: ScopeSettings(json: store[ScopeSettings.type])).hasMutes { lost.append("a group mute reset still mutes") }
+        case "busy-list":
+            // a reminder answered here that another device already cleared: every refresh of the list finds it.
+            account.client.store[ReminderStore.type] = values["reminders"]!.json(["old"])
+            server.events[ReminderStore.type] = values["reminders"]!.json([])
+            for _ in 0..<20 {
+                var rooms = [RoomSummary(id: "old", name: "", isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: true, lastTimestamp: 5)]
+                await account.fillReminders(&rooms)
+                if rooms[0].reminderAt != nil { lost.append("an answered reminder shows") }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            try await Task.sleep(nanoseconds: 200_000_000)
+            if server.reads != 1 { lost.append("20 refreshes read the server \\(server.reads) times") }
         case "slow-mute":
             // another device changes while a mute reads the push rules and rooms.
             let type = ScopeSettings.type
@@ -296,7 +325,8 @@ test('a change of account data keeps what other devices saved since the last syn
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', main, ...sources, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
-      'expired-token', 'foreign-answers', 'newer-version']
+      'expired-token', 'foreign-answers', 'newer-version',
+      'done-elsewhere', 'busy-list']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];
