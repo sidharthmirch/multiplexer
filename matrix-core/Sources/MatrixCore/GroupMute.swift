@@ -191,8 +191,12 @@ enum GroupMute {
         let stale = Set(list.filter {
             $0.owned && !wanted.contains($0.id) && (allowDeletes || pendingDeleteIDs.contains($0.id))
         }.map(\.id))
-        var ops = clearGroupMutes(list.filter { stale.contains($0.id) })
-        list.removeAll { stale.contains($0.id) }
+        // A chat's old exception is the only record that it was unmuted by hand, so it stays until
+        // the rules that replace it are written.
+        let excepted = Set(desired.exceptions.flatMap { $0 }.compactMap(\.exceptionRoom))
+        let replaced = list.filter { stale.contains($0.id) && $0.exceptionRoom.map(excepted.contains) == true }
+        var ops = clearGroupMutes(list.filter { stale.contains($0.id) && !replaced.contains($0) })
+        list.removeAll { stale.contains($0.id) && !replaced.contains($0) }
 
         func ensure(_ rule: Rule, after parent: String?, before boundary: String? = nil) {
             let old = list.firstIndex { $0.id == rule.id }
@@ -220,6 +224,8 @@ enum GroupMute {
             }
         }
         for rules in desired.exceptions { ordered(rules, after: nil, before: anchor) }
+        ops += clearGroupMutes(replaced)
+        list.removeAll(where: replaced.contains)
         guard grouped else { return ops }
         ensure(top, after: list.last { !$0.owned || $0.id.hasPrefix(unmutePrefix) }?.id)
         ensure(net, after: anchor)

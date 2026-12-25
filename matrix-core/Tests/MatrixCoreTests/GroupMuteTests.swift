@@ -180,7 +180,8 @@ final class GroupMuteTests: XCTestCase {
         let network = #"{"network":{"whatsapp":{"mute":"muted"}}}"#
         var current = G.Snapshot()
         let legacy = G.Rule(G.unmutePrefix + id, [G.roomMatch(id)], ["notify"])
-        current.overrides = [legacy] + defaults
+        // the server lists its master rule above every rule of the account's.
+        current.overrides = [defaults[0], legacy, defaults[1]]
         let target = try desired(network, current)
         let rules = try applying(G.plan(target, current: current.overrides), to: current.overrides)
         let exceptions = rules.filter { $0.exceptionRoom == id }
@@ -695,6 +696,66 @@ extension GroupMuteTests {
             guard case .put(let rule, _) = operation else { return XCTFail("Only placements overlap") }
             XCTAssertFalse(rule.id.contains("net.") || rule.id.hasSuffix("anchor"))
         }
+    }
+
+    /// Fails every write of the pass that replaces a chat's exception, before and after it reaches the
+    /// server: the chat stays unmuted throughout, and the background retry reaches the same rules.
+    private func checkReplacedException(from old: String, to new: String, deletes: Int) async throws {
+        func target(_ rules: [G.Rule]) throws -> G.Desired {
+            var current = G.Snapshot()
+            current.overrides = rules
+            return try desired(new, current)
+        }
+        var chosen = G.Snapshot()
+        chosen.overrides = [G.explicitUnmute(id)]
+        let bridge = G.Rule("bridge", [], [])
+        let start = try applying(G.plan(try desired(old, chosen), current: [bridge] + defaults), to: [bridge] + defaults)
+        XCTAssertEqual(start.filter { $0.exceptionRoom == id }.count, deletes)
+        let plan = G.plan(try target(start), current: start)
+        let expected = try applying(plan, to: start)
+        // the order of a pass that deletes the old exception before it writes anything.
+        let without = start.filter { rule in !plan.contains(.delete(rule.id)) }
+        XCTAssertEqual(expected, try applying(G.plan(try target(start), current: without), to: without))
+
+        for failing in plan.indices {
+            for reached in [false, true] {
+                let sync = GroupMuteSync()
+                let rules = Locked(start), writes = Locked(0)
+                let note = "write \(failing), reached \(reached)"
+                do {
+                    try await sync.reconcile {
+                        try await sync.apply(plan) { operation in
+                            let fails = writes.change { count in defer { count += 1 }; return count == failing }
+                            if !fails || reached { try rules.change { $0 = try self.applying([operation], to: $0) } }
+                            if fails { throw URLError(.timedOut) }
+                        }
+                    }
+                    XCTFail("Expected a failed pass, \(note)")
+                } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+                XCTAssertEqual(writes.value, failing + 1)
+                XCTAssertTrue(try target(rules.value).muted.isEmpty, note)
+
+                sync.enable()
+                XCTAssertTrue(sync.retry(), note)
+                let retry = G.plan(try target(rules.value), current: rules.value, allowDeletes: sync.deletesOwed,
+                                   pendingDeleteIDs: sync.pendingDeleteIDs)
+                try await sync.reconcile(allowDeletes: sync.deletesOwed) {
+                    try await sync.apply(retry) { operation in try rules.change { $0 = try self.applying([operation], to: $0) } }
+                }
+                XCTAssertEqual(rules.value, expected, note)
+                XCTAssertTrue(try target(rules.value).muted.isEmpty, note)
+                XCTAssertFalse(sync.retry(), note)
+            }
+        }
+    }
+
+    func testMutingANetworkKeepsAChatUnmutedByHandAtEveryFailure() async throws {
+        let label = #"{"label":{"work":{"mute":"muted"}}}"#
+        let both = #"{"network":{"whatsapp":{"mute":"muted"}},"label":{"work":{"mute":"muted"}}}"#
+        try await checkReplacedException(from: label, to: #"{"network":{"whatsapp":{"mute":"muted"}}}"#, deletes: 1)
+        try await checkReplacedException(from: label, to: both, deletes: 1)
+        // and back, when only the label still mutes it.
+        try await checkReplacedException(from: both, to: label, deletes: 5)
     }
 
     func testCancellationStopsNewWritesAndKeepsTheRetry() async throws {
