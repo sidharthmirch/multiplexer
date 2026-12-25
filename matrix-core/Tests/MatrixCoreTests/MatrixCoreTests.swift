@@ -32,7 +32,14 @@ final class MatrixCoreTests: XCTestCase {
         let second = try await signInTestDevice(homeserver, user, password)
         let seen = try await second.rooms()
         XCTAssertTrue(seen.contains { $0.id == roomId && $0.name == roomName }, "rooms: \(seen.map(\.name))")
-        let summary = seen.first { $0.id == roomId }
+        // the first list shows at the sync's first answer, while the sdk still reads the newest messages:
+        // the previews follow in under a second.
+        var summary = seen.first { $0.id == roomId }
+        let start = Date()
+        while summary?.lastMessage != text, Date().timeIntervalSince(start) < 5 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            summary = try await second.rooms().first { $0.id == roomId }
+        }
         XCTAssertEqual(summary?.lastMessage, text)
         XCTAssertEqual(summary?.lastIsOwn, true)
         XCTAssertGreaterThan(summary?.lastTimestamp ?? 0, 0)

@@ -63,9 +63,12 @@ final class BookmarksTests: XCTestCase {
         try await owner.removeBookmark(roomId: roomId, eventId: received.eventId)
         let left = await owner.bookmarks().filter { $0.roomId == roomId }
         XCTAssertEqual(left.map(\.eventId), [sent.eventId], "this device forgets it at once")
+        // a new device shows its newest chats after the sync's first answer. Changes made elsewhere come with
+        // the next one, which brings the other chats and took up to 45 s here. Before, `rooms()` waited for it.
+        // `testAnotherDevicesBookmarkShowsWithinSeconds` holds a device that has caught up to a few seconds.
         let gone = Date()
         var thereAfter = await second2.bookmarks().filter { $0.roomId == roomId }
-        while thereAfter.count != 1, Date().timeIntervalSince(gone) < 20 {
+        while thereAfter.count != 1, Date().timeIntervalSince(gone) < 90 {
             try await Task.sleep(nanoseconds: 300_000_000)
             thereAfter = await second2.bookmarks().filter { $0.roomId == roomId }
         }

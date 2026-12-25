@@ -36,7 +36,8 @@ final class RoomNetworkTests: XCTestCase {
         // a room the bridge changes while the list is open shows its new network.
         addTeardownBlock { try? await self.bridge(roomId, network: "whatsapp", bot: "@whatsappbot:\(server)", session: session) }
         try await bridge(roomId, network: "telegram", bot: "@telegrambot:\(server)", session: session)
-        let changed = try await network(reader, roomId, becomes: "telegram")
+        // this device is new: its next sync, which `rooms()` no longer waits for, brings the first change.
+        let changed = try await network(reader, roomId, becomes: "telegram", within: 90)
         XCTAssertEqual(changed, "telegram")
         try await bridge(roomId, network: "whatsapp", bot: "@whatsappbot:\(server)", session: session)
         let back = try await network(reader, roomId, becomes: "whatsapp")
@@ -85,11 +86,11 @@ final class RoomNetworkTests: XCTestCase {
         try await putState(["service_members": [bot]], type: "io.element.functional_members", stateKey: "", roomId: roomId, session: session)
     }
 
-    /// The room's network once it is `expected`, or the last one after 15 s.
-    private func network(_ account: MatrixAccount, _ roomId: String, becomes expected: String) async throws -> String {
+    /// The room's network once it is `expected`, or the last one after `seconds`.
+    private func network(_ account: MatrixAccount, _ roomId: String, becomes expected: String, within seconds: TimeInterval = 15) async throws -> String {
         let start = Date()
         var network = try await account.rooms().first { $0.id == roomId }?.network ?? ""
-        while network != expected, Date().timeIntervalSince(start) < 15 {
+        while network != expected, Date().timeIntervalSince(start) < seconds {
             try await Task.sleep(nanoseconds: 300_000_000)
             network = try await account.rooms().first { $0.id == roomId }?.network ?? ""
         }
