@@ -3,6 +3,12 @@ import XCTest
 
 /// Suggest merges: pure, no account, no server (`scripts/matrix-core-pure.test.ts` runs it offline).
 final class MergeSuggestionsTests: XCTestCase {
+    func testMergeActionsSkipDepartedRoomsInStoredOrder() {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["!c", "!b", "!a"], defaultRoom: "!b")
+        XCTAssertEqual(merge.joinedRooms { $0 != "!b" }, ["!c", "!a"])
+        XCTAssertEqual(merge.joinedRooms { _ in false }, [])
+    }
+
     private func chat(_ id: String, _ network: String, _ phones: [String], last: UInt64 = 1, name: String = "Ana") -> RoomSummary {
         var c = RoomSummary(id: id, name: name, isDirect: true, lastMessage: "hi", lastSenderName: name, lastIsOwn: false, lastTimestamp: last)
         c.network = network

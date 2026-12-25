@@ -20,6 +20,10 @@ public struct ChatMerge: Equatable, Sendable {
         self.alwaysReplyOnDefault = alwaysReplyOnDefault
     }
 
+    func joinedRooms(_ joined: (String) -> Bool) -> [String] {
+        rooms.filter(joined)
+    }
+
     /// The list's id for the merged chat.
     public var chatId: String { MergeStore.prefix + id }
 }
@@ -260,7 +264,8 @@ extension MatrixAccount {
     public func roomsOf(_ chatId: String) async -> [String] {
         guard chatId.hasPrefix(MergeStore.prefix) else { return [chatId] }
         let key = String(chatId.dropFirst(MergeStore.prefix.count))
-        return await merges().first { $0.id == key }?.rooms ?? []
+        guard let merge = await merges().first(where: { $0.id == key }) else { return [] }
+        return merge.joinedRooms { (try? client.getRoom(roomId: $0))?.membership() == .joined }
     }
 
     /// Chats on two or more networks that share a phone number, from the rooms already loaded (after
