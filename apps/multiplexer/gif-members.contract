@@ -1,7 +1,7 @@
 // the GIF sheet's state and actions (gif.contract). The words typed search once typing pauses
 // for 400 ms, so one search is one call to KLIPY (its test key allows 100 an hour). A tap puts
 // the GIF in the composer's tray (Chosen from attach.contract); Send posts it with any caption.
-use GifResults from "./gif.contract"
+use GifFile, GifResults from "./gif.contract"
 use Attachment, Chosen from "./attach.contract"
 
 members Multiplexer
@@ -28,10 +28,10 @@ members Multiplexer
   action applyGifSearch
     gifSearch = gifQuery.trim()
   // a tap downloads the GIF into the tray; the sheet closes when it is ready. Send posts it.
-  action pickGif(id: string)
+  action pickGif(id: string, file: GifFile)
     if not pending(stagedGif)
       observe("gif.attach.requested")
-      send stagedGif = stageGif(id)
+      send stagedGif = stageGif(id, file)
   action gifAttached
     match stagedGif
       case some(c)

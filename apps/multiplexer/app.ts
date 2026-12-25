@@ -60,8 +60,6 @@ async function compressSpacePicture(file: { path: string } | undefined, storage:
   await storage.fs.mkdir('app:/tmp/upload/space').catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
   return storage.fs.compressImage(file.path, `app:/tmp/upload/space/${tempId()}.jpg`, { maxDimension: 1024, maxBytes: 400_000 });
 }
-// the GIFs the grid shows, by slug, so a tap sends the one it shows.
-const shownGifs = new Map<string, KlipyItem>();
 
 // what modules/apple/Matrix.swift answers. a refused sign-in names its problem;
 // this module says it to the person.
@@ -1229,22 +1227,19 @@ const sources: Sources = {
     if (response === null || !response.ok) return { query, failed: true, items: [] };
     const answer = (await response.json()) as { data?: { data?: KlipyItem[] } };
     const items = (answer.data?.data ?? []).filter((g) => g.type === 'gif');
-    for (const g of items) shownGifs.set(g.slug, g);
     return {
       query, failed: false,
       items: items.flatMap((g) => {
         const preview = g.file.sm?.webp ?? g.file.sm?.gif ?? g.file.md?.webp;
-        return preview ? [{ id: g.slug, title: g.title ?? '', preview: preview.url, width: preview.width, height: preview.height }] : [];
+        const sizes = (['hd', 'md', 'sm', 'xs'] as const).flatMap((s) => (g.file[s]?.gif ? [g.file[s]!.gif!] : []));
+        const file = sizes.find((f) => f.size > 0 && f.size <= GIF_SEND_BYTES) ?? sizes.at(-1);
+        return preview && file ? [{ id: g.slug, file, title: g.title ?? '', preview: preview.url, width: preview.width, height: preview.height }] : [];
       }),
     };
   },
   // a tapped GIF: KLIPY's largest under GIF_SEND_BYTES, downloaded to a file for the composer's
   // tray (caption, remove, add more). Send posts it through sendMedia; KLIPY is told then.
-  stageGif: async ([slug], _store, storage): Promise<Result<'stageGif'>> => {
-    const g = shownGifs.get(slug);
-    const sizes = (['hd', 'md', 'sm', 'xs'] as const).flatMap((s) => (g?.file[s]?.gif ? [g.file[s]!.gif!] : []));
-    const file = sizes.find((f) => f.size > 0 && f.size <= GIF_SEND_BYTES) ?? sizes.at(-1);
-    if (!g || !file) throw new Error(`no GIF ${slug} in the grid`);
+  stageGif: async ([slug, file], _store, storage): Promise<Result<'stageGif'>> => {
     const name = `${slug}.gif`;
     await storage.fs.mkdir('app:/tmp/gifs').catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
     const path = `app:/tmp/gifs/${name}`;

@@ -6,10 +6,18 @@
 // from its own addresses; "Powered by KLIPY" shows under the grid.
 use EmptyState from "exact:content"
 
+// The largest rendition within the send limit, or the smallest available.
+shape GifFile
+  url: string
+  size: number
+  width: number
+  height: number
+
 // a GIF of the grid: its KLIPY slug (id), its title, and its small animated preview (a WebP of
 // KLIPY's) with its size in pixels.
 shape Gif
   id: string
+  file: GifFile
   title: string
   preview: string
   width: number
@@ -59,7 +67,7 @@ component GifSheet
           // three to a row, as Photos shows pictures; KLIPY's order, left to right.
           row flex-wrap="wrap" padding="0 6px" box-sizing="border-box" width="100%" opacity=((loading or picking) ? 0.5 : 1)
             for g in gifs.items key=g.id
-              button appearance="none" press=pick(g.id) disabled=picking aria-label=(g.title != "" ? g.title : "GIF") testId=`gif-${g.id}`
+              button appearance="none" press=pick(g.id, g.file) disabled=picking aria-label=(g.title != "" ? g.title : "GIF") testId=`gif-${g.id}`
                 width="33.333%" aspect-ratio="1" padding=2 box-sizing="border-box"
                 image g.preview width="100%" height="100%" object-fit="cover" border-radius=10 background-color="-exact-tertiary-fill"
                   aria-label=""
