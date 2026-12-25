@@ -339,3 +339,23 @@ test('GIFs that could not be read or reached offer Retry instead of spinning', (
   app.resource('gifs', { value: answer(false) });
   expect(app.read('gifsLoadFailed')).toBe(false);
 });
+
+test('an Unmerge that is refused or fails says so, each time', () => {
+  const app = contract({ openChatId: 'm' });
+  const alerts = () => app.calls.filter(c => c[0] === 'showModal' && c[1] === 'action-failed').length;
+  app.act('unmergeOpen');
+  expect(app.sends.at(-1)).toMatchObject({ mutation: 'unmerged', source: 'unmergeChat', args: ['m'] });
+  app.fail('unmerged');
+  app.pass(10);
+  expect(app.read('actionProblem')).toBe('Couldn’t Unmerge the Chats');
+  expect(alerts()).toBe(1);
+  app.act('unmergeOpen');
+  app.answer('unmerged', { ok: false, id: '' });
+  app.pass(10);
+  expect(alerts()).toBe(2);
+  app.act('unmergeOpen');
+  app.answer('unmerged', { ok: true, id: '' });
+  app.pass(10);
+  expect(alerts()).toBe(2);
+  expect(app.calls.filter(c => c[0] === 'haptic').map(c => c[1])).toEqual(['error', 'error', 'success']);
+});

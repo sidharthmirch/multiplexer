@@ -102,13 +102,26 @@ members Multiplexer
   // the info page's More: the merged chat's rooms show as their own chats again.
   action unmergeOpen
     observe("conversation.merge_change.requested")
-    send merged = unmergeChat(openChatId)
+    send unmerged = unmergeChat(openChatId)
+  action afterUnmerge
+    if match unmerged { case some(r) => r.ok, case none => false }
+      haptic("success")
+  // refused or failed (a failed one runs no `then`): the alert says so, and the answer is taken
+  // away with it, so the next one is told too.
+  task unmergeFailed when not pending(unmerged) and (failed(unmerged) or (match unmerged { case some(r) => not r.ok, case none => false }))
+    after(1, unmergeRefused)
+  action unmergeRefused
+    unmerged = none
+    actionProblem = "Couldn’t Unmerge the Chats"
+    haptic("error")
+    showModal("action-failed")
 
   state mergeEditing = ""
   state mergeDefaultInitial = ""
   state mergeAlways = false
   state mergeAlwaysInitial = false
   mutation mergeEdited as shape MergeReply refreshes roomList then afterMergeEdit
+  mutation unmerged as shape MergeReply refreshes roomList, mergeSuggestionList then afterUnmerge
   derive editMergeChoices = roomList.rooms.filter(r => openChatId == mergeEditing and mergeTabs.map(t => t.id).includes(r.id)).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
   action editMergeOpen
     match openMerge
