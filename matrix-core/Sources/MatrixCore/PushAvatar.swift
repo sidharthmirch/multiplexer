@@ -10,7 +10,8 @@ enum PushAvatar {
         return URLSession(configuration: configuration, delegate: ConversationRedirects(), delegateQueue: nil)
     }()
 
-    static func request(session: SavedSession, avatar: String, side: UInt64 = 160, timeout: TimeInterval = 2) throws -> URLRequest? {
+    static func request(session: SavedSession, avatar: String, side: UInt64 = 160, method: String = "crop",
+                        timeout: TimeInterval = 2) throws -> URLRequest? {
         guard let media = URLComponents(string: avatar), media.scheme == "mxc", let host = media.host, !host.isEmpty,
               media.user == nil, media.password == nil, media.query == nil, media.fragment == nil else { return nil }
         let id = String(media.path.dropFirst())
@@ -22,7 +23,7 @@ enum PushAvatar {
         try ConversationHTTP.trusted(url, home: home)
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "width", value: String(side)), URLQueryItem(name: "height", value: String(side)),
-                                URLQueryItem(name: "method", value: "crop"), URLQueryItem(name: "animated", value: "false"),
+                                URLQueryItem(name: "method", value: method), URLQueryItem(name: "animated", value: "false"),
                                 URLQueryItem(name: "timeout_ms", value: String(Int(timeout * 1000) - 500))]
         var request = URLRequest(url: components.url!, timeoutInterval: timeout)
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")

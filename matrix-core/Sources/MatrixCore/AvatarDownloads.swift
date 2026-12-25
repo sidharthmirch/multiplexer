@@ -30,7 +30,8 @@ actor AvatarDownloads {
         if let task = downloads[file] { return try await task.value }
         if let date = retryAfter[file], date > Date() { throw URLError(.resourceUnavailable) }
         retryAfter[file] = nil
-        guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, timeout: 5) else {
+        // Synapse's default crop thumbnails stop at 96 pixels, too small for the inbox and Info.
+        guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, method: "scale", timeout: 5) else {
             throw URLError(.badURL)
         }
         // A missing MXC applies to all sizes. Only the URL digest survives a relaunch.

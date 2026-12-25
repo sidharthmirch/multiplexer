@@ -39,6 +39,8 @@ final class Server: URLProtocol, @unchecked Sendable {
         let id = request.url!.lastPathComponent
         precondition(request.url!.host == "home.invalid" && request.value(forHTTPHeaderField: "Authorization") != nil)
         precondition(request.timeoutInterval == 5)
+        // Synapse's default crop thumbnails stop at 96 pixels. Only scaled ones reach the size asked for.
+        precondition(request.url!.query!.contains("width=160&height=160&method=scale"))
         let count = Self.lock.withLock {
             Self.hits[id, default: 0] += 1
             if Self.hits[id] == 1 { Self.first[id] = Date() }
