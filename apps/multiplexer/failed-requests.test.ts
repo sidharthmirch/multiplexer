@@ -191,6 +191,40 @@ test('a message action that failed says which, and a later one that fails is tol
   expect([app.read('opening'), app.read('sharing')]).toEqual(['', '']);
 });
 
+test('a chat action or a bookmark that failed says which, each time, and one that worked says nothing', () => {
+  const app = contract(chat({ openChatId: '!a', openMuted: false, openPinned: false, openArchived: false, openLowPriority: false, openChatUnread: 0,
+    waitingRows: [], aimed: '!a', aimedPinned: true, prepareNavigation: () => {}, heldEvent: '$1', heldBookmarked: false, letGo: () => {} }));
+  const alerts = () => app.calls.filter(c => c[0] === 'showModal' && c[1] === 'action-failed').length;
+  let told = 0;
+  const changes = [
+    ['changedRow', 'archive', 'Couldn’t Archive the Chat', () => app.act('swipeChat', '!a', 'archive')],
+    ['changedRow', 'read', 'Couldn’t Mark the Chat as Read', () => app.act('changeAimed', 'read')],
+    ['changedChat', 'mute', 'Couldn’t Mute the Chat', () => app.act('toggleMuteOpen')],
+    ['changedChat', 'lowPriority', 'Couldn’t Move the Chat', () => app.act('lowPriorityOpen')],
+    ['changedChat', 'delete', 'Couldn’t Delete the Chat', () => app.act('deleteOpen')],
+    ['changedChat', 'clearReminder', 'Couldn’t Clear the Reminder', () => app.act('clearOpenReminder')],
+  ] as const;
+  for (const [mutation, action, title, ask] of [...changes, ...changes]) for (const ok of [true, false]) {
+    ask();
+    expect(app.sends.at(-1)).toMatchObject({ mutation, args: ['!a', action] });
+    app.answer(mutation, { ok, change: `${action}:!a` });
+    app.pass(10);
+    if (!ok) { told++; expect(app.read('actionProblem')).toBe(title); }
+    expect(alerts()).toBe(told);
+  }
+  for (const [mutation, title, action] of [['pinned', 'Couldn’t Change the Pin', 'togglePin'], ['bookmarked', 'Couldn’t Change the Bookmark', 'toggleBookmarkHeld']] as const) for (const _ of [1, 2]) {
+    app.act(action);
+    app.fail(mutation);
+    app.pass(10);
+    expect(app.read('actionProblem')).toBe(title);
+    expect(alerts()).toBe(++told);
+    app.act(action);
+    app.answer(mutation, { ok: true });
+    app.pass(10);
+    expect(alerts()).toBe(told);
+  }
+});
+
 test('Forward buzzes once the chats have it, and every try that fails is told', () => {
   const app = contract({ openRoom: '!a', sheetMessage: 'm1', forwardChats: [{ id: 'b', room: '!b', name: 'Ben' }] });
   const heard = () => app.calls.filter(c => c[0] === 'haptic' && c[1] !== 'selection').map(c => c[1]);

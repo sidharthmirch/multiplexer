@@ -377,6 +377,10 @@ fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo
 fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${state == "failed" ? ", not delivered" : (state == "sending" ? ", sending" : "")}`
 // a chat's composer: the one touched in this launch, else the draft kept in the account's store
 // (saved, once it is this chat's), else an empty one.
+// the alert's title for a chat change ("archive:!room") that failed.
+fn changeProblem(change: string): string = change.startsWith("archive:") ? "Couldn’t Archive the Chat" : (change.startsWith("unarchive:") ? "Couldn’t Unarchive the Chat" : (change.startsWith("delete:") ? "Couldn’t Delete the Chat" :
+  (change.startsWith("mute:") ? "Couldn’t Mute the Chat" : (change.startsWith("unmute:") ? "Couldn’t Unmute the Chat" : (change.startsWith("read:") ? "Couldn’t Mark the Chat as Read" : (change.startsWith("unread:") ? "Couldn’t Mark the Chat as Unread" :
+  (change.startsWith("clearReminder:") ? "Couldn’t Clear the Reminder" : "Couldn’t Move the Chat")))))))
 fn composerOf(cs: Composer[], room: string, saved: Composer): Composer = match first(cs.filter(c => c.room == room)) { case some(c) => c, case none => saved.room == room ? saved : Composer(room=room, text="", replyTo="", replyName="", replyBody="", attachments=[]) }
 fn previewCard(card: LinkPreview, url: string, items: LinkPreview[]): LinkPreview = card.state == "ready" or url == "" ? card : (match first(items.filter(p => p.url == url)) { case some(p) => p, case none => card })
 // cs with c in place of its chat's composer. An empty one stays, so a sent draft that the store
@@ -432,7 +436,7 @@ component Multiplexer
   state deleting = ""
   // the message whose photo or file is downloaded to share.
   state sharing = ""
-  // the held message's action that last failed, as its alert names it.
+  // the message's or chat's action that last failed, as its alert names it.
   state actionProblem = ""
   // the forward sheet's search, and the chats checked.
   state forwardQuery = ""
@@ -542,7 +546,7 @@ component Multiplexer
   mutation scopeChanged as shape ScopeChange queue refreshes roomList
   derive scopeProblem = pending(scopeChanged) ? "" : (failed(scopeChanged) ? "Settings didn’t finish syncing. Choose the option again to retry." :
     match scopeChanged { case some(r) => r.problem, case none => "" })
-  mutation changedChat as shape ChatChanged queue refreshes roomList
+  mutation changedChat as shape ChatChanged queue refreshes roomList then chatChanged
   mutation changedRow as shape ChatChanged queue refreshes roomList then rowChanged
   // the rows' changes still on their way ("archive:!room"), one for each send.
   state rowChanges: string[] = []
@@ -790,7 +794,7 @@ component Multiplexer
   task forwardFailed when not pending(forwarded) and (failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false }))
     after(1, forwardRefused)
   // a failed request runs no `then`. The failure is taken away as it is told, so the next one is told too.
-  task actionFailed when failed(opened) or failed(fetched) or failed(copiedPhoto) or failed(deletedMessage)
+  task actionFailed when failed(opened) or failed(fetched) or failed(copiedPhoto) or failed(deletedMessage) or failed(pinned) or failed(bookmarked)
     after(1, actionRefused)
   task hideSendViaToast when sendViaToast != "" key=sendViaToastSerial
     after(2000, clearSendViaToast)
@@ -1455,7 +1459,8 @@ component Multiplexer
         sharing = sharing
     sharing = ""
   action actionRefused
-    actionProblem = failed(opened) ? "Couldn’t Open the File" : (failed(fetched) ? "Couldn’t Share the Message" : (failed(copiedPhoto) ? "Couldn’t Copy the Photo" : "Couldn’t Delete the Message"))
+    actionProblem = failed(opened) ? "Couldn’t Open the File" : (failed(fetched) ? "Couldn’t Share the Message" : (failed(copiedPhoto) ? "Couldn’t Copy the Photo" : (failed(deletedMessage) ? "Couldn’t Delete the Message" :
+      (failed(pinned) ? "Couldn’t Change the Pin" : "Couldn’t Change the Bookmark"))))
     if failed(opened)
       opened = none
       opening = ""
@@ -1466,6 +1471,10 @@ component Multiplexer
       copiedPhoto = none
     if failed(deletedMessage)
       deletedMessage = none
+    if failed(pinned)
+      pinned = none
+    if failed(bookmarked)
+      bookmarked = none
     haptic("error")
     showModal("action-failed")
   // the forward sheet rises over the chat; the menu closes under it.
@@ -1787,8 +1796,20 @@ component Multiplexer
     match changedRow
       case some(r)
         rowChanges = rowChanges.filter(c => c != r.change)
+        tellChange(r.ok, r.change)
       case none
         rowChanges = []
+  action chatChanged
+    match changedChat
+      case some(r)
+        tellChange(r.ok, r.change)
+      case none
+        actionProblem = ""
+  action tellChange(ok: bool, change: string)
+    if not ok
+      actionProblem = changeProblem(change)
+      haptic("error")
+      showModal("action-failed")
   action markListShown
     send listShownMark = markListShown(session.userId, listOnTop)
   action askDelete
@@ -2964,7 +2985,7 @@ component Multiplexer
           text "Copy Edit"
         button commandfor="edit-refused" command="close" testId="edit-refused-ok"
           text "OK"
-      // opening, sharing, copying or deleting a message failed.
+      // opening, sharing, copying, bookmarking or deleting a message, or a change to a chat, failed.
       dialog id="action-failed" role="alertdialog" aria-label=actionProblem
         text "Check the connection and try again." testId="action-failed-text"
         button commandfor="action-failed" command="close" testId="action-failed-ok"

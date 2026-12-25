@@ -701,6 +701,7 @@ test('a second chat\'s action is sent while the first waits, and each row waits 
   ui.answer('changedRow', { ok: false, change: 'archive:!a' });
   ui.resource('changedRow', { pending: true });
   expect(ui.read('waitingRows')).toEqual(['!b']);
+  expect(ui.read('actionProblem')).toBe('Couldn’t Archive the Chat');
 });
 
 test('a change the list already shows leaves its row usable while the server saves it', () => {

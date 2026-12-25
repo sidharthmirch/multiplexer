@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 type Action = { params: string[]; body: string[] };
 type Task = { name: string; when: string; key: string; ms: number; action: string };
 const states: Record<string, string> = {}, derives: Record<string, string> = {}, thens: Record<string, string> = {};
-const actions: Record<string, Action> = {}, tasks: Task[] = [];
+const actions: Record<string, Action> = {}, tasks: Task[] = [], fns: Record<string, { params: string[]; expr: string }> = {};
 
 const closing: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 // the index after the string, template or bracket group that starts at i.
@@ -101,6 +101,9 @@ function statements(lines: string[]): string {
 
 for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => f.endsWith('-members.contract'))]) {
   const lines = readFileSync(`${import.meta.dir}/${file}`, 'utf8').split('\n');
+  // the file's own functions of one expression, which can go on over deeper lines.
+  for (const m of lines.join('\n').matchAll(/^fn (\w+)\((.*?)\): [\w\[\]]+ = (.+(?:\n +\S.*)*)/gm))
+    fns[m[1]!] = { params: m[2]!.split(',').map(p => p.split(':')[0]!.trim()).filter(Boolean), expr: m[3]!.replace(/\n\s+/g, ' ') };
   const from = lines.findIndex(l => l.startsWith(file === 'app.contract' ? 'component Multiplexer' : 'members Multiplexer'));
   for (let i = from + 1; i < lines.length && !/^(\S(?!\/)|  view$)/.test(lines[i]!); i++) {
     const body: string[] = [];
@@ -145,6 +148,7 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
     if (name in states) return values[name] = evaluate(js(states[name]!));
     if (name in derives) return evaluate(js(derives[name]!), commit);
     if (name in actions) return (...given: unknown[]) => run(name, given, commit!);
+    if (name in fns) return new Function('$s', `with ($s) { return (${fns[name]!.params.join(', ')}) => (${js(fns[name]!.expr)}); }`)(scope(commit));
     // a record's constructor, else a host command.
     if (/^[A-Z]/.test(name)) return (...parts: object[]) => Object.assign({}, ...parts);
     return (...given: unknown[]) => { calls.push([name, ...given]); };
