@@ -121,8 +121,12 @@ members Multiplexer
     if not sameFlight or top(nav).name != "room" or page.visibilityState != "visible" or viewport.prefersReducedMotion
       flightPhase = 0
       handOffSend()
-    else if (flightVoice ? failed(sentVoice) : failed(sent)) or (match flightMessage { case some(m) => m.state == "failed", case none => false })
+    else if (flightVoice ? failed(sentVoice) : failed(sent))
       flightPhase = 0
+    else if match flightMessage { case some(m) => m.state == "failed", case none => false }
+      // refused with its bubble in the chat: the bubble holds the text now.
+      flightPhase = 0
+      handOffSend()
     else if flightHold
       if (replying ? atReplyEnd : atTranscriptEnd) and flightMessage != none
         flightHold = false
