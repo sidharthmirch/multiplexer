@@ -57,6 +57,7 @@ final class SyncService {
         return TaskHandle { self.observer = nil }
     }
     /// what the sdk does at an error: the sync is over, and only its state says so.
+    func answer(_ state: RoomListServiceState) { stateListener?.onUpdate(state: state) }
     func fail(_ state: SyncServiceState = .error) {
         stateListener?.onUpdate(state: state == .error ? .error : .terminated)
         observer?.onUpdate(state: state)
@@ -139,7 +140,7 @@ final class MatrixAccount: @unchecked Sendable {
     var heldByTests = false, changes = 0
     var changeHandler: (() -> Void)?
     var timelines: [String:Int] = [:], readyTimelines: [String:Int] = [:]
-    var roomEntries: SyncService?, roomOrder: RoomEntries?, listedRooms = 0
+    var roomEntries: SyncService?, roomOrder: RoomEntries?, listedRooms = 0, backfillStart: Task<Void, Never>?
     var scopes = ScopeSettings()
     func scopeSettings() async throws -> ScopeSettings { scopes }
     ${section('let receiptWatch = PreviewReceiptWatch()', 'private var changeHandler')}
@@ -155,10 +156,12 @@ final class MatrixAccount: @unchecked Sendable {
         precondition(syncService == nil && syncStart == nil && roomEntries == nil && roomOrder == nil)
         precondition(search.starts == 0 && accountDataWatch.starts == 0 && receiptWatch.starts == 0)
     }
-    func checkLive(_ service: SyncService) {
+    func checkLive(_ service: SyncService, backfills: Bool = true) async throws {
         precondition(syncService === service && roomEntries === service && roomOrder != nil)
         precondition(service.starts == 1 && service.stops == 0 && service.subscriptions == 1)
-        precondition(search.starts == 1 && accountDataWatch.starts == 1 && receiptWatch.starts == 1)
+        if backfills { try await poll(timeout: 1, what: "the search backfill") { search.starts == 1 } }
+        else { try await Task.sleep(nanoseconds: 300_000_000); precondition(search.starts == 0, "the search backfill began with the newest chats only") }
+        precondition(accountDataWatch.starts == 1 && receiptWatch.starts == 1)
         service.listener?.changed()
         accountDataWatch.update?()
         receiptWatch.update?()
@@ -180,7 +183,7 @@ final class MatrixAccount: @unchecked Sendable {
             _ = try await (first, second)
             try await account.startSync(timeout: 1)
             precondition(account.client.attempts == 2)
-            account.checkLive(ready)
+            try await account.checkLive(ready)
             try await account.signOut()
             ready.checkStopped()
         }
@@ -189,9 +192,18 @@ final class MatrixAccount: @unchecked Sendable {
         let newest = MatrixAccount(), first = SyncService(.firstAnswer)
         newest.client.services = [first]
         try await newest.startSync(timeout: 1)
-        newest.checkLive(first)
+        try await newest.checkLive(first, backfills: false)
         precondition(newest.listedRooms == 330)
+        // the sdk's backfill pages back the chats it finds at its start, so it waits for the next ones.
+        first.answer(.running)
+        try await poll(timeout: 2, what: "the search backfill") { newest.search.starts == 1 }
         try await newest.signOut()
+        // signed out before the next chats came: no backfill starts on the account that left.
+        let gone = MatrixAccount(), unfinished = SyncService(.firstAnswer)
+        gone.client.services = [unfinished]
+        try await gone.startSync(timeout: 1)
+        try await gone.signOut()
+        precondition(gone.search.starts == 0)
         for (outcome, scopes) in [(Outcome.firstAnswer, ScopeSettings(needsUnsyncedData: true)), (.unordered, ScopeSettings())] {
             let waiting = MatrixAccount(), service = SyncService(outcome)
             waiting.scopes = scopes

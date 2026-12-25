@@ -70,6 +70,8 @@ public final class MatrixAccount: @unchecked Sendable {
     private var roomOrder: RoomEntries?
     /// How many rooms the server's list had when this sync started.
     private var listedRooms = 0
+    /// Starts the search backfill once the chats after the newest are in.
+    private var backfillStart: Task<Void, Never>?
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
     private var timelines: [String: Task<LiveTimeline, Error>] = [:]
     /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
@@ -95,6 +97,7 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     deinit {
+        backfillStart?.cancel()
         bridgeHealthPoller?.cancel()
         whoamiPoller.cancelRefresh()
     }
@@ -751,6 +754,9 @@ public final class MatrixAccount: @unchecked Sendable {
             defer { (syncService, syncKeeper) = (nil, nil) }
             return (syncService, syncKeeper)
         }
+        let backfillStart = lock.withLock { self.backfillStart }
+        backfillStart?.cancel()
+        await backfillStart?.value
         search.stop()
         accountDataWatch.stop()
         receiptWatch.stop()
@@ -855,7 +861,13 @@ public final class MatrixAccount: @unchecked Sendable {
             if case .loaded(let count) = listed { listedRooms = Int(count ?? 0) }
         }
         installed = true
-        startSearchBackfill()
+        // the backfill pages back the chats it finds at its start: with the newest ones only, search would
+        // miss the others until the next launch.
+        let backfill = Task { [weak self] in
+            while !Task.isCancelled, state.current != .running { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if !Task.isCancelled { self?.startSearchBackfill() }
+        }
+        lock.withLock { backfillStart = backfill }
         accountDataWatch.start(client, initial: initial) { [weak self] types in self?.accountDataChanged(types) }
         // another member's read receipt changes no room in the room list: the watch tells the list.
         receiptWatch.start(self) { [weak self] in self?.notify(.rooms) }
