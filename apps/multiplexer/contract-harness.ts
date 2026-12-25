@@ -136,13 +136,15 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
   const known: Record<string, unknown> = {
     undefined, Math, none: undefined, some: (x: unknown) => x, first: (l: unknown[]) => l[0], ...Object.fromEntries(['floor', 'round', 'max', 'min'].map(n => [n, Math[n as 'max']])),
     top: (nav: Entry[]) => nav.at(-1), stack: (nav: Entry[]) => nav, path: (name: string, ...params: string[]) => ({ name, params }),
-    push: open, go: open, replace: (nav: Entry[], to: Omit<Entry, 'id'>) => open(nav.slice(0, -1), to), back: (nav: Entry[]) => nav.slice(0, -1),
+    push: open, go: open, replace: (nav: Entry[], to: Omit<Entry, 'id'>) => open(nav.slice(0, -1), to),
     failed: (n: string) => slots[n]?.failed === true, pending: (n: string) => slots[n]?.pending === true,
     failure: (n: string) => slots[n]?.failed ? { code: 'error', message: '', reason: '' } : undefined,
   };
   type Commit = { writes: Map<string, unknown>; sent: string[] };
   const read = (name: string, commit?: Commit): unknown => {
     if (name in world) return world[name];
+    // back() is an action, back(nav) is the route operation.
+    if (name === 'back') return (nav?: Entry[]) => nav ? nav.slice(0, -1) : run('back', [], commit!);
     if (name in known) return known[name];
     if (name in slots) return slots[name]!.value;
     if (name in values) return values[name];
