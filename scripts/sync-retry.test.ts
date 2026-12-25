@@ -31,11 +31,14 @@ ${section('private func poll(', '/// The room list in the room list service')}
 enum Filter { case any(filters: [Filter]), joined, invite }
 final class RoomEntries {
     let changed: () -> Void
+    var isKnown = false
     init(_ changed: @escaping () -> Void) { self.changed = changed }
 }
 enum RoomListLoadingState { case notLoaded, loaded(maximumNumberOfRooms: UInt32?) }
 protocol RoomListLoadingStateListener {}
-enum Outcome { case timeout, listFailure, ready }
+struct ScopeSettings { var hidesByUnsyncedData = false }
+// firstAnswer: the newest chats came, the next ones did not. unordered: nor did their order.
+enum Outcome { case timeout, listFailure, firstAnswer, unordered, ready }
 final class SyncService {
     var outcome: Outcome
     init(_ outcome: Outcome) { self.outcome = outcome }
@@ -65,7 +68,8 @@ final class SyncService {
         observer?.onUpdate(state: .running)
         guard outcome != .timeout else { return }
         // each answer tells the state again.
-        for state in [RoomListServiceState.settingUp, .running, .running] { stateListener?.onUpdate(state: state) }
+        let answers: [RoomListServiceState] = outcome == .firstAnswer ? [.settingUp] : [.settingUp, .running, .running]
+        for state in answers { stateListener?.onUpdate(state: state) }
     }
     func stop() async { stops += 1 }
     func allRooms() async throws -> SyncService {
@@ -75,6 +79,7 @@ final class SyncService {
     func entriesWithDynamicAdapters(pageSize: Int, listener: RoomEntries) -> SyncService {
         subscriptions += 1
         self.listener = listener
+        listener.isKnown = outcome != .unordered
         return self
     }
     func loadingState(listener: RoomListLoadingStateListener) throws -> (state: RoomListLoadingState, stateStream: Int) {
@@ -135,6 +140,8 @@ final class MatrixAccount: @unchecked Sendable {
     var changeHandler: (() -> Void)?
     var timelines: [String:Int] = [:], readyTimelines: [String:Int] = [:]
     var roomEntries: SyncService?, roomOrder: RoomEntries?, listedRooms = 0
+    var scopes = ScopeSettings()
+    func scopeSettings() async throws -> ScopeSettings { scopes }
     ${section('let receiptWatch = PreviewReceiptWatch()', 'private var changeHandler')}
     func closeOpenedForTests() { fatalError() }
     func startSearchBackfill() { search.starts += 1 }
@@ -176,6 +183,23 @@ final class MatrixAccount: @unchecked Sendable {
             account.checkLive(ready)
             try await account.signOut()
             ready.checkStopped()
+        }
+        // the first answer's chats show without the next ones, in the service's order. An account whose
+        // rules need more than that answer still waits.
+        let newest = MatrixAccount(), first = SyncService(.firstAnswer)
+        newest.client.services = [first]
+        try await newest.startSync(timeout: 1)
+        newest.checkLive(first)
+        precondition(newest.listedRooms == 330)
+        try await newest.signOut()
+        for (outcome, scopes) in [(Outcome.firstAnswer, ScopeSettings(hidesByUnsyncedData: true)), (.unordered, ScopeSettings())] {
+            let waiting = MatrixAccount(), service = SyncService(outcome)
+            waiting.scopes = scopes
+            waiting.client.services = [service]
+            do { try await waiting.startSync(timeout: 0.2); fatalError("showed \\(outcome) too early") }
+            catch MatrixCoreError.timedOut("the first sync") {}
+            waiting.checkClean()
+            try await waiting.signOut()
         }
         // the messages an earlier launch left go at the start, and those a lost connection held go at its return.
         let offline = MatrixAccount(), service = SyncService(.ready)

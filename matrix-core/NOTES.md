@@ -517,6 +517,10 @@ custom room account data, so they are one global account data event,
   names (`com.ramimaalouf.multiplexer.names`), the archive and delete marks (`.chats`), the
   reminders (`.reminders`), the frequent emojis (`io.element.recent_emoji`) and the bookmarks
   (`testANewDeviceKeepsTheAccountDataSavedBefore`, 2026-11-03).
+- **The first rows do not wait for `running`** (2026-12-25, sdk 26.10.27). A new device's first answer has
+  the newest 20 rooms and the account data (names, archive marks and merges were in the first list read,
+  in every run). The second brings 80 more, but the sdk asks for it only once its search index has
+  written the first ones, on the one thread that also runs the sync: about 0.1 s a room on a Mac.
 - **Another device's bookmark** reaches this one's store with the sync, and the sdk tells no
   listener of a custom global account data event. The account's data watch (`AccountDataWatch`,
   which reads the store every 2 s while the account syncs) tells the list (`MatrixChange.bookmarks`;

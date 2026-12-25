@@ -826,13 +826,20 @@ public final class MatrixAccount: @unchecked Sendable {
         var installed = false
         defer { if !installed { connection.cancel() } }
         await service.start()
-        try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
+        // the first answer brings the newest chats and all the account's own data. `running` waits for 80
+        // more chats, and the sdk's search index holds the sync up for each one.
+        try await poll(timeout: timeout, what: "the first sync") { state.hasAnswered }
+        if (try? await scopeSettings())?.hidesByUnsyncedData == true {
+            try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
+        }
         try Task.checkCancellation()
         let order = RoomEntries { [weak self] in self?.notify(.rooms) }
         let list = try await service.roomListService().allRooms()
         let entries = list.entriesWithDynamicAdapters(pageSize: 1000, listener: order)
         // invites and spaces must notify too; rooms() keeps spaces out of the chat list.
         _ = entries.controller().setFilter(kind: .any(filters: [.joined, .invite]))
+        // many of the first chats have no message time yet: without the order they would show shuffled.
+        try await poll(timeout: timeout, what: "the first sync") { order.isKnown }
         // another device's archive, delete, name, reminder or bookmark changes no room: the list
         // and the bookmarks hear of it here.
         // seed before startSync returns: a label read cannot finish before the watch samples
@@ -898,6 +905,7 @@ private final class RoomListState: RoomListServiceStateListener, @unchecked Send
     init(_ answered: @escaping @Sendable () -> Void) { self.answered = answered }
 
     var current: RoomListServiceState { lock.withLock { state } }
+    var hasAnswered: Bool { Self.isAnswer(current) }
 
     func onUpdate(state: RoomListServiceState) {
         let returned = lock.withLock {
@@ -931,13 +939,17 @@ private final class RoomEntries: RoomListEntriesListener, @unchecked Sendable {
     private let changed: @Sendable () -> Void
     private let lock = NSLock()
     private var rooms: [String] = []
+    private var known = false
 
     init(_ changed: @escaping @Sendable () -> Void) { self.changed = changed }
 
     func ids() -> [String] { lock.withLock { rooms } }
+    /// The list service told the order, of no rooms too.
+    var isKnown: Bool { lock.withLock { known } }
 
     func onUpdate(roomEntriesUpdate: [RoomListEntriesUpdate]) {
         lock.withLock {
+            known = true
             for update in roomEntriesUpdate {
                 switch update {
                 case .append(let values): rooms += values.map { $0.id() }

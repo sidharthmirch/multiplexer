@@ -64,6 +64,10 @@ public struct ScopeSettings: Sendable {
         rules[kind]?.values.contains { $0.inbox != nil } == true
     }
 
+    /// Whether a chat can stay out of the inbox for what the first sync does not bring with it: its
+    /// spaces' own rooms, or its number, which its bridge tells.
+    var hidesByUnsyncedData: Bool { hasInbox("space") || hasInbox("number") }
+
     func hasMute(_ kind: String) -> Bool {
         rules[kind]?.values.contains { $0.mute != nil } == true
     }
