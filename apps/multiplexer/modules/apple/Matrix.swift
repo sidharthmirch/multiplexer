@@ -891,7 +891,9 @@ final class Matrix: ExactModule {
     private var sessionStorage: SessionStorage {
         let keychain = self.keychain
         return SessionStorage(load: { try? keychain.read()?.session }, save: { session in
+            // the sdk of an account signed out since can save late: only the kept account's device is replaced.
             _ = try? keychain.update { stored in
+                guard stored.session.userId == session.userId, stored.session.deviceId == session.deviceId else { return false }
                 stored.session = session
                 return true
             }

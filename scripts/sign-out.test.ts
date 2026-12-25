@@ -160,3 +160,79 @@ ${member('Matrix.swift', '    private var knownStore')}
     expect(run.exitCode, run.stderr.toString()).toBe(0);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 60_000);
+
+// the sdk of an account signed out since can still save a refreshed token.
+test('a session save only replaces the session of the same account and device', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mux-session-owner-'));
+  try {
+    const fixture = join(directory, 'Fixture.swift');
+    writeFileSync(fixture, `
+import Foundation
+struct SavedSession: Equatable { var userId: String; var deviceId: String; var accessToken: String }
+struct StoredSession { var session: SavedSession; var store: String; var searchKey: String?; var storeLocation: Int? = nil }
+struct SessionStorage { var load: () -> SavedSession?; var save: (SavedSession) -> Void }
+struct ExactNativeRefusal: Error { init(_ text: String) {} }
+enum SignInError: Error { case wrongPassword, serverNotFound, serverNotSupported, rateLimited, other }
+enum SearchIndex { static func newKey() -> String { "key" } }
+final class SessionKeychain {
+    var value: StoredSession?
+    func read() throws -> StoredSession? { value }
+    func write(_ stored: StoredSession) throws { value = stored }
+    func update(_ change: (inout StoredSession) throws -> Bool) throws -> Bool {
+        guard var current = value, try change(&current) else { return false }
+        value = current
+        return true
+    }
+}
+struct SessionStore { let newStoreLocation = 0; func directory(store: String, location: Int) -> URL? { URL(fileURLWithPath: "/nonexistent/" + store) } }
+struct Visits { func end() {} }
+struct MatrixAccount {
+    static func signIn(homeserver: String, user: String, password: String, deviceName: String, storeDirectory: URL,
+                       searchIndexKey: String, sessionStorage: SessionStorage) async throws -> MatrixAccount {
+        let account = MatrixAccount()
+        // the sdk saves while it signs in, before the app keeps anything.
+        sessionStorage.save(try account.savedSession())
+        return account
+    }
+    func savedSession() throws -> SavedSession { SavedSession(userId: "@a", deviceId: "A", accessToken: "first") }
+    func signOut() async throws {}
+}
+@MainActor final class Matrix {
+    let keychain = SessionKeychain(), sessionStore = SessionStore(), visits = Visits(), context = Context()
+    struct Context { let agent = false }
+    var account: Task<MatrixAccount, Error>?
+    func resetPictures() {}
+    func tellChanges(_ account: MatrixAccount) {}
+    func logSearchIndex(_ account: MatrixAccount) {}
+${member('Matrix.swift', '    private var sessionStorage').replace('private ', '')}
+${member('Matrix.swift', '    @MainActor private func signIn(').replace('private ', '')}
+}
+@main struct Check {
+    @MainActor static func main() async {
+        let matrix = Matrix()
+        let answer = await matrix.signIn(server: "s", user: "@a", password: "p")
+        precondition(answer["ok"] as? Bool == true)
+        precondition(matrix.keychain.value?.session.accessToken == "first", "a first sign-in kept nothing")
+        let save = matrix.sessionStorage.save
+        save(SavedSession(userId: "@a", deviceId: "A", accessToken: "refreshed"))
+        precondition(matrix.keychain.value?.session.accessToken == "refreshed", "a refreshed token was dropped")
+        let next = SavedSession(userId: "@b", deviceId: "B", accessToken: "next")
+        matrix.keychain.value = StoredSession(session: next, store: "second")
+        save(SavedSession(userId: "@a", deviceId: "A", accessToken: "late"))
+        precondition(matrix.keychain.value?.session == next, "a late save replaced the next account's session")
+        matrix.keychain.value?.session.userId = "@a"
+        save(SavedSession(userId: "@a", deviceId: "A", accessToken: "late"))
+        precondition(matrix.keychain.value?.session.accessToken == "next", "a late save replaced the same account's newer device")
+        matrix.keychain.value = nil
+        save(SavedSession(userId: "@a", deviceId: "A", accessToken: "late"))
+        precondition(matrix.keychain.value == nil, "a late save brought a signed-out session back")
+    }
+}
+`);
+    const binary = join(directory, 'check');
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', fixture, '-o', binary]);
+    if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
+    const run = Bun.spawnSync([binary]);
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 60_000);
