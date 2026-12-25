@@ -159,9 +159,9 @@ extension MatrixAccount {
         if let found = shownFirstUnread() { return found }
         // a few read messages above the line, more than half a screen, so the chat placed at the
         // line does not start at the top of what it shows.
-        guard pageBack, let latest, try await live.pageBackOnce(toEvent: latest.eventId, context: 8, limit: pageLimit) else { return nil }
+        guard pageBack, let latest else { return nil }
         // the chat shows more now: no change of the timeline's says so.
-        notify(.room(roomId))
+        if try await live.pageBackOnce(toEvent: latest.eventId, context: 8, limit: pageLimit) { notify(.room(roomId)) }
         return shownFirstUnread()
     }
 

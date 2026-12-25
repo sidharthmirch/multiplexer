@@ -1021,6 +1021,8 @@ final class LiveTimeline: @unchecked Sendable {
     private var reachedStart: Bool { lock.withLock { startAtReset } == items.resetCount }
     /// The read receipt's event the chat paged back to for its "New" line (`pageBackOnce`).
     private var pagedToReceipt: String?
+    /// That page back, for the callers that ask while it runs.
+    private var receiptPage: Task<Bool, Error>?
     /// The opening's page back to a full first screen, while it runs (`startFill`).
     private var fill: Task<Void, Never>?
     /// The items' reset count when a fill last ended without error: a reset since fills again.
@@ -1223,16 +1225,18 @@ final class LiveTimeline: @unchecked Sendable {
     }
 
     /// `show(event:)` for the read receipt's message, once per receipt: a chat whose receipt is
-    /// further back than `limit` events does not page again at each ask. False when it was done
-    /// before, or the message is not that far back.
+    /// further back than `limit` events does not page again at each ask. An ask while it runs
+    /// waits for it. False when another ask did it, or the message is not that far back.
     func pageBackOnce(toEvent eventId: String, context: Int, limit: Int) async throws -> Bool {
-        let first = lock.withLock { () -> Bool in
-            if !window.atEnd || pagedToReceipt == eventId { return false }
+        let (page, first) = lock.withLock { () -> (Task<Bool, Error>?, Bool) in
+            guard window.atEnd else { return (nil, false) }
+            if pagedToReceipt == eventId { return (receiptPage, false) }
             pagedToReceipt = eventId
-            return true
+            receiptPage = Task { try await self.show(event: eventId, context: context, limit: limit) != nil }
+            return (receiptPage, true)
         }
-        guard first else { return false }
-        return try await show(event: eventId, context: context, limit: limit) != nil
+        let found = try await page?.value ?? false
+        return first && found
     }
 
     /// Shows `count` older messages: at once when the timeline holds that many, else after a page back.

@@ -82,8 +82,12 @@ final class ChatDetailsTests: XCTestCase {
         _ = try await unread(later, roomId) { $0 > 0 }
         let opened = try await later.messages(roomId: roomId, limit: 20)
         XCTAssertFalse(opened.contains { $0.body == "Many \(run) 1" }, "the chat opens with the first unread message: the test needs it further back")
-        let found = try await later.firstUnread(roomId: roomId)
+        // a message that arrives while the chat pages back makes it ask again: both asks find the line.
+        async let asked = later.firstUnread(roomId: roomId)
+        async let askedAgain = later.firstUnread(roomId: roomId)
+        let (found, foundAgain) = try await (asked, askedAgain)
         let marked = try XCTUnwrap(found, "no first unread message")
+        XCTAssertEqual(foundAgain, marked, "an ask during the page back waits for it")
         let shown = try await later.messages(roomId: roomId, limit: 20)
         let first = try XCTUnwrap(shown.first { $0.id == marked })
         XCTAssertEqual(first.body, "Many \(run) 1", "the line goes above the first of the 25")
