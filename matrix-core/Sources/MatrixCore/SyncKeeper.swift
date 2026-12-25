@@ -48,6 +48,7 @@ final class SyncKeeper: SyncServiceStateObserver, @unchecked Sendable {
                 if Date().timeIntervalSince(runningSince) > longestDelay { delay = firstDelay }
                 let wait = delay
                 delay = min(delay * 2, longestDelay)
+                restart?.cancel()
                 restart = Task { [weak service] in
                     try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                     if !Task.isCancelled { await service?.start() }

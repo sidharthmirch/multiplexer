@@ -238,6 +238,15 @@ final class MatrixAccount: @unchecked Sendable {
         early.checkClean()
         try await early.signOut()
 
+        // one end told twice leaves one start waiting, not two.
+        let twice = SyncKeeper(firstDelay: 0.05, longestDelay: 0.4), doubled = SyncService(.ready)
+        twice.start(doubled)
+        doubled.fail()
+        doubled.fail(.terminated)
+        try await Task.sleep(nanoseconds: 600_000_000)
+        precondition(doubled.starts == 1, "\\(doubled.starts) starts for one end of the sync")
+        await twice.stop()
+
         let account = MatrixAccount(), pending = SyncService(.timeout)
         account.client.services = [pending]
         let start = Task { try await account.startSync(timeout: 5) }
