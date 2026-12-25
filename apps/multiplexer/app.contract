@@ -665,7 +665,7 @@ component Multiplexer
   derive heldCanShare = heldKind != "sticker"
   derive heldCanCopy = heldKind == "photo" or heldText != ""
   derive heldBig = match heldMessage { case some(m) => m.bigEmoji, case none => false }
-  derive heldCanEdit = match heldMessage { case some(m) => m.isEditable and within(m.editUntil, shown), case none => false }
+  derive heldCanEdit = match heldMessage { case some(m) => (editing == "" or editText == editOld) and m.isEditable and within(m.editUntil, shown), case none => false }
   derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => within(m.deleteUntil, shown), case none => true })
   derive heldRows = 1 + (heldEvent != "" ? 2 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
   // the menu's height, so a message low on the screen moves up and the menu fits under it.

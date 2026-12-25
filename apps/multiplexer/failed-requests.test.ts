@@ -511,6 +511,17 @@ test('a late failure offers the failed edit for copying without disturbing a new
   }
 });
 
+test('holding another message cannot replace a changed edit', () => {
+  const messages = ['m1', 'm2'].map(id => ({ id, editText: id, isEditable: true, editUntil: 0 }));
+  const app = contract(chat({ held: 'm1', thread: { messages }, shown: 100 }));
+  expect(app.read('heldCanEdit')).toBe(true);
+  app.act('startEdit');
+  app.act('editDraft', 'Still writing');
+  app.set({ held: 'm2' });
+  if (app.read('heldCanEdit')) app.act('startEdit');
+  expect([app.read('editing'), app.read('editText')]).toEqual(['m1', 'Still writing']);
+});
+
 test('editing a formatted message starts from its Markdown, and says when saving drops the formatting', () => {
   const message = (more: object) => ({ id: 'm1', body: 'bold3', editText: 'bold3', editLosesFormatting: false, editUntil: 0, ...more });
   for (const [row, text, loses] of [[message({ editText: '**bold3**' }), '**bold3**', false], [message({ editLosesFormatting: true }), 'bold3', true], [message({}), 'bold3', false]] as const) {
