@@ -14,8 +14,23 @@ extension MatrixAccount {
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
         }
-        try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
-                                     newContent: .roomMessage(content: try typedContent(text)))
+        let item = event.eventOrTransactionId
+        let content = EditedContent.roomMessage(content: try typedContent(text))
+        // A local edit replaces the pending message. Any send failure still shows on that bubble.
+        guard case .eventId = item else {
+            try await live.timeline.edit(eventOrTransactionId: item, newContent: content)
+            return
+        }
+        let result = try live.items.waitForEdit(messageId)
+        defer { live.items.finishWaitingForEdit(item) }
+        try await live.timeline.edit(eventOrTransactionId: item, newContent: content)
+        for await sent in result {
+            if sent { return }
+            // Withdraw only this refused replacement so the restored text can be retried explicitly.
+            _ = try? await live.timeline.abortSend(itemId: item, target: .edit)
+            throw MatrixCoreError.sendFailed(messageId)
+        }
+        throw CancellationError()
     }
 
     /// What a typed text sends: its Markdown as formatting, unless that would drop words of it.

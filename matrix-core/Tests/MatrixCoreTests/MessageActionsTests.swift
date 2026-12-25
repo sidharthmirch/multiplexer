@@ -48,6 +48,38 @@ final class MessageActionsTests: XCTestCase {
         _ = try await summary(sender, roomId) { $0.lastMessage == "Message deleted" }
     }
 
+    func testARefusedEditReportsFailureAndCanBeRetried() async throws {
+        let (homeserver, user, password, user2, password2) = try twoUsers()
+        let owner = try await signIn(homeserver, user, password)
+        let sender = try await signIn(homeserver, user2, password2)
+        let rooms = try await testRooms(owner, sender, user2: user2)
+        let roomId = try XCTUnwrap(rooms[menuName])
+        let original = "Original \(UUID().uuidString)", revised = "Revised \(UUID().uuidString)"
+        try await sender.sendAndWait(roomId: roomId, text: original)
+        let target = try await message(sender, roomId) { $0.body == original && !$0.eventId.isEmpty }
+
+        let session = try owner.savedSession()
+        let path = ["rooms", roomId, "state", "m.room.power_levels"]
+        let originalLevels = try await api("GET", path, session: session)
+        var restricted = originalLevels
+        var events = (originalLevels["events"] as? [String: Int]) ?? [:]
+        events["m.room.message"] = 50
+        restricted["events"] = events
+        addTeardownBlock { _ = try await self.api("PUT", path, originalLevels, session: session) }
+        let restriction = try await api("PUT", path, restricted, session: session)
+        XCTAssertNotNil(restriction["event_id"], "the server must restrict m.room.message")
+        do {
+            try await sender.edit(roomId: roomId, messageId: target.id, text: revised)
+            XCTFail("queue acceptance was reported as a successful edit")
+        } catch MatrixCoreError.sendFailed {}
+
+        let restored = try await api("PUT", path, originalLevels, session: session)
+        XCTAssertNotNil(restored["event_id"])
+        try await sender.edit(roomId: roomId, messageId: target.id, text: revised)
+        let seen = try await message(owner, roomId) { $0.eventId == target.eventId && $0.body == revised }
+        XCTAssertTrue(seen.isEdited)
+    }
+
     /// The list says "Message deleted" when the newest message is deleted, with the chat never
     /// opened (the sdk's latest event leaves deleted messages out), and still after a relaunch.
     func testTheListSaysMessageDeletedWithTheChatNotOpened() async throws {

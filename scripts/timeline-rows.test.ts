@@ -29,16 +29,16 @@ class TimelineItem: @unchecked Sendable {
     func uniqueId() -> TimelineUniqueId { .init(id: id) }
     func asEvent() -> EventTimelineItem? { Self.lock.withLock { Self.reads += 1 }; return event }
 }
-enum EventOrTransactionId: Sendable { case eventId(eventId: String), transactionId(transactionId: String) }
+enum EventOrTransactionId: Hashable, Sendable { case eventId(eventId: String), transactionId(transactionId: String) }
 enum ProfileDetails: Sendable { case unavailable, pending, ready(displayName: String?, displayNameAmbiguous: Bool, avatarUrl: String?, status: Int?, call: Int?) }
 struct Receipt: Sendable { var timestamp: Timestamp? }
 struct UserReceipt { var eventId: String, receipt: Receipt }
 struct ReactionSenderData: Sendable { var senderId: String, sendState: EventSendState? = nil }
 enum SendTarget: Equatable { case event, edit, redaction, reaction(key: String) }
 struct Reaction: Sendable { var key: String, senders: [ReactionSenderData] }
-struct AbstractProgress: Sendable { var current: UInt64, total: UInt64 }
-struct MediaUploadProgress: Sendable { var progress: AbstractProgress }
-enum EventSendState: Sendable { case notSentYet(progress: MediaUploadProgress?), sendingFailed(error: String, isRecoverable: Bool), sent }
+struct AbstractProgress: Equatable, Sendable { var current: UInt64, total: UInt64 }
+struct MediaUploadProgress: Equatable, Sendable { var progress: AbstractProgress }
+enum EventSendState: Equatable, Sendable { case notSentYet(progress: MediaUploadProgress?), sendingFailed(error: String, isRecoverable: Bool), sent(eventId: String) }
 struct MediaSource: Sendable { var address: String; func url() -> String { address } }
 struct FormattedBody: Sendable { enum Format: Sendable { case html, unknown(format: String) }; var format: Format, body: String }
 struct ImageInfo: Sendable { var width: UInt64?, height: UInt64?, mimetype: String?, isAnimated: Bool?, thumbnailSource: MediaSource? }
@@ -74,10 +74,15 @@ final class InReplyToDetails: Sendable {
     func eventId() -> String { id }
 }
 struct EventTimelineItem: Sendable {
+    struct DebugInfo: Sendable {
+        var latestEditJson: String? = nil
+        func debugInfo() -> DebugInfo { self }
+    }
     var isRemote: Bool, eventOrTransactionId: EventOrTransactionId, sender: String, senderProfile: ProfileDetails
     var isOwn: Bool, isEditable: Bool, content: TimelineItemContent, reactions: [Reaction], timestamp: Timestamp
     var localSendState: EventSendState?, readReceipts: [String: Receipt]
     var editSendState: EventSendState? = nil, redactionSendState: EventSendState? = nil
+    var lazyProvider = DebugInfo()
 }
 enum TimelineDiff {
     case append(values: [TimelineItem]), clear, pushFront(value: TimelineItem), pushBack(value: TimelineItem), popFront, popBack
@@ -239,7 +244,7 @@ struct Chat {
         let sender = person(), local = sender == me && r.chance(15)
         var receipts: [String: Receipt] = [:]
         if r.chance(20) { for _ in 0...r.int(4) { receipts[person()] = .init(timestamp: r.chance(80) ? UInt64(r.int(30)) : nil) } }
-        let states: [EventSendState] = [.notSentYet(progress: nil), .notSentYet(progress: .init(progress: .init(current: 1, total: 4))), .sendingFailed(error: "", isRecoverable: true), .sent]
+        let states: [EventSendState] = [.notSentYet(progress: nil), .notSentYet(progress: .init(progress: .init(current: 1, total: 4))), .sendingFailed(error: "", isRecoverable: true), .sent(eventId: "$sent")]
         return TimelineItem("i\\(id)", EventTimelineItem(
             isRemote: !local, eventOrTransactionId: local ? .transactionId(transactionId: "t\\(id)") : .eventId(eventId: "$e\\(id)"),
             sender: sender, senderProfile: profile(), isOwn: sender == me, isEditable: r.chance(50),
@@ -373,18 +378,52 @@ func refusals() {
     items.onUpdate(diff: [.set(index: 0, value: message(.notSentYet(progress: nil)))])
     check(withdrawn.isEmpty, "a change that waits was withdrawn")
     items.onUpdate(diff: [.set(index: 0, value: message(refused))])
-    items.onUpdate(diff: [.pushBack(value: message(.sent))])
+    items.onUpdate(diff: [.pushBack(value: message(.sent(eventId: "$sent")))])
     check(withdrawn == [.edit, .redaction, .reaction(key: "👍")], "withdrawn: \\(withdrawn)")
+}
+
+func editAnswers() async throws {
+    let items = TimelineItems(me: me)
+    var target = hidden
+    let id = EventOrTransactionId.eventId(eventId: "$target")
+    target.eventOrTransactionId = id
+    target.lazyProvider.latestEditJson = #"{"event_id":"$old","unsigned":{"transaction_id":"old"}}"#
+    items.onUpdate(diff: [.pushBack(value: TimelineItem("target", target))])
+    var refused = try items.waitForEdit("target").makeAsyncIterator()
+
+    var other = target
+    other.eventOrTransactionId = .eventId(eventId: "$other")
+    other.editSendState = .sent(eventId: "$different-edit")
+    items.onUpdate(diff: [.pushBack(value: TimelineItem("other", other))])
+    target.lazyProvider.latestEditJson = #"{"event_id":"$old","unsigned":{"transaction_id":"old","age":100}}"#
+    items.onUpdate(diff: [.set(index: 0, value: TimelineItem("target", target))])
+    target.editSendState = .sendingFailed(error: "offline", isRecoverable: true)
+    items.onUpdate(diff: [.set(index: 0, value: TimelineItem("target", target))])
+    target.editSendState = .sendingFailed(error: "refused", isRecoverable: false)
+    items.onUpdate(diff: [.set(index: 0, value: TimelineItem("target", target))])
+    let failed = await refused.next()
+    check(failed == false, "only the permanent refusal of this edit counts")
+    items.finishWaitingForEdit(id)
+
+    target.editSendState = nil
+    items.onUpdate(diff: [.set(index: 0, value: TimelineItem("target", target))])
+    var retried = try items.waitForEdit("target").makeAsyncIterator()
+    target.lazyProvider.latestEditJson = #"{"event_id":"$new","unsigned":{"transaction_id":"new"}}"#
+    items.onUpdate(diff: [.set(index: 0, value: TimelineItem("target", target))])
+    let sent = await retried.next()
+    check(sent == true, "the server echo can arrive before the send response")
+    items.finishWaitingForEdit(id)
 }
 let hidden = EventTimelineItem(isRemote: true, eventOrTransactionId: .eventId(eventId: ""), sender: "", senderProfile: .pending, isOwn: false,
                                isEditable: false, content: .state, reactions: [], timestamp: 0, localSendState: nil, readReceipts: [:])
 
 @main struct Check {
-    static func main() {
+    static func main() async throws {
         DispatchQueue.concurrentPerform(iterations: 40) { compare(seed: UInt64($0)) }
         reads()
         threads()
         refusals()
+        try await editAnswers()
         print("ok")
     }
 }

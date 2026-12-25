@@ -406,6 +406,8 @@ component Multiplexer
   state editMessageId = ""
   state editOriginal = ""
   state editRevision = ""
+  state editDraftBeforeSave = ""
+  state refusedEditText = ""
   // the message the delete alert asks about.
   state deleting = ""
   // the message whose photo or file is downloaded to share.
@@ -951,6 +953,7 @@ component Multiplexer
     composers = []
     unsaved = ""
     forgetEdit()
+    refusedEditText = ""
     mediaRoom = ""
     mediaText = ""
     mediaReply = ""
@@ -1056,6 +1059,7 @@ component Multiplexer
             editMessageId = editing
             editOriginal = editOld
             editRevision = editText
+            editDraftBeforeSave = composer.text
             send edited = editMessage(openRoom, editing, editText.trim())
           editing = ""
           editText = ""
@@ -1444,15 +1448,18 @@ component Multiplexer
     editMessageId = ""
     editOriginal = ""
     editRevision = ""
+    editDraftBeforeSave = ""
   action editRefused
-    if openRoom == editRoom and editing == ""
+    refusedEditText = editRevision
+    if openRoom == editRoom and editing == "" and composer.text == editDraftBeforeSave
       editing = editMessageId
       editOld = editOriginal
       editText = editRevision
     forgetEdit()
-    sendViaProblem = "Couldn’t save your edit."
     haptic("error")
-    showModal("send-via-refused")
+    showModal("edit-refused")
+  action copyRefusedEdit
+    copyText(refusedEditText)
   action cancelEdit
     editing = ""
     editText = ""
@@ -2840,6 +2847,12 @@ component Multiplexer
       dialog id="send-via-refused" role="alertdialog" aria-label="Couldn’t Send"
         text sendViaProblem
         button commandfor="send-via-refused" command="close"
+          text "OK"
+      dialog id="edit-refused" role="alertdialog" aria-label="Couldn’t Save Edit"
+        text "Couldn’t save your edit."
+        button press=copyRefusedEdit commandfor="edit-refused" command="close" testId="edit-refused-copy"
+          text "Copy Edit"
+        button commandfor="edit-refused" command="close" testId="edit-refused-ok"
           text "OK"
       // opening, sharing, copying or deleting a message failed.
       dialog id="action-failed" role="alertdialog" aria-label=actionProblem

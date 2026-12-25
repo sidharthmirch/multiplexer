@@ -438,7 +438,7 @@ test('a rejected edit restores the original and revised text and can be retried'
   app.fail('edited');
   app.pass(10);
   expect([app.read('editing'), app.read('editOld'), app.read('editText')]).toEqual(['m1', 'Original', ' Revised ']);
-  expect(app.calls).toContainEqual(['showModal', 'send-via-refused']);
+  expect(app.calls).toContainEqual(['showModal', 'edit-refused']);
   app.act('post');
   app.answer('edited', { ok: true });
   app.pass(10);
@@ -446,16 +446,21 @@ test('a rejected edit restores the original and revised text and can be retried'
   expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(1);
 });
 
-test('a late edit failure leaves another room or a newer edit alone', () => {
-  for (const switched of [true, false]) {
+test('a late failure offers the failed edit for copying without disturbing a newer composer', () => {
+  for (const change of ['draft', 'switch', 'edit']) {
     const app = editingChat();
-    if (switched) app.set({ openRoom: '!b' });
-    else {
+    if (change === 'switch') app.set({ openRoom: '!b' });
+    if (change === 'edit') {
       app.set({ held: 'm2', heldText: 'Second' });
       app.act('startEdit');
     }
+    if (change === 'draft') app.set({ composer: { ...chat().composer, text: 'A new draft' } });
+    const before = app.read('composer');
     app.fail('edited');
     app.pass(10);
-    expect([app.read('editing'), app.read('editText')]).toEqual(switched ? ['', ''] : ['m2', 'Second']);
+    expect([app.read('editing'), app.read('editText')]).toEqual(change === 'edit' ? ['m2', 'Second'] : ['', '']);
+    expect(app.read('composer')).toEqual(before);
+    app.act('copyRefusedEdit');
+    expect(app.calls).toContainEqual(['copyText', ' Revised ']);
   }
 });
