@@ -256,3 +256,36 @@ test('a GIF that failed shows on the sheet until another is picked or the sheet 
   app.act('openGifs');
   expect(app.read('gifRefused')).toBe(false);
 });
+
+const photo = { path: 'app:/tmp/camera/1.jpg', type: 'image/jpeg', size: 1, width: 1, height: 1 };
+const filming = () => {
+  const app = contract({ openRoom: '!a', camera: { state: 'granted', available: true }, attachPhotos: (a: unknown) => { app.calls.push(['attached', a]); } });
+  app.act('openCamera');
+  app.answer('cameraOpened', { tracks: [{ id: 'track-1' }] });
+  app.act('shootPhoto');
+  return app;
+};
+
+test('a photo joins the composer and closes the camera', () => {
+  const app = filming();
+  app.answer('cameraShot', photo);
+  expect(attached(app)).toBe(1);
+  expect(app.route()).toBe('room');
+});
+
+test('a photo that comes after the camera closed leaves the chat open and joins nothing', () => {
+  const app = filming();
+  app.act('closeCamera');
+  app.answer('cameraShot', photo);
+  expect(app.route()).toBe('room');
+  expect(attached(app)).toBe(0);
+});
+
+test('a photo from an earlier camera screen does not answer a new one', () => {
+  const app = filming();
+  app.act('closeCamera');
+  app.act('openCamera');
+  app.answer('cameraShot', photo);
+  expect(app.route()).toBe('camera');
+  expect(attached(app)).toBe(0);
+});

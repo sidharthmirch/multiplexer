@@ -42,6 +42,8 @@ members Multiplexer
     panel = false
     cameraFacing = "environment"
     cameraFlipped = none
+    // a photo asked on an earlier camera screen neither answers nor fails this one.
+    cameraShot = none
     blur("composer")
     // refused in Settings: the screen says so, and asks nothing.
     if camera.state != "denied"
@@ -59,14 +61,16 @@ members Multiplexer
   // the photo is a picked one from here on: it shows in the tray, is made ready while the caption is
   // typed, and goes with Send. Its name is the camera's own file name ("Photo 1.jpg").
   action cameraTaken
-    match cameraShot
-      case some(p)
-        stopCamera()
-        nav = back(nav)
-        attachPhotos([Attachment(file=Chosen(path=p.path, name=`Photo ${match p.path.split("/").at(-1) { case some(n) => n, case none => "1.jpg" }}`,
-          type=p.type, size=p.size, width=p.width, height=p.height), photo=true)])
-      case none
-        cameraTrack = cameraTrack
+    // a photo that comes after the camera closed is not wanted, and there is no screen of its to close.
+    if top(nav).name == "camera"
+      match cameraShot
+        case some(p)
+          stopCamera()
+          nav = back(nav)
+          attachPhotos([Attachment(file=Chosen(path=p.path, name=`Photo ${match p.path.split("/").at(-1) { case some(n) => n, case none => "1.jpg" }}`,
+            type=p.type, size=p.size, width=p.width, height=p.height), photo=true)])
+        case none
+          cameraTrack = cameraTrack
   action flipCamera
     send cameraFlipped = applyConstraints(track=cameraTrack, facingMode=(cameraFacing == "environment" ? "user" : "environment"))
     cameraFacing = cameraFacing == "environment" ? "user" : "environment"
