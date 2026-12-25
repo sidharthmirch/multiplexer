@@ -889,15 +889,12 @@ component Multiplexer
   action back
     if reading and not away and openUnread > 0
       send markedRead = markRead(openRoom)
-    // closing a sheet over the chat keeps an edit; leaving the chat ends it.
-    let sheet = top(nav).name == "reactions" or top(nav).name == "forward" or top(nav).name == "gifs"
+    // closing what is open over the chat keeps an edit; leaving the chat ends it.
     if top(nav).name == "room"
       prepareNavigation()
     else
       keepDraftNow()
       dismissComposerControls()
-      if not sheet
-        cancelEdit()
     nav = back(nav)
     peeking = false
   action readNow

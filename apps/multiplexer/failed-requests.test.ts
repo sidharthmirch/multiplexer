@@ -529,6 +529,23 @@ test('editing a formatted message starts from its Markdown, and says when saving
   }
 });
 
+test('closing anything open over a chat keeps the edit as it was typed, and leaving the chat ends it', () => {
+  const room = [{ id: 1, name: 'home', params: [] }, { id: 2, name: 'room', params: ['!a'] }];
+  const over = [['photo'], ['video'], ['portrait'], ['member'], ['reactions'], ['forward'], ['gifs'], ['camera'], ['later'], ['info'],
+    ['info', 'photo'], ['info', 'video'], ['info', 'member'], ['info', 'editInfo'], ['info', 'customName'], ['info', 'numberName'], ['info', 'addMember'], ['info', 'chatBookmarks']];
+  for (const names of [...over, []]) {
+    const app = contract(chat({ held: 'm1', heldEditText: 'Original', thread: { messages: [] }, reading: false, replying: false, replyRoom: '',
+      nav: [...room, ...names.map((name, i) => ({ id: 3 + i, name, params: ['!a', 'm2'] }))] }));
+    app.act('startEdit');
+    app.act('editDraft', 'Original, and more');
+    for (const _ of names) app.act('back');
+    expect([names, app.read('editing'), app.read('editText'), app.read('editOld')]).toEqual([names, 'm1', 'Original, and more', 'Original']);
+    app.act('back');
+    expect([app.read('editing'), app.read('editText')]).toEqual(['', '']);
+    expect(app.sends).toEqual([]);
+  }
+});
+
 // an edit refused after it was queued: the chat holds it, and tells it once it is open.
 function refusedChat(more: Record<string, unknown> = {}) {
   const composer = { ...chat().composer, text: '' };
