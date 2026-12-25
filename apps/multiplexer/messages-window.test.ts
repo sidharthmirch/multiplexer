@@ -116,10 +116,10 @@ test('newer rows load only in a chat anchored in history', () => {
 });
 
 test('the transcript does not follow its end while it pages toward the newest', () => {
-  const expression = /scrollFollowEnd=\(([^)]*)\)/.exec(appSource)![1];
-  expect(run(expression, { catchingUp: '', roomVisit: 'v1/!room' })).toBe(true);
-  expect(run(expression, { catchingUp: 'v1/!room', roomVisit: 'v1/!room' })).toBe(false);
-  expect(run(expression, { catchingUp: 'v1/!other', roomVisit: 'v1/!room' })).toBe(true);
+  const expression = /scrollFollowEnd=\((.*?)\) scroll-behavior=/.exec(appSource)![1];
+  expect(run(expression, { catchingUp: '', roomVisit: 'v1/!room', olderLanding: false })).toBe(true);
+  expect(run(expression, { catchingUp: 'v1/!room', roomVisit: 'v1/!room', olderLanding: false })).toBe(false);
+  expect(run(expression, { catchingUp: 'v1/!other', roomVisit: 'v1/!room', olderLanding: false })).toBe(true);
 });
 
 test('newer asks the native window to slide, and the newest page is live again', async () => {

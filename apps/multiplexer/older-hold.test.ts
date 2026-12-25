@@ -81,7 +81,18 @@ function toJs(expr: string): string {
     .replace(/\bnot\b/g, '!');
 }
 
+// The transcript's own rule for following its end.
+function extractFollowEnd(): string {
+  const at = appSource.indexOf('list id="transcript"');
+  const start = appSource.indexOf('scrollFollowEnd=(', at) + 'scrollFollowEnd='.length;
+  let end = start;
+  do end = appSource.indexOf(')', end) + 1; while (!isBalanced(appSource.slice(start, end)));
+  return appSource.slice(start, end);
+}
+
 const contract = {
+  followEnd: extractFollowEnd(),
+  olderLanding: extractDerive(detailsSource, 'olderLanding'),
   olderVisible: extractDerive(detailsSource, 'olderVisible'),
   olderFailed: extractDerive(detailsSource, 'olderFailed'),
   olderStalled: extractDerive(detailsSource, 'olderStalled'),
@@ -192,9 +203,10 @@ function envOf(s: SimState): Record<string, unknown> {
     olderEmptyVisit: s.olderEmptyVisit,
     olderEmpty: s.olderEmpty,
     firstKey: s.firstKey,
+    catchingUp: '',
   };
   // in this order: each may read the ones before it.
-  for (const name of ['olderVisible', 'olderFailed', 'olderStalled', 'olderRetry', 'olderInJump', 'canLoadOlder'] as const) {
+  for (const name of ['olderVisible', 'olderFailed', 'olderStalled', 'olderRetry', 'olderInJump', 'olderLanding', 'canLoadOlder', 'followEnd'] as const) {
     base[name] = evalBool(contract[name], base);
   }
   return base;
@@ -415,4 +427,30 @@ test('start of chat and unrelated later thread failures preserve existing behavi
   advance(unrelated, 10);
   expect(envOf(unrelated).olderFailed).toBe(false);
   expect(envOf(unrelated).olderRetry).toBe(false);
+});
+
+test('older messages landing in a chat resting at its end do not make it follow the end', () => {
+  const s = makeState();
+  advance(s, 0);
+  expect(envOf(s).followEnd).toBe(true);
+  runAction(s, 'loadOlder');
+  // still loading: a message that arrives now is followed.
+  expect(envOf(s).followEnd).toBe(true);
+
+  // the refreshed thread can show the older messages before or after the request itself is done.
+  s.firstKey = 'message-340';
+  expect(envOf(s).followEnd).toBe(false);
+  s.pendingOlder = false;
+  expect(envOf(s).followEnd).toBe(false);
+
+  advance(s, 10);
+  expect(s.olderFirst).toBe('');
+  expect(envOf(s).followEnd).toBe(true);
+});
+
+test('a chat left while older messages load does not stop the next chat following its end', () => {
+  const s = makeState();
+  runAction(s, 'loadOlder');
+  Object.assign(s, { roomVisit: 'v2/!book', openRoom: '!book', firstKey: 'other-1' });
+  expect(envOf(s).followEnd).toBe(true);
 });

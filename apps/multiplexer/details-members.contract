@@ -33,6 +33,9 @@ members Multiplexer
   derive olderStalled = olderEmptyVisit == roomVisit and olderEmpty >= 3
   derive olderRetry = olderFailed or olderStalled
   derive olderInJump = jumpRoom == openRoom and (jumpEvent != "" or jumpedTo != "")
+  // from older messages landing until keepPlace: the transcript doesn't follow its end then, or a chat
+  // resting there shows the older messages for a moment and scrolls back down past them.
+  derive olderLanding = olderFirst != "" and olderAsked == roomVisit and firstKey != olderFirst
   task keepLoading when canLoadOlder and olderVisible and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
     after(250, loadOlder)
   task olderLanded when olderFirst != "" and olderAsked == roomVisit and threadShown and not pending(older) and not olderFailed and not olderInJump and firstKey != olderFirst
