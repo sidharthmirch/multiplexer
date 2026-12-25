@@ -52,6 +52,8 @@ public final class MatrixAccount: @unchecked Sendable {
     private var signingOut = false
     private var syncService: SyncService?
     private var syncKeeper: SyncKeeper?
+    /// Listens for the server's return, kept as long as the sync.
+    private var syncConnection: TaskHandle?
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
     private var syncStart: Task<Void, Error>?
@@ -736,6 +738,7 @@ public final class MatrixAccount: @unchecked Sendable {
             timelines = [:]
             readyTimelines = [:]
             syncStart = nil
+            syncConnection = nil
             defer { (syncService, syncKeeper) = (nil, nil) }
             return (syncService, syncKeeper)
         }
@@ -786,9 +789,14 @@ public final class MatrixAccount: @unchecked Sendable {
 
     private func installSync(_ service: SyncService, _ keeper: SyncKeeper, timeout: TimeInterval) async throws {
         try Task.checkCancellation()
-        let state = RoomListState()
-        let handle = service.roomListService().state(listener: state)
-        defer { handle.cancel() }
+        // a lost connection stops each chat's send queue, and messages left by an earlier launch wait
+        // for theirs: they go once the server answers.
+        let state = RoomListState { [weak self] in
+            Task { await self?.client.enableAllSendQueues(enable: true) }
+        }
+        let connection = service.roomListService().state(listener: state)
+        var installed = false
+        defer { if !installed { connection.cancel() } }
         await service.start()
         try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
         try Task.checkCancellation()
@@ -805,9 +813,11 @@ public final class MatrixAccount: @unchecked Sendable {
             guard !signingOut else { throw CancellationError() }
             syncService = service
             syncKeeper = keeper
+            syncConnection = connection
             roomEntries = entries
             roomOrder = order
         }
+        installed = true
         startSearchBackfill()
         accountDataWatch.start(client, initial: initial) { [weak self] types in self?.accountDataChanged(types) }
         // another member's read receipt changes no room in the room list: the watch tells the list.
@@ -843,14 +853,30 @@ private func poll(timeout: TimeInterval, what: String, _ done: () async throws -
     }
 }
 
+/// The room list's state, and when the server answers: at the start, and again after an error. The sync
+/// service's own state says it runs at each start, also one the server never answers.
 private final class RoomListState: RoomListServiceStateListener, @unchecked Sendable {
+    private let answered: @Sendable () -> Void
     private let lock = NSLock()
     private var state: RoomListServiceState = .initial
+
+    init(_ answered: @escaping @Sendable () -> Void) { self.answered = answered }
 
     var current: RoomListServiceState { lock.withLock { state } }
 
     func onUpdate(state: RoomListServiceState) {
-        lock.withLock { self.state = state }
+        let returned = lock.withLock {
+            defer { self.state = state }
+            return Self.isAnswer(state) && !Self.isAnswer(self.state)
+        }
+        if returned { answered() }
+    }
+
+    private static func isAnswer(_ state: RoomListServiceState) -> Bool {
+        switch state {
+        case .settingUp, .recovering, .running: return true
+        case .initial, .error, .terminated: return false
+        }
     }
 }
 

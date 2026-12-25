@@ -18,11 +18,12 @@ test('sync retries install live observers once and sign-out drains a pending sta
     writeFileSync(fixture, `
 import Foundation
 enum MatrixCoreError: Error { case timedOut(String), listFailed }
-enum RoomListServiceState { case initial, running }
+enum RoomListServiceState { case initial, settingUp, recovering, running, error, terminated }
 protocol RoomListServiceStateListener {}
 enum SyncServiceState { case idle, running, terminated, error, offline }
 protocol SyncServiceStateObserver: AnyObject { func onUpdate(state: SyncServiceState) }
-final class TaskHandle { let end: () -> Void; init(_ end: @escaping () -> Void) { self.end = end }; func cancel() { end() } }
+// the sdk's handle ends its listener when it is let go, too.
+final class TaskHandle { let end: () -> Void; init(_ end: @escaping () -> Void) { self.end = end }; func cancel() { end() }; deinit { end() } }
 ${keeper}
 ${section('private func poll(', '/// The room list in the room list service')}
 enum Filter { case any(filters: [Filter]), joined, invite }
@@ -32,28 +33,35 @@ final class RoomEntries {
 }
 enum Outcome { case timeout, listFailure, ready }
 final class SyncService {
-    let outcome: Outcome
+    var outcome: Outcome
     init(_ outcome: Outcome) { self.outcome = outcome }
     var starts = 0, stops = 0, subscriptions = 0
     let started = AsyncStream<Void>.makeStream()
     private var stateListener: RoomListState?
     weak var listener: RoomEntries?
     func roomListService() -> SyncService { self }
-    fileprivate func state(listener: RoomListState) -> SyncService { stateListener = listener; return self }
-    func cancel() { stateListener = nil }
+    fileprivate func state(listener: RoomListState) -> TaskHandle {
+        stateListener = listener
+        return TaskHandle { self.stateListener = nil }
+    }
     private var observer: SyncServiceStateObserver?
     func state(listener: SyncServiceStateObserver) -> TaskHandle {
         observer = listener
         return TaskHandle { self.observer = nil }
     }
     /// what the sdk does at an error: the sync is over, and only its state says so.
-    func fail(_ state: SyncServiceState = .error) { observer?.onUpdate(state: state) }
+    func fail(_ state: SyncServiceState = .error) {
+        stateListener?.onUpdate(state: state == .error ? .error : .terminated)
+        observer?.onUpdate(state: state)
+    }
     var watched: Bool { observer != nil }
     func start() async {
         starts += 1
         started.continuation.yield(())
         observer?.onUpdate(state: .running)
-        if outcome != .timeout { stateListener?.onUpdate(state: .running) }
+        guard outcome != .timeout else { return }
+        // each answer tells the state again.
+        for state in [RoomListServiceState.settingUp, .running, .running] { stateListener?.onUpdate(state: state) }
     }
     func stop() async { stops += 1 }
     func allRooms() async throws -> SyncService {
@@ -74,10 +82,17 @@ final class SyncService {
 final class Client {
     var services: [SyncService] = []
     var attempts = 0
+    private let lock = NSLock()
+    private var sendQueueStarts = 0
     func syncService() -> Client { self }
     func finish() async throws -> SyncService {
         defer { attempts += 1 }
         return services[attempts]
+    }
+    func enableAllSendQueues(enable: Bool) async { if enable { lock.withLock { sendQueueStarts += 1 } } }
+    func waitForSendQueueStarts(_ count: Int) async throws {
+        for _ in 0..<200 where lock.withLock({ sendQueueStarts }) < count { try await Task.sleep(nanoseconds: 5_000_000) }
+        precondition(lock.withLock { sendQueueStarts } == count, "the chats' send queues did not start again")
     }
     func logout() async throws {}
 }
@@ -149,6 +164,21 @@ final class MatrixAccount: @unchecked Sendable {
             try await account.signOut()
             ready.checkStopped()
         }
+        // the messages an earlier launch left go at the start, and those a lost connection held go at its return.
+        let offline = MatrixAccount(), service = SyncService(.ready)
+        offline.client.services = [service]
+        try await offline.startSync(timeout: 1)
+        try await offline.client.waitForSendQueueStarts(1)
+        service.outcome = .timeout
+        service.fail()
+        try await poll(timeout: 3, what: "the sync with no server") { service.starts == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try await offline.client.waitForSendQueueStarts(1)
+        service.outcome = .ready
+        service.fail()
+        try await poll(timeout: 4, what: "the sync once the server is back") { service.starts == 3 }
+        try await offline.client.waitForSendQueueStarts(2)
+        try await offline.signOut()
         let account = MatrixAccount(), pending = SyncService(.timeout)
         account.client.services = [pending]
         let start = Task { try await account.startSync(timeout: 5) }
