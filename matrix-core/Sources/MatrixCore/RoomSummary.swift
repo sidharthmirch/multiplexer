@@ -23,6 +23,8 @@ public struct RoomSummary: Equatable, Sendable {
     public var lastSenderPicture: String = ""
     /// Milliseconds since 1970; 0 when the room has no message.
     public var lastTimestamp: UInt64
+    // Native only. The time may be an edit's, until the message behind it is looked up: no mark is dropped on it.
+    var isTimeUnresolved = false
     /// The receipt of an own newest message: "sent" (the server has it), "delivered" (its open chat
     /// knows a bridge's delivery report), "seen" (another member's
     /// read receipt is at or after it), or "" (not own, or unknown: sending, failed, deleted).

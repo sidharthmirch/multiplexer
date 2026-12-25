@@ -361,7 +361,7 @@ struct ChatMarks: Equatable, Sendable {
         var returned = false
         for i in rooms.indices {
             rooms[i].fillMarks(self)
-            if archived[rooms[i].id] != nil && !rooms[i].isArchived { returned = true }
+            if archived[rooms[i].id] != nil && !rooms[i].isArchived && !rooms[i].isTimeUnresolved { returned = true }
         }
         return returned
     }
@@ -369,7 +369,7 @@ struct ChatMarks: Equatable, Sendable {
     /// Drops the marks of chats a newer message brought back (a muted chat's only by our own); a
     /// chat not in `rooms` keeps its mark. A delete's cut stays.
     mutating func dropReturned(_ rooms: [RoomSummary]) {
-        for room in rooms {
+        for room in rooms where !room.isTimeUnresolved {
             if let ts = archived[room.id], !room.isMuted || room.lastIsOwn, room.lastTimestamp > ts { archived[room.id] = nil }
             if let ts = hidden[room.id], room.lastTimestamp > ts { hidden[room.id] = nil }
         }

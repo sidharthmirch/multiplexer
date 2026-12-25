@@ -291,7 +291,9 @@ public final class MatrixAccount: @unchecked Sendable {
                         } else {
                             let request = NewestMessages.Request(id: summary.id, raw: timestamp)
                             // An edit changes the raw time. Keep the resolved time for both order and receipts.
-                            summary.lastTimestamp = newestMessages.pendingTime(request) ?? timestamp
+                            let held = newestMessages.pendingTime(request)
+                            summary.lastTimestamp = held ?? timestamp
+                            summary.isTimeUnresolved = held == nil
                             unknown.append(request)
                         }
                     }
