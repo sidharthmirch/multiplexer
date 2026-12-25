@@ -29,7 +29,18 @@ ${block('ChatNumbers', 'enum ChatNumbers {')}
 ${block('MessageActions', 'struct EmojiUses:')}
 ${block('MessageActions', 'final class EmojiUseStates:')}
 
-struct NotificationSettings: Sendable {}
+/// The sdk's push rules, which keep no rule here.
+struct NotificationSettings: Sendable {
+    enum Mode { case allMessages, mute }
+    func getDefaultRoomNotificationMode(isEncrypted: Bool, isOneToOne: Bool) async -> Mode { .allMessages }
+    func setRoomNotificationMode(roomId: String, mode: Mode) async throws {}
+    func restoreDefaultRoomNotificationMode(roomId: String) async throws {}
+}
+struct Room {
+    enum Encryption { case notEncrypted }
+    struct Info { var encryptionState = Encryption.notEncrypted, activeMembersCount = 2 }
+    func roomInfo() async throws -> Info { Info() }
+}
 struct MediaTimeline: Sendable {}
 public enum MatrixCoreError: Error { case noRoom(String), noMerge, notInMerge }
 enum MatrixChange { case rooms, bookmarks, info(String) }
@@ -83,6 +94,10 @@ final class MatrixAccount: @unchecked Sendable {
     func rooms() async throws -> [RoomSummary] { meanwhile(); return [] }
     func roomsForSearch() async throws -> [RoomSummary] { [] }
     func startSync(timeout: TimeInterval) async throws {}
+    func room(_ id: String, timeout: TimeInterval) async throws -> Room { Room() }
+    func newestTimestamp(_ room: Room) async -> UInt64 { 9 }
+    func notificationSettings() async -> NotificationSettings { NotificationSettings() }
+    func groupMutes(_ rooms: [RoomSummary], settings: ScopeSettings, current: GroupMute.Snapshot) async throws -> GroupMute.Desired { fatalError() }
     // reads the push rules and the rooms before it saves the choice.
     func applyGroupMutes(_ settings: ScopeSettings, beforeWrites: () async throws -> Void = {}) async throws {
         meanwhile()
@@ -94,6 +109,10 @@ ${block('Bookmarks', 'private func currentBookmarks()')}
 ${block('Bookmarks', 'public func removeBookmark(')}
 ${block('Bookmarks', 'private func changeBookmarks(')}
 ${block('ChatActions', 'private func changeMarks(')}
+${block('ChatActions', 'func chatMarks()')}
+${block('ChatActions', 'public func unmute(')}
+${block('ChatActions', 'private func expecting(')}
+${block('ScopeSettings', 'public func scopeSettings()')}
 ${block('ChatInfo', 'func writeName(')}
 ${block('Reminders', 'private func changeReminders(')}
 ${block('Reminders', 'public func reminders()')}
@@ -187,6 +206,16 @@ let values: [String: Value] = [
             if await !account.reminders().isEmpty { lost.append("a cleared reminder still shows") }
             if !account.mergeStates.merges(stored: MergeStore.merges(json: store[MergeStore.type])).isEmpty { lost.append("a merge taken apart still shows") }
             if try account.scopeStates.value(stored: ScopeSettings(json: store[ScopeSettings.type])).hasMutes { lost.append("a group mute reset still mutes") }
+        case "unmute":
+            // another device took the chat out of the archive: unmuting it here does not put it back.
+            let marks = values["marks"]!
+            account.client.store[marks.type] = marks.json(["old", "kept"])
+            server.events[marks.type] = marks.json(["kept"])
+            try await account.unmute(roomId: "old")
+            if marks.entries(server.events[marks.type]) != ["kept"] { lost.append("an unmute archived the chat again") }
+            // an archived one stays archived through the messages that came while it was muted.
+            try await account.unmute(roomId: "kept")
+            if ChatMarks(json: server.events[marks.type]).archived["kept"] != 9 { lost.append("an unmute left an old archive mark") }
         case "busy-list":
             // a reminder answered here that another device already cleared: every refresh of the list finds it.
             account.client.store[ReminderStore.type] = values["reminders"]!.json(["old"])
@@ -326,7 +355,7 @@ test('a change of account data keeps what other devices saved since the last syn
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
       'expired-token', 'foreign-answers', 'newer-version',
-      'done-elsewhere', 'busy-list']
+      'done-elsewhere', 'busy-list', 'unmute']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];

@@ -49,7 +49,8 @@ extension MatrixAccount {
         // the messages that came while it was muted do not bring it back: first, so it stays.
         if await chatMarks().archived[roomId] != nil {
             let newest = await newestTimestamp(target)
-            try await changeMarks { $0.archived[roomId] = newest }
+            // one that another device unarchived meanwhile stays out.
+            try await changeMarks { if $0.archived[roomId] != nil { $0.archived[roomId] = newest } }
         }
         try await chats.serially {
             try await self.expecting(.muted, roomId, false) {
