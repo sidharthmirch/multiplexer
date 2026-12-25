@@ -165,7 +165,14 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
       (n: string) => refreshed.push(n))(...given);
   }
   // the gates that read a mutation or resource in play: the rest of the app's tasks need the whole app.
-  const gates = () => tasks.filter(t => [...t.when.matchAll(/\w+/g)].some(m => m[0] in touched));
+  // a gate may read its mutation through a derive (`requestRefused`): follow each one once.
+  const inPlay = (code: string, seen = new Set<string>()): boolean => [...code.matchAll(/\w+/g)].some(([n]) => {
+    if (n in touched) return true;
+    if (!Object.hasOwn(derives, n) || seen.has(n)) return false;
+    seen.add(n);
+    return inPlay(derives[n]!, seen);
+  });
+  const gates = () => tasks.filter(t => inPlay(t.when));
   const touched: Record<string, true> = Object.assign(Object.create(null), Object.fromEntries(Object.keys(resources).map(n => [n, true])));
   function step() {
     for (const t of gates()) {

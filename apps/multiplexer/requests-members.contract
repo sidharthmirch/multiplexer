@@ -5,6 +5,7 @@ use ChatRequest, RequestList, RequestAnswered from "./requests.contract"
 members Multiplexer
   // the request being answered ("" for none), and why the last answer failed.
   state answeringRequest = ""
+  state acceptingRequest = false
   resource requestList = loadRequests(session.userId) as shape RequestList else empty()
   mutation requestAnswered as shape RequestAnswered refreshes requestList then requestDone
   derive requestsShown = requestList.owner == session.userId ? requestList.requests : []
@@ -24,12 +25,16 @@ members Multiplexer
     refresh requestList
   action acceptRequest(id: string)
     answeringRequest = id
+    acceptingRequest = true
     observe("request.answer.requested")
     send requestAnswered = answerRequest(id, true)
-    haptic("success")
   action declineRequest(id: string)
     answeringRequest = id
+    acceptingRequest = false
     observe("request.answer.requested")
     send requestAnswered = answerRequest(id, false)
   action requestDone
+    if acceptingRequest and not failed(requestAnswered)
+      haptic("success")
+    acceptingRequest = false
     answeringRequest = ""

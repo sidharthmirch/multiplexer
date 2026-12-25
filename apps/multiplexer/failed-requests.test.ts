@@ -392,3 +392,20 @@ test('Requests opens without an earlier refused answer', () => {
   app.act('openRequests', 'requests');
   expect(app.read('requestRefused')).toBe('');
 });
+
+test('Accept buzzes only once the request is accepted', () => {
+  const app = contract();
+  const buzzes = () => app.calls.filter(c => c[0] === 'haptic').length;
+  app.act('acceptRequest', '!r');
+  expect(buzzes()).toBe(0);
+  app.fail('requestAnswered');
+  app.pass(10);
+  expect(buzzes()).toBe(0);
+  expect(app.read('answeringRequest')).toBe('');
+  app.act('acceptRequest', '!r');
+  app.answer('requestAnswered', { ok: true });
+  expect(app.calls.filter(c => c[0] === 'haptic')).toEqual([['haptic', 'success']]);
+  app.act('declineRequest', '!s');
+  app.answer('requestAnswered', { ok: true });
+  expect(buzzes()).toBe(1);
+});
