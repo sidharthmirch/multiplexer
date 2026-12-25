@@ -144,12 +144,18 @@ enum GroupMute {
         for room in rooms where room.mergeRooms.isEmpty {
             let id = room.id
             let network = room.network
-            let mode = ScopeSettings.resolve(room, settings: settings, labelsOf: labels.filter { $0.contains(room) }.map(\.id),
+            // The bot's own chat says when the bridge disconnects or needs a new login. Only a mute
+            // meant for that chat silences it, not the network's rule for the bot's channel posts.
+            let management = network == "whatsapp" && room.counterpart == "@whatsappbot:" + server
+            var scoped = room
+            if management { scoped.network = "" }
+            let mode = ScopeSettings.resolve(scoped, settings: settings, labelsOf: labels.filter { $0.contains(room) }.map(\.id),
                                              spacesOf: spaces[id] ?? []).mute
             let covered = network != RoomNetwork.matrix && networks.contains(network)
             let explicit = current.rooms[id]
             let excepted = exceptions.contains(id) && (covered || mode == .muted)
-            let outcome: ScopeSettings.Mute? = excepted ? .unmuted : (explicit ?? mode)
+            let outcome: ScopeSettings.Mute? = excepted ? .unmuted
+                : (explicit ?? mode ?? (management ? .unmuted : nil))
             if (current.explicit[id] ?? outcome) == .muted {
                 result.muted.insert(id)
             }

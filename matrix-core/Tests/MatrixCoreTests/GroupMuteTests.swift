@@ -174,6 +174,29 @@ final class GroupMuteTests: XCTestCase {
         XCTAssertEqual(try applying(G.plan(.init(), current: rules), to: rules), defaults)
     }
 
+    func testWhatsAppMuteKeepsTheBridgeBotsOwnChatLoud() throws {
+        let settings = try ScopeSettings(json: #"{"network":{"whatsapp":{"mute":"muted"}}}"#)
+        var management = room
+        management.receiver = ""
+        management.counterpart = "@whatsappbot:example.org"
+        func choice(_ settings: ScopeSettings, _ current: G.Snapshot = .init()) -> G.Desired {
+            G.desired([management], settings: settings, labels: [], spaces: [id: ["home"]], user: user, current: current)
+        }
+        let loud = choice(settings)
+        XCTAssertTrue(loud.muted.isEmpty)
+        let rules = try applying(G.plan(loud, current: defaults), to: defaults)
+        let allowed = try XCTUnwrap(rules.firstIndex { $0.id == G.prefix + "allow.message." + id })
+        XCTAssertEqual(rules[allowed].body["actions"] as? NSArray, ["notify"] + [["set_tweak": "sound", "value": "default"]] as NSArray)
+        XCTAssertLessThan(allowed, try XCTUnwrap(rules.firstIndex { $0.id == G.prefix + "net.whatsappbot" }))
+        // Muting the chat itself, or a space that holds it, still wins.
+        var muted = G.Snapshot()
+        muted.rooms[id] = .muted
+        XCTAssertEqual(choice(settings, muted).muted, [id])
+        let space = try ScopeSettings(json: #"{"network":{"whatsapp":{"mute":"muted"}},"space":{"home":{"mute":"muted"}}}"#)
+        XCTAssertEqual(choice(space).muted, [id])
+        XCTAssertTrue(choice(space).notifications.isEmpty)
+    }
+
     func testCleanAccountPlacement() throws {
         let target = try desired(#"{"network":{"whatsapp":{"mute":"muted"}}}"#)
         let ops = G.plan(target, current: defaults)
