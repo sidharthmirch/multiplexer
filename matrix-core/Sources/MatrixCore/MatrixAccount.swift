@@ -68,6 +68,8 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The room list's listener, kept so that it keeps listening, and the rooms in its order.
     private var roomEntries: RoomListEntriesWithDynamicAdaptersResult?
     private var roomOrder: RoomEntries?
+    /// How many rooms the server's list had when this sync started.
+    private var listedRooms = 0
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
     private var timelines: [String: Task<LiveTimeline, Error>] = [:]
     /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
@@ -232,7 +234,9 @@ public final class MatrixAccount: @unchecked Sendable {
         let rank = Dictionary(ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         // a room the service has not ranked yet keeps the client's order, after the ranked ones.
         // a space groups rooms; it is not a chat.
-        let joined = client.rooms().filter { $0.membership() == .joined && !$0.isSpace() }.enumerated()
+        let known = client.rooms()
+        let loading = known.count < lock.withLock { listedRooms }
+        let joined = known.filter { $0.membership() == .joined && !$0.isSpace() }.enumerated()
             .sorted { (rank[$0.element.id()] ?? Int.max, $0.offset) < (rank[$1.element.id()] ?? Int.max, $1.offset) }
             .map(\.element)
         let me = (try? client.userId()) ?? ""
@@ -354,7 +358,7 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         let reconcile = await fillChatStates(&rooms)
         await fillInboxHidden(&rooms)
-        await fillMerges(&rooms)
+        await fillMerges(&rooms, loading: loading)
         await fillReminders(&rooms)
         lock.withLock { lastRooms = rooms }
         if reconcile { scheduleGroupMutes() }
@@ -825,7 +829,8 @@ public final class MatrixAccount: @unchecked Sendable {
         try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
         try Task.checkCancellation()
         let order = RoomEntries { [weak self] in self?.notify(.rooms) }
-        let entries = try await service.roomListService().allRooms().entriesWithDynamicAdapters(pageSize: 1000, listener: order)
+        let list = try await service.roomListService().allRooms()
+        let entries = list.entriesWithDynamicAdapters(pageSize: 1000, listener: order)
         // invites and spaces must notify too; rooms() keeps spaces out of the chat list.
         _ = entries.controller().setFilter(kind: .any(filters: [.joined, .invite]))
         // another device's archive, delete, name, reminder or bookmark changes no room: the list
@@ -833,12 +838,14 @@ public final class MatrixAccount: @unchecked Sendable {
         // seed before startSync returns: a label read cannot finish before the watch samples
         // its baseline and then miss a marker that the sdk delivered during that read.
         let initial = await AccountDataWatch.values(client)
+        let listed = try list.loadingState(listener: IgnoredLoadingState()).state
         try lock.withLock {
             guard !signingOut else { throw CancellationError() }
             syncService = service
             syncConnection = connection
             roomEntries = entries
             roomOrder = order
+            if case .loaded(let count) = listed { listedRooms = Int(count ?? 0) }
         }
         installed = true
         startSearchBackfill()
@@ -874,6 +881,11 @@ private func poll(timeout: TimeInterval, what: String, _ done: () async throws -
         if Date() > deadline { throw MatrixCoreError.timedOut(what) }
         try await Task.sleep(nanoseconds: 100_000_000)
     }
+}
+
+/// The count of the server's rooms is read once, at the start of the sync.
+private final class IgnoredLoadingState: RoomListLoadingStateListener {
+    func onUpdate(state: RoomListLoadingState) {}
 }
 
 /// The room list's state, and when the server answers: at the start, and again after an error. The sync

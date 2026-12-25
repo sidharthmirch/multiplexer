@@ -54,6 +54,17 @@ final class InboxStateTests: XCTestCase {
         XCTAssertEqual(archive.unreadCount, 2)
     }
 
+    func testMergeShowsAsOneChatWhileItsOtherMemberLoads() {
+        let merge = ChatMerge(id: "pair", name: "Ana", rooms: ["a", "b"], defaultRoom: "b")
+        let loading = MergeStore.fold([room("a", at: 13), room("c", at: 10)], [merge], loading: true)
+        XCTAssertEqual(loading.filter { $0.foldedInto == nil }.map(\.id), [merge.chatId, "c"])
+        XCTAssertEqual(loading.first?.name, "Ana")
+        XCTAssertEqual(loading.first?.opensRoom, "a", "the default room is not here yet")
+        let left = MergeStore.fold([room("a", at: 13), room("c", at: 10)], [merge])
+        XCTAssertEqual(left.map(\.id), ["a", "c"])
+        XCTAssertTrue(left.allSatisfy { $0.foldedInto == nil }, "a member that was left ends the merge")
+    }
+
     func testLowPriorityMemberNeverTakesMergeOutOfInbox() {
         let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "a")
         var chats = [room("a", at: 12), room("b", at: 11)]

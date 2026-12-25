@@ -33,6 +33,8 @@ final class RoomEntries {
     let changed: () -> Void
     init(_ changed: @escaping () -> Void) { self.changed = changed }
 }
+enum RoomListLoadingState { case notLoaded, loaded(maximumNumberOfRooms: UInt32?) }
+protocol RoomListLoadingStateListener {}
 enum Outcome { case timeout, listFailure, ready }
 final class SyncService {
     var outcome: Outcome
@@ -74,6 +76,9 @@ final class SyncService {
         subscriptions += 1
         self.listener = listener
         return self
+    }
+    func loadingState(listener: RoomListLoadingStateListener) throws -> (state: RoomListLoadingState, stateStream: Int) {
+        (.loaded(maximumNumberOfRooms: 330), 0)
     }
     func controller() -> SyncService { self }
     func setFilter(kind: Filter) -> Bool { true }
@@ -129,7 +134,7 @@ final class MatrixAccount: @unchecked Sendable {
     var heldByTests = false, changes = 0
     var changeHandler: (() -> Void)?
     var timelines: [String:Int] = [:], readyTimelines: [String:Int] = [:]
-    var roomEntries: SyncService?, roomOrder: RoomEntries?
+    var roomEntries: SyncService?, roomOrder: RoomEntries?, listedRooms = 0
     ${section('let receiptWatch = PreviewReceiptWatch()', 'private var changeHandler')}
     func closeOpenedForTests() { fatalError() }
     func startSearchBackfill() { search.starts += 1 }

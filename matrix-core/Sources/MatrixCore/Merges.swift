@@ -80,11 +80,12 @@ enum MergeStore {
     }
 
     /// Keep every tab and the reply default, but place the row at its listed members' newest activity.
-    static func fold(_ rooms: [RoomSummary], _ merges: [ChatMerge]) -> [RoomSummary] {
+    /// One member is a merge too while the account's rooms still load: the others may be on their way.
+    static func fold(_ rooms: [RoomSummary], _ merges: [ChatMerge], loading: Bool = false) -> [RoomSummary] {
         var out = rooms
         for merge in merges {
             let members = merge.rooms.compactMap { id in out.firstIndex { $0.id == id } }
-            guard members.count >= 2 else { continue }
+            guard members.count >= (loading ? 1 : 2) else { continue }
             let chats = members.map { out[$0] }
             let listed = listedMembers(chats)
             let active = listed.isEmpty ? chats : listed
@@ -291,10 +292,10 @@ extension MatrixAccount {
     }
 
     /// Each merge's rooms folded into one chat (`MergeStore.fold`).
-    func fillMerges(_ rooms: inout [RoomSummary]) async {
+    func fillMerges(_ rooms: inout [RoomSummary], loading: Bool) async {
         let merges = await merges()
         guard !merges.isEmpty else { return }
-        rooms = MergeStore.fold(rooms, merges)
+        rooms = MergeStore.fold(rooms, merges, loading: loading)
     }
 
     private func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) throws -> Void) async throws {
