@@ -669,7 +669,10 @@ component NumberNameSheet
               if mode == currentMute
                 image "symbol:checkmark" aria-hidden=true
           footer
-            text (scopeProblem != "" ? scopeProblem : "Applies to direct chats on this number.")
+            text "Applies to direct chats on this number."
+        if scopeProblem != ""
+          section
+            text scopeProblem color="-exact-system-red" role="alert" testId="number-scope-problem"
         if hasCustomNumberName
           section
             button press=reset destructive=true disabled=saving testId="number-reset"

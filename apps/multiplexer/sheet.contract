@@ -148,7 +148,7 @@ component InboxSheet
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
         if scopeProblem != ""
-          text scopeProblem color="-exact-system-red"
+          text scopeProblem color="-exact-system-red" padding="0 16px" role="alert"
         SheetRow(alert=false, rounded=false, picture="symbol:icon.tray", logo=false, name="Inbox", unread=unread, noun="unread", chosen=(list == "inbox" and chosen == "" and community == ""),
           value="inbox", choose=chooseList, largeText=largeText, identifier="inboxes-inbox")
         SheetRow(alert=false, rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
