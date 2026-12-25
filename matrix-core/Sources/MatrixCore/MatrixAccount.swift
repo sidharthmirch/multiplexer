@@ -63,6 +63,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private var timelines: [String: Task<LiveTimeline, Error>] = [:]
     /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
     private var readyTimelines: [String: LiveTimeline] = [:]
+    private let roomsRead = SharedRead<[RoomSummary]>()
     private var lastRooms: [RoomSummary]?
     private var openingSearchRooms: Task<[RoomSummary], Error>?
 
@@ -193,8 +194,13 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     /// The chats this account has joined (no spaces), after the first sync, newest message first.
+    /// Lists that ask at the same time share one read of them (SharedRead.swift).
     public func rooms(timeout: TimeInterval = 30) async throws -> [RoomSummary] {
         try await startSync(timeout: timeout)
+        return await roomsRead.value { await self.readRooms() }
+    }
+
+    private func readRooms() async -> [RoomSummary] {
         var rooms: [RoomSummary] = []
         // Start in server order to break ties and place chats whose message time is unknown.
         let ordered = lock.withLock { roomOrder }?.ids() ?? []
