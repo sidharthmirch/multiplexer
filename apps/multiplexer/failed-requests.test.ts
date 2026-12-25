@@ -635,6 +635,24 @@ test('a refused edit retries withdrawal without taking over the chat again', () 
   expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(1);
 });
 
+test('an edit refused before queueing cannot overwrite a queued edit alert or withdraw it', () => {
+  const app = refusedChat({ held: 'm2', heldEditText: 'Before' });
+  app.act('startEdit');
+  app.act('editDraft', 'Second');
+  app.act('post');
+  app.pass(500);
+  app.fail('edited');
+  app.pass(500);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(1);
+  app.act('copyRefusedEdit');
+  expect(app.calls).toContainEqual(['copyText', 'Second']);
+  app.act('closeRefusedEdit');
+  expect(app.sends.map(s => s.mutation)).toEqual(['edited']);
+  app.pass(500);
+  app.act('copyRefusedEdit');
+  expect(app.calls).toContainEqual(['copyText', '**Revised**']);
+});
+
 test('a failed withdrawal never retries in another chat', () => {
   const app = refusedChat();
   app.set({});

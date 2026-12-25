@@ -784,7 +784,7 @@ component Multiplexer
   // the server refuses an edit after it was queued, maybe once the chat or the app was closed: the chat
   // tells it when it is next open, one alert at a time. The queue keeps the text until the alert is answered,
   // so an app that ends under the alert tells it again.
-  task editTurnedDown when thread.refusedEdit.message != "" and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
+  task editTurnedDown when thread.refusedEdit.message != "" and editRoom == "" and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
     after(300, tellRefusedEdit)
   // Only retry the withdrawal the user answered, and only in that visit.
   task withdrawFailed when failed(withdrawnEdit)
