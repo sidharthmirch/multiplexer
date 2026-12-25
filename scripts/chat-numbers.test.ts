@@ -140,6 +140,43 @@ struct Payload {
         precondition(WhoamiNames(file: whoamiFile).snapshot().isEmpty)
         precondition(reloadedWhoami.refresh(.names, now: start.addingTimeInterval(659), chatNetworks: [],
                                             fetch: { round(extracted) }) == nil)
+        // A partial round retries after 30 seconds. A complete health round waits 60.
+        let poller = WhoamiPoller(names: WhoamiNames(file: nil))
+        func health(_ seconds: TimeInterval, complete: Bool = true) -> Task<Void, Never>? {
+            poller.refresh(.health, now: start.addingTimeInterval(seconds), chatNetworks: [],
+                           fetch: { round(extracted, complete: complete) })
+        }
+        await health(0, complete: false)?.value
+        precondition(health(29) == nil)
+        await health(30)!.value
+        precondition(health(89) == nil)
+
+        // Names are still fresh. Joining for names must not keep this health round alive.
+        let gate = AsyncStream<Void>.makeStream()
+        let now = start.addingTimeInterval(90)
+        let running = poller.refresh(.health, now: now, chatNetworks: [], fetch: {
+            for await _ in gate.stream { break }
+            return round([:])
+        })!
+        precondition(poller.refresh(.names, now: now, chatNetworks: [], fetch: { fatalError() }) == running)
+        poller.cancelRefresh()
+        gate.continuation.finish()
+        await running.value
+        precondition(running.isCancelled && poller.names.snapshot() == extracted)
+        await health(90)!.value // cancellation did not consume the cooldown
+
+        // When both are due, a names caller keeps the shared round alive.
+        let due = start.addingTimeInterval(690)
+        let shared = AsyncStream<Void>.makeStream()
+        let task = poller.refresh(.health, now: due, chatNetworks: [], fetch: {
+            for await _ in shared.stream { break }
+            return round([:])
+        })!
+        precondition(poller.refresh(.names, now: due, chatNetworks: [], fetch: { fatalError() }) == task)
+        poller.cancelRefresh()
+        shared.continuation.finish()
+        await task.value
+        precondition(!task.isCancelled && poller.names.snapshot().isEmpty)
         await whoamiCache.stop()
         await reloadedWhoami.stop()
         precondition(reloadedWhoami.refresh(.names, now: start.addingTimeInterval(660), chatNetworks: [],
