@@ -79,6 +79,15 @@ test.each([
   expect(sent()).toEqual([['friends', first], ['work', true], ['friends', !first], ['friends', first]]);
 });
 
+test('an unrelated refresh cannot revive a label write superseded by another device', () => {
+  const { list, tap, sent } = picked([]);
+  tap('friends');
+  list.pending = false; // friends is off again in the fresh list
+  tap('work');
+  tap('friends');
+  expect(sent()).toEqual([['friends', true], ['work', true], ['friends', true]]);
+});
+
 test('once the list has landed, it decides what a tap does', () => {
   const { list, tap, sent } = picked([]);
   tap('friends');

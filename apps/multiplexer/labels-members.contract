@@ -81,6 +81,9 @@ members Multiplexer
       // while the list is still behind, a second tap undoes the answered change instead of repeating it.
       let included = pending(labelList) and labelWritten.includes(`+${id}`) ? false : (pending(labelList) and labelWritten.includes(`-${id}`) ? true : listed)
       labelSent = `${included ? "+" : "-"}${id}`
+      // A settled list supersedes every earlier answer, even for labels other than this one.
+      if not pending(labelList)
+        labelWritten = []
       observe("label.assign.requested")
       send labelAssigned = assignLabel(id, labelRooms, included)
   action afterLabelAssign
