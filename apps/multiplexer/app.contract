@@ -930,6 +930,10 @@ component Multiplexer
     menuOpen = false
     composers = []
     unsaved = ""
+    mediaRoom = ""
+    mediaText = ""
+    mediaReply = ""
+    mediaAttachments = []
     sendViaVisit = ""
     sendViaRoom = ""
     sendViaText = ""

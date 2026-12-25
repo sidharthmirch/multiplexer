@@ -674,3 +674,19 @@ test('the field names the network that Send uses, with Always Reply on Default N
     expect(network({ ...signal, composer: { replyTo: '$e' } }, name)).toBe('whatsapp');
   }
 });
+
+test('signing out drops an attachment send\'s saved draft, so a late refusal brings nothing back', async () => {
+  const { scope, action, sentMediaCalls, modals } = sendFixture([file]);
+  scope.composer.replyTo = '$event';
+  action('post')();
+  Object.assign(scope, { signOut: () => {}, go: () => [], path: () => '', nav: [] });
+  compileAction(appContract, 'signOut', scope)();
+  expect(scope).toMatchObject({ mediaRoom: '', mediaText: '', mediaReply: '', mediaAttachments: [] });
+
+  // the upload under way fails once the account is gone.
+  const native = { later: async () => ({ ok: false }) } as never;
+  Object.assign(scope, { sentMedia: await answer('sendMedia', sentMediaCalls[0] as never, {} as never, {} as never, native) });
+  action('mediaRefused')();
+  expect(scope.composers).toEqual([]);
+  expect(modals).toEqual([]);
+});
