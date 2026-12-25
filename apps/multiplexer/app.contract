@@ -2116,7 +2116,7 @@ component Multiplexer
             largeText=viewport.accessibilityTextSize)
         // the + panel's GIFs from KLIPY (gif.contract), half height and pulled up to full.
         if e.name == "gifs"
-          GifSheet(route=`${e.id}`, gifs=gifs, query=gifQuery, shown=gifsShown, loading=pending(gifs), picking=pending(stagedGif), refused=gifRefused, search=typeGif, pick=pickGif,
+          GifSheet(route=`${e.id}`, gifs=gifs, query=gifQuery, shown=gifsShown, loading=pending(gifs), loadFailed=gifsLoadFailed, retry=retryGifs, picking=pending(stagedGif), refused=gifRefused, search=typeGif, pick=pickGif,
             close=back, largeText=viewport.accessibilityTextSize)
         // the + panel's Camera (camera.contract), full screen over the chat.
         if e.name == "camera"

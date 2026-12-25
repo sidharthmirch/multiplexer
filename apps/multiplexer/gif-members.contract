@@ -11,6 +11,8 @@ members Multiplexer
   derive gifsOpen = top(nav).name == "gifs"
   resource gifs = loadGifs(gifsOpen, gifSearch) as shape GifResults else empty()
   derive gifsShown = gifs.query == gifQuery.trim()
+  // the request failed (a reply that cannot be read), or KLIPY did not answer and nothing shows.
+  derive gifsLoadFailed = not pending(gifs) and (failed(gifs) or (gifs.failed and gifs.items.length == 0))
   // a chosen GIF's file, ready for the tray (path under app:/tmp/gifs).
   mutation stagedGif as shape Chosen then gifAttached
   // the sheet a GIF was picked on: one that comes after it closed joins no chat.
@@ -29,6 +31,8 @@ members Multiplexer
     stagedGif = none
     blur("composer")
     nav = push(nav, path("gifs", openRoom))
+  action retryGifs
+    refresh gifs
   action typeGif(v: string)
     gifQuery = v
   action applyGifSearch

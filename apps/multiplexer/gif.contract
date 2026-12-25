@@ -38,6 +38,8 @@ component GifSheet
     // the grid answers the words typed (gifs.query is the search that settled).
     shown: bool
     loading: bool
+    loadFailed: bool
+    retry: action
     // a chosen GIF is downloading into the tray: the grid waits.
     picking: bool
     // the GIF last picked did not download.
@@ -60,8 +62,12 @@ component GifSheet
       if refused
         text "Couldn’t add the GIF. Check the connection and try again." role="status" font="-exact-footnote" color="-exact-system-red"
           padding="0 16px 8px" testId="gif-refused"
-      if gifs.failed and gifs.items.length == 0
-        EmptyState(symbol="symbol:alert", title="Couldn’t Load GIFs", message="KLIPY did not answer. Try again in a moment.")
+      if loadFailed
+        column flex=1 justify-content="center" align-items="center" gap=12 padding=24 text-align="center"
+          text "Couldn’t Load GIFs" font="-exact-title3" font-weight=600 color="-exact-label" role="alert" testId="gif-load-error"
+          text "KLIPY did not answer. Try again in a moment." font="-exact-subheadline" color="-exact-secondary-label"
+          button press=retry buttonStyle="bordered" testId="gif-retry"
+            text "Retry"
       else if shown and not loading and gifs.items.length == 0 and typed
         EmptyState(symbol="symbol:search", title="No GIFs Found", message=`Nothing on KLIPY matches “${query.trim()}”.`)
       else if gifs.items.length == 0

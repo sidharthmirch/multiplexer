@@ -322,3 +322,20 @@ test('Send Later that could not load offers Retry instead of spinning', () => {
   app.resource('scheduledList', { failed: true, pending: true });
   expect(app.read('scheduledLoadFailed')).toBe(false);
 });
+
+test('GIFs that could not be read or reached offer Retry instead of spinning', () => {
+  const app = contract({ openRoom: '!a' });
+  app.act('openGifs');
+  const answer = (failed: boolean, items: object[] = []) => ({ query: '', failed, items });
+  // a reply the module cannot read fails the request and leaves the empty value.
+  app.resource('gifs', { value: answer(false), failed: true });
+  expect(app.read('gifsLoadFailed')).toBe(true);
+  app.act('retryGifs');
+  expect(app.refreshed).toEqual(['gifs']);
+  app.resource('gifs', { value: answer(false), failed: true, pending: true });
+  expect(app.read('gifsLoadFailed')).toBe(false);
+  app.resource('gifs', { value: answer(true) });
+  expect(app.read('gifsLoadFailed')).toBe(true);
+  app.resource('gifs', { value: answer(false) });
+  expect(app.read('gifsLoadFailed')).toBe(false);
+});
