@@ -20,6 +20,8 @@ final class LoadedItem: Sendable {
         let isMessage: Bool
         /// It can be unread: a message that is not deleted.
         let canBeUnread: Bool
+        /// This account's message, still sending or failed to send (`Message.sendState`).
+        let isUnsent: Bool
         let receipts: [String: Receipt]
         /// The sender of the message it quotes, when the quote carries no name for them.
         let unnamedQuote: String?
@@ -32,12 +34,18 @@ final class LoadedItem: Sendable {
             timestamp = event.timestamp
             if case .eventId(let id) = event.eventOrTransactionId { eventId = id } else { eventId = "" }
             receipts = event.readReceipts
-            var isMessage = false, canBeUnread = false, quotes = false
+            var isMessage = false, canBeUnread = false, quotes = false, isUnsent = false
             var quote: EmbeddedEventDetails?
             if case .msgLike(let like) = event.content {
                 quote = like.inReplyTo?.event()
                 switch like.kind {
-                case .message, .sticker: (isMessage, canBeUnread, quotes) = (true, true, true)
+                case .message:
+                    (isMessage, canBeUnread, quotes) = (true, true, true)
+                    switch event.localSendState {
+                    case .notSentYet, .sendingFailed: isUnsent = event.isOwn
+                    case .sent, nil: break
+                    }
+                case .sticker: (isMessage, canBeUnread, quotes) = (true, true, true)
                 case .unableToDecrypt: (isMessage, canBeUnread) = (true, true)
                 case .redacted: isMessage = true
                 default: break
@@ -45,6 +53,7 @@ final class LoadedItem: Sendable {
             }
             self.isMessage = isMessage
             self.canBeUnread = canBeUnread
+            self.isUnsent = isUnsent
             switch quote {
             case nil:
                 (unnamedQuote, missesQuote) = (nil, false)

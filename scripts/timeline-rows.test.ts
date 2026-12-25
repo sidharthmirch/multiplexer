@@ -295,6 +295,7 @@ func compare(seed: UInt64) {
         check(items.names.take().sorted() == reference.names.take().sorted(), "seed \\(seed): the names asked for differ")
         check(live.page(limit: limit).messages == Array(all.suffix(limit)) && items.messages() == all, "seed \\(seed): the messages differ")
         check(items.newestTime() == all.map(\\.timestamp).max() ?? 0, "seed \\(seed): the newest message's time differs")
+        check(items.unsent() == all.filter { $0.isOwn && $0.sendState != .sent }.map(\\.id), "seed \\(seed): the unsent messages differ")
         check(items.missingQuotes() == reference.missingQuotes(), "seed \\(seed): the quotes asked for differ")
         let receipt = UserReceipt(eventId: "$e\\(chat.r.int(chat.n + 3))", receipt: .init(timestamp: chat.r.chance(80) ? UInt64(chat.r.int(Int(chat.time))) : nil))
         let unread = items.firstUnread(after: receipt)
@@ -323,10 +324,11 @@ func reads() {
     check(shown > 20 && shown <= MessageWindow.rowLimit, "\\(shown) messages shown")
     // sizing can look at one row past the limit.
     check(TimelineItem.reads <= MessageWindow.rowLimit + 1, "\\(TimelineItem.reads) events read for \\(shown) messages")
-    // the time an archive or a delete keeps reads none.
+    // the time an archive or a delete keeps reads none, nor does the search for a sent photo's echo.
     TimelineItem.reads = 0
     check(items.newestTime() == items.readLoaded { $0.compactMap(\\.event).last { $0.isMessage } }?.timestamp)
-    check(TimelineItem.reads == 0, "\\(TimelineItem.reads) events read for the newest message's time")
+    check(!items.unsent().isEmpty)
+    check(TimelineItem.reads == 0, "\\(TimelineItem.reads) events read for the newest time and the unsent messages")
 }
 
 /// Diffs, names and reads from several threads at once: the last page is the last state's.

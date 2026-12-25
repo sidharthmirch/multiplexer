@@ -1299,6 +1299,11 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         lock.withLock { items.compactMap(\.event).filter { $0.isMessage && $0.timestamp > cut }.map(\.timestamp).max() ?? 0 }
     }
 
+    /// The ids of the messages the chat shows that are sending or failed to send, oldest first.
+    func unsent() -> [String] {
+        lock.withLock { items.filter { $0.event.map { $0.isUnsent && $0.timestamp > cut } ?? false }.map(\.id) }
+    }
+
     /// The chat's messages as they are now, each made when it is asked for (TimelineRows.swift).
     /// Making one holds no lock, so the sdk's diffs do not wait for it.
     func rows() -> ChatRows {

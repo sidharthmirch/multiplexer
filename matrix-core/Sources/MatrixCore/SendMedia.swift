@@ -44,7 +44,7 @@ extension MatrixAccount {
         case .file:
             kind = .file(fileInfo: FileInfo(mimetype: attachment.mimetype, size: UInt64(attachment.size), thumbnailInfo: nil, thumbnailSource: nil))
         }
-        let before = Set(live.items.messages().map(\.id))
+        let before = Set(live.items.unsent())
         try await live.timeline.sendAttachment(params: params, attachment: kind).join()
         if !keepDraft {
             try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)
@@ -52,7 +52,7 @@ extension MatrixAccount {
         // its local echo reaches the timeline on the sdk's own task, a moment after.
         let start = Date()
         repeat {
-            if let echo = live.items.messages().last(where: { $0.isOwn && $0.sendState != .sent && !before.contains($0.id) }) { return echo.id }
+            if let echo = live.items.unsent().last(where: { !before.contains($0) }) { return echo }
             try await Task.sleep(nanoseconds: 20_000_000)
         } while Date().timeIntervalSince(start) < 1
         return nil
