@@ -374,3 +374,12 @@ test.each(['openInboxes', 'editNumber'])('%s does not show an earlier scope prob
   app.act(open);
   expect(app.read('scopeProblem')).toBe('');
 });
+
+test('the filter sheet opens without an earlier failed label delete', () => {
+  const app = contract();
+  app.act('deleteLabel');
+  app.fail('labelDeleted');
+  expect(app.read('labelDeleteError')).not.toBe('');
+  app.act('openInboxes');
+  expect(app.read('labelDeleteError')).toBe('');
+});

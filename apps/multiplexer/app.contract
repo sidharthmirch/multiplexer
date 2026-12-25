@@ -1562,6 +1562,8 @@ component Multiplexer
     // an earlier choice's problem is not this visit's; one still on its way keeps its answer.
     if not pending(scopeChanged)
       scopeChanged = none
+    if not pending(labelDeleted)
+      labelDeleted = none
     nav = push(nav, path("inboxes"))
   action changeScope(kind: string, id: string, field: string, value: string)
     send scopeChanged = setScope(kind, id, field, value)
