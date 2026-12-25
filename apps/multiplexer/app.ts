@@ -17,11 +17,8 @@ type Card = { url: string; title: string; image: string; width: number; height: 
 const noCard: Card = { url: '', title: '', image: '', width: 0, height: 0, state: '' };
 import { appearance } from './appearance.ts';
 import { updatePush } from './push-registration.ts';
-import { DesktopNotifications, DesktopNotificationDelivery } from './desktop-notifications.ts';
+import { desktopNotices, sendDesktopNotices, type DesktopSeen } from './desktop-notifications.ts';
 import { stageDroppedFiles } from './desktop-files.ts';
-const desktopNotifications = new DesktopNotifications();
-const desktopDelivery = new DesktopNotificationDelivery();
-let desktopRevision = 0;
 
 // app.json’s app.id: change the two together.
 export const appId = 'com.ramimaalouf.multiplexer';
@@ -546,12 +543,14 @@ const sources: Sources = {
     return native.call({ op: 'composerSurface' }) as Result<'composerSurface'>;
   },
   updateDesktop: async ([userId, desktop, permission, enabled, openRoom, visibility], _store, _storage, native): Promise<Result<'updateDesktop'>> => {
-    const revision = ++desktopRevision;
-    const generation = desktopDelivery.configure(desktop ? userId : '', enabled, permission === 'granted');
-    if (!desktop || !userId || !native?.available) {
-      desktopNotifications.update({ userId: '', rooms: [], openRoom: '', foreground: false, visible: false,
-        notificationsEnabled: false, permissionGranted: false, now: 0 });
-      if (desktop && native?.available) await clearAppBadge({});
+    if (!desktop || !native?.available) return { unread: 0, notified: 0 };
+    // Swift knows which ask is the newest and what each room's notifications have seen
+    // (DesktopNotices.swift): this realm may last one call.
+    type Turn = { revision: number; delivery: number };
+    const turn = native.call({ op: 'desktopBegin', userId, enabled, granted: permission === 'granted' }) as Turn;
+    const now = () => native.call({ op: 'desktopTurn' }) as Turn;
+    if (!userId) {
+      await clearAppBadge({});
       return { unread: 0, notified: 0 };
     }
     native.watch('rooms');
@@ -559,13 +558,16 @@ const sources: Sources = {
     const snapshot = await native.later({ op: 'desktopRooms' }) as {
       rooms: Result<'loadRoomsByRecency'>['rooms']; unread: number; active: boolean; visible: boolean; now: number;
     };
-    if (revision !== desktopRevision) return { unread: 0, notified: 0 };
+    if (now().revision !== turn.revision) return { unread: 0, notified: 0 };
     await setAppBadge({ contents: snapshot.unread });
-    if (revision !== desktopRevision) return { unread: 0, notified: 0 };
-    const notices = desktopNotifications.update({ userId, rooms: snapshot.rooms, openRoom,
+    if (now().revision !== turn.revision) return { unread: 0, notified: 0 };
+    // seen only now: an ask let go above leaves its messages to the newer one.
+    const seen = native.call({ op: 'desktopSeen', userId, now: snapshot.now,
+      rooms: snapshot.rooms.map(r => ({ id: r.id, time: r.lastTime, mentions: r.mentions })) }) as DesktopSeen;
+    const notices = desktopNotices({ userId, rooms: snapshot.rooms, openRoom,
       foreground: snapshot.active, visible: snapshot.visible && visibility === 'visible',
-      notificationsEnabled: enabled, permissionGranted: permission === 'granted', now: snapshot.now });
-    const notified = await desktopDelivery.send(notices, generation, showNotification);
+      notificationsEnabled: enabled, permissionGranted: permission === 'granted' }, seen);
+    const notified = await sendDesktopNotices(notices, () => now().delivery === turn.delivery, showNotification);
     return { unread: snapshot.unread, notified };
   },
   loadAppearance: ([color]) => appearance(color),

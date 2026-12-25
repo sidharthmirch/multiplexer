@@ -353,7 +353,7 @@ test('a cold chat shows its disk snapshot before a delayed or failing session re
 test('only the inbox and requests watch room pictures', async () => {
   const watches: string[] = [];
   const native = {
-    available: true, watch: (topic: string) => watches.push(topic),
+    available: true, watch: (topic: string) => watches.push(topic), call: () => ({ revision: 1, delivery: 1, startup: true, rooms: [] }),
     later: async () => ({ rooms: [], pinned: [], networks: [], communities: [], unread: 0, requests: [], labels: [] }),
   } as never;
   const args = [{} as never, {} as never, native] as const;

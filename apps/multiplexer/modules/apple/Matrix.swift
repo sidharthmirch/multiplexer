@@ -133,14 +133,23 @@ final class Matrix: ExactModule {
             defer { signOutPending() }
             let current = try stored()?.session
             return ["userId": current?.session.userId ?? "", "store": current?.store ?? ""]
+        case "desktopBegin":
+            return desktopNotices.begin(userId: request["userId"] as? String ?? "", enabled: request["enabled"] as? Bool ?? false,
+                                        granted: request["granted"] as? Bool ?? false)
+        case "desktopTurn":
+            return desktopNotices.current
+        case "desktopSeen":
+            return desktopNotices.see(userId: request["userId"] as? String ?? "", now: (request["now"] as? NSNumber)?.doubleValue ?? 0,
+                                      rooms: request["rooms"] as? [[String: Any]] ?? [])
         case "keptLinkPreviews":
             // a kept copy of a chat shows its links' cards at once: the kept previews, read now.
             return ["items": ((request["known"] as? [String]) ?? []).compactMap { Self.keptLinkPreview(Self.linkPreviewName($0), in: media) }]
-        default: throw ExactNativeRefusal("matrix answers composerSurface, session and keptLinkPreviews")
+        default: throw ExactNativeRefusal("matrix answers composerSurface, session, desktopBegin, desktopTurn, desktopSeen and keptLinkPreviews")
         }
     }
 
     private let pushQueue = PushQueue()
+    private let desktopNotices = DesktopNotices()
     @MainActor private lazy var warming = ThreadWarming()
 
     override func later(_ request: [String: Any], reply: ExactReply) {

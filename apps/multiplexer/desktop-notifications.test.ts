@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { DesktopNotifications, DesktopNotificationDelivery, type DesktopNotificationRoom, type DesktopNotificationSnapshot } from './desktop-notifications.ts';
+import { expect, mock, test } from 'bun:test';
+import { desktopNotices, sendDesktopNotices, type DesktopNotification, type DesktopSeen, type DesktopNotificationRoom, type DesktopNotificationSnapshot } from './desktop-notifications.ts';
 
 const now = 1_800_000_000_000;
 const room = (changes: Partial<DesktopNotificationRoom> = {}): DesktopNotificationRoom => ({
@@ -7,13 +7,46 @@ const room = (changes: Partial<DesktopNotificationRoom> = {}): DesktopNotificati
   lastSender: 'Alex', lastIsOwn: false, lastTime: now - 1000, unread: 4,
   inboxHidden: false, listed: true, muted: false, mentions: 0, merge: '', open: '!a:example.org', mergeRooms: [], ...changes,
 });
-const snapshot = (rooms: DesktopNotificationRoom[], changes: Partial<DesktopNotificationSnapshot> = {}): DesktopNotificationSnapshot => ({
+type Snapshot = DesktopNotificationSnapshot & { now: number };
+const snapshot = (rooms: DesktopNotificationRoom[], changes: Partial<Snapshot> = {}): Snapshot => ({
   userId: '@me:example.org', rooms, openRoom: '', foreground: true, visible: true,
   notificationsEnabled: true, permissionGranted: true, now, ...changes,
 });
 const incoming = (changes: Partial<DesktopNotificationRoom> = {}) => room({ lastTime: now + 100, lastMessage: 'hello', ...changes });
+// stands in for DesktopNotices.swift, which scripts/desktop-notices.test.ts runs.
+const nativeMarks = () => {
+  let user = '', settings = '', revision = 0, delivery = 0, started = 0;
+  const marks = new Map<string, { time: number; mentions: number }>();
+  return {
+    begin(userId: string, enabled: boolean, granted: boolean) {
+      revision++;
+      const next = JSON.stringify([userId, enabled, granted]);
+      if (next !== settings) { settings = next; delivery++; }
+      if (!userId) { user = ''; marks.clear(); }
+      return this.current();
+    },
+    current: () => ({ revision, delivery }),
+    see(userId: string, now: number, rooms: { id: string; time: number; mentions: number }[]): DesktopSeen {
+      const startup = userId !== user;
+      if (startup) { user = userId; started = now; marks.clear(); }
+      return { startup, rooms: rooms.map((r) => {
+        const previous = marks.get(r.id) ?? { time: 0, mentions: 0 };
+        marks.set(r.id, { time: Math.max(previous.time, r.time), mentions: r.mentions });
+        return { time: Math.max(started, previous.time), mentions: previous.mentions };
+      }) };
+    },
+  };
+};
+class Policy {
+  private marks = nativeMarks();
+  update(s: Snapshot): DesktopNotification[] {
+    this.marks.begin(s.userId, s.notificationsEnabled, s.permissionGranted);
+    if (!s.userId) return [];
+    return desktopNotices(s, this.marks.see(s.userId, s.now, s.rooms.map((r) => ({ id: r.id, time: r.lastTime, mentions: r.mentions }))));
+  }
+}
 const baseline = (rooms = [room()]) => {
-  const policy = new DesktopNotifications();
+  const policy = new Policy();
   expect(policy.update(snapshot(rooms))).toEqual([]);
   return policy;
 };
@@ -169,33 +202,90 @@ test('merged notification eligibility respects the originating room mute and rea
     { ...merged, lastTime: now + 300 }]))).toEqual([]);
 });
 
-test('an ordinary refresh cannot abandon an in-flight batch', async () => {
-  const delivery = new DesktopNotificationDelivery();
-  const generation = delivery.configure('@me', true, true);
-  const notices = baseline([]).update(snapshot([incoming(), incoming({ id: '!b', open: '!b' })]));
-  const shown: string[] = [];
-  const delivered = await delivery.send(notices, generation, async (notice) => {
-    shown.push(notice.data);
-    await Promise.resolve();
-    delivery.configure('@me', true, true);
-  });
-  expect(delivered).toBe(2);
-  expect(shown).toEqual(['!a:example.org', '!b']);
+// updateDesktop as the app asks it, each ask in a JS realm of its own over one native module.
+const shown: { data: string }[] = [], badges: number[] = [];
+let onShow = async () => {};
+mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
+mock.module('@exact/notifications', () => ({
+  clearAppBadge: async () => { badges.push(0); }, closeNotification: async () => {}, notificationStatus: async () => ({}),
+  setAppBadge: async ({ contents }: { contents: number }) => { badges.push(contents); },
+  showNotification: async (notice: { data: string }) => { shown.push(notice); await onShow(); },
+}));
+const mac = () => {
+  shown.length = badges.length = 0;
+  onShow = async () => {};
+  const marks = nativeMarks();
+  const app = { rooms: [room()], reads: 0, read: async (rooms: DesktopNotificationRoom[]) => rooms };
+  const native = {
+    available: true, watch: () => {},
+    call: (r: { op: string; userId: string; enabled: boolean; granted: boolean; now: number; rooms: { id: string; time: number; mentions: number }[] }) =>
+      r.op === 'desktopBegin' ? marks.begin(r.userId, r.enabled, r.granted)
+        : r.op === 'desktopSeen' ? marks.see(r.userId, r.now, r.rooms) : marks.current(),
+    later: async () => { app.reads++; return { rooms: await app.read(app.rooms), unread: 4, active: true, visible: true, now }; },
+  };
+  const ask = async (userId = '@me', enabled = true, permission = 'granted') => {
+    const { answer } = await import(`./app.ts?realm=${crypto.randomUUID()}`) as typeof import('./app.ts');
+    return answer('updateDesktop', [userId, true, permission, enabled, '', 'visible'], {} as never, {} as never, native as never);
+  };
+  return Object.assign(app, { ask });
+};
+
+test('fresh JS realms notify of a new message once, and never of what was there at startup', async () => {
+  const app = mac();
+  expect(await app.ask()).toEqual({ unread: 4, notified: 0 });
+  app.rooms = [incoming()];
+  expect(await app.ask()).toEqual({ unread: 4, notified: 1 });
+  expect(await app.ask()).toEqual({ unread: 4, notified: 0 });
+  expect(shown).toHaveLength(1);
+  // signing out forgets the account: the next sign-in is a silent start again.
+  expect(await app.ask('')).toEqual({ unread: 0, notified: 0 });
+  expect(badges.at(-1)).toBe(0);
+  app.rooms = [incoming({ lastTime: now + 900 })];
+  expect((await app.ask()).notified).toBe(0);
 });
 
-const changes: Parameters<DesktopNotificationDelivery['configure']>[] = [
-  ['@other', true, true], ['@me', false, true], ['@me', true, false],
-];
-for (const change of changes) {
-  test(`account or permission changes cancel pending deliveries: ${JSON.stringify(change)}`, async () => {
-    const delivery = new DesktopNotificationDelivery();
-    const generation = delivery.configure('@me', true, true);
-    const notices = baseline([]).update(snapshot([incoming(), incoming({ id: '!b', open: '!b' })]));
-    expect(await delivery.send(notices, generation, async () => {
-      delivery.configure(...change);
-    })).toBe(1);
+test('an ask that a newer realm overtook leaves its messages and the badge to the newer', async () => {
+  const app = mac();
+  await app.ask();
+  let finish!: () => void;
+  const waiting = new Promise<void>((resolve) => { finish = resolve; });
+  app.rooms = [incoming()];
+  app.reads = 0;
+  app.read = async (rooms) => { await waiting; return rooms; };
+  const older = app.ask();
+  while (app.reads === 0) await Bun.sleep(0);
+  app.read = async (rooms) => rooms;
+  const newer = await app.ask();
+  finish();
+  expect(newer.notified).toBe(1);
+  expect(await older).toEqual({ unread: 0, notified: 0 });
+  expect(badges).toEqual([4, 4]);
+});
+
+test('an ordinary refresh cannot abandon an in-flight batch', async () => {
+  const app = mac();
+  await app.ask();
+  app.rooms = [incoming(), incoming({ id: '!b', open: '!b' })];
+  onShow = async () => { onShow = async () => {}; await app.ask(); };
+  expect((await app.ask()).notified).toBe(2);
+  expect(shown.map((n) => n.data)).toEqual(['!a:example.org', '!b']);
+});
+
+for (const change of [['@other'], ['@me', false], ['@me', true, 'denied'], ['']] as [string, boolean?, string?][]) {
+  test(`account or permission changes in another realm cancel pending deliveries: ${JSON.stringify(change)}`, async () => {
+    const app = mac();
+    await app.ask();
+    app.rooms = [incoming(), incoming({ id: '!b', open: '!b' })];
+    onShow = async () => { await app.ask(...change); };
+    expect((await app.ask()).notified).toBe(1);
+    expect(shown).toHaveLength(1);
   });
 }
+
+test('one notification that fails does not stop the next', async () => {
+  const notices = ['a', 'b'].map((data) => ({ title: '', body: '', tag: '', data }));
+  expect(await sendDesktopNotices(notices, () => true, async ({ data }) => { if (data === 'a') throw new Error('refused'); })).toBe(1);
+});
 
 test('channel notifications have no sender prefix or dangling colon', () => {
   expect(baseline().update(snapshot([incoming({ name: 'News', isDirect: false, lastSender: '' })]))[0])
