@@ -197,14 +197,20 @@ final class CommunitiesTests: XCTestCase {
         }
         XCTAssertTrue(partial?.rooms.contains(ids[0]) ?? false)
         XCTAssertFalse(Set(ids).isSubset(of: partial?.rooms ?? []))
-        // a stale merge with an unavailable later child fails after its earlier child succeeds.
+        // while the account's rooms load, a later child this device does not have yet fails after its
+        // earlier child succeeds, so the person hears that the chat was not added whole.
         let stale = ChatMerge(id: "partial-space-test", name: "Stale pair", rooms: [ids[1], "not-a-room"], defaultRoom: ids[1])
-        let currentMerges = await account.merges()
+        let currentMerges = await account.merges(), listed = account.listedRooms
         account.mergeStates.wrote([stale])
+        account.listedRooms = .max
         do {
             try await account.addToSpace(roomId: stale.chatId, spaceId: space)
-            XCTFail("an invalid later child should fail the addition")
+            XCTFail("a later child that is still loading should fail the addition")
         } catch {}
+        // once they are in, it is a room this account left: the chat no longer has it, so nothing is missing.
+        account.listedRooms = 0
+        try await account.addToSpace(roomId: stale.chatId, spaceId: space)
+        account.listedRooms = listed
         account.mergeStates.wrote(currentMerges)
         var afterFailure: Community?
         for _ in 0..<40 {

@@ -70,7 +70,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private var roomEntries: RoomListEntriesWithDynamicAdaptersResult?
     private var roomOrder: RoomEntries?
     /// How many rooms the server's list had when this sync started.
-    private var listedRooms = 0
+    var listedRooms = 0
     /// Starts the search backfill once the chats after the newest are in.
     private var backfillStart: Task<Void, Never>?
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
@@ -239,7 +239,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // a room the service has not ranked yet keeps the client's order, after the ranked ones.
         // a space groups rooms; it is not a chat.
         let known = client.rooms()
-        let loading = known.count < lock.withLock { listedRooms }
+        let loading = isLoading(known)
         let joined = known.filter { $0.membership() == .joined && !$0.isSpace() }.enumerated()
             .sorted { (rank[$0.element.id()] ?? Int.max, $0.offset) < (rank[$1.element.id()] ?? Int.max, $1.offset) }
             .map(\.element)
@@ -899,6 +899,9 @@ public final class MatrixAccount: @unchecked Sendable {
         if types.contains(Bookmarks.type) { notify(.bookmarks) }
         if !types.subtracting([Bookmarks.type]).isEmpty { notify(.rooms) }
     }
+
+    /// Whether rooms the server listed are still on their way to this device.
+    func isLoading(_ known: [Room]) -> Bool { known.count < lock.withLock { listedRooms } }
 
     /// The room list service's order of the rooms (the most recent activity first), once synced.
     func rankedRoomIds() -> [String] { lock.withLock { roomOrder }?.ids() ?? [] }

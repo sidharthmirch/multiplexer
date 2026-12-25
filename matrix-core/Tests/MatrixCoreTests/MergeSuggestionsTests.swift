@@ -5,8 +5,15 @@ import XCTest
 final class MergeSuggestionsTests: XCTestCase {
     func testMergeActionsSkipDepartedRoomsInStoredOrder() {
         let merge = ChatMerge(id: "m", name: "", rooms: ["!c", "!b", "!a"], defaultRoom: "!b")
-        XCTAssertEqual(merge.joinedRooms { $0 != "!b" }, ["!c", "!a"])
-        XCTAssertEqual(merge.joinedRooms { _ in false }, [])
+        XCTAssertEqual(merge.joinedRooms(loading: false) { $0 != "!b" }, ["!c", "!a"])
+        XCTAssertEqual(merge.joinedRooms(loading: false) { _ in false }, [])
+    }
+
+    func testMergeActionsKeepARoomThatIsStillLoading() {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["!c", "!b", "!a"], defaultRoom: "!b")
+        let known: (String) -> Bool? = { ["!c": true, "!a": false][$0] }
+        XCTAssertEqual(merge.joinedRooms(loading: true, known), ["!c", "!b"], "a left room stays out")
+        XCTAssertEqual(merge.joinedRooms(loading: false, known), ["!c"], "an unknown room was left before this device")
     }
 
     private func chat(_ id: String, _ network: String, _ phones: [String], last: UInt64 = 1, name: String = "Ana") -> RoomSummary {

@@ -20,8 +20,10 @@ public struct ChatMerge: Equatable, Sendable {
         self.alwaysReplyOnDefault = alwaysReplyOnDefault
     }
 
-    func joinedRooms(_ joined: (String) -> Bool) -> [String] {
-        rooms.filter(joined)
+    /// `joined` is nil for a room this device does not know: one still on its way while the account's
+    /// rooms load, else one this account left.
+    func joinedRooms(loading: Bool, _ joined: (String) -> Bool?) -> [String] {
+        rooms.filter { joined($0) ?? loading }
     }
 
     /// The list's id for the merged chat.
@@ -282,7 +284,9 @@ extension MatrixAccount {
         guard chatId.hasPrefix(MergeStore.prefix) else { return [chatId] }
         let key = String(chatId.dropFirst(MergeStore.prefix.count))
         guard let merge = await merges().first(where: { $0.id == key }) else { return [] }
-        return merge.joinedRooms { (try? client.getRoom(roomId: $0))?.membership() == .joined }
+        return merge.joinedRooms(loading: isLoading(client.rooms())) { id in
+            (try? client.getRoom(roomId: id)).map { $0.membership() == .joined }
+        }
     }
 
     /// Chats on two or more networks that share a phone number, from the rooms already loaded (after
