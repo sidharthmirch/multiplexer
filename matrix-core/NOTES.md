@@ -96,16 +96,6 @@ that does not make the full iOS network/media suite portable to Mac.
   app, so `SecItem` calls fail with `-34018` (`errSecMissingEntitlement`). The app's
   relaunch check covers the Keychain.
 
-## Threads
-
-- The app's first client gives the SDK its multi-threaded runtime (`multithreadedRuntime`,
-  `initPlatform`), once per process. Without it the SDK runs sync, requests, SQLite and the
-  search index on one thread. The notification extension never does this (its memory limit).
-- No log output is configured, so an SDK panic no longer prints to stderr either.
-- The SDK calls different listeners on different threads at once. Each subscription is fed by
-  one SDK task that waits for the listener to return, so one listener's diffs keep their order.
-  A listener's state still needs its lock: Swift reads it from other threads.
-
 ## Live updates
 
 - `MatrixAccount.onChange` reports `MatrixChange.rooms` (from the room list service's

@@ -54,7 +54,6 @@ final class ClientBuilder {
     }
 }
 final class MatrixAccount {
-    static let multithreadedRuntime = true
     enum Role { case app(searchIndexKey: String?), notifications }
     let client: Client
     init(client: Client, storeDirectory: URL) { self.client = client }
