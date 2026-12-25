@@ -17,13 +17,15 @@ test('sync retries install live observers once and sign-out drains a pending sta
     const fixture = join(directory, 'Fixture.swift');
     writeFileSync(fixture, `
 import Foundation
-enum MatrixCoreError: Error { case timedOut(String), listFailed }
+enum MatrixCoreError: Error { case timedOut(String), listFailed, loginEnded }
 enum RoomListServiceState { case initial, settingUp, recovering, running, error, terminated }
 protocol RoomListServiceStateListener {}
 enum SyncServiceState { case idle, running, terminated, error, offline }
 protocol SyncServiceStateObserver: AnyObject { func onUpdate(state: SyncServiceState) }
 // the sdk's handle ends its listener when it is let go, too.
 final class TaskHandle { let end: () -> Void; init(_ end: @escaping () -> Void) { self.end = end }; func cancel() { end() }; deinit { end() } }
+protocol ClientDelegate {}
+typealias BackgroundTaskFailureReason = String
 ${keeper}
 ${section('private func poll(', '/// The room list in the room list service')}
 enum Filter { case any(filters: [Filter]), joined, invite }
@@ -179,6 +181,29 @@ final class MatrixAccount: @unchecked Sendable {
         try await poll(timeout: 4, what: "the sync once the server is back") { service.starts == 3 }
         try await offline.client.waitForSendQueueStarts(2)
         try await offline.signOut()
+        // a login the server ended is asked once, also when its first sync never comes: neither the error that
+        // comes with it, before or after the news, nor the list's own retry starts a sync again.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for outcome in [Outcome.ready, .timeout] { for errorFirst in [true, false] { group.addTask {
+                let revoked = MatrixAccount(), service = SyncService(outcome)
+                revoked.client.services = [service]
+                let start = Task { try await revoked.startSync(timeout: 0.5) }
+                for await _ in service.started.stream { break }
+                if outcome == .ready { try await start.value }
+                if errorFirst { service.fail() }
+                await revoked.stopSync()
+                if !errorFirst { service.fail() }
+                try await Task.sleep(nanoseconds: 1_500_000_000)
+                precondition(service.starts == 1 && service.stops >= 1, "an ended login was asked again")
+                if outcome == .timeout {
+                    do { try await start.value; fatalError() } catch MatrixCoreError.timedOut {}
+                    do { try await revoked.startSync(timeout: 0.5); fatalError() } catch MatrixCoreError.loginEnded {}
+                } else { try await revoked.startSync(timeout: 0.5) }
+                precondition(revoked.client.attempts == 1, "an ended login opened another sync")
+                try await revoked.signOut()
+            } } }
+            try await group.waitForAll()
+        }
         let account = MatrixAccount(), pending = SyncService(.timeout)
         account.client.services = [pending]
         let start = Task { try await account.startSync(timeout: 5) }

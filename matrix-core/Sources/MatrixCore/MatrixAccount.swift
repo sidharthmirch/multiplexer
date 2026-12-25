@@ -51,9 +51,14 @@ public final class MatrixAccount: @unchecked Sendable {
     let receiptWatch = PreviewReceiptWatch()
     private var signingOut = false
     private var syncService: SyncService?
+    /// The same service from before its first sync ends, which a revoked login never reaches.
+    private weak var openedSync: SyncService?
     private var syncKeeper: SyncKeeper?
     /// Listens for the server's return, kept as long as the sync.
     private var syncConnection: TaskHandle?
+    /// Listens for the server ending this login.
+    private var loginWatch: TaskHandle?
+    private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
     private var syncStart: Task<Void, Error>?
@@ -81,6 +86,9 @@ public final class MatrixAccount: @unchecked Sendable {
         deliveries = Deliveries(file: storeDirectory.appendingPathComponent("delivered-messages.json"))
         // a photo or file on its way tells how much of it is uploaded (`Message.uploadProgress`).
         client.enableSendQueueUploadProgress(enable: true)
+        loginWatch = try? client.setDelegate(delegate: LoginEnded { [weak self] in
+            Task { await self?.stopSync() }
+        })
     }
 
     deinit {
@@ -769,6 +777,7 @@ public final class MatrixAccount: @unchecked Sendable {
         let start: Task<Void, Error> = try lock.withLock {
             guard !signingOut else { throw CancellationError() }
             if let started = syncStart { return started }
+            guard !loginEnded else { throw MatrixCoreError.loginEnded }
             let task = Task { try await self.openSync(timeout: timeout) }
             syncStart = task
             return task
@@ -786,9 +795,10 @@ public final class MatrixAccount: @unchecked Sendable {
         try Task.checkCancellation()
         let service = try await client.syncService().finish()
         let keeper = SyncKeeper()
+        lock.withLock { (openedSync, syncKeeper) = (service, keeper) }
         keeper.start(service)
         do {
-            try await installSync(service, keeper, timeout: timeout)
+            try await installSync(service, timeout: timeout)
         } catch {
             // Keep the shared start pending until the failed service has stopped.
             await keeper.stop()
@@ -797,7 +807,17 @@ public final class MatrixAccount: @unchecked Sendable {
         }
     }
 
-    private func installSync(_ service: SyncService, _ keeper: SyncKeeper, timeout: TimeInterval) async throws {
+    /// The server ended this login: neither the keeper nor a later start may ask it again.
+    func stopSync() async {
+        let (service, keeper) = lock.withLock {
+            loginEnded = true
+            return (openedSync, syncKeeper)
+        }
+        await keeper?.stop()
+        await service?.stop()
+    }
+
+    private func installSync(_ service: SyncService, timeout: TimeInterval) async throws {
         try Task.checkCancellation()
         // a lost connection stops each chat's send queue, and messages left by an earlier launch wait
         // for theirs: they go once the server answers.
@@ -822,7 +842,6 @@ public final class MatrixAccount: @unchecked Sendable {
         try lock.withLock {
             guard !signingOut else { throw CancellationError() }
             syncService = service
-            syncKeeper = keeper
             syncConnection = connection
             roomEntries = entries
             roomOrder = order
@@ -888,6 +907,16 @@ private final class RoomListState: RoomListServiceStateListener, @unchecked Send
         case .initial, .error, .terminated: return false
         }
     }
+}
+
+/// Tells when the server no longer knows this login (another device or the server signed it out).
+private final class LoginEnded: ClientDelegate, Sendable {
+    private let ended: @Sendable () -> Void
+
+    init(_ ended: @escaping @Sendable () -> Void) { self.ended = ended }
+
+    func didReceiveAuthError(isSoftLogout: Bool) { ended() }
+    func onBackgroundTaskErrorReport(taskName: String, error: BackgroundTaskFailureReason) {}
 }
 
 /// The room list in the room list service's order, kept current by applying its diffs.
