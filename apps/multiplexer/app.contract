@@ -582,6 +582,7 @@ component Multiplexer
   mutation resetEmojis as shape Reply refreshes frequentEmojis
   mutation markedRead as shape Reply
   mutation keptDraft as shape Reply
+  mutation keptCaption as shape Reply queue
   derive canSignIn = server.trim() != "" and user.trim() != "" and password != "" and not pending(signedIn)
   derive refusal = match signedIn { case some(r) => r.ok ? "" : r.error, case none => "" }
   // Keep the controls while a new choice loads, but only show rows or an empty state
@@ -1620,7 +1621,11 @@ component Multiplexer
       if source.text == "" and source.attachments.length == 0 and (source.replyTo == "" or source.replyTo == mediaReply)
         let answers = queued == 0 ? mediaReply : source.replyTo
         composers = withComposer(composers, Composer(source, text=mediaText, replyTo=answers, attachments=mediaAttachments.slice(queued)))
-        unsaved = mediaRoom
+        // Another chat owns the draft timer now, even if its first keystroke is still to come.
+        if mediaRoom == openRoom
+          unsaved = mediaRoom
+        else
+          send keptCaption = saveDraft(mediaRoom, mediaText, answers)
         sendViaProblem = "What didn’t go is back in the message field. Check it before trying again."
       else
         let whole = queued == 0

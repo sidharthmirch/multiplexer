@@ -64,6 +64,24 @@ test('photos and a caption that did not go wait under a new draft, on disk, and 
   }
 });
 
+test('a late photo failure saves its caption without taking the other chat’s draft timer', () => {
+  const app = launch();
+  app.write({ text: 'Caption', attachments: [a] });
+  app.act('post');
+  app.act('keepDraftNow');
+  app.answer('keptDraft', { ok: true });
+  app.set({ openRoom: '!b' });
+  app.act('editDraft', 'Just typed');
+  app.fail('sentMedia');
+  app.pass(10);
+  expect(app.read('unsaved')).toBe('!b');
+  app.act('editDraft', 'Just typed more');
+  app.act('keepDraftNow');
+  expect(app.sends.filter(s => s.source === 'saveDraft').map(s => s.args)).toEqual([
+    ['!a', '', ''], ['!a', 'Caption', ''], ['!b', 'Just typed more', ''],
+  ]);
+});
+
 test('two failed sends come back one at a time, oldest first, each to its own chat', () => {
   const app = launch();
   for (const [text, item] of [['First', a], ['Second', b]] as const) {
