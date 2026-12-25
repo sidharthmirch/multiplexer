@@ -76,3 +76,37 @@ ${lateSaves}
 }
 `);
 }, 60_000);
+
+test('mx keeps its first sign-in, then saves a token only over that session', () => {
+  const main = read('cli/Sources/mx/main.swift');
+  run(`${keychain()}
+struct Failure: Error { init(_ text: String) {} }
+let usage = ""
+enum SearchIndex { static func newKey() -> String { "key" } }
+enum Place {
+    static let keychain = SessionKeychain()
+    static func store(_ name: String) -> URL { URL(fileURLWithPath: "/nonexistent/" + name) }
+}
+struct MatrixAccount {
+    static func signIn(homeserver: String, user: String, password: String, deviceName: String, storeDirectory: URL,
+                       searchIndexKey: String, sessionStorage: SessionStorage) async throws -> MatrixAccount {
+        let account = MatrixAccount()
+        // the sdk saves while it signs in, before anything is kept.
+        sessionStorage.save(try account.savedSession())
+        return account
+    }
+    func savedSession() throws -> SavedSession { SavedSession(userId: "@a", deviceId: "A", accessToken: "signed-in") }
+    func signOut() async throws {}
+}
+${block(main, 'let sessionStorage = SessionStorage(', '})')}
+${block(main, 'func login(', '}')}
+@main struct Check {
+    static func main() async throws {
+        try await login(["@a:example.invalid", "--password-stdin"])
+        let item = Place.keychain, storage = sessionStorage
+        precondition(item.value?.session.accessToken == "signed-in", "a first sign-in kept nothing")
+${lateSaves}
+    }
+}
+`, 'password\n');
+}, 60_000);

@@ -41,9 +41,7 @@ enum Place {
 
 /// the session as the sdk keeps it: a refreshed token replaces the one in the Keychain item.
 let sessionStorage = SessionStorage(load: { try? Place.keychain.read()?.session }, save: { session in
-    guard var stored = try? Place.keychain.read() else { return }
-    stored.session = session
-    try? Place.keychain.write(stored)
+    _ = try? Place.keychain.save(session)
 })
 
 func signedIn() async throws -> (MatrixAccount, StoredSession) {
