@@ -359,3 +359,18 @@ test('an Unmerge that is refused or fails says so, each time', () => {
   expect(alerts()).toBe(2);
   expect(app.calls.filter(c => c[0] === 'haptic').map(c => c[1])).toEqual(['error', 'error', 'success']);
 });
+
+test.each(['openInboxes', 'editNumber'])('%s does not show an earlier scope problem, nor drop a choice on its way', (open) => {
+  const app = contract({ openRoom: '!a', openHasCustomNumberName: false, openNumberLabel: '' });
+  app.act('changeScope', 'number', '!a', 'mute', 'muted');
+  app.fail('scopeChanged');
+  expect(app.read('scopeProblem')).not.toBe('');
+  app.act(open);
+  expect(app.read('scopeProblem')).toBe('');
+  app.act('changeScope', 'number', '!a', 'mute', 'muted');
+  app.act(open);
+  app.answer('scopeChanged', { problem: 'Not all chats changed.' });
+  expect(app.read('scopeProblem')).toBe('Not all chats changed.');
+  app.act(open);
+  expect(app.read('scopeProblem')).toBe('');
+});

@@ -167,6 +167,8 @@ members Multiplexer
   action editNumber
     customDraft = openHasCustomNumberName ? openNumberLabel : ""
     infoAsked = false
+    if not pending(scopeChanged)
+      scopeChanged = none
     nav = push(nav, path("numberName", openRoom))
   action customize
     customDraft = infoShown.customName
