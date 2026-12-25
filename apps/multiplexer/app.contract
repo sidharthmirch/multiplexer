@@ -785,6 +785,9 @@ component Multiplexer
   // so an app that ends under the alert tells it again.
   task editTurnedDown when thread.refusedEdit.message != "" and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
     after(300, tellRefusedEdit)
+  // the edit could not leave the queue, and holds what waits behind it: the chat tells it again.
+  task withdrawFailed when failed(withdrawnEdit)
+    after(1000, forgetWithdrawal)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
   task readUnsent when session.userId != "" and keptUnsent.owner == session.userId and not pending(keptUnsent) and unsentOwner != session.userId
@@ -1555,6 +1558,8 @@ component Multiplexer
     if refusedEditMessage != "" and refusedEditVisit == roomVisit
       send withdrawnEdit = withdrawEdit(openRoom, refusedEditMessage)
     refusedEditMessage = ""
+  action forgetWithdrawal
+    withdrawnEdit = none
   action cancelEdit
     editing = ""
     editText = ""
