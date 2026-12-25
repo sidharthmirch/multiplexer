@@ -96,7 +96,7 @@ enum FormattedText {
         static let lineEnds = regex(#" *\n *"#)
         static let emptyLines = regex(#"\n{3,}"#)
         static let codeMark = regex(#"\x{E000}([0-9]+)\x{E001}"#)
-        static let markdownDrops = regex(#"<[A-Za-z/!?]|(?m)^[ >]*\[[^\]\n]+\]:"#)
+        static let markdownDrops = regex(#"<[A-Za-z/!?]|(?m)^[ >]*(?:(?:[-*+]|[0-9]+[.)]) +)?\[[^\]\n]+\]:"#)
         static let tag = regex(#"<[^>]+>"#)
         static let entity = regex(#"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);"#)
 

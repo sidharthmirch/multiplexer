@@ -61,10 +61,14 @@ final class FormattedTextTests: XCTestCase {
     }
     // words Markdown would take for an html tag or a link's definition go as they were typed.
     func testTypedWordsMarkdownWouldDropAreFound() {
-        for text in ["Use <name> here", "Dear <Sid>,", "<!-- a --> b", "</b>", "hi\n[Ann]: yes"] {
+        for text in ["Use <name> here", "Dear <Sid>,", "<!-- a --> b", "</b>", "hi\n[Ann]: yes",
+                     "- [Ann]: yes", "* [Ann]: yes", "+ [Ann]: yes", "1. [Ann]: yes", "2) [Ann]: yes", "> - [Ann]: yes",
+                     "notes:\n  -  [Ann]: yes"] {
             XCTAssertTrue(FormattedText.losesWords(markdown: text), text)
         }
-        for text in ["", "I <3 you", "a < b and c > d", "x<5", "**bold**", "[a link](https://a.example)", "see [1]: ok"] {
+        for text in ["", "I <3 you", "a < b and c > d", "x<5", "**bold**", "[a link](https://a.example)", "see [1]: ok",
+                     "- [x] done", "- [a link](https://a.example): notes", "1. see [1]: ok", "-[1]: ok",
+                     "```\nlet a = [1: 2]\n- item\n```", "`[a]` - [b]: c"] {
             XCTAssertFalse(FormattedText.losesWords(markdown: text), text)
         }
     }
