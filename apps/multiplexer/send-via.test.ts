@@ -33,6 +33,8 @@ function deriveExpr(source: string, name: string): string {
 function toJsExpr(expr: string): string {
   return expr
     .replace(/match (\w+) \{ case some\(r\) => r\.ok, case none => false \}/g, '($1?.ok ?? false)')
+    .replace(/match (\w+) \{ case some\(r\) => r\.failed, case none => \[\] \}/g, '($1?.failed ?? [])')
+    .replace(/match (first\(.*?\)) \{ case some\(m\) => m\.network, case none => r\.network \}/g, '($1?.network ?? r.network)')
     .replace(/match (\w+) \{ case some\(r\) => r\.queued, case none => 0 \}/g, '($1?.queued ?? 0)')
     .replace('composer.attachments == sendViaAttachments', 'isDeepStrictEqual(composer.attachments, sendViaAttachments)')
     .replace(/\bnot\b/g, '!')
@@ -569,4 +571,40 @@ test('a toggle-only merge edit leaves the stored default alone until a tab is ch
     { op: 'editMerge', id: 'm', defaultRoom: '!sig', always: true },
     { op: 'editMerge', id: 'm', defaultRoom: '!open', always: true },
   ]);
+});
+
+test('a forward to a merged chat goes to the room its own Send uses, shown by that room\'s network', () => {
+  const room = (id: string, network: string, more = {}) =>
+    ({ id, name: id, avatar: '', initials: '', network, open: id, mergeAlways: false, mergeDefault: '', mergeRooms: [] as SendViaTab[], ...more });
+  const tabs = [{ id: '!wa', network: 'whatsapp', numberLabel: '' }, { id: '!sig', network: 'signal', numberLabel: '' }];
+  const rooms = [
+    room('merge:ana', 'whatsapp', { open: '!sig', mergeDefault: '!sig', mergeRooms: tabs }),
+    room('merge:ben', 'signal', { open: '!sig', mergeDefault: '!wa', mergeAlways: true, mergeRooms: tabs }),
+    room('!plain', 'telegram'),
+  ];
+  const sendsTo = appContract.match(/^fn sendsTo\(r: Room\): string = (.*)$/m)![1]!;
+  const expr = toJsExpr(deriveExpr(appContract, 'forwardChats')).replace(/ForwardChat\((.*)\)\)$/, (_, fields: string) =>
+    `({ ${fields.replace(/\b(id|name|avatar|initials|network|room)=/g, '$1: ')} }))`);
+  const forwardChats = new Function('roomList', 'first', `const sendsTo = r => ${toJsExpr(sendsTo)}; return ${expr}`)({ rooms }, (list: unknown[]) => list[0]) as { room: string; network: string }[];
+  expect(forwardChats.map(c => [c.room, c.network])).toEqual([['!sig', 'signal'], ['!wa', 'whatsapp'], ['!plain', 'telegram']]);
+
+  const calls: unknown[][] = [];
+  compileAction(appContract, 'sendForward', {
+    forwardChats, forwardTo: ['merge:ana', '!plain'], openRoom: '!open', sheetMessage: 'm1', nav: [], back: () => [],
+    observe: () => {}, haptic: () => {}, forwardMessage: (...args: unknown[]) => calls.push(args),
+  })();
+  expect(calls).toEqual([['!open', 'm1', ['!sig', '!plain']]]);
+});
+
+test('a forward that some chats refused names them', async () => {
+  const native = { later: async () => ({ ok: false, failed: ['!sig'] }) } as never;
+  const forwarded = await answer('forwardMessage', ['!open', 'm1', ['!sig', '!plain']] as never, {} as never, {} as never, native);
+  const modals: string[] = [];
+  const scope = {
+    forwarded, sendViaProblem: '', haptic: () => {}, showModal: (id: string) => modals.push(id),
+    forwardChats: [{ id: 'merge:ana', room: '!sig', name: 'Ana' }, { id: '!plain', room: '!plain', name: 'Ben' }],
+  };
+  compileAction(appContract, 'forwardRefused', scope)();
+  expect(scope.sendViaProblem).toBe('Couldn’t forward to Ana.');
+  expect(modals).toEqual(['send-via-refused']);
 });

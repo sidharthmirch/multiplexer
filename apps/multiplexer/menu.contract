@@ -8,6 +8,8 @@ use NetworkBadge, networkName from "./network.contract"
 // a chat the forward sheet offers.
 shape ForwardChat
   id: string
+  // the room the message goes to: a merged chat's own Send's.
+  room: string
   name: string
   avatar: string
   initials: string

@@ -3,18 +3,27 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-test('a new message goes after one that failed for now stopped the chat\'s send queue', () => {
-  const read = (name: string) => readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore', name + '.swift'), 'utf8');
-  /** One method of the account, from its signature to its closing brace. */
-  function method(file: string, signature: string): string {
-    const source = read(file), start = source.indexOf(signature);
-    if (start < 0) return '';
-    return source.slice(start, source.indexOf('\n    }\n', start) + 7);
-  }
+const read = (name: string) => readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore', name + '.swift'), 'utf8');
+/** One method of the account, from its signature to its closing brace. */
+function method(file: string, signature: string): string {
+  const source = read(file), start = source.indexOf(signature);
+  return start < 0 ? '' : source.slice(start, source.indexOf('\n    }\n', start) + 7);
+}
+/** Compiles the Swift program and runs it: a failed precondition fails the test. */
+function run(program: string) {
   const directory = mkdtempSync(join(tmpdir(), 'mux-send-queue-'));
   try {
-    const fixture = join(directory, 'Fixture.swift');
-    writeFileSync(fixture, `
+    const fixture = join(directory, 'Fixture.swift'), binary = join(directory, 'check');
+    writeFileSync(fixture, program);
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', fixture, '-o', binary]);
+    if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
+    const check = Bun.spawnSync([binary]);
+    expect(check.exitCode, check.stderr.toString()).toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
+test('a new message goes after one that failed for now stopped the chat\'s send queue', () => {
+  run(`
 import Foundation
 func typedContent(_ text: String) -> String { text }
 enum Kind { case text }
@@ -62,10 +71,26 @@ final class MatrixAccount {
     }
 }
 `);
-    const binary = join(directory, 'check');
-    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', fixture, '-o', binary]);
-    if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
-    const run = Bun.spawnSync([binary]);
-    expect(run.exitCode, run.stderr.toString()).toBe(0);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 60_000);
+
+test('a forward reaches every other chat when one refuses it, and says which', () => {
+  run(`
+import Foundation
+struct Refused: Error {}
+final class MatrixAccount {
+    var reached: [String] = []
+    func forward(roomId: String, messageId: String, to targetRoomId: String, timeout: TimeInterval = 30) async throws {
+        if targetRoomId == "!gone" { throw Refused() }
+        reached.append(targetRoomId)
+    }
+    ${method('MessageActions', 'public func forward(roomId: String, messageId: String, to targets')}
+}
+@main struct Check {
+    static func main() async throws {
+        let account = MatrixAccount()
+        let failed = try await account.forward(roomId: "!a", messageId: "m", to: ["!b", "!gone", "!c"])
+        precondition(account.reached == ["!b", "!c"] && failed == ["!gone"])
+    }
+}
+`);
 }, 60_000);

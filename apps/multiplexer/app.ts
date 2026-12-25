@@ -1182,8 +1182,8 @@ const sources: Sources = {
     return { ok: true };
   },
   forwardMessage: async ([roomId, messageId, to], _store, _storage, native): Promise<Result<'forwardMessage'>> => {
-    await native!.later({ op: 'forward', roomId, messageId, to });
-    return { ok: true };
+    const answer = (await native!.later({ op: 'forward', roomId, messageId, to })) as { ok: boolean; failed: string[] };
+    return { ok: answer.ok, failed: answer.failed };
   },
   // Settings' Encryption: the account's recovery (on, off, key: this iPhone needs the recovery
   // key), and the key entered to read older encrypted messages.

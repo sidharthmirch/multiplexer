@@ -249,6 +249,11 @@ shape SentMessage
 shape Reply
   ok: bool
 
+// a forward's answer: the rooms the message did not go to.
+shape ForwardReply
+  ok: bool
+  failed: string[]
+
 shape ScopeChange
   problem: string
 
@@ -334,6 +339,8 @@ fn loud(r: Room): bool = (r.unread > 0 or r.markedUnread) and not r.muted
 // the inbox's unread count counts it (matrixcore's isInInbox and isLoudlyUnread): in the inbox,
 // unread and not muted, or with a mention.
 fn inboxUnread(r: Room): bool = not r.inboxHidden and not r.archived and not r.lowPriority and (loud(r) or r.mentions > 0)
+// the room a message to this chat goes to: a merged chat's open room, or its default when that is always used.
+fn sendsTo(r: Room): string = r.mergeAlways and r.mergeDefault != "" ? r.mergeDefault : r.open
 // A label on any component includes the merged chat, even when its preferred room differs.
 fn hasLabel(r: Room, ids: string[]): bool = ids.includes(r.id) or r.mergeRooms.filter(m => ids.includes(m.id)).length > 0
 // the capsule's list: Archive, Low Priority, Reminders, or the inbox (not archived, not low priority).
@@ -514,7 +521,7 @@ component Multiplexer
   mutation copiedPhoto as shape Reply
   mutation edited as shape Reply
   mutation deletedMessage as shape Reply
-  mutation forwarded as shape Reply
+  mutation forwarded as shape ForwardReply
   mutation fetched as shape OpenedFile then shareFetched
   mutation resetEmojis as shape Reply refreshes frequentEmojis
   mutation markedRead as shape Reply
@@ -606,7 +613,8 @@ component Multiplexer
   derive heldMenuRoom = max(132, viewport.height - heldShown - 196)
   // the message a sheet over the chat acts on: the reaction sheet's or the forward sheet's.
   derive sheetMessage = top(nav).name == "reactions" or top(nav).name == "forward" ? top(nav).params.message : ""
-  derive forwardChats = roomList.rooms.map(r => ForwardChat(id=r.id, name=r.name, avatar=r.avatar, initials=r.initials, network=r.network))
+  derive forwardChats = roomList.rooms.map(r => ForwardChat(id=r.id, room=sendsTo(r), name=r.name, avatar=r.avatar, initials=r.initials,
+    network=(match first(r.mergeRooms.filter(m => m.id == sendsTo(r))) { case some(m) => m.network, case none => r.network })))
   derive forwardWhat = match first(thread.messages.filter(m => m.id == sheetMessage)) { case some(m) => messageLine(m), case none => "" }
   // the reaction sheet's grid: six emoji a row on a phone, more on a wide screen. It is made while
   // a message is held, so the sheet opens full.
@@ -699,6 +707,8 @@ component Multiplexer
     after(1, keepDraftNow)
   task sendViaRefused when sendViaLabel != "" and not sendViaBusy and (sendViaAttachments.length > 0 ? failed(sentViaMedia) : failed(sentVia))
     after(1, failSendVia)
+  task forwardFailed when failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false })
+    after(1, forwardRefused)
   task hideSendViaToast when sendViaToast != "" key=sendViaToastSerial
     after(2000, clearSendViaToast)
   members "./observe-members.contract"
@@ -1345,9 +1355,15 @@ component Multiplexer
   action sendForward
     if forwardTo.length > 0
       observe("message.forward.requested")
-      send forwarded = forwardMessage(openRoom, sheetMessage, forwardTo)
+      send forwarded = forwardMessage(openRoom, sheetMessage, forwardChats.filter(c => forwardTo.includes(c.id)).map(c => c.room))
       nav = back(nav)
       haptic("success")
+  action forwardRefused
+    let failed = match forwarded { case some(r) => r.failed, case none => [] }
+    let names = forwardChats.filter(c => failed.includes(c.room)).map(c => c.name)
+    sendViaProblem = names.length > 0 ? `Couldn’t forward to ${names.join(", ")}.` : "Couldn’t forward the message."
+    haptic("error")
+    showModal("send-via-refused")
   // Edit: the composer takes the message's text, under an "Editing" bar.
   action startEdit
     if composerReady

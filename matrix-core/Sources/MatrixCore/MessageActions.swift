@@ -47,6 +47,19 @@ extension MatrixAccount {
         _ = try await target.timeline.send(msg: content)
     }
 
+    /// Forwards a message to each of these chats, whatever happens to the others: the ones it did not go to.
+    public func forward(roomId: String, messageId: String, to targets: [String], timeout: TimeInterval = 30) async throws -> [String] {
+        var failed: [String] = []
+        for target in targets {
+            do {
+                try await forward(roomId: roomId, messageId: messageId, to: target, timeout: timeout)
+            } catch {
+                failed.append(target)
+            }
+        }
+        return failed
+    }
+
     /// A photo's, a video's or a file's original in `directory`, under the name its sender gave it,
     /// to share. Downloaded once; later calls return the same file.
     public func mediaFile(roomId: String, messageId: String, directory: URL, timeout: TimeInterval = 30) async throws -> URL {

@@ -504,7 +504,13 @@ final class Matrix: ExactModule {
                     try await account.toggleReaction(roomId: request["roomId"] as? String ?? "",
                                                      messageId: request["messageId"] as? String ?? "", key: request["key"] as? String ?? "")
                     reply.send(["ok": true])
-                case "edit", "deleteMessage", "forward", "resetEmojis":
+                case "forward":
+                    let account = try await signedIn()
+                    guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive forwards only as a test user") }
+                    let failed = try await account.forward(roomId: request["roomId"] as? String ?? "", messageId: request["messageId"] as? String ?? "",
+                                                           to: request["to"] as? [String] ?? [])
+                    reply.send(["ok": failed.isEmpty, "failed": failed])
+                case "edit", "deleteMessage", "resetEmojis":
                     // a held message's actions (MatrixCore's MessageActions.swift); a drive makes them
                     // only as a test user, as it reacts.
                     try await messageAction(request)
@@ -806,8 +812,7 @@ final class Matrix: ExactModule {
         return try account.userId.hasPrefix("@test")
     }
 
-    /// Edits or deletes your own message, forwards a message to other chats, or forgets the
-    /// frequent emojis. A drive does these, and reacts, only as a test user (`sendsReadReceipts`).
+    /// Edits or deletes your own message, or forgets the frequent emojis. A drive does these, and reacts, only as a test user (`sendsReadReceipts`).
     @MainActor private func messageAction(_ request: [String: Any]) async throws {
         let account = try await signedIn()
         guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's messages") }
@@ -815,8 +820,6 @@ final class Matrix: ExactModule {
         switch request["op"] as? String {
         case "edit": try await account.edit(roomId: roomId, messageId: messageId, text: request["text"] as? String ?? "")
         case "deleteMessage": try await account.delete(roomId: roomId, messageId: messageId)
-        case "forward":
-            for target in request["to"] as? [String] ?? [] { try await account.forward(roomId: roomId, messageId: messageId, to: target) }
         default: try await account.resetFrequentEmojis()
         }
     }
