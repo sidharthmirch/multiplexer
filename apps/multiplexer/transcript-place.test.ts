@@ -80,3 +80,41 @@ test('a chat is not marked read before its "New" line is known', () => {
   app.pass(1000);
   expect(app.sends).toMatchObject([{ mutation: 'markedRead', args: ['!a'] }]);
 });
+
+// the reader rests at the top of m21..m40 when m1..m20 land above.
+function landed(more: Record<string, unknown> = {}) {
+  const app = contract(screen({ atStart: true, messages: rows(1, 40) }, { roomVisit: 'v/!a', olderFirst: 'm21', olderAsked: 'v/!a', newLineRoom: '!a', ...more }));
+  return { app, ids: () => (app.read('transcriptRows') as Row[]).map(m => m.id) };
+}
+
+test('older messages stay out of the transcript until the messages being read can keep their place', () => {
+  const y: Record<string, number> = { transcript: -62, 'row-~older': 100, 'row-m21': 140, 'row-m22': 200 };
+  const { app, ids } = landed({ frame: (id: string) => id in y ? { unavailable: false, y: y[id], height: 40 } : { unavailable: true } });
+  expect(ids().slice(0, 3)).toEqual(['~older', 'm21', 'm22']);
+  // the first message shown looks as it did: its day header goes only with the move.
+  expect((app.read('transcriptRows') as Row[])[1]).toMatchObject({ startsGroup: true });
+  app.act('keepPlace');
+  expect(ids().slice(0, 3)).toEqual(['~older', 'm1', 'm2']);
+  // m22 is 262 under the list's top before and after.
+  expect(scrolls(app)).toEqual([['scrollIntoView', 'transcript', 'm22', { offset: -262, behavior: 'instant' }]]);
+});
+
+test('older messages that land while a found message is highlighted wait for the highlight to end', () => {
+  const { app, ids } = landed({ jumpRoom: '!a', jumpedTo: 'm30' });
+  expect(ids()[1]).toBe('m21');
+  app.act('clearJump');
+  expect(ids()[1]).toBe('m21');
+  expect(app.read('olderFirst')).toBe('m21');
+});
+
+test('a message found among older messages that just landed shows, and stays when its highlight ends', () => {
+  const { app, ids } = landed({ jumpRoom: '!a', jumpedTo: 'm10' });
+  expect(ids()[1]).toBe('m1');
+  app.act('clearJump');
+  expect(ids()[1]).toBe('m1');
+});
+
+test('older messages show at once when the first message asked from is gone', () => {
+  const { ids } = landed({ olderFirst: 'gone' });
+  expect(ids()[1]).toBe('m1');
+});

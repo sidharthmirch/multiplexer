@@ -204,6 +204,8 @@ function envOf(s: SimState): Record<string, unknown> {
     olderEmpty: s.olderEmpty,
     firstKey: s.firstKey,
     catchingUp: '',
+    // no messages are drawn here, so none are left out.
+    olderHidden: 0,
   };
   // in this order: each may read the ones before it.
   for (const name of ['olderVisible', 'olderFailed', 'olderStalled', 'olderRetry', 'olderInJump', 'olderLanding', 'canLoadOlder', 'followEnd'] as const) {

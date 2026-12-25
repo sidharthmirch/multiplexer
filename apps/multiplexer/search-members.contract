@@ -154,5 +154,8 @@ members Multiplexer
     scrollIntoView("transcript", key, block="center")
   action clearJump
     jumpedTo = ""
+    // found among older messages that just landed: they show already, and stay where they are.
+    if olderLanding and olderHidden == 0
+      olderFirst = ""
   action clearMissed
     jumpMissed = ""

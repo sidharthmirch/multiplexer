@@ -36,6 +36,11 @@ members Multiplexer
   // from older messages landing until keepPlace: the transcript doesn't follow its end then, or a chat
   // resting there shows the older messages for a moment and scrolls back down past them.
   derive olderLanding = olderFirst != "" and olderAsked == roomVisit and firstKey != olderFirst
+  // how many of them the transcript leaves out until keepPlace, which shows and places them at once: a list
+  // at its top stays there, so they would push down the messages being read until then.
+  // a jump to one of them shows them.
+  derive olderRows = olderLanding ? max(0, thread.messages.map(m => m.presentationId).indexOf(olderFirst)) : 0
+  derive olderHidden = olderInJump and thread.messages.slice(0, olderRows).map(m => m.id).includes(jumpedTo) ? 0 : olderRows
   task keepLoading when canLoadOlder and olderVisible and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)
     after(250, loadOlder)
   task olderLanded when olderFirst != "" and olderAsked == roomVisit and threadShown and not pending(older) and not olderFailed and not olderInJump and firstKey != olderFirst
@@ -115,17 +120,24 @@ members Multiplexer
   action sawOlder(seen: bool)
     if seen != olderVisible
       olderVisit = seen ? roomVisit : ""
-  // with its top row in view the list stays at its top, so messages added there push down those
-  // being read: once scrolling stops, the first of them goes back to where it was, right under the line.
+  // once scrolling stops, the older messages show (olderHidden) with those being read where they were.
   action keepPlace
-    let line = frame("row-~older")
-    let list = frame("transcript")
-    if olderVisible and not olderInJump and not line.unavailable and line.y + line.height > list.y and thread.messages.map(m => m.presentationId).includes(olderFirst)
-      scrollIntoView("transcript", olderFirst, offset=list.y - line.y - line.height, behavior="instant")
+    if olderHidden > 0
+      holdPlace()
     olderEmpty = 0
     olderEmptyVisit = ""
     olderFirst = ""
     olderAsked = ""
+  // the first message being read can lose its day header and name to the older ones, so the one after it
+  // is what stays put. (above the list's top, a message needs no help: the list keeps its own place.)
+  action holdPlace
+    let list = frame("transcript")
+    let kept = thread.messages.slice(olderHidden, olderHidden + 2).filter(m => frame(`row-${m.id}`).y + frame(`row-${m.id}`).height > list.y and not frame(`row-${m.id}`).unavailable)
+    match kept.at(-1)
+      case some(m)
+        scrollIntoView("transcript", m.presentationId, offset=list.y - frame(`row-${m.id}`).y, behavior="instant")
+      case none
+        olderFirst = ""
   action noteOlderEmpty
     if not thread.atStart
       olderEmpty = olderEmptyVisit == roomVisit ? olderEmpty + 1 : 1

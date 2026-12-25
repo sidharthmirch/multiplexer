@@ -593,8 +593,10 @@ component Multiplexer
   derive transcriptTop = composerSurface.desktop ? 8 : ((viewport.accessibilityTextSize ? 178 : 162) + (openMerge == none ? 0 : 56))
   // the transcript's rows: a line above the oldest loaded message first (a spinner while older ones
   // load, then where the chat starts), as one more row of the list, so `reachstart` still sees the top.
-  derive transcriptRows = match thread.messages.at(0) {
-    case some(f) => [Message(f, id="~older", presentationId="~older")].concat(thread.messages).concat(showingDots ? [Message(f, id="~typing", presentationId="~typing", isOwn=false, endsRun=true)] : []),
+  derive transcriptRows = match thread.messages.at(olderHidden) {
+    case some(f) => [Message(f, id="~older", presentationId="~older")].concat(olderHidden > 0
+      ? [Message(f, startsGroup=true, showName=(thread.group and not f.isOwn and f.senderName != ""))].concat(thread.messages.slice(olderHidden + 1))
+      : thread.messages).concat(showingDots ? [Message(f, id="~typing", presentationId="~typing", isOwn=false, endsRun=true)] : []),
     case none => thread.messages }
   // the reactions a long press offers first, as Beeper does.
   derive quickReactions = ["❤️", "👍", "💯", "😂", "😔", "👀"]
@@ -2239,7 +2241,7 @@ component Multiplexer
                       column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="1px 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 8 : 1)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
-                          OlderLine(atStart=thread.atStart, failed=olderRetry, retry=retryOlder)
+                          OlderLine(atStart=(thread.atStart and olderHidden == 0), failed=olderRetry, retry=retryOlder)
                         else if m.id == "~typing"
                           TypingBubble(still=viewport.prefersReducedMotion)
                         else
