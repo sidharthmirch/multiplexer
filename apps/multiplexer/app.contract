@@ -401,6 +401,10 @@ component Multiplexer
   state editing = ""
   state editText = ""
   state editOld = ""
+  state editRoom = ""
+  state editMessageId = ""
+  state editOriginal = ""
+  state editRevision = ""
   // the message the delete alert asks about.
   state deleting = ""
   // the message whose photo or file is downloaded to share.
@@ -526,7 +530,7 @@ component Multiplexer
   mutation reacted as shape Reply refreshes frequentEmojis
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
   mutation copiedPhoto as shape Reply
-  mutation edited as shape Reply
+  mutation edited as shape Reply then forgetEdit
   mutation deletedMessage as shape Reply
   mutation forwarded as shape ForwardReply then forwardAnswered
   mutation fetched as shape OpenedFile then shareFetched
@@ -721,6 +725,8 @@ component Multiplexer
     after(1, keepDraftNow)
   task sendViaRefused when sendViaLabel != "" and not sendViaBusy and (sendViaAttachments.length > 0 ? failed(sentViaMedia) : failed(sentVia))
     after(1, failSendVia)
+  task editFailed when editRoom != "" and failed(edited)
+    after(1, editRefused)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
   // a refused answer stands until the next one, so the gate closes while that is on its way.
@@ -943,6 +949,7 @@ component Multiplexer
     menuOpen = false
     composers = []
     unsaved = ""
+    forgetEdit()
     mediaRoom = ""
     mediaText = ""
     mediaReply = ""
@@ -1030,7 +1037,7 @@ component Multiplexer
         dropProblem = "Could not attach these files."
   // as Messages does, Send clears the composer at once and scrolls to the end, even from far up.
   action post
-    if composerReady
+    if composerReady and (editing == "" or not pending(edited))
       if replyRoom != "" and editing == "" and composer.replyTo == ""
         if not sendViaBusy and replyVia != none
           sendVia(replyRoom, replyLabel)
@@ -1044,6 +1051,10 @@ component Multiplexer
         else
           if changed
             observe("message.edit.requested")
+            editRoom = openRoom
+            editMessageId = editing
+            editOriginal = editOld
+            editRevision = editText
             send edited = editMessage(openRoom, editing, editText.trim())
           editing = ""
           editText = ""
@@ -1427,6 +1438,20 @@ component Multiplexer
       focus("composer")
       // the caret at the text's end, ready to add to it (an offset past the end is clamped).
       setSelectionRange("composer", 1000000, 1000000)
+  action forgetEdit
+    editRoom = ""
+    editMessageId = ""
+    editOriginal = ""
+    editRevision = ""
+  action editRefused
+    if openRoom == editRoom and editing == ""
+      editing = editMessageId
+      editOld = editOriginal
+      editText = editRevision
+    forgetEdit()
+    sendViaProblem = "Couldn’t save your edit."
+    haptic("error")
+    showModal("send-via-refused")
   action cancelEdit
     editing = ""
     editText = ""
@@ -2657,7 +2682,7 @@ component Multiplexer
                       button appearance="none" press=post backgroundMaterial="glass" -exact-tint-color=appearance.tint
                         border-radius=16 -exact-press-opacity=1 width=32 height=32 retainFocus=true testId="send"
                         display="flex" align-items="center" justify-content="center"
-                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or holdingSentDraft or pending(sentMedia))))
+                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or holdingSentDraft or pending(sentMedia))))
                         aria-label=(editing != "" ? "Save Edit" : "Send")
                         image (editing != "" ? "symbol:checkmark" : "symbol:send") font-size="min(-exact-body, 16px)" color=appearance.onTint
                 // the voice slot: the voice button, Stop while recording, the draft's Send; each liquid glass.

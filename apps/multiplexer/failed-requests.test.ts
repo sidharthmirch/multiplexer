@@ -421,3 +421,40 @@ test('unpicking a chat with the merge name cleared takes the first chat still pi
   app.act('toggleMergePick', 'b');
   expect(app.read('mergeName')).toBe('');
 });
+
+function editingChat() {
+  const app = contract(chat({ held: 'm1', heldText: 'Original', thread: { messages: [] }, replyRoom: '', composerFocus: false }));
+  app.act('startEdit');
+  app.act('editDraft', ' Revised ');
+  app.act('post');
+  expect(app.sends.at(-1)).toMatchObject({ mutation: 'edited', args: ['!a', 'm1', 'Revised'] });
+  expect(app.read('editing')).toBe('');
+  return app;
+}
+
+test('a rejected edit restores the original and revised text and can be retried', () => {
+  const app = editingChat();
+  app.fail('edited');
+  app.pass(10);
+  expect([app.read('editing'), app.read('editOld'), app.read('editText')]).toEqual(['m1', 'Original', ' Revised ']);
+  expect(app.calls).toContainEqual(['showModal', 'send-via-refused']);
+  app.act('post');
+  app.answer('edited', { ok: true });
+  app.pass(10);
+  expect(app.read('editing')).toBe('');
+  expect(app.calls.filter(c => c[0] === 'showModal')).toHaveLength(1);
+});
+
+test('a late edit failure leaves another room or a newer edit alone', () => {
+  for (const switched of [true, false]) {
+    const app = editingChat();
+    if (switched) app.set({ openRoom: '!b' });
+    else {
+      app.set({ held: 'm2', heldText: 'Second' });
+      app.act('startEdit');
+    }
+    app.fail('edited');
+    app.pass(10);
+    expect([app.read('editing'), app.read('editText')]).toEqual(switched ? ['', ''] : ['m2', 'Second']);
+  }
+});
