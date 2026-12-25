@@ -44,6 +44,7 @@ final class MatrixAccount { let online: Bool; init(_ online: Bool) { self.online
     let directory: URL, media: URL, files: URL
     var available = true, conversationRevision = 0, typing: Int?, shownThumbnails = ["a": "b"]
     var indexedSearch: (task: Task<Void, Never>?, visit: Int)?
+    var searches: [String: (visit: Int, cancel: () -> Void)] = [:]
     var account: Task<MatrixAccount, Error>?
     init(online: Bool, root: URL) throws {
         self.online = online
@@ -64,7 +65,10 @@ ${member('Matrix.swift', '    @MainActor private func signOut()').replace('priva
         let root = URL(fileURLWithPath: CommandLine.arguments[1]), center = UNUserNotificationCenter.shared
         for online in [true, false] {
             let matrix = try Matrix(online: online, root: root)
+            var stopped = false
+            matrix.searches["people"] = (1, { stopped = true })
             try await matrix.signOut()
+            precondition(stopped && matrix.searches.isEmpty, "a signed-out account's search ran on")
             precondition(center.delivered.isEmpty, "a signed-out account's notifications stayed")
             precondition(center.badge == 0, "a signed-out account's unread count stayed on the icon")
             for folder in [matrix.directory, matrix.media, matrix.files] { precondition(!FileManager.default.fileExists(atPath: folder.path)) }
