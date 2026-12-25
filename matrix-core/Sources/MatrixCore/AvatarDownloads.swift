@@ -31,7 +31,8 @@ actor AvatarDownloads {
         if let date = retryAfter[file], date > Date() { throw URLError(.resourceUnavailable) }
         retryAfter[file] = nil
         // Synapse's default crop thumbnails stop at 96 pixels, too small for the inbox and Info.
-        guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, method: "scale", timeout: 5) else {
+        guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, method: "scale", timeout: 5),
+              let original = try PushAvatar.request(session: session, avatar: avatar, side: nil, timeout: 5) else {
             throw URLError(.badURL)
         }
         // A missing MXC applies to all sizes. Only the URL digest survives a relaunch.
@@ -41,7 +42,7 @@ actor AvatarDownloads {
             try? FileManager.default.removeItem(at: marker)
         }
         let task = Task {
-            try await download(request, to: file, marker: marker)
+            try await download(request, original: original, to: file, marker: marker)
             return file
         }
         downloads[file] = task
@@ -64,7 +65,7 @@ actor AvatarDownloads {
         return try await transport.data(for: request)
     }
 
-    private func download(_ request: URLRequest, to file: URL, marker: URL) async throws {
+    private func download(_ request: URLRequest, original: URLRequest?, to file: URL, marker: URL) async throws {
         for attempt in 0...2 {
             var minimum: TimeInterval = 0
             do {
@@ -73,10 +74,16 @@ actor AvatarDownloads {
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                 switch http.statusCode {
                 case 200:
-                    guard http.mimeType?.hasPrefix("image/") == true, !data.isEmpty else { throw URLError(.badServerResponse) }
+                    let type = http.mimeType ?? ""
+                    // The original keeps the type its uploader gave, which can be generic.
+                    guard type.hasPrefix("image/") || (original == nil && type == "application/octet-stream"), !data.isEmpty else { throw URLError(.badServerResponse) }
                     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try data.write(to: file, options: .atomic)
                     return
+                case 400, 413:
+                    // The server has no thumbnail of this picture: its format or size is not supported.
+                    guard let original else { throw URLError(.badServerResponse) }
+                    return try await download(original, original: nil, to: file, marker: marker)
                 case 404:
                     try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try Data().write(to: marker, options: .atomic)

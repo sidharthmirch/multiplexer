@@ -40,7 +40,8 @@ final class Server: URLProtocol, @unchecked Sendable {
         precondition(request.url!.host == "home.invalid" && request.value(forHTTPHeaderField: "Authorization") != nil)
         precondition(request.timeoutInterval == 5)
         // Synapse's default crop thumbnails stop at 96 pixels. Only scaled ones reach the size asked for.
-        precondition(request.url!.query!.contains("width=160&height=160&method=scale"))
+        let original = request.url!.path.contains("/media/download/")
+        precondition(original || request.url!.query!.contains("width=160&height=160&method=scale"))
         let count = Self.lock.withLock {
             Self.hits[id, default: 0] += 1
             if Self.hits[id] == 1 { Self.first[id] = Date() }
@@ -52,7 +53,8 @@ final class Server: URLProtocol, @unchecked Sendable {
             return
         }
         let status = id == "down" ? 503 : count == 1 ? Int(id) ?? 200 : 200
-        var headers = ["Content-Type": "image/jpeg"]
+        precondition(original == (id == "400" && count == 2))
+        var headers = ["Content-Type": original ? "application/octet-stream" : "image/jpeg"]
         if status == 429 { headers["Retry-After"] = "1" }
         if id == "429" && count == 2 { precondition(Self.lock.withLock { -Self.first[id]!.timeIntervalSinceNow >= 0.99 }) }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
@@ -116,14 +118,14 @@ final class MatrixAccount {
 
         let next = MatrixAccount(), directory = inbox.media
         await withTaskGroup(of: Void.self) { group in
-            for id in ["429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
+            for id in ["400", "429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
                 group.addTask {
                     let result = try? await next.avatarFile(roomId: id, directory: directory)
                     precondition((result == nil) == (id == "down" || id == "403"))
                 }
             }
         }
-        for id in ["429", "503", "timeout", "lost"] {
+        for id in ["400", "429", "503", "timeout", "lost"] {
             precondition(Server.lock.withLock { Server.hits[id] == 2 })
         }
         precondition(Server.lock.withLock { Server.hits["down"] == 3 && Server.hits["403"] == 1 })
