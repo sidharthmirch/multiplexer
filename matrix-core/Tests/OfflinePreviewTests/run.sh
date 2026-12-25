@@ -11,8 +11,9 @@ src="$here/../../Sources/MatrixCore"
 work="$here/../../.build/offline-preview"
 mkdir -p "$work"
 # one run at a time: a second one waits, so it cannot restage the sources mid-build.
+# not lockf(1), which takes an open descriptor only from macos 15. the lock outlives python, as fd 9 is the shell's.
 exec 9>"$work/lock"
-lockf 9
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 stage="$(mktemp -d "${TMPDIR:-/tmp}/preview-kind-offline.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
