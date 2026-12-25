@@ -383,3 +383,12 @@ test('the filter sheet opens without an earlier failed label delete', () => {
   app.act('openInboxes');
   expect(app.read('labelDeleteError')).toBe('');
 });
+
+test('Requests opens without an earlier refused answer', () => {
+  const app = contract();
+  app.act('declineRequest', '!r');
+  app.fail('requestAnswered');
+  expect(app.read('requestRefused')).not.toBe('');
+  app.act('openRequests', 'requests');
+  expect(app.read('requestRefused')).toBe('');
+});

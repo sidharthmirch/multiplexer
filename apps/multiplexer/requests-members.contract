@@ -16,6 +16,9 @@ members Multiplexer
 
   // the filter sheet's Requests row: the list of them, as Send Later's row opens its list.
   action openRequests(v: string)
+    // an earlier answer's refusal is not this visit's.
+    if not pending(requestAnswered)
+      requestAnswered = none
     nav = go(nav, path("requests"))
   action retryRequests
     refresh requestList
