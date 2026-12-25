@@ -230,13 +230,6 @@ final class Matrix: ExactModule {
                         for id in space.rooms { spaces[id, default: []].append(space.id) }
                     }
                     let settings = try? await account.scopeSettings()
-                    let hidden: Set<String>
-                    if let settings {
-                        let labels: [ChatLabel] = settings.usesLabels ? ((try? await account.labels()) ?? []) : []
-                        hidden = ScopeSettings.hiddenFromInbox(rooms, settings: settings, labels: labels, spaces: spaces)
-                    } else {
-                        hidden = []
-                    }
                     var connections: [[String: String]] = []
                     for issue in account.connectionIssues() {
                         for network in BridgeConnections.affectedChatNetworks(issue.network) {
@@ -251,9 +244,9 @@ final class Matrix: ExactModule {
                     connections.sort { rank($0) < rank($1) }
                     let bad = Set(connections.compactMap { $0["network"] })
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures", spaces: spaces[$0.id] ?? [], inboxHidden: hidden.contains($0.id)) },
+                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures", spaces: spaces[$0.id] ?? []) },
                        "pinned": inbox.pinned.map(\.id), "inboxOverrides": settings?.inboxOverrides(for: rooms) ?? [],
-                       "unread": rooms.filter { !hidden.contains($0.id) && $0.list == .inbox && $0.isLoudlyUnread }.count,
+                       "unread": rooms.filter { !$0.isInboxHidden && $0.list == .inbox && $0.isLoudlyUnread }.count,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
                        "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
                        "connections": connections, "now": UInt64(Date().timeIntervalSince1970 * 1000),
@@ -927,8 +920,8 @@ final class Matrix: ExactModule {
 
     /// A chat as app.ts takes it; `listed`: the list shows it. Its picture, once downloaded,
     /// tells `topic`.
-    @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = [], inboxHidden: Bool = false) -> [String: Any] {
-        ["inboxHidden": inboxHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel,
+    @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = []) -> [String: Any] {
+        ["inboxHidden": room.isInboxHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel,
          "hasCustomNumberName": room.hasCustomNumberName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "lastKind": room.lastKind,

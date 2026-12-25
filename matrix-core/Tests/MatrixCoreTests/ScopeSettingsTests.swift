@@ -58,7 +58,7 @@ final class ScopeSettingsTests: XCTestCase {
         _ = state.value(stored: try ScopeSettings(json: """
         {"network": {"signal": {"inbox": "none"}}, "label": {"work": {"inbox": "all"}}}
         """))
-        XCTAssertFalse(state.value(stored: empty).usesLabels)
+        XCTAssertFalse(state.value(stored: empty).hasInbox("label"))
     }
 
     func testTiersAndIndependentTies() throws {
@@ -101,11 +101,24 @@ final class ScopeSettingsTests: XCTestCase {
         left.receiver = "123"
         let merge = ChatMerge(id: "pair", name: "", rooms: ["left", "right"], defaultRoom: "left")
         let rooms = MergeStore.fold([left, room("right")], [merge])
-        func hidden(_ json: String) throws -> Bool {
-            ScopeSettings.hiddenFromInbox(rooms, settings: try ScopeSettings(json: json),
-                labels: [ChatLabel(id: "work", name: "Work", roomIds: ["right"])],
-                spaces: ["left": ["home"]]).contains(merge.chatId)
+        func row(_ json: String, archived: Bool = false) throws -> RoomSummary {
+            var chats = [left, room("right")]
+            chats[0].lastTimestamp = 20
+            chats[0].unreadCount = 5
+            chats[1].lastTimestamp = 10
+            chats[1].unreadCount = 1
+            chats[1].isArchived = archived
+            let hidden = ScopeSettings.hiddenFromInbox(chats, settings: try ScopeSettings(json: json),
+                labels: [ChatLabel(id: "work", name: "Work", roomIds: ["right"])], spaces: ["left": ["home"]])
+            for i in chats.indices { chats[i].isInboxHidden = hidden.contains(chats[i].id) }
+            return MergeStore.fold(chats, [merge]).first { $0.id == merge.chatId }!
         }
+        func hidden(_ json: String) throws -> Bool { try row(json).isInboxHidden }
+        // Only the member the inbox would show by itself drives the row.
+        let whatsapp = #"{"network":{"whatsapp":{"inbox":"none"}}}"#
+        XCTAssertEqual(try row(whatsapp).unreadCount, 1)
+        XCTAssertEqual(try row(whatsapp).opensRoom, "right")
+        XCTAssertTrue(try row(whatsapp, archived: true).isInboxHidden)
         XCTAssertFalse(try hidden(#"{"network":{"signal":{"inbox":"none"}}}"#))
         XCTAssertFalse(try hidden(#"{"network":{"signal":{"inbox":"none"},"whatsapp":{"inbox":"all"}}}"#))
         XCTAssertFalse(try hidden(#"{"label":{"work":{"inbox":"none"}}}"#))

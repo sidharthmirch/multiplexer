@@ -346,6 +346,7 @@ public final class MatrixAccount: @unchecked Sendable {
             _ = lock.withLock { refreshWhoami(.names) }
         }
         let reconcile = await fillChatStates(&rooms)
+        await fillInboxHidden(&rooms)
         await fillMerges(&rooms)
         await fillReminders(&rooms)
         lock.withLock { lastRooms = rooms }

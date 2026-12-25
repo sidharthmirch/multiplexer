@@ -13,7 +13,6 @@ public struct ScopeSettings: Sendable {
         var inbox: Inbox?
         var mute: Mute?
     }
-    public var usesLabels: Bool { rules["label"]?.isEmpty == false }
 
     fileprivate let data: Data
     private let rules: [String: [String: Rule]]
@@ -59,6 +58,10 @@ public struct ScopeSettings: Sendable {
 
     var mutedNetworks: Set<String> {
         Set((rules["network"] ?? [:]).compactMap { $0.value.mute == .muted ? $0.key : nil })
+    }
+
+    func hasInbox(_ kind: String) -> Bool {
+        rules[kind]?.values.contains { $0.inbox != nil } == true
     }
 
     func hasMute(_ kind: String) -> Bool {
@@ -124,17 +127,15 @@ public struct ScopeSettings: Sendable {
         return (inbox ?? .all, mute)
     }
 
-    public static func hiddenFromInbox(_ rooms: [RoomSummary], settings: ScopeSettings, labels: [ChatLabel],
-                                       spaces: [String: [String]]) -> Set<String> {
+    /// Asked before merges fold, so a merged chat's row follows only the members the inbox shows.
+    static func hiddenFromInbox(_ rooms: [RoomSummary], settings: ScopeSettings, labels: [ChatLabel],
+                                spaces: [String: [String]]) -> Set<String> {
         guard !settings.rules.isEmpty else { return [] }
         var hidden = Set<String>()
-        for room in rooms where room.mergeRooms.isEmpty && !room.isPinned {
+        for room in rooms where !room.isPinned {
             let labelsOf = labels.filter { $0.contains(room) }.map(\.id)
             let mode = resolve(room, settings: settings, labelsOf: labelsOf, spacesOf: spaces[room.id] ?? []).inbox
             if mode == .none || (mode == .dms && !room.isOneToOne) { hidden.insert(room.id) }
-        }
-        for room in rooms where !room.mergeRooms.isEmpty && !room.isPinned {
-            if room.mergeRooms.allSatisfy({ hidden.contains($0.id) }) { hidden.insert(room.id) }
         }
         return hidden
     }
@@ -164,6 +165,19 @@ extension MatrixAccount {
     public func scopeSettings() async throws -> ScopeSettings {
         let stored = try await client.accountData(eventType: ScopeSettings.type)
         return scopeStates.value(stored: try ScopeSettings(json: stored))
+    }
+
+    func fillInboxHidden(_ rooms: inout [RoomSummary]) async {
+        guard let settings = try? await scopeSettings() else { return }
+        let labels = settings.hasInbox("label") ? ((try? await self.labels()) ?? []) : []
+        var spaces: [String: [String]] = [:]
+        if settings.hasInbox("space") {
+            for space in await communities(among: rooms) {
+                for id in space.rooms { spaces[id, default: []].append(space.id) }
+            }
+        }
+        let hidden = ScopeSettings.hiddenFromInbox(rooms, settings: settings, labels: labels, spaces: spaces)
+        for i in rooms.indices { rooms[i].isInboxHidden = hidden.contains(rooms[i].id) }
     }
 
     public func setScope(kind: String, id: String, field: String, value: String) async throws {
