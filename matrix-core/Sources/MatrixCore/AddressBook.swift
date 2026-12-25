@@ -132,7 +132,7 @@ final class ContactBook: @unchecked Sendable {
     /// the people `text` finds, by any part of a name or of a number: the address book's, then
     /// the bridges' without an address book entry; a person whose chat is in `chats` is that chat
     /// (`chatids`), not a person. a number typed that no one has is a person of its own, to start
-    /// a chat with. `limit` people at most.
+    /// a chat with. `limit` people at most. it stops early when its task is cancelled.
     static func find(_ text: String, book: [BookContact], people: [BridgePerson], chats: [RoomSummary],
                      limit: Int = 8) -> (people: [FoundPerson], chatIds: [String]) {
         let whole = SearchIndex.fold(text).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -165,6 +165,7 @@ final class ContactBook: @unchecked Sendable {
         var seenChats = Set<String>()
         var taken = Set<String>()
         for (i, contact) in book.enumerated() {
+            if Task.isCancelled { return ([], []) }
             guard let rank = named(contact.name) ?? (dialed(contact.phones) ? 1 : nil) else { continue }
             let matchingPhones = number == nil ? contact.phones : contact.phones.filter { dialed([$0]) }
             for (slot, phone) in (matchingPhones.isEmpty ? [""] : matchingPhones).enumerated() {
@@ -180,6 +181,7 @@ final class ContactBook: @unchecked Sendable {
             }
         }
         for (i, bridged) in people.enumerated() where !taken.contains(bridged.userId) {
+            if Task.isCancelled { return ([], []) }
             guard let rank = named(bridged.name) ?? (dialed(bridged.phones) ? 1 : nil) else { continue }
             if let room = chat(of: bridged) {
                 if seenChats.insert(room).inserted { chatIds.append(room) }

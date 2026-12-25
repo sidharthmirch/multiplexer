@@ -47,6 +47,8 @@ final class Matrix: ExactModule {
     private var account: Task<MatrixAccount, Error>?
     @MainActor private var indexedSearch: (owner: ObjectIdentifier, visit: Int, query: String, kind: SearchKind?,
                                           task: Task<(messages: [FoundMessage], links: [FoundMessage]), Error>?)?
+    /// The newest visit of each search below that is not indexed messages, and what stops it.
+    @MainActor private var searches: [String: (visit: Int, cancel: () -> Void)] = [:]
     private var conversationRevision = 0
     @MainActor private var typing: RoomTyping?
     @MainActor private lazy var phoneContacts = PhoneContacts()
@@ -919,7 +921,11 @@ final class Matrix: ExactModule {
             }
         } else if part == "people" {
             let rooms = try await account.roomsForSearch()
-            (people, chats) = await Task.detached { account.people(query, in: rooms) }.value
+            (people, chats) = try await newestSearch(part, visit: request["visit"] as? Int ?? 0) {
+                let found = account.people(query, in: rooms)
+                try Task.checkCancellation()
+                return found
+            }
             chats = Array(chats.prefix(8))
         } else {
             (messages, links) = try await indexedMessages(account, visit: request["visit"] as? Int ?? 0, query: query, kind: kind)
@@ -941,6 +947,19 @@ final class Matrix: ExactModule {
         return ["people": people.map { ["id": $0.id, "name": $0.name, "detail": $0.detail, "network": $0.network, "phone": $0.phones.first ?? "", "account": $0.accountId, "identifier": $0.identifier] },
                 "chats": chats.map { roomRecord($0, listed: true, account, topic: topic) },
                 "messages": messages.map(hit), "links": links.map(hit)]
+    }
+
+    /// Runs a search off the main actor and stops the one of an earlier visit (each edit of the words
+    /// is a visit). One asked again in the same visit runs beside the first, which may still answer.
+    @MainActor private func newestSearch<Found: Sendable>(_ name: String, visit: Int,
+                                                          _ search: @escaping @Sendable () async throws -> Found) async throws -> Found {
+        if let previous = searches[name] {
+            if visit < previous.visit { throw CancellationError() }
+            if visit > previous.visit { previous.cancel() }
+        }
+        let task = Task(operation: search)
+        searches[name] = (visit, { task.cancel() })
+        return try await task.value
     }
 
     @MainActor private func indexedMessages(_ account: MatrixAccount, visit: Int, query: String, kind: SearchKind?) async throws
@@ -1157,6 +1176,8 @@ final class Matrix: ExactModule {
         typing = nil
         indexedSearch?.task?.cancel()
         indexedSearch = nil
+        searches.values.forEach { $0.cancel() }
+        searches = [:]
         // resolving first refuses sign-out when the actual store cannot be reached.
         // read the metadata after migration, so deletion always names its actual directory.
         let resolved = try stored()

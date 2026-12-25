@@ -86,6 +86,18 @@ final class PeopleSearchTests: XCTestCase {
         XCTAssertEqual(found.people.map(\.phones), [[], [], ["call me"], ["555010"], ["+"]])
     }
 
+    func testACancelledSearchStopsBeforeItReadsEveryone() async {
+        let number = "+14155550101"
+        let book = [contact("a", [number])], people = [person("@b", ["+14155550102"], name: "Alex B")]
+        for (book, people) in [(book, []), ([], people)] {
+            let found = await Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return ContactBook.find("alex", book: book, people: people, chats: [])
+            }.value
+            XCTAssertEqual(found.people, [])
+        }
+    }
+
     func testAPersonInTheAddressBookIsNotAlsoABridgePerson() {
         let found = ContactBook.find("alex", book: [contact("a", ["4155550101"])],
                                      people: [person("@a", ["+14155550101"], name: "Alex A"), person("@b", ["+14155550102"], name: "Alex B")], chats: [])
