@@ -41,7 +41,8 @@ final class Server: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let id = request.url!.lastPathComponent
         precondition(request.url!.host == "home.invalid" && request.value(forHTTPHeaderField: "Authorization") != nil)
-        precondition(request.timeoutInterval == 5)
+        precondition(request.timeoutInterval == 15, "avatars need time for a slow first byte")
+        precondition(request.url!.query!.contains("timeout_ms=14500"), "the homeserver needs the same allowance")
         // Synapse's default crop thumbnails stop at 96 pixels. Only scaled ones reach the size asked for.
         let original = request.url!.path.contains("/media/download/")
         precondition(original || request.url!.query!.contains("width=160&height=160&method=scale"))
@@ -51,14 +52,30 @@ final class Server: URLProtocol, @unchecked Sendable {
             return Self.hits[id]!
         }
         if id.hasPrefix("stall") { return }
+        if id == "late" || id.hasPrefix("body-stall") {
+            let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                         headerFields: ["Content-Type": "image/jpeg", "Content-Length": id == "late" ? "\(gif.count)" : "4096"])!
+            if id == "late" {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 6) { [self] in
+                    client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: gif)
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+            } else {
+                client!.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+                client!.urlProtocol(self, didLoad: Data(repeating: 1, count: 2048))
+            }
+            return
+        }
         if id == "slow" {
-            // A picture that keeps arriving for longer than the wait for a silent server.
-            let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!
+            // A picture that keeps arriving for longer than the body idle timeout.
+            let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                         headerFields: ["Content-Type": "image/jpeg", "Content-Length": "12288"])!
             client!.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
-            for step in 1...5 {
+            for step in 1...6 {
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1.2 * Double(step)) { [self] in
-                    client?.urlProtocol(self, didLoad: step == 5 ? gif.dropFirst(32) : gif[(step * 8 - 8)..<(step * 8)])
-                    if step == 5 { client?.urlProtocolDidFinishLoading(self) }
+                    client?.urlProtocol(self, didLoad: step == 1 ? gif + Data(count: 2048 - gif.count) : Data(count: 2048))
+                    if step == 6 { client?.urlProtocolDidFinishLoading(self) }
                 }
             }
             return
@@ -131,9 +148,28 @@ final class MatrixAccount {
         precondition(inbox.waiting.isEmpty && inbox.failedDownloads.isEmpty && inbox.changes.isEmpty)
         precondition(!FileManager.default.fileExists(atPath: inbox.media.path))
 
-        let next = MatrixAccount(), directory = inbox.media
+        let directory = inbox.media
+        let congested = MatrixAccount()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for i in 0..<4 {
+                group.addTask {
+                    _ = try? await congested.avatarFile(roomId: "body-stall\(i)", directory: directory)
+                }
+            }
+            for _ in 0..<100 where Server.lock.withLock({ Server.hits.keys.filter { $0.hasPrefix("body-stall") }.count < 4 }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            precondition(Server.lock.withLock { Server.hits.keys.filter { $0.hasPrefix("body-stall") }.count == 4 })
+            let started = ContinuousClock.now
+            let fast = try? await congested.avatarFile(roomId: "fast", directory: directory)
+            precondition(fast != nil && started.duration(to: .now) < .seconds(8), "stalled bodies kept all slots busy")
+            precondition(Server.lock.withLock { Server.cancelled >= 5 }, "a queued request ran without a slot being released")
+            await congested.avatars.stop()
+        }
+
+        let next = MatrixAccount()
         await withTaskGroup(of: Void.self) { group in
-            for id in ["slow", "400", "429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
+            for id in ["late", "slow", "400", "429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
                 group.addTask {
                     let result = try? await next.avatarFile(roomId: id, directory: directory)
                     precondition((result == nil) == (id == "down" || id == "403"))
@@ -143,7 +179,7 @@ final class MatrixAccount {
         for id in ["400", "429", "503", "timeout", "lost"] {
             precondition(Server.lock.withLock { Server.hits[id] == 2 })
         }
-        precondition(Server.lock.withLock { Server.hits["slow"] == 1 })
+        precondition(Server.lock.withLock { Server.hits["slow"] == 1 && Server.hits["late"] == 1 })
         precondition(Server.lock.withLock { Server.hits["down"] == 3 && Server.hits["403"] == 1 })
         let cached = inbox.cached(avatarFileName("mxc://remote.invalid/503"), topic: "rooms") { fatalError() }
         precondition(cached.hasPrefix("app:/cache/matrix-media/"))
@@ -175,7 +211,7 @@ final class MatrixAccount {
 `);
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-module-cache-path', join(tmpdir(), 'mux-swift-module-cache'), swift, '-o', binary]);
     expect(compile.exitCode, compile.stderr.toString()).toBe(0);
-    const run = Bun.spawnSync([binary, join(directory, 'media')], { timeout: 20_000 });
+    const run = Bun.spawnSync([binary, join(directory, 'media')], { timeout: 25_000 });
     expect(run.exitCode, run.stderr.toString()).toBe(0);
   } finally {
     rmSync(directory, { recursive: true, force: true });

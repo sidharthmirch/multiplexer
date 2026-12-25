@@ -9,6 +9,8 @@ func isDrawable(_ data: Data) -> Bool {
 
 /// One transport per account. A stalled remote thumbnail never occupies an SDK request.
 actor AvatarDownloads {
+    private static let firstByteTimeout: TimeInterval = 15
+    private let transferQueue = DispatchQueue(label: "matrix.avatar-downloads")
     private let transport: URLSession
     private var downloads: [URL: Task<URL, Error>] = [:]
     private var retryAfter: [URL: Date] = [:]
@@ -17,10 +19,13 @@ actor AvatarDownloads {
     private var queued: [CheckedContinuation<Void, Never>] = []
 
     init(configuration: URLSessionConfiguration = .ephemeral) {
-        // Each request gives up after 5 silent seconds. A slow link that still delivers gets longer.
+        // Give the homeserver time to generate a thumbnail within the overall transfer cap.
         configuration.timeoutIntervalForResource = 30
         configuration.urlCache = nil
-        transport = URLSession(configuration: configuration, delegate: ConversationRedirects(), delegateQueue: nil)
+        let delegates = OperationQueue()
+        delegates.maxConcurrentOperationCount = 1
+        delegates.underlyingQueue = transferQueue
+        transport = URLSession(configuration: configuration, delegate: ConversationRedirects(), delegateQueue: delegates)
     }
 
     func stop() {
@@ -39,8 +44,8 @@ actor AvatarDownloads {
         if let date = retryAfter[file], date > Date() { throw URLError(.resourceUnavailable) }
         retryAfter[file] = nil
         // Synapse's default crop thumbnails stop at 96 pixels, too small for the inbox and Info.
-        guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, method: "scale", timeout: 5),
-              let original = try PushAvatar.request(session: session, avatar: avatar, side: nil, timeout: 5) else {
+        guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, method: "scale", timeout: Self.firstByteTimeout),
+              let original = try PushAvatar.request(session: session, avatar: avatar, side: nil, timeout: Self.firstByteTimeout) else {
             throw URLError(.badURL)
         }
         // A missing MXC applies to all sizes. Only the URL digest survives a relaunch.
@@ -58,7 +63,7 @@ actor AvatarDownloads {
         return try await task.value
     }
 
-    // Limit requests even on multiplexed connections. Backoff never holds a slot.
+    // Hand each slot to the oldest waiter. Retries rejoin after sleeping, behind other pictures.
     private func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
         if active == 4 {
             await withCheckedContinuation { queued.append($0) }
@@ -70,7 +75,12 @@ actor AvatarDownloads {
             if queued.isEmpty { active -= 1 } else { queued.removeFirst().resume() }
         }
         try Task.checkCancellation()
-        return try await transport.data(for: request)
+        // stop() cancels both the shared jobs and their URLSession tasks.
+        return try await withCheckedThrowingContinuation { completion in
+            let task = transport.dataTask(with: request)
+            task.delegate = Transfer(queue: transferQueue, completion: completion)
+            task.resume()
+        }
     }
 
     private func download(_ request: URLRequest, original: URLRequest?, to file: URL, marker: URL) async throws {
@@ -126,5 +136,52 @@ actor AvatarDownloads {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         return formatter.date(from: header)?.timeIntervalSinceNow ?? 0
+    }
+
+    // URLSession delivers response/data/completion and the idle timer on the same serial queue.
+    // Redirects still go to the session delegate, ConversationRedirects.
+    private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private static let idleTimeout: DispatchTimeInterval = .seconds(5)
+        private let queue: DispatchQueue
+        private let completion: CheckedContinuation<(Data, URLResponse), Error>
+        private var body = Data()
+        private var timer: DispatchSourceTimer?
+        private var timedOut = false
+
+        init(queue: DispatchQueue, completion: CheckedContinuation<(Data, URLResponse), Error>) {
+            self.queue = queue
+            self.completion = completion
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler { [weak self, weak dataTask] in
+                self?.timedOut = true
+                dataTask?.cancel()
+            }
+            timer.schedule(deadline: .now() + Self.idleTimeout)
+            self.timer = timer
+            timer.activate()
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            body.append(data)
+            timer?.schedule(deadline: .now() + Self.idleTimeout)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            timer?.cancel()
+            if timedOut {
+                completion.resume(throwing: URLError(.timedOut))
+            } else if let error {
+                completion.resume(throwing: error)
+            } else if let response = task.response {
+                completion.resume(returning: (body, response))
+            } else {
+                completion.resume(throwing: URLError(.badServerResponse))
+            }
+        }
     }
 }
