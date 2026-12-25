@@ -137,17 +137,48 @@ final class SendQueueRecoveryTests: XCTestCase {
         XCTAssertFalse(received.contains { $0.contains("edited") })
     }
 
+    /// the alert is answered while the server cannot be reached, or fails: the edit goes, and the queue moves on.
+    func testARefusedEditIsWithdrawnWithoutTheServer() async throws {
+        let (account, room, _) = try await openRoom()
+        for (index, fault) in ["all/-1", "all/500"].enumerated() {
+            try await account.sendAndWait(roomId: room, text: "original \(index)")
+            let sent = try await account.messages(roomId: room, limit: 20)
+            let message = try XCTUnwrap(sent.first { $0.body == "original \(index)" })
+            _ = try await control("event/403")
+            try await account.edit(roomId: room, messageId: message.id, text: "edited \(index)")
+            let told = try await refusedEdit(account, room, "edited \(index)")
+            _ = try await control(fault)
+            try await account.withdrawEdit(roomId: room, messageId: told.messageId)
+            let left = try await account.opening(roomId: room, limit: 20).refusedEdit
+            XCTAssertNil(left, fault)
+            _ = try await control("pass")
+            try await account.send(roomId: room, text: "after \(index)")
+            try await expectDelivery(account, room, ["original \(index)", "after \(index)"])
+        }
+        let received = try await serverBodies(account, room)
+        XCTAssertFalse(received.contains { $0.contains("edited") })
+    }
+
     /// what Edit puts in the composer for a formatted message, with a word added, keeps the formatting.
     func testEditingAFormattedMessageKeepsItsFormatting() async throws {
         let (account, room, _) = try await openRoom()
-        try await account.sendAndWait(roomId: room, text: "**bold3** and _it3_")
-        let sent = try await account.messages(roomId: room, limit: 20)
-        let message = try XCTUnwrap(sent.first { $0.body == "bold3 and it3" })
-        XCTAssertEqual(message.editText, "**bold3** and *it3*")
+        try await account.send(roomId: room, text: "**bold3** and _it3_ [docs](https://a.example/b)")
+        var sent: Message?
+        try await waitUntil {
+            sent = try await account.messages(roomId: room, limit: 20).first { $0.body.hasPrefix("bold3 and it3") && $0.sendState == .sent }
+            return sent != nil
+        }
+        let message = try XCTUnwrap(sent)
+        XCTAssertEqual(message.editText, "**bold3** and *it3* [docs](https://a.example/b)")
         try await account.edit(roomId: room, messageId: message.id, text: message.editText + " more")
         try await waitUntil { try await serverContents(account, room).count == 2 }
         let edited = try await serverContents(account, room)[1]
-        XCTAssertEqual(edited["formatted_body"] as? String, "<strong>bold3</strong> and <em>it3</em> more")
+        XCTAssertEqual(edited["formatted_body"] as? String, #"<strong>bold3</strong> and <em>it3</em> <a href="https://a.example/b">docs</a> more"#)
+        // the shown words alone, as Edit gave them before, leave the server nothing of it.
+        try await account.edit(roomId: room, messageId: message.id, text: "bold3 and it3")
+        try await waitUntil { try await serverContents(account, room).count == 3 }
+        let stripped = try await serverContents(account, room)[2]
+        XCTAssertNil(stripped["formatted_body"])
     }
 
     private func refusedEdit(_ account: MatrixAccount, _ room: String, _ text: String) async throws -> RefusedEdit {

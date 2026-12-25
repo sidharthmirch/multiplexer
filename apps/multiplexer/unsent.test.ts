@@ -89,6 +89,26 @@ test('two failed sends come back one at a time, oldest first, each to its own ch
   expect(app.composer()).toMatchObject({ text: 'Second', attachments: [b] });
 });
 
+test('in a merged chat it returns only to the member chat it was written in', () => {
+  const app = launch([], '!wa');
+  const members = [{ id: '!wa', network: 'whatsapp', numberLabel: '' }, { id: '!sig', network: 'signal', numberLabel: '' }];
+  app.set({ openMerge: { mergeRooms: members, mergeDefault: '', mergeAlways: false } });
+  app.write({ text: 'Our trip', attachments: [a] });
+  app.act('post');
+  app.write({ text: 'New' });
+  app.fail('sentMedia');
+  app.pass(10);
+  // the other member's empty composer, then back.
+  app.set({ openRoom: '!sig' });
+  app.pass(5000);
+  expect(app.composer()).toEqual(blank('!sig'));
+  expect(app.read('unsentHere')).toEqual([]);
+  app.set({ openRoom: '!wa' });
+  app.write({ text: '' });
+  app.pass(1100);
+  expect(app.composer()).toMatchObject({ room: '!wa', text: 'Our trip', attachments: [a] });
+});
+
 test('after a relaunch it still waits under the chat\'s draft, and a failure before the disk is read is added to it', () => {
   const old = { ...blank('!a'), text: 'Before', attachments: [a] };
   const app = launch([old], '!a', 'New draft');
