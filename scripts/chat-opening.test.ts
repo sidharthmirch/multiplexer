@@ -13,7 +13,7 @@ function slice(from: string, to: string) {
   return source.slice(start, end);
 }
 
-test('a full chat converts once per settled opening plus the unread lookup', () => {
+test('a full chat reads its rows once per settled opening and makes only the messages it shows', () => {
   const dir = mkdtempSync(join(tmpdir(), 'mux-opening-'));
   try {
     const fixture = join(dir, 'Fixture.swift');
@@ -28,29 +28,46 @@ public struct Message: Sendable, WindowRow {
     public var windowId: String { id }
     public var windowBytes: Int { MessageWindow.bytes(texts: [id]) }
 }
+// a row's message is made when it is asked for, as in TimelineRows.swift.
+final class ChatRows {
+    let rows: [Message], resets: Int, reachesCut: Bool, made: (String) -> Void
+    init(_ rows: [Message], resets: Int, reachesCut: Bool, made: @escaping (String) -> Void) {
+        self.rows = rows
+        self.resets = resets
+        self.reachesCut = reachesCut
+        self.made = made
+    }
+    var all: [ChatRow] { rows.map { ChatRow(rows: self, row: $0) } }
+}
+struct ChatRow: WindowRow {
+    let rows: ChatRows, row: Message
+    var windowId: String { row.id }
+    var eventId: String { row.id }
+    var windowBytes: Int { message?.windowBytes ?? 0 }
+    var message: Message? { rows.made(row.id); return row }
+}
 struct Timeline {
     func paginateBackwards(numEvents: UInt16) async throws -> Bool { true }
     func fetchDetailsForEvent(eventId: String) async throws {}
 }
 struct TaskHandle { func cancel() {} }
 final class TimelineItems {
-    var since = 0, resetCount = 0, reads = 0, snapshots = 0
+    var since = 0, resetCount = 0, reads = 0, made: Set<String> = []
     let names = 0, reachesCut = false
-    var rows = (1...21).map { Message(id: String($0)) }
-    func newestForPreview() -> Message? { rows.last }
+    var loaded = (1...21).map { Message(id: String($0)) }
+    func newestForPreview() -> Message? { loaded.last }
     var onSettle: (() -> Void)?
     func settle(quiet: TimeInterval = 0, limit: TimeInterval = 0) async { onSettle?() }
-    func containsEvent(_ id: String) -> Bool { rows.contains { $0.id == id } }
+    func containsEvent(_ id: String) -> Bool { loaded.contains { $0.id == id } }
     func missingQuotes() -> [String] { [] }
-    func messages() -> [Message] { reads += 1; return rows }
-    func snapshot() -> (messages: [Message], resets: Int, reachesCut: Bool) {
-        snapshots += 1
-        return (rows, resetCount, reachesCut)
+    func rows() -> ChatRows {
+        reads += 1
+        return ChatRows(loaded, resets: resetCount, reachesCut: reachesCut) { self.made.insert($0) }
     }
     func report() {
-        print(reads, snapshots)
+        print(reads, made.count)
         reads = 0
-        snapshots = 0
+        made = []
     }
 }
 ${slice('final class LiveTimeline:', "/// A timeline's items, kept current")}
@@ -90,10 +107,10 @@ public final class MatrixAccount: @unchecked Sendable {
         let account = MatrixAccount()
         for pass in 0...2 {
             account.unread = pass == 2
-            account.items.rows[20] = Message(id: "latest-" + String(pass))
+            account.items.loaded[20] = Message(id: "latest-" + String(pass))
             let result = try await account.opening(roomId: "room", limit: 20)
             precondition(!result.settling && !result.atStart && result.messages.count == 20)
-            precondition(result.messages.last?.id == account.items.rows.last?.id)
+            precondition(result.messages.last?.id == account.items.loaded.last?.id)
             precondition(result.firstUnread == (account.unread ? result.messages.last?.id : nil))
             account.items.report()
         }
@@ -104,12 +121,12 @@ public final class MatrixAccount: @unchecked Sendable {
 
         let live = account.ready!
         account.unread = false
-        account.items.rows = (0..<1800).map { Message(id: String($0)) }
+        account.items.loaded = (0..<1800).map { Message(id: String($0)) }
         live.show(last: 400)
         try await live.showOlder(20)
         let detached = try await account.opening(roomId: "room", limit: 20)
         precondition(!detached.atEnd && detached.messages.first?.id == "1380")
-        account.items.rows.append(Message(id: "1800"))
+        account.items.loaded.append(Message(id: "1800"))
         let stable = try await account.opening(roomId: "room", limit: 20)
         precondition(stable.messages.last?.id == detached.messages.last?.id)
         let id = try await live.show(event: "800", context: 5, limit: 1000)
@@ -118,7 +135,7 @@ public final class MatrixAccount: @unchecked Sendable {
         for _ in 0..<30 { try await live.showOlder(20) }
         account.items.onSettle = {
             account.items.onSettle = nil
-            account.items.rows.insert(Message(id: "earlier"), at: 0)
+            account.items.loaded.insert(Message(id: "earlier"), at: 0)
             precondition(live.showLatest())
         }
         try await live.showOlder(20)
@@ -126,7 +143,7 @@ public final class MatrixAccount: @unchecked Sendable {
         precondition(latest.atEnd && !latest.atStart && latest.messages.last?.id == "1800")
 
         // back to the first message, then down again: the newer step reaches the newest and follows it.
-        account.items.rows = (0..<450).map { Message(id: String($0)) }
+        account.items.loaded = (0..<450).map { Message(id: String($0)) }
         live.show(last: 450)
         let newest = try await account.opening(roomId: "room", limit: 20)
         precondition(newest.atEnd && newest.messages.last?.id == "449")
@@ -137,7 +154,7 @@ public final class MatrixAccount: @unchecked Sendable {
         let back = try await account.opening(roomId: "room", limit: 20)
         precondition(back.atEnd && back.messages.first?.id == "50" && back.messages.count == 400)
         precondition(back.messages.last?.id == "449")
-        account.items.rows.append(Message(id: "450"))
+        account.items.loaded.append(Message(id: "450"))
         let followed = try await account.opening(roomId: "room", limit: 20)
         precondition(followed.atEnd && followed.messages.last?.id == "450")
     }
@@ -145,8 +162,8 @@ public final class MatrixAccount: @unchecked Sendable {
 `);
     execFileSync('swiftc', ['-D', 'MATRIX_CORE_PURE_TESTS', fixture, join(core, 'TimelineJump.swift'), join(core, 'ChatOpening.swift'), join(core, 'MessageWindow.swift'), '-o', binary]);
     const counts = execFileSync(binary, { encoding: 'utf8', timeout: 5000 }).trim().split('\n');
-    // messages() and snapshot() calls, separately, for first, settled and unread opens.
-    expect(counts).toEqual(['2 1', '0 1', '1 1']);
+    // reads of the rows, and the messages made of the 21 loaded, for first, settled and unread opens.
+    expect(counts).toEqual(['3 20', '1 20', '2 20']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

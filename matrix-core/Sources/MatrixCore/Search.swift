@@ -468,12 +468,7 @@ extension MatrixAccount {
 extension TimelineItems {
     // a raw event ends pagination, even if the chat does not display it.
     func containsEvent(_ eventId: String) -> Bool {
-        read { items, _ in
-            items.contains { item in
-                if case .eventId(eventId)? = item.asEvent()?.eventOrTransactionId { return true }
-                return false
-            }
-        }
+        readLoaded { $0.contains { $0.isEvent(eventId) } }
     }
 }
 

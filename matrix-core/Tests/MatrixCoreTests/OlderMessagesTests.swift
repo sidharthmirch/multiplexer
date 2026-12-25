@@ -4,7 +4,7 @@ import XCTest
 
 /// Scrolling up in an open chat, on a timeline whose pages the test hands out: no account, no network.
 final class OlderMessagesTests: XCTestCase {
-    func testFullOpeningReadsEachRowOnceOnRefresh() async {
+    func testFullOpeningReadsNoRowAgainOnRefresh() async {
         let (live, _) = open(loaded: 1...21, showing: 20)
         let row = Row(21)
         live.items.onUpdate(diff: [.reset(values: (1...20).map(Row.init) + [row])])
@@ -12,7 +12,8 @@ final class OlderMessagesTests: XCTestCase {
         let before = row.idReads
         live.startFill(to: 20) {}
         let page = live.page(limit: 20)
-        XCTAssertEqual(row.idReads - before, 1)
+        // a row is read as it arrives; only its message is made again.
+        XCTAssertEqual(row.idReads - before, 0)
         XCTAssertEqual(page.messages.count, 20)
         XCTAssertFalse(page.atStart)
 

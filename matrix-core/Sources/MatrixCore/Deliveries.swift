@@ -62,6 +62,11 @@ final class Deliveries: @unchecked Sendable {
 
     func contains(_ eventId: String) -> Bool { lock.withLock { ids.contains(eventId) } }
 
+    /// Whether `message` is this account's and was reported as delivered.
+    func delivered(_ message: Message) -> Bool {
+        message.isOwn && !message.eventId.isEmpty && contains(message.eventId)
+    }
+
     /// Whether a read receipt of `userId` at `timestamp` is a status event's own, not a reading.
     func isReport(_ userId: String, _ timestamp: UInt64?) -> Bool {
         guard let timestamp else { return false }

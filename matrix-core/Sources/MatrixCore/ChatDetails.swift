@@ -51,9 +51,16 @@ final class MemberNames: @unchecked Sendable {
         }
     }
 
-    /// A name a message of theirs carries.
-    func learn(_ userId: String, _ name: String) {
-        lock.withLock { known[userId] = name }
+    /// Keeps the names the loaded messages carry, wants those `asking` that are not known, and
+    /// returns every known name.
+    func learn(_ carried: [String: String], asking: Set<String>) -> [String: String] {
+        lock.withLock {
+            known.merge(carried) { _, new in new }
+            for userId in asking where known[userId] == nil && !lookingUp.contains(userId) && !notFound.contains(userId) {
+                wanted.insert(userId)
+            }
+            return known
+        }
     }
 
     /// The ids to look up now; they are not asked for again until `found`.
@@ -85,75 +92,25 @@ final class MemberNames: @unchecked Sendable {
     }
 }
 
-/// A timeline's items as the chat's messages, oldest first. Each message carries the read
-/// receipts of others on it; a receipt on an event the chat does not show (a join, a new
-/// name) counts for the message before it, as the sdk moves one off a hidden event.
-/// A receipt that is a bridge's status event's own is no reading (`Deliveries.isReport`), and a
-/// bridge's service member (its bot) is never a reader: its events move its receipt, not a person's.
-func chatMessages(_ items: [TimelineItem], me: String, names: MemberNames, deliveries: Deliveries? = nil,
-                  serviceMembers: Set<String> = [], channelSenders: Set<String> = []) -> [Message] {
-    let isReading = { (user: String, receipt: Receipt) in
-        !serviceMembers.contains(user) && !(deliveries?.isReport(user, receipt.timestamp) ?? false)
-    }
-    // the names the timeline's own events carry: a quote or a receipt of the same person uses them.
-    for item in items {
-        if let event = item.asEvent(), case .ready(let name?, _, _, _, _) = event.senderProfile { names.learn(event.sender, name) }
-    }
-    var messages: [Message] = [], receipts: [[String: Receipt]] = []
-    for item in items {
-        guard let event = item.asEvent() else { continue }
-        if var message = Message(event, id: item.uniqueId().id, me: me, names: names) {
-            if !message.isOwn, channelSenders.contains(event.sender) {
-                message.senderName = ""
-                message.senderPicture = ""
-            }
-            messages.append(message)
-            receipts.append(event.readReceipts.filter { $0.key != me && $0.key != event.sender && isReading($0.key, $0.value) })
-        } else if let last = messages.last {
-            let others = event.readReceipts.filter { $0.key != me && $0.key != last.sender && isReading($0.key, $0.value) }
-            receipts[receipts.count - 1].merge(others) { kept, _ in kept }
-        }
-    }
-    for i in messages.indices {
-        messages[i].readBy = receipts[i]
-            .map { MessageReader(userId: $0.key, name: names.name($0.key) ?? "", timestamp: $0.value.timestamp) }
-            .sorted { ($0.timestamp ?? 0, $0.userId) < ($1.timestamp ?? 0, $1.userId) }
-    }
-    return messages
-}
-
 /// The id of the first message from someone else after `receipt` (this account's read
 /// receipt) and after this account's own last message, which reads what came before it.
 /// When the receipt's event is not in the timeline (older, or a reaction), the messages sent
 /// after the receipt's time count. Nil for none, and when there is no receipt at all.
-func firstUnreadItem(_ items: [TimelineItem], me: String, receipt: UserReceipt?) -> String? {
+func firstUnreadItem(_ items: [LoadedItem], me: String, receipt: UserReceipt?) -> String? {
     guard let receipt else { return nil }
-    func isEvent(_ item: TimelineItem, _ eventId: String) -> Bool {
-        if case .eventId(eventId)? = item.asEvent()?.eventOrTransactionId { return true }
-        return false
-    }
-    let receiptIndex = items.firstIndex { isEvent($0, receipt.eventId) }
-    let ownIndex = items.lastIndex { item in item.asEvent().map { $0.sender == me && isShown($0) } ?? false }
+    let receiptIndex = items.firstIndex { $0.isEvent(receipt.eventId) }
+    let ownIndex = items.lastIndex { item in item.event.map { $0.sender == me && $0.canBeUnread } ?? false }
     let from = [receiptIndex, ownIndex].compactMap { $0 }.max()
-    let ownTime = ownIndex.flatMap { items[$0].asEvent()?.timestamp } ?? 0
+    let ownTime = ownIndex.flatMap { items[$0].event?.timestamp } ?? 0
     for (index, item) in items.enumerated() {
-        guard let event = item.asEvent(), event.sender != me, isShown(event) else { continue }
+        guard let event = item.event, event.sender != me, event.canBeUnread else { continue }
         if receiptIndex != nil, let from {
-            if index > from { return item.uniqueId().id }
+            if index > from { return item.id }
         } else if event.timestamp > max(receipt.receipt.timestamp ?? UInt64.max, ownTime), ownIndex.map({ index > $0 }) ?? true {
-            return item.uniqueId().id
+            return item.id
         }
     }
     return nil
-}
-
-/// An event the chat shows as a message (`Message.init`).
-private func isShown(_ event: EventTimelineItem) -> Bool {
-    guard case .msgLike(let like) = event.content else { return false }
-    switch like.kind {
-    case .message, .sticker, .unableToDecrypt: return true
-    default: return false
-    }
 }
 
 extension MatrixAccount {
@@ -188,22 +145,16 @@ extension MatrixAccount {
         }
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         func shownFirstUnread() -> String? {
-            let found = live.items.read { items, me in firstUnreadItem(items, me: me, receipt: latest) }
+            let found = live.items.firstUnread(after: latest)
             // one the chat does not show yet (older than its first shown message) has no line.
-            guard let found, live.shown(limit: 20).contains(where: { $0.id == found }) else { return nil }
+            guard let found, live.shows(found, limit: 20) else { return nil }
             return found
         }
         // while the chat still fills, the line is sure only when the receipt's message is loaded too:
         // else the first unread one loaded may not be the first unread (R04).
         if !pageBack {
             guard let latest else { return nil }
-            let loaded = live.items.read { items, _ in
-                items.contains { item in
-                    if case .eventId(latest.eventId)? = item.asEvent()?.eventOrTransactionId { return true }
-                    return false
-                }
-            }
-            guard loaded else { return nil }
+            guard live.items.containsEvent(latest.eventId) else { return nil }
         }
         if let found = shownFirstUnread() { return found }
         // a few read messages above the line, more than half a screen, so the chat placed at the

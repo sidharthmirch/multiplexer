@@ -890,23 +890,32 @@ final class LiveTimeline: @unchecked Sendable {
     /// is gone (the timeline was reset).
     func shown(limit: Int) -> [Message] {
         fetchQuoted()
-        return lock.withLock { shown(items.messages(), limit: limit) }
+        let rows = lock.withLock { shown(items.rows().all, limit: limit) }
+        return rows.compactMap(\.message)
+    }
+
+    /// Whether `shown(limit:)` has the message, without making the messages.
+    func shows(_ messageId: String, limit: Int) -> Bool {
+        fetchQuoted()
+        return lock.withLock { shown(items.rows().all, limit: limit) }.contains { $0.windowId == messageId }
     }
 
     func page(limit: Int, windowed: Bool = false) -> (messages: [Message], atStart: Bool, atEnd: Bool) {
         fetchQuoted()
-        return lock.withLock { () -> (messages: [Message], atStart: Bool, atEnd: Bool) in
-            let snapshot = items.snapshot()
-            let all = shown(snapshot.messages, limit: limit)
-            guard windowed else { return (all, atStart(snapshot), true) }
-            return window.page(all, atStart: atStart(snapshot))
+        // the window is chosen first: a row outside it makes no message.
+        let page = lock.withLock { () -> (messages: [ChatRow], atStart: Bool, atEnd: Bool) in
+            let rows = items.rows(), all = rows.all
+            let shown = shown(all, limit: limit), atStart = atStart(rows, all)
+            guard windowed else { return (shown, atStart, true) }
+            return window.page(shown, atStart: atStart)
         }
+        return (page.messages.compactMap(\.message), page.atStart, page.atEnd)
     }
 
     // Called with the live timeline locked.
-    private func shown(_ all: [Message], limit: Int) -> [Message] {
+    private func shown(_ all: [ChatRow], limit: Int) -> [ChatRow] {
         let first = firstShown
-        guard let first, let start = all.firstIndex(where: { $0.id == first }) else { return Array(all.suffix(limit)) }
+        guard let first, let start = all.firstIndex(where: { $0.windowId == first }) else { return Array(all.suffix(limit)) }
         return Array(all[start...])
     }
 
@@ -926,19 +935,21 @@ final class LiveTimeline: @unchecked Sendable {
 
     /// True once the chat shows its first message, or the first after its delete.
     var atStart: Bool {
-        lock.withLock { atStart(items.snapshot()) }
+        lock.withLock {
+            let rows = items.rows()
+            return atStart(rows, rows.all)
+        }
     }
 
-    private func atStart(_ snapshot: (messages: [Message], resets: Int, reachesCut: Bool)) -> Bool {
-        guard startAtReset == snapshot.resets || snapshot.reachesCut else { return false }
-        let all = snapshot.messages
+    private func atStart(_ rows: ChatRows, _ all: [ChatRow]) -> Bool {
+        guard startAtReset == rows.resets || rows.reachesCut else { return false }
         // The first one shown can be from before the delete, which hides it.
-        let hidden = snapshot.reachesCut && !all.contains { $0.id == firstShown }
-        return all.isEmpty || all.first?.id == firstShown || hidden
+        let hidden = rows.reachesCut && !all.contains { $0.windowId == firstShown }
+        return all.isEmpty || all.first?.windowId == firstShown || hidden
     }
 
     func show(last count: Int) {
-        let first = items.messages().suffix(count).first?.id
+        let first = items.rows().all.suffix(count).first?.windowId
         lock.withLock { firstShown = first }
     }
 
@@ -954,7 +965,7 @@ final class LiveTimeline: @unchecked Sendable {
             let resets = items.resetCount
             guard startAtReset != resets, fill == nil, filledAtReset != resets else { return }
             if let fullAt, fullAt.resets == resets, fullAt.count >= count { return }
-            let missing = count - shown(items.messages(), limit: count).count
+            let missing = count - shown(items.rows().all, limit: count).count
             guard missing > 0 else {
                 fullAt = (resets, count)
                 return
@@ -993,10 +1004,10 @@ final class LiveTimeline: @unchecked Sendable {
     private func widen(toLast count: Int) {
         lock.withLock {
             // read under the lock, as in `showLoaded`: an older view of them can lack the first one shown.
-            let all = items.messages()
-            guard let target = all.suffix(count).first?.id else { return }
-            guard let first = firstShown, let shownAt = all.firstIndex(where: { $0.id == first }),
-                  let targetAt = all.firstIndex(where: { $0.id == target }) else { firstShown = target; return }
+            let all = items.rows().all
+            guard let target = all.suffix(count).first?.windowId else { return }
+            guard let first = firstShown, let shownAt = all.firstIndex(where: { $0.windowId == first }),
+                  let targetAt = all.firstIndex(where: { $0.windowId == target }) else { firstShown = target; return }
             if targetAt < shownAt { firstShown = target }
         }
     }
@@ -1047,14 +1058,14 @@ final class LiveTimeline: @unchecked Sendable {
         try Task.checkCancellation()
         return lock.withLock {
             guard generation == latestGeneration else { return nil }
-            let all = items.messages()
+            let all = items.rows().all
             let before = firstShown
-            let rows = all.map { ($0.id, $0.eventId) }
+            let rows = all.map { ($0.windowId, $0.eventId) }
             guard let id = revealEvent(eventId, in: rows, context: context, firstShown: &firstShown) else { return nil }
-            guard let target = all.firstIndex(where: { $0.id == id }) else { firstShown = before; return nil }
+            guard let target = all.firstIndex(where: { $0.windowId == id }) else { firstShown = before; return nil }
             window.jump(all, target: target, context: context)
-            if let first = window.first, let start = all.firstIndex(where: { $0.id == first }),
-               start < (all.firstIndex { $0.id == firstShown } ?? all.count) {
+            if let first = window.first, let start = all.firstIndex(where: { $0.windowId == first }),
+               start < (all.firstIndex { $0.windowId == firstShown } ?? all.count) {
                 firstShown = first
             }
             return id
@@ -1090,13 +1101,13 @@ final class LiveTimeline: @unchecked Sendable {
     private func showLoaded(_ count: Int, generation: Int, orFewer: Bool = false) -> Bool {
         lock.withLock {
             guard generation == latestGeneration else { return true }
-            let all = items.messages()
-            let shown = firstShown == nil ? all.count : all.firstIndex { $0.id == firstShown } ?? 0
-            let top = window.first.flatMap { id in all.firstIndex { $0.id == id } } ?? shown
+            let all = items.rows().all
+            let shown = firstShown == nil ? all.count : all.firstIndex { $0.windowId == firstShown } ?? 0
+            let top = window.first.flatMap { id in all.firstIndex { $0.windowId == id } } ?? shown
             guard orFewer || top >= count else { return false }
             window.older(all, before: top, count: count)
-            if let start = all.firstIndex(where: { $0.id == window.first }), start < shown {
-                firstShown = all[start].id
+            if let start = all.firstIndex(where: { $0.windowId == window.first }), start < shown {
+                firstShown = all[start].windowId
             }
             return true
         }
@@ -1106,16 +1117,16 @@ final class LiveTimeline: @unchecked Sendable {
     func showNewer(_ count: Int) {
         lock.withLock {
             // the rows `page` slides over, so the window never starts before them.
-            let all = items.messages()
+            let all = items.rows().all
             window.newer(shown(all, limit: all.count), count: count)
         }
     }
 
     /// How many loaded messages come before the first one shown.
     private func olderThanShown() -> Int {
-        let all = items.messages(), first = lock.withLock { firstShown }
+        let all = items.rows().all, first = lock.withLock { firstShown }
         guard let first else { return all.count }
-        return all.firstIndex(where: { $0.id == first }) ?? 0
+        return all.firstIndex(where: { $0.windowId == first }) ?? 0
     }
 
     deinit {
@@ -1136,7 +1147,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var serviceMembers: Set<String> = []
     var channelSenders: () -> Set<String> = { [] }
     private let lock = NSLock()
-    private var items: [TimelineItem] = []
+    private var items: [LoadedItem] = []
     /// The time of the chat's newest message when it was deleted (`ChatMarks.cleared`): messages
     /// up to it do not show. 0 for none.
     private var cut: UInt64 = 0
@@ -1195,21 +1206,21 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     private func apply(_ d: TimelineDiff) {
-        for item in d.values { remember(item) }
+        var values = d.values.map(load)
         switch d {
-        case .append(let values): items += values
+        case .append: items += values
         case .clear:
             items = []
             resets += 1
-        case .pushFront(let value): items.insert(value, at: 0)
-        case .pushBack(let value): items.append(value)
+        case .pushFront: items.insert(values.removeFirst(), at: 0)
+        case .pushBack: items += values
         case .popFront: if !items.isEmpty { items.removeFirst() }
         case .popBack: if !items.isEmpty { items.removeLast() }
-        case .insert(let index, let value): items.insert(value, at: Int(index))
-        case .set(let index, let value): items[Int(index)] = value
+        case .insert(let index, _): items.insert(values.removeFirst(), at: Int(index))
+        case .set(let index, _): items[Int(index)] = values.removeFirst()
         case .remove(let index): items.remove(at: Int(index))
         case .truncate(let length): items = Array(items.prefix(Int(length)))
-        case .reset(let values):
+        case .reset:
             items = values
             resets += 1
         }
@@ -1240,31 +1251,23 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     func newestForPreview() -> Message? {
         lock.withLock {
             for item in items.reversed() {
-                guard let event = item.asEvent(), event.timestamp > cut,
-                      var message = Message(event, id: item.uniqueId().id, me: me, names: names) else { continue }
-                message.isDelivered = isDelivered(message)
+                guard let loaded = item.event, loaded.isMessage, loaded.timestamp > cut, let event = item.item.asEvent(),
+                      var message = Message(event, id: item.id, me: me, name: names.name) else { continue }
+                message.isDelivered = deliveries?.delivered(message) == true
                 return message
             }
             return nil
         }
     }
 
-    private func isDelivered(_ message: Message) -> Bool {
-        message.isOwn && !message.eventId.isEmpty && deliveries?.contains(message.eventId) == true
-    }
+    func messages() -> [Message] { rows().all.compactMap(\.message) }
 
-    func messages() -> [Message] { snapshot().messages }
-
-    func snapshot() -> (messages: [Message], resets: Int, reachesCut: Bool) {
+    /// The chat's messages as they are now, each made when it is asked for (TimelineRows.swift).
+    /// Making one holds no lock, so the sdk's diffs do not wait for it.
+    func rows() -> ChatRows {
         lock.withLock {
-            let messages = chatMessages(items, me: me, names: names, deliveries: deliveries, serviceMembers: serviceMembers,
-                                        channelSenders: channelSenders()).filter { $0.timestamp > cut }.map { message in
-                var message = message
-                message.presentationId = echoes.presentationId(item: message.id, event: message.eventId)
-                message.isDelivered = isDelivered(message)
-                return message
-            }
-            return (messages, resets, reachesCutLocked)
+            ChatRows(items, names: names, context: .init(me: me, deliveries: deliveries, serviceMembers: serviceMembers,
+                                                         channelSenders: channelSenders(), echoes: echoes, cut: cut, resets: resets))
         }
     }
 
@@ -1274,32 +1277,35 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     private var reachesCutLocked: Bool {
-        cut > 0 && items.contains { ($0.asEvent()?.timestamp ?? .max) <= cut }
+        cut > 0 && items.contains { ($0.event?.timestamp ?? .max) <= cut }
     }
 
     /// Reads the items as they are now.
     func read<T>(_ body: ([TimelineItem], _ me: String) -> T) -> T {
-        lock.withLock { body(items, me) }
+        let items = lock.withLock { self.items }
+        return body(items.map(\.item), me)
     }
+
+    /// Reads what is known of the items as they are now, with no event read from the sdk again.
+    func readLoaded<T>(_ body: ([LoadedItem]) -> T) -> T { body(lock.withLock { items }) }
+
+    /// The first unread message (`firstUnreadItem`).
+    func firstUnread(after receipt: UserReceipt?) -> String? { readLoaded { firstUnreadItem($0, me: me, receipt: receipt) } }
 
     /// The event ids of replies whose quoted message is not loaded: the sdk loads a quote when
     /// asked with the reply's own id, and only for a reply the server has. A reply read back
     /// from the store can stay pending with nothing loading it, so pending counts.
     func missingQuotes() -> [String] {
-        lock.withLock {
-            items.compactMap { item in
-                guard let event = item.asEvent(), case .msgLike(let like) = event.content, let reply = like.inReplyTo,
-                      case .eventId(let replyId) = event.eventOrTransactionId else { return nil }
-                if case .ready = reply.event() { return nil }
-                return replyId
-            }
-        }
+        readLoaded { $0.compactMap { item in
+            guard let event = item.event, event.missesQuote, !event.eventId.isEmpty else { return nil }
+            return event.eventId
+        } }
     }
 
     /// A photo's or a sticker's picture, its sender's thumbnail of it (nil for none), and its names.
     func image(of messageId: String) -> (MediaSource, MediaSource?, MessageImage)? {
         lock.withLock {
-            guard let event = item(of: messageId)?.asEvent(),
+            guard let event = item(of: messageId)?.item.asEvent(),
                   case .msgLike(let like) = event.content else { return nil }
             switch like.kind {
             case .message(let message):
@@ -1318,23 +1324,25 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     func event(of messageId: String) -> EventTimelineItem? {
-        lock.withLock { item(of: messageId)?.asEvent() }
+        lock.withLock { item(of: messageId)?.item.asEvent() }
     }
 
     /// The item a message's id names: the item with that id, else (the sdk replaced it) the item
     /// that holds the same event now. Called with the lock held.
-    private func item(of messageId: String) -> TimelineItem? {
-        if let item = items.first(where: { $0.uniqueId().id == messageId }) { return item }
+    private func item(of messageId: String) -> LoadedItem? {
+        if let item = items.first(where: { $0.id == messageId }) { return item }
         guard let eventId = eventIds[messageId] else { return nil }
-        return items.first {
-            guard case .eventId(let id)? = $0.asEvent()?.eventOrTransactionId else { return false }
-            return id == eventId
-        }
+        return items.first { $0.isEvent(eventId) }
     }
 
-    private func remember(_ item: TimelineItem) {
-        guard let event = item.asEvent() else { return }
-        let id = item.uniqueId().id
+    /// Reads an arriving item's event once. Called with the lock held.
+    private func load(_ item: TimelineItem) -> LoadedItem {
+        let event = item.asEvent(), loaded = LoadedItem(item, event: event)
+        if let event { remember(event, id: loaded.id) }
+        return loaded
+    }
+
+    private func remember(_ event: EventTimelineItem, id: String) {
         if case .eventId(let eventId) = event.eventOrTransactionId {
             eventIds[id] = eventId
             echoes.recordEvent(item: id, event: eventId)
@@ -1365,9 +1373,9 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     func draftReply(eventId: String) -> DraftReply? {
         lock.withLock {
             for item in items {
-                guard let event = item.asEvent(), case .eventId(eventId) = event.eventOrTransactionId else { continue }
+                guard item.isEvent(eventId), let event = item.item.asEvent() else { continue }
                 guard let body = preview(event.content) else { return nil }
-                return DraftReply(messageId: item.uniqueId().id, senderName: displayName(event.sender, event.senderProfile),
+                return DraftReply(messageId: item.id, senderName: displayName(event.sender, event.senderProfile),
                                   body: body, isOwn: event.sender == me)
             }
             return nil
@@ -1496,12 +1504,13 @@ private func displayName(_ sender: String, _ profile: ProfileDetails) -> String 
 }
 
 extension Message {
-    init?(_ event: EventTimelineItem, id: String, me: String, names: MemberNames) {
-        self.init(contentOf: event, id: id, me: me, names: names)
+    /// `name`: the name of a quoted message's sender, when the quote carries none; nil while it is not known.
+    init?(_ event: EventTimelineItem, id: String, me: String, name: (String) -> String?) {
+        self.init(contentOf: event, id: id, me: me, memberName: name)
         if case .eventId(let eventId) = event.eventOrTransactionId { self.eventId = eventId }
     }
 
-    private init?(contentOf event: EventTimelineItem, id: String, me: String, names: MemberNames) {
+    private init?(contentOf event: EventTimelineItem, id: String, me: String, memberName: (String) -> String?) {
         guard case .msgLike(let content) = event.content else { return nil }
         let name = displayName(event.sender, event.senderProfile)
         var picture = ""
@@ -1521,7 +1530,7 @@ extension Message {
         if case .sticker(_, let info, let source) = content.kind {
             self.init(id: id, sender: event.sender, senderName: name, body: "", timestamp: event.timestamp,
                       isOwn: event.isOwn, sendState: .sent, image: MessageImage(sticker: info, source: source),
-                      reply: content.inReplyTo.map { QuotedMessage($0, me: me, names: names) }, reactions: reactions,
+                      reply: content.inReplyTo.map { QuotedMessage($0, me: me, names: memberName) }, reactions: reactions,
                       senderPicture: picture)
             isSticker = true
             return
@@ -1551,7 +1560,7 @@ extension Message {
         }
         self.init(id: id, sender: event.sender, senderName: name, body: body, timestamp: event.timestamp,
                   isOwn: event.isOwn, sendState: sendState, image: image, isEdited: message.isEdited,
-                  reply: content.inReplyTo.map { QuotedMessage($0, me: me, names: names) },
+                  reply: content.inReplyTo.map { QuotedMessage($0, me: me, names: memberName) },
                   reactions: reactions, senderPicture: picture)
         self.file = file
         self.video = video
@@ -1569,11 +1578,11 @@ extension Message {
 extension QuotedMessage {
     /// The sdk loads a quoted message without its sender's profile, so its name comes from `names`
     /// (the room's members); "" until it is known.
-    init(_ details: InReplyToDetails, me: String, names: MemberNames) {
+    init(_ details: InReplyToDetails, me: String, names: (String) -> String?) {
         switch details.event() {
         case .ready(let content, let sender, let profile, _, _):
             let name: String
-            if case .ready(let shown?, _, _, _, _) = profile { name = shown } else { name = names.name(sender) ?? "" }
+            if case .ready(let shown?, _, _, _, _) = profile { name = shown } else { name = names(sender) ?? "" }
             self.init(senderName: name, body: preview(content) ?? "Message", isOwn: sender == me, eventId: details.eventId())
         case .unavailable, .pending, .error:
             self.init(senderName: "", body: "", isOwn: false, eventId: details.eventId())
