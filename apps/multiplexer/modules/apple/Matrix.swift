@@ -1199,6 +1199,9 @@ final class Matrix: ExactModule {
         try? FileManager.default.removeItem(at: media)
         try? FileManager.default.removeItem(at: files)
         shownThumbnails = [:]
+        #if os(iOS)
+        ChatNotifications.clearAll()
+        #endif
         if !forgotten { signOutPending() }
     }
 }
