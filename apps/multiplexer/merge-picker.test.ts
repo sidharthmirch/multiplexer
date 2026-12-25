@@ -25,7 +25,8 @@ ${swift('NetworkFilter').split('extension MatrixAccount')[0]}
 struct MatrixAccount {
     let chats: [RoomSummary]
     func rooms(timeout: TimeInterval) async throws -> [RoomSummary] { chats }
-    static func inPinOrder(_ rooms: [RoomSummary]) -> [RoomSummary] { [] }
+    static func inPinOrder(_ rooms: [RoomSummary]) -> [RoomSummary] { rooms.filter { $0.isPinned } }
+${swift('RoomFilters').match(/    public func scopedInbox\([\s\S]*?\n    }/)![0]}
 ${list}
 }
 var rooms = ["whatsapp", "signal", "alone"].map { name in
@@ -35,6 +36,11 @@ var rooms = ["whatsapp", "signal", "alone"].map { name in
     return room
 }
 rooms = MergeStore.fold(rooms, [ChatMerge(id: "m", name: "Ana", rooms: ["whatsapp", "signal"], defaultRoom: "signal")])
+rooms[0].isPinned = true
+rooms[0].isArchived = true
+rooms[1].isPinned = true
+let scoped = try await MatrixAccount(chats: rooms).scopedInbox()
+precondition(scoped.pinned.map { $0.id } == ["merge:m"], "archive retains the saved pin for Unpin")
 let inbox = try await MatrixAccount(chats: rooms).reminderList()
 precondition(inbox.listed == ["merge:m", "alone"])
 precondition(inbox.rooms.first { $0.id == "merge:m" }?.reminderAt == 10)

@@ -34,7 +34,7 @@ public struct Inbox: Equatable, Sendable {
     public var chats: [RoomSummary]
     /// The ids of the chats the list shows.
     public var listed: Set<String>
-    /// The pinned chats in the inbox, in their pin order, whatever the filter.
+    /// Pinned chats in pin order. scopedInbox includes saved pins outside the grid for Unpin.
     public var pinned: [RoomSummary]
 
     /// The list: the chats it shows, the most recent activity first.
@@ -109,6 +109,6 @@ extension MatrixAccount {
         let all = try await rooms(timeout: timeout)
         return Inbox(chats: all,
                      listed: Set(all.filter { !$0.isHidden && $0.foldedInto == nil && $0.passes(filter) }.map(\.id)),
-                     pinned: Self.inPinOrder(all).filter(\.isInInbox))
+                     pinned: Self.inPinOrder(all).filter { $0.list != nil })
     }
 }

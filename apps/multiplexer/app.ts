@@ -60,7 +60,7 @@ async function compressSpacePicture(file: { path: string } | undefined, storage:
 // what modules/apple/Matrix.swift answers. a refused sign-in names its problem;
 // this module says it to the person.
 type SignInAnswer = { ok: boolean; problem: string; detail: string };
-// every chat (listed: the list shows it under the filter), the inbox's pinned
+// every chat (listed: the list shows it under the filter), the saved pinned
 // chats' ids in pin order, and the filter sheet's networks and each list's unread chats.
 // oneToOne: a chat with one other person.
 type RoomsAnswer = {

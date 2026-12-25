@@ -108,6 +108,8 @@ test('opening a pin outside the grid scope keeps its unpin actions', async () =>
     `return [pinnedIds, openPinned, aimedPinned, ${js(chosen)}];`,
   ].join('\n'));
   const rooms = { rooms: chats, pinned: pinned.map(id => ({ id })) };
+  const archived = { rooms: chats, pinned: [...rooms.pinned, { id: 'old' }] };
+  expect(actions(archived, '', '', 'old', 'old', ['old'])).toEqual([pinned, true, true, true]);
   expect(actions(rooms, 'signal', '', 'pin-group', 'pin-group', ['pin-group']))
     .toEqual([['pin-read', 'pin-merged'], true, true, true]);
   expect(actions(rooms, '', 'home', 'new', 'new', ['pin-group', 'new']))
