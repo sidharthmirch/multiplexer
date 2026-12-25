@@ -1064,7 +1064,7 @@ component Multiplexer
           observe("message.media.requested")
           mediaVisit = roomVisit
           mediaRoom = openRoom
-          mediaText = composer.text.trim()
+          mediaText = composer.text
           mediaReply = composer.replyTo
           mediaAttachments = composer.attachments
           catchingUp = ""
@@ -1503,15 +1503,18 @@ component Multiplexer
   // what did not go comes back to its chat's composer: its caption goes with the last one, its reply with the first.
   action mediaRefused
     if mediaRoom != ""
-      let queued = match sentMedia { case some(r) => r.queued, case none => 0 }
+      let queued = failed(sentMedia) ? 0 : (match sentMedia { case some(r) => r.queued, case none => 0 })
       let source = composerOf(composers, mediaRoom, savedDraft)
-      let caption = [mediaText, source.text].filter(t => t != "").join("\n")
-      let answers = source.replyTo == "" and queued == 0 ? mediaReply : source.replyTo
-      composers = withComposer(composers, Composer(source, text=caption, replyTo=answers, attachments=mediaAttachments.slice(queued).concat(source.attachments)))
-      unsaved = mediaRoom
+      // A focused reply keeps its target when Send clears the field.
+      if source.text == "" and source.attachments.length == 0 and (source.replyTo == "" or source.replyTo == mediaReply)
+        let answers = queued == 0 ? mediaReply : source.replyTo
+        composers = withComposer(composers, Composer(source, text=mediaText, replyTo=answers, attachments=mediaAttachments.slice(queued)))
+        unsaved = mediaRoom
+        sendViaProblem = "What didn’t go is back in the message field. Check it before trying again."
+      else
+        sendViaProblem = "Some attachments couldn’t be sent. Your new draft is unchanged."
       mediaRoom = ""
       mediaAttachments = []
-      sendViaProblem = "What didn’t go is back in the message field. Check it before trying again."
       haptic("error")
       showModal("send-via-refused")
   action toEnd

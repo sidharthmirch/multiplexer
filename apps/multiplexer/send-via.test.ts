@@ -309,6 +309,7 @@ function sendFixture(attachments: unknown[] = []) {
     viewport: { prefersReducedMotion: true },
     frame: () => ({ unavailable: true }),
     pending: () => false,
+    failed: () => false,
     within: (until: number, now: number) => until === 0 || now < until,
     thread: { messages: [] as unknown[] },
     observe: () => {},
@@ -633,7 +634,7 @@ test('an edit finished after its network\'s limit is not sent, and its text stay
 
 test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments that did not go come back with their caption when native %s at %i', async (failure, at) => {
   const photo = (name: string) => ({ ...file, file: { ...file.file, path: `app:/tmp/picked/${name}.jpg` } });
-  const picked = [photo('a'), photo('b'), photo('c')], later = photo('later');
+  const picked = [photo('a'), photo('b'), photo('c')];
   const { scope, action, sentMediaCalls, modals } = sendFixture(picked);
   scope.composer.replyTo = '$event';
   action('post')();
@@ -645,13 +646,12 @@ test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments 
     return { ok: true };
   } } as never;
   const sentMedia = await answer('sendMedia', sentMediaCalls[0] as never, {} as never, {} as never, native).catch(() => undefined);
-  // meanwhile the person is in the other tab, and wrote more in this one.
-  Object.assign(scope, { sentMedia, openRoom: '!sig',
-    composers: scope.composers.map(c => c.room === '!wa' ? { ...c, text: 'More', attachments: [later] } : c) });
+  // On a rejected request the previous answer is still held.
+  Object.assign(scope, { sentMedia: sentMedia ?? { ok: true, queued: 3 }, failed: () => !sentMedia, openRoom: '!sig' });
   action('mediaRefused')();
   action('mediaRefused')();
   expect(scope.composers.find(c => c.room === '!wa')).toEqual(
-    { room: '!wa', text: 'Draft text\nMore', replyTo: at === 0 ? '$event' : '', attachments: [...picked.slice(at), later] });
+    { room: '!wa', text: '  Draft text  ', replyTo: at === 0 ? '$event' : '', attachments: picked.slice(at) });
   expect(scope.unsaved).toBe('!wa');
   expect(modals).toEqual(['send-via-refused']);
 });
@@ -709,4 +709,17 @@ test('a second refused forward raises its own alert, though the first refusal is
   see({ ok: false }, true);
   see({ ok: false }, false);
   expect(alerts).toBe(2);
+});
+
+test('a failed upload leaves a new caption, attachment or reply untouched', () => {
+  for (const change of [{ text: 'More' }, { attachments: [file] }, { replyTo: '$new' }]) {
+    const { scope, action, modals } = sendFixture([file]);
+    action('post')();
+    const newer = { room: '!wa', text: '', attachments: [], replyTo: '', ...change };
+    Object.assign(scope, { composers: [newer], sentMedia: { ok: false, queued: 0 } });
+    action('mediaRefused')();
+    expect(scope.composers).toEqual([newer]);
+    expect(scope.sendViaProblem).not.toContain('back in');
+    expect(modals).toEqual(['send-via-refused']);
+  }
 });
