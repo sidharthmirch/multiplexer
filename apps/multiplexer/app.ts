@@ -28,7 +28,7 @@ export const appId = 'com.ramimaalouf.multiplexer';
 export const grants = ['fs.read doc:/', 'fs.read app:/tmp/picked', 'fs.read app:/tmp/camera', 'device.camera purpose.camera', 'fs.read app:/tmp/upload', 'fs.write app:/tmp/upload',
   'fs.read app:/cache/matrix-files', 'device.microphone purpose.microphone', 'fs.write app:/tmp/voice',
   'fs.read app:/cache/matrix-media', 'fs.read app:/tmp/copy', 'fs.write app:/tmp/copy',
-  'device.speech-recognition purpose.recognition', 'fs.read app:/data/transcripts.json', 'fs.write app:/data/transcripts.json',
+  'device.speech-recognition purpose.recognition', 'fs.read app:/data/transcripts.json', 'fs.write app:/data/transcripts.json', 'fs.read app:/data/unsent', 'fs.write app:/data/unsent',
   'net.fetch https://api.klipy.com', 'net.fetch https://static.klipy.com', 'fs.write app:/tmp/gifs', 'fs.read app:/tmp/gifs',
   'device.contacts purpose.contacts', 'device.notifications purpose.notifications', 'fs.read app:/data/reminders', 'fs.write app:/data/reminders'].join('\n');
 
@@ -47,6 +47,21 @@ type Transcript = { key: string; text: string; problem: string };
 const readTranscripts = (storage: Storage): Promise<Record<string, Transcript[]>> => storage.fs.readFile(TRANSCRIPTS).then(
   (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as Record<string, Transcript[]>,
   (e: { code?: string }) => { if (e?.code === 'ENOENT') return {}; throw e; });
+
+// attachments and a caption that wait for their chat's composer (app.contract's `unsent`). The picker's
+// copies go at the next launch, so theirs are kept beside the list.
+const UNSENT = 'app:/data/unsent', UNSENT_LIST = `${UNSENT}/list.json`;
+type UnsentDrafts = Result<'loadUnsent'>;
+async function keepUnsentFile(path: string, storage: Storage) {
+  if (path.startsWith(`${UNSENT}/`)) return path;
+  const kept = `${UNSENT}/${tempId()}${/\.\w+$/.exec(path)?.[0] ?? ''}`;
+  // a file that cannot be read is maybe why it did not go: the caption and the others are kept.
+  return storage.fs.copyFile(path, kept).then(() => kept, () => path);
+}
+
+async function clearUnsent(storage: Storage) {
+  for (const name of await storage.fs.readdir(UNSENT)) await storage.fs.rm(`${UNSENT}/${name}`);
+}
 
 // a temp path's random part. not a count, which starts again in each new JS realm; crypto, as
 // Exact's data sources refuse Date.now() and Math.random().
@@ -1039,6 +1054,32 @@ const sources: Sources = {
     const answer = (await native.later({ op: 'draft', roomId })) as Omit<typeof none, 'attachments'>;
     return { ...answer, attachments: [] };
   },
+  loadUnsent: async ([owner], _store, storage): Promise<Result<'loadUnsent'>> => {
+    if (owner === '') return { owner, items: [] };
+    const saved = await storage.fs.readFile(UNSENT_LIST).then(
+      (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as UnsentDrafts,
+      (e: { code?: string }) => { if (e?.code === 'ENOENT') return undefined; throw e; });
+    if (!saved) return { owner, items: [] };
+    const files = (await storage.fs.readdir(UNSENT)).map((name) => `${UNSENT}/${name}`);
+    const items = (saved.owner === owner ? saved.items : [])
+      .map((d) => ({ ...d, attachments: d.attachments.filter((a) => files.includes(a.file.path)) }))
+      .filter((d) => d.text.trim() !== '' || d.attachments.length > 0);
+    // the copies of what went back to a composer before this launch.
+    const used = [UNSENT_LIST, ...items.flatMap((d) => d.attachments.map((a) => a.file.path))];
+    for (const path of files) if (!used.includes(path)) await storage.fs.rm(path).catch(() => {});
+    return { owner, items };
+  },
+  saveUnsent: async ([owner, drafts], _store, storage): Promise<Result<'saveUnsent'>> => {
+    await storage.fs.mkdir(UNSENT).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
+    const items = [];
+    for (const d of drafts) {
+      const attachments = [];
+      for (const a of d.attachments) attachments.push({ ...a, file: { ...a.file, path: await keepUnsentFile(a.file.path, storage) } });
+      items.push({ ...d, attachments });
+    }
+    await storage.fs.atomicWriteFile(UNSENT_LIST, new TextEncoder().encode(JSON.stringify({ owner, items })));
+    return { ok: true };
+  },
   saveDraft: async ([roomId, text, replyTo], _store, _storage, native): Promise<Result<'saveDraft'>> => {
     await native!.later({ op: 'saveDraft', roomId, text, replyTo });
     return { ok: true };
@@ -1273,6 +1314,7 @@ const sources: Sources = {
   signOut: async (_args, _store, storage, native): Promise<Result<'signOut'>> => {
     await native!.later({ op: 'signOut' });
     useStore('');
+    await clearUnsent(storage).catch(() => {});
     // a reminder's notification says a chat's name and last message: none may come after the account left.
     await syncReminders(new Map(), storage).catch((e) => console.log(`reminders: ${e}`));
     return { ok: true };

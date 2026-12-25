@@ -1,0 +1,155 @@
+import { expect, mock, test } from 'bun:test';
+import { contract } from './contract-harness.ts';
+
+mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
+mock.module('@exact/notifications', () => ({
+  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
+  setAppBadge: async () => {}, showNotification: async () => {},
+}));
+const { answer } = await import('./app.ts');
+
+type Draft = { room: string; text: string; replyTo: string; replyName: string; replyBody: string; attachments: unknown[] };
+const me = '@me:example.org';
+const blank = (room: string): Draft => ({ room, text: '', replyTo: '', replyName: '', replyBody: '', attachments: [] });
+const photo = (name: string) => ({ file: { path: `app:/tmp/picked/${name}.jpg`, name: `${name}.jpg`, type: 'image/jpeg', size: 9, width: 3, height: 2 }, photo: true });
+const [a, b] = [photo('a'), photo('b')];
+
+// the app with its chats' composers, from a launch: `kept` is what the disk held.
+function launch(kept: Draft[] = [], room = '!a', text = '') {
+  const composerOf = (all: Draft[], id: string) => all.find(c => c.room === id) ?? blank(id);
+  const world: Record<string, unknown> = {
+    openRoom: room, roomVisit: 'visit', composerReady: true, session: { userId: me }, editing: '', recording: 'idle', flying: false, replying: false,
+    replyRoom: '', composerFocus: false, holdingSentDraft: false, tooLarge: '', roomList: { rooms: [] }, savedDraft: blank(''),
+    composers: [{ ...blank(room), text }], composerOf, catchingUp: '',
+    withComposer: (all: Draft[], c: Draft) => [...all.filter(x => x.room !== c.room), c],
+    get composer() { return composerOf(this.composers as Draft[], this.openRoom as string); },
+    Composer: (...parts: object[]) => Object.assign({}, ...parts), toEnd: () => {},
+  };
+  const app = contract(world, { keptUnsent: { value: { owner: me, items: kept } }, savedUnsent: {}, sentMedia: {}, sent: {} });
+  const composer = () => world.composer as Draft;
+  const write = (change: Partial<Draft>) => app.set({ composers: (world.withComposer as Function)(world.composers, { ...composer(), ...change }) });
+  app.set({});
+  app.pass(10);
+  // what the disk now holds.
+  const disk = () => app.sends.filter(s => s.mutation === 'savedUnsent').at(-1)?.args[1] as Draft[] | undefined;
+  return { ...app, world, composer, write, disk };
+}
+
+test('photos and a caption that did not go wait under a new draft, on disk, and come back once it is cleared', () => {
+  for (const result of [undefined, { ok: false, queued: 1 }]) {
+    const app = launch();
+    app.write({ text: 'Our trip', replyTo: '$e', replyName: 'Ana', replyBody: 'Where?', attachments: [a, b] });
+    app.act('post');
+    app.write({ text: 'A new draft' });
+    if (result) app.answer('sentMedia', result); else app.fail('sentMedia');
+    app.pass(5000);
+    expect(app.composer()).toMatchObject({ text: 'A new draft', attachments: [] });
+    expect(app.calls.filter(c => c[0] === 'showModal')).toEqual([['showModal', 'send-via-refused']]);
+    const kept = result ? { ...blank('!a'), text: 'Our trip', attachments: [b] }
+      : { room: '!a', text: 'Our trip', replyTo: '$e', replyName: 'Ana', replyBody: 'Where?', attachments: [a, b] };
+    expect(app.disk()).toEqual([kept]);
+
+    app.write({ text: '' });
+    app.pass(500);
+    // clearing the field to type something else is not interrupted.
+    app.write({ text: 'Other' });
+    app.pass(5000);
+    expect(app.composer().text).toBe('Other');
+    app.write({ text: '' });
+    app.answer('savedUnsent', { ok: true });
+    app.pass(1100);
+    expect(app.composer()).toEqual(kept);
+    expect(app.read('unsaved')).toBe('!a');
+    expect(app.disk()).toEqual([]);
+  }
+});
+
+test('two failed sends come back one at a time, oldest first, each to its own chat', () => {
+  const app = launch();
+  for (const [text, item] of [['First', a], ['Second', b]] as const) {
+    app.write({ text, attachments: [item] });
+    app.act('post');
+    app.write({ text: 'New' });
+    app.fail('sentMedia');
+    app.pass(10);
+    if (text === 'First') app.answer('savedUnsent', { ok: true });
+  }
+  app.answer('savedUnsent', { ok: true });
+  app.set({ openRoom: '!b' });
+  app.pass(5000);
+  expect(app.composer()).toEqual(blank('!b'));
+  app.set({ openRoom: '!a' });
+  app.write({ text: '' });
+  app.pass(1100);
+  expect(app.composer()).toMatchObject({ text: 'First', attachments: [a] });
+  app.pass(5000);
+  expect(app.disk()).toMatchObject([{ text: 'Second' }]);
+  app.write({ text: '', attachments: [] });
+  app.pass(1100);
+  expect(app.composer()).toMatchObject({ text: 'Second', attachments: [b] });
+});
+
+test('after a relaunch it still waits under the chat\'s draft, and a failure before the disk is read is added to it', () => {
+  const old = { ...blank('!a'), text: 'Before', attachments: [a] };
+  const app = launch([old], '!a', 'New draft');
+  app.pass(5000);
+  expect(app.composer().text).toBe('New draft');
+  app.write({ text: '' });
+  app.pass(1100);
+  expect(app.composer()).toEqual(old);
+
+  const early = contract({ session: { userId: me }, openRoom: '', unsent: [{ ...old, text: 'Early' }], unsentChanged: true },
+    { keptUnsent: { pending: true, value: { owner: '', items: [] } }, savedUnsent: {} });
+  early.set({});
+  early.pass(5000);
+  expect(early.sends).toEqual([]);
+  early.resource('keptUnsent', { value: { owner: me, items: [old] } });
+  early.pass(10);
+  expect(early.sends.at(-1)!.args).toMatchObject([me, [{ text: 'Before' }, { text: 'Early' }]]);
+});
+
+// the app's folder. `launch` empties what the picker copied, as iOS's launch does.
+function disk() {
+  const files = new Map<string, unknown>();
+  const missing = () => Object.assign(new Error('missing'), { code: 'ENOENT' });
+  const fs = {
+    mkdir: async () => {},
+    readFile: async (p: string) => { if (!files.has(p)) throw missing(); return files.get(p); },
+    readdir: async (d: string) => [...files.keys()].filter(p => p.startsWith(`${d}/`)).map(p => p.slice(d.length + 1)),
+    copyFile: async (from: string, to: string) => { if (!files.has(from)) throw missing(); files.set(to, files.get(from)); },
+    atomicWriteFile: async (p: string, bytes: unknown) => { files.set(p, bytes); },
+    rm: async (p: string) => { files.delete(p); },
+  };
+  const ask = (source: string, ...args: unknown[]) => answer(source as never, args as never, {} as never, { fs } as never, { later: async () => ({}) } as never) as Promise<any>;
+  return { files, ask, relaunch: () => { for (const p of [...files.keys()]) if (p.startsWith('app:/tmp/')) files.delete(p); } };
+}
+
+test('the files survive a relaunch, a missing one leaves the caption and the others, and old copies go', async () => {
+  const { files, ask, relaunch } = disk();
+  files.set(a.file.path, 'pixels of a');
+  await ask('saveUnsent', me, [{ ...blank('!a'), text: 'Our trip', attachments: [a, b] }]);
+  relaunch();
+  const { items } = await ask('loadUnsent', me);
+  expect(items).toMatchObject([{ room: '!a', text: 'Our trip', attachments: [{ file: { name: 'a.jpg' }, photo: true }] }]);
+  const [{ file }] = items[0].attachments;
+  expect(files.get(file.path)).toBe('pixels of a');
+  // saved again as it is, then gone back to its composer: its copy stays until the next launch.
+  await ask('saveUnsent', me, items);
+  expect((await ask('loadUnsent', me)).items).toEqual(items);
+  await ask('saveUnsent', me, []);
+  expect(files.has(file.path)).toBe(true);
+  relaunch();
+  expect((await ask('loadUnsent', me)).items).toEqual([]);
+  expect(files.has(file.path)).toBe(false);
+});
+
+test('signing out, or another account, leaves nothing of it', async () => {
+  for (const leave of ['signOut', 'other']) {
+    const { files, ask } = disk();
+    files.set(a.file.path, 'pixels of a');
+    await ask('saveUnsent', me, [{ ...blank('!a'), text: 'Our trip', attachments: [a] }]);
+    if (leave === 'signOut') await ask('signOut');
+    expect((await ask('loadUnsent', leave === 'signOut' ? me : '@other:example.org')).items).toEqual([]);
+    expect([...files.values()].filter(v => v === 'pixels of a')).toHaveLength(1);
+  }
+});

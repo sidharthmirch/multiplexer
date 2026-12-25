@@ -294,6 +294,11 @@ shape OpenedFile
 // what a chat's composer holds: its draft, the photos and files picked to send with it, and the message it answers (replyTo, a message's id,
 // which names a message only in its own chat), with what the bar shows of it. Each chat keeps
 // its own, so a draft or a reply never moves to another chat.
+// what waits for its chat's composer, by the account that wrote it.
+shape UnsentDrafts
+  owner: string
+  items: Composer[]
+
 shape Composer
   room: string
   text: string
@@ -445,7 +450,15 @@ component Multiplexer
   state mediaRoom = ""
   state mediaText = ""
   state mediaReply = ""
+  state mediaReplyName = ""
+  state mediaReplyBody = ""
   state mediaAttachments: Attachment[] = []
+  // photos, files and a caption that did not go while their composer held a newer draft, oldest first. They wait
+  // here, on disk too, until it is empty. Their files are the picker's copies until the app is opened again.
+  state unsent: Composer[] = []
+  state unsentChanged = false
+  // whose kept ones were read into `unsent`: nothing is written over them before that.
+  state unsentOwner = ""
   // the chat list is scrolled from its top: its header softens the chats under it (InboxHeader, R05).
   state roomsScrolled = false
   state inboxHeaderHeight = 0
@@ -603,6 +616,10 @@ component Multiplexer
   derive composerReady = openRoom != "" and (composers.map(c => c.room).includes(openRoom) or
     (savedDraft.room == openRoom and not pending(savedDraft) and not failed(savedDraft)))
   derive composer = composerOf(composers, openRoom, savedDraft)
+  resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
+  mutation savedUnsent as shape Reply
+  derive unsentHere = unsent.filter(d => d.room == openRoom)
+  derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and mediaRoom != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
   derive replying = not composerSurface.desktop and threadShown and editing == "" and composer.replyTo != "" and replyVisit == `${top(nav).id}/${openRoom}`
   derive replyTarget = replying ? first(thread.messages.filter(m => m.id == composer.replyTo or m.event == composer.replyTo or m.presentationId == composer.replyTo)) : none
   derive replyTargetId = match replyTarget { case some(m) => m.id, case none => "" }
@@ -761,6 +778,14 @@ component Multiplexer
     after(300, tellRefusedEdit)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
+  task readUnsent when session.userId != "" and keptUnsent.owner == session.userId and not pending(keptUnsent) and unsentOwner != session.userId
+    after(1, takeKeptUnsent)
+  // one write at a time, so an older list never lands on a newer one.
+  task keepUnsent when unsentChanged and session.userId != "" and unsentOwner == session.userId and not pending(savedUnsent)
+    after(1, saveUnsentNow)
+  // a moment after the field empties: a person who clears it to type something else is not interrupted.
+  task returnUnsent when unsentReturns
+    after(1000, returnUnsentNow)
   // a refused answer stands until the next one, so the gate closes while that is on its way.
   task forwardFailed when not pending(forwarded) and (failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false }))
     after(1, forwardRefused)
@@ -988,7 +1013,11 @@ component Multiplexer
     mediaRoom = ""
     mediaText = ""
     mediaReply = ""
+    mediaReplyName = ""
+    mediaReplyBody = ""
     mediaAttachments = []
+    unsent = []
+    unsentChanged = false
     sendViaVisit = ""
     sendViaRoom = ""
     sendViaText = ""
@@ -1102,6 +1131,8 @@ component Multiplexer
           mediaRoom = openRoom
           mediaText = composer.text
           mediaReply = composer.replyTo
+          mediaReplyName = composer.replyName
+          mediaReplyBody = composer.replyBody
           mediaAttachments = composer.attachments
           catchingUp = ""
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, false)
@@ -1559,6 +1590,7 @@ component Multiplexer
     if mediaVisit != "" and mediaVisit == roomVisit
       toEnd()
   // what did not go comes back to its chat's composer: its caption goes with the last one, its reply with the first.
+  // under a newer draft it waits until that is sent or cleared.
   action mediaRefused
     if mediaRoom != ""
       let queued = failed(sentMedia) ? 0 : (match sentMedia { case some(r) => r.queued, case none => 0 })
@@ -1570,11 +1602,25 @@ component Multiplexer
         unsaved = mediaRoom
         sendViaProblem = "What didn’t go is back in the message field. Check it before trying again."
       else
-        sendViaProblem = "Some attachments couldn’t be sent. Your new draft is unchanged."
+        let whole = queued == 0
+        unsent = unsent.concat([Composer(source, text=mediaText, replyTo=(whole ? mediaReply : ""), replyName=(whole ? mediaReplyName : ""), replyBody=(whole ? mediaReplyBody : ""), attachments=mediaAttachments.slice(queued))])
+        unsentChanged = true
+        sendViaProblem = "What didn’t go comes back to the message field once your new draft is sent or cleared."
       mediaRoom = ""
       mediaAttachments = []
       haptic("error")
       showModal("send-via-refused")
+  action takeKeptUnsent
+    unsent = keptUnsent.items.concat(unsent)
+    unsentOwner = session.userId
+  action saveUnsentNow
+    send savedUnsent = saveUnsent(session.userId, unsent)
+    unsentChanged = false
+  action returnUnsentNow
+    composers = withComposer(composers, match first(unsentHere) { case some(d) => d, case none => composer })
+    unsaved = openRoom
+    unsent = unsent.filter((d, i) => i != unsent.map(x => x.room).indexOf(openRoom))
+    unsentChanged = true
   action toEnd
     if replying
       scrollIntoView("reply-list", lastReplyKey, offset=1000000, behavior="smooth")
@@ -2722,6 +2768,9 @@ component Multiplexer
                     if tooLarge != ""
                       text `${tooLarge} ${tooLarge.includes(", ") ? "are" : "is"} over ${sizeText(uploadLimit.bytes)}, the most this server takes.`
                         font="-exact-footnote" color="-exact-system-red" padding="8px 12px 0" role="alert" testId="too-large"
+                    if unsentHere.length > 0 and not unsentReturns and editing == ""
+                      text "What didn’t go comes back here once this draft is sent or cleared."
+                        font="-exact-footnote" color="-exact-secondary-label" padding="8px 12px 0" testId="unsent"
                   // the field's own padding makes it as tall as the circles beside it (48 points); the row
                   // adds none above or below. a bridged chat's network logo at the field's start says where
                   // the message goes, as the placeholder does ("Reply on WhatsApp").

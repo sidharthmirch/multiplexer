@@ -102,8 +102,8 @@ function compileAction(source: string, name: string, scope: Record<string, unkno
     const stmt = toJsExpr(trimmed
       .replace(/^send \w+ = /, '')
       .replace(/^let /, 'const ')
-      .replace(/Composer\((composer|source), (.*)\)\)$/, (_, draft: string, fields: string) =>
-        `Composer(${draft}, { ${fields.replace(/(text|replyTo|attachments)=/g, '$1: ')} }))`));
+      .replace(/Composer\((composer|source), (.*)\)(\)|\]\))$/, (_, draft: string, fields: string, end: string) =>
+        `Composer(${draft}, { ${fields.replace(/(text|replyTo|replyName|replyBody|attachments)=/g, '$1: ')} })${end}`));
     if (stmt.startsWith('if ')) {
       out.push(`if (${stmt.slice(3)}) {`);
       indents.push(indent);
@@ -290,8 +290,9 @@ function sendFixture(attachments: unknown[] = []) {
     get sendViaTargetIds() { return evalDerives(this).sendViaTargetIds; },
     mediaRoom: '',
     mediaText: '',
-    mediaReply: '',
+    mediaReply: '', mediaReplyName: '', mediaReplyBody: '',
     mediaAttachments: [] as unknown[],
+    unsent: [] as unknown[], unsentChanged: false,
     sendViaVisit: '',
     sendViaRoom: '',
     sendViaText: '',
@@ -711,7 +712,7 @@ test('a second refused forward raises its own alert, though the first refusal is
   expect(alerts).toBe(2);
 });
 
-test('a failed upload leaves a new caption, attachment or reply untouched', () => {
+test('a failed upload leaves a new caption, attachment or reply untouched, and keeps what did not go', () => {
   for (const change of [{ text: 'More' }, { attachments: [file] }, { replyTo: '$new' }]) {
     const { scope, action, modals } = sendFixture([file]);
     action('post')();
@@ -719,7 +720,8 @@ test('a failed upload leaves a new caption, attachment or reply untouched', () =
     Object.assign(scope, { composers: [newer], sentMedia: { ok: false, queued: 0 } });
     action('mediaRefused')();
     expect(scope.composers).toEqual([newer]);
-    expect(scope.sendViaProblem).not.toContain('back in');
+    expect(scope.unsent).toMatchObject([{ room: '!wa', text: '  Draft text  ', attachments: [file] }]);
+    expect(scope.sendViaProblem).toContain('comes back to the message field once');
     expect(modals).toEqual(['send-via-refused']);
   }
 });
