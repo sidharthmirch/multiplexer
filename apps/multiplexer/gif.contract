@@ -40,6 +40,8 @@ component GifSheet
     loading: bool
     // a chosen GIF is downloading into the tray: the grid waits.
     picking: bool
+    // the GIF last picked did not download.
+    refused: bool
     search: action
     pick: action
     close: action
@@ -55,6 +57,9 @@ component GifSheet
       // KLIPY asks for this placeholder. At the accessibility text sizes the text moves past the magnifier.
       input type="search" inputmode="text" enterkeyhint="search" value=query input=search placeholder="Search KLIPY" aria-label="Search KLIPY"
         margin="4px 16px 8px" font-size="min(-exact-body, 22px)" padding-left=(largeText ? 40 : 0) disabled=picking testId="gif-search"
+      if refused
+        text "Couldn’t add the GIF. Check the connection and try again." role="status" font="-exact-footnote" color="-exact-system-red"
+          padding="0 16px 8px" testId="gif-refused"
       if gifs.failed and gifs.items.length == 0
         EmptyState(symbol="symbol:alert", title="Couldn’t Load GIFs", message="KLIPY did not answer. Try again in a moment.")
       else if shown and not loading and gifs.items.length == 0 and typed

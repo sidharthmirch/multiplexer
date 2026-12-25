@@ -13,6 +13,10 @@ members Multiplexer
   derive gifsShown = gifs.query == gifQuery.trim()
   // a chosen GIF's file, ready for the tray (path under app:/tmp/gifs).
   mutation stagedGif as shape Chosen then gifAttached
+  // the sheet a GIF was picked on: one that comes after it closed joins no chat.
+  state gifVisit = ""
+  // a failed request runs no `then`, so the sheet reads its failure here.
+  derive gifRefused = failed(stagedGif)
   task settleGifSearch when gifsOpen and gifQuery.trim() != gifSearch key=gifQuery
     after(400, applyGifSearch)
 
@@ -21,6 +25,8 @@ members Multiplexer
     panel = false
     gifQuery = ""
     gifSearch = ""
+    // what an earlier sheet picked neither answers nor fails this one.
+    stagedGif = none
     blur("composer")
     nav = push(nav, path("gifs", openRoom))
   action typeGif(v: string)
@@ -30,13 +36,15 @@ members Multiplexer
   // a tap downloads the GIF into the tray; the sheet closes when it is ready. Send posts it.
   action pickGif(id: string, file: GifFile)
     if not pending(stagedGif)
+      gifVisit = `${top(nav).id}`
       observe("gif.attach.requested")
       send stagedGif = stageGif(id, file)
   action gifAttached
     match stagedGif
       case some(c)
-        attachPhotos([Attachment(file=c, photo=true)])
-        haptic("selection")
-        nav = back(nav)
+        if top(nav).name == "gifs" and `${top(nav).id}` == gifVisit
+          attachPhotos([Attachment(file=c, photo=true)])
+          haptic("selection")
+          nav = back(nav)
       case none
         stagedGif = stagedGif

@@ -208,3 +208,51 @@ test('Forward buzzes once the chats have it, and every try that fails is told', 
   expect(heard()).toEqual(['success', 'error', 'error', 'error']);
   expect(app.calls.filter(c => c[0] === 'showModal').length).toBe(3);
 });
+
+const gif = ['wave', { url: 'u', size: 1, width: 1, height: 1 }] as const, staged = { path: 'app:/tmp/gifs/wave.gif' };
+const attached = (app: ReturnType<typeof contract>) => app.calls.filter(c => c[0] === 'attached').length;
+const composing = () => { const app = contract({ openRoom: '!a', attachPhotos: (a: unknown) => { app.calls.push(['attached', a]); } }); return app; };
+
+test('a GIF joins the composer and closes its sheet', () => {
+  const app = composing();
+  app.act('openGifs');
+  app.act('pickGif', ...gif);
+  app.answer('stagedGif', staged);
+  expect(attached(app)).toBe(1);
+  expect(app.route()).toBe('room');
+});
+
+test('a GIF that comes after its sheet closed joins no chat and closes nothing', () => {
+  const app = composing();
+  app.act('openGifs');
+  app.act('pickGif', ...gif);
+  app.act('closeInfo'); // any way back: the sheet is pulled down.
+  app.answer('stagedGif', staged);
+  expect(attached(app)).toBe(0);
+  expect(app.route()).toBe('room');
+});
+
+test('a GIF picked on an earlier sheet does not answer a new one', () => {
+  const app = composing();
+  app.act('openGifs');
+  app.act('pickGif', ...gif);
+  app.act('closeInfo');
+  app.act('openGifs');
+  app.answer('stagedGif', staged);
+  expect(attached(app)).toBe(0);
+  expect(app.route()).toBe('gifs');
+});
+
+test('a GIF that failed shows on the sheet until another is picked or the sheet opens again', () => {
+  const app = composing();
+  app.act('openGifs');
+  app.act('pickGif', ...gif);
+  app.fail('stagedGif');
+  expect(app.read('gifRefused')).toBe(true);
+  app.act('pickGif', ...gif);
+  expect(app.read('gifRefused')).toBe(false);
+  app.fail('stagedGif');
+  app.act('closeInfo');
+  app.act('openGifs');
+  expect(app.read('gifRefused')).toBe(false);
+});
