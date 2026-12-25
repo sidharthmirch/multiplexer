@@ -80,3 +80,15 @@ test('Send Now or Cancel on a waiting message that failed shows on the list', ()
   app.pass(10);
   expect(app.read('laterRefused')).toBe('');
 });
+
+test('a reminder that could not be set shows on its sheet, which stays open', () => {
+  const app = contract({ roomList: { rooms: [] } });
+  app.act('askRemind', '!a');
+  app.act('remindAt', 'tomorrow');
+  app.fail('reminded');
+  app.pass(10);
+  expect(app.read('remindRefused')).toBe('failed');
+  expect(app.route()).toBe('remind');
+  expect(app.calls).toContainEqual(['haptic', 'error']);
+  expect(app.calls.some(c => c[0] === 'showNotification')).toBe(false);
+});

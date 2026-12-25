@@ -57,6 +57,12 @@ members Multiplexer
           haptic("error")
       case none
         remindRefused = "failed"
+  // a failed request runs no `then`: the sheet stays, and says so.
+  task remindFailed when failed(reminded)
+    after(1, remindUnanswered)
+  action remindUnanswered
+    remindRefused = "failed"
+    haptic("error")
   action clearReminder(id: string)
     send changedChat = changeChat(id, "clearReminder")
     closeNotification(tag=`reminder-${id}`)
