@@ -64,15 +64,18 @@ final class MatrixAccount: @unchecked Sendable {
     let serverAccountData = ServerAccountData()
     let bookmarkStates = BookmarkStates(), chats = ChatStates(), infoStates = ChatInfoStates(), numberStates = ChatInfoStates()
     let reminderStates = ReminderStates(), mergeStates = MergeStates(), emojiUses = EmojiUseStates(), scopeStates = ScopeStates()
+    var meanwhile: () -> Void = {}
     func savedSession() throws -> SavedSession {
         SavedSession(userId: "@a:home.test", deviceId: "D", homeserverUrl: "https://home.test", accessToken: "t",
                      refreshToken: nil, oauthData: nil, nativeSlidingSync: true)
     }
     func notify(_ change: MatrixChange) {}
-    func rooms() async throws -> [RoomSummary] { [] }
+    func rooms() async throws -> [RoomSummary] { meanwhile(); return [] }
     func roomsForSearch() async throws -> [RoomSummary] { [] }
     func startSync(timeout: TimeInterval) async throws {}
+    // reads the push rules and the rooms before it saves the choice.
     func applyGroupMutes(_ settings: ScopeSettings, beforeWrites: () async throws -> Void = {}) async throws {
+        meanwhile()
         try await beforeWrites()
     }
 }
@@ -157,6 +160,20 @@ let values: [String: Value] = [
             try await account.removeBookmark(roomId: "!r", eventId: "old")
             let shown = account.bookmarkStates.value(stored: Bookmarks(json: account.client.store[Bookmarks.type]))
             if !shown.items.isEmpty { lost.append("a removed bookmark still shows") }
+        case "slow-mute":
+            // another device changes while a mute reads the push rules and rooms.
+            let type = ScopeSettings.type
+            server.events[type] = scopes(["old"], "mute", "muted")
+            account.meanwhile = { server.events[type] = scopes(["old", "other"], "mute", "muted") }
+            try await account.setScope(kind: "network", id: "mine", field: "mute", value: "muted")
+            check("a mute", type, scopeIds, ["old", "other", "mine"])
+        case "slow-rooms":
+            // another device archives while the marks' change reads the rooms.
+            let value = values["marks"]!
+            server.events[value.type] = value.json(["old"])
+            account.meanwhile = { server.events[value.type] = value.json(["old", "other"]) }
+            try await value.add(account, "mine")
+            check("an archive", value.type, value.entries, ["old", "other", "mine"])
         case "clear-mutes":
             let type = ScopeSettings.type
             account.client.store[type] = scopes(["old"], "mute", "muted")
@@ -198,7 +215,7 @@ test('a change of account data keeps what other devices saved since the last syn
       .map(name => join(core, name + '.swift'));
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', main, ...sources, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
-    const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere']
+    const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];

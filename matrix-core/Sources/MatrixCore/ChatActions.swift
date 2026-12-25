@@ -255,10 +255,12 @@ extension MatrixAccount {
     /// stay. Marks whose chat came back are dropped on the way.
     private func changeMarks(_ change: @escaping @Sendable (inout ChatMarks) -> Void) async throws {
         try await chats.serially {
+            // the rooms first: nothing slow comes between the read and the write.
+            let rooms = try await self.rooms()
             let before = ChatMarks(json: try await self.accountDataForChange(ChatMarks.type))
             var marks = before
             change(&marks)
-            marks.dropReturned(try await self.rooms())
+            marks.dropReturned(rooms)
             if marks == before { return }
             self.chats.wrote(marks)
             self.notify(.rooms)

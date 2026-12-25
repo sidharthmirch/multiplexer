@@ -200,12 +200,16 @@ extension MatrixAccount {
             } else {
                 key = id
             }
-            let current = try ScopeSettings(json: try await self.accountDataForChange(ScopeSettings.type))
-            let json = try current.changing(kind: kind, id: key, field: field, value: value == "inherit" || value == "default" ? nil : value)
-            let next = try ScopeSettings(json: json)
+            let changed = {
+                let current = try ScopeSettings(json: try await self.accountDataForChange(ScopeSettings.type))
+                return try current.changing(kind: kind, id: key, field: field, value: value == "inherit" || value == "default" ? nil : value)
+            }
+            let next = try ScopeSettings(json: try await changed())
+            // a mute reads the push rules and rooms before it saves: apply the choice again then.
             let save = {
+                let json = try await changed()
                 try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
-                self.scopeStates.wrote(next)
+                self.scopeStates.wrote(try ScopeSettings(json: json))
             }
             defer { self.notify(.rooms) }
             if field == "mute" && next.hasMutedScopes {
