@@ -73,8 +73,10 @@ members Multiplexer
   action toggleMergePick(id: string)
     let next = mergePicked.includes(id) ? mergePicked.filter(x => x != id) : mergePicked.concat([id])
     mergePicked = next
+    // a pick names the merge; an unpick leaves the naming to the first chat still picked.
     if mergeName.trim() == ""
-      mergeName = match first(roomList.rooms.filter(r => r.id == id)) { case some(r) => r.name, case none => "" }
+      let namingChat = next.includes(id) ? id : (match first(next) { case some(f) => f, case none => "" })
+      mergeName = match first(roomList.rooms.filter(r => r.id == namingChat)) { case some(r) => r.name, case none => "" }
     if not next.includes(mergeDefault)
       mergeDefault = match first(next) { case some(f) => f, case none => "" }
   action chooseMergeDefault(id: string)

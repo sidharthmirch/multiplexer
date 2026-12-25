@@ -409,3 +409,15 @@ test('Accept buzzes only once the request is accepted', () => {
   app.answer('requestAnswered', { ok: true });
   expect(buzzes()).toBe(1);
 });
+
+test('unpicking a chat with the merge name cleared takes the first chat still picked', () => {
+  const app = contract({ roomList: { rooms: [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Ben' }] } });
+  app.act('toggleMergePick', 'a');
+  app.act('toggleMergePick', 'b');
+  app.act('typeMergeName', '');
+  app.act('toggleMergePick', 'a');
+  expect(app.read('mergeName')).toBe('Ben');
+  app.act('typeMergeName', '');
+  app.act('toggleMergePick', 'b');
+  expect(app.read('mergeName')).toBe('');
+});
