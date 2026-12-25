@@ -1,11 +1,12 @@
 import { expect, mock, test } from 'bun:test';
+import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const { answer } = await import('./app');
+const answer = onDevice((await import('./app')).answer);
 const source = await Bun.file(new URL('./app.contract', import.meta.url)).text();
 
 // The view's own expressions run here, so the test fails when app.contract changes, not a copy of it.

@@ -47,9 +47,13 @@ import Foundation
         precondition(visits.isNewest(load.load, of: "a"))
         precondition(visits.takeLatest(again.visit))
 
+        // the chat list's saved copy shows once a session.
+        precondition(visits.showInbox() && !visits.showInbox())
+
         // another session opens its chats anew, and no load of the old one is its newest.
         let old = visits.load("a", on: "thread", visit: again.visit)
         visits.end()
+        precondition(visits.showInbox() && !visits.showInbox())
         let new = visits.show("a", on: "thread")
         precondition(new.opening && !visits.isNewest(old.load, of: "a"))
         let live = visits.load("a", on: "thread", visit: new.visit)

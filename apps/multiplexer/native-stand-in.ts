@@ -11,11 +11,19 @@ export class NativeState {
   private visits = new Map<string, Visit>();
   private newest = new Map<string, number>();
   private lastId = 0;
-  private store = '';
+  store = '';
+  /** From a sign-out until `session` is asked again, which stands for the next sign-in. */
+  signedOut = false;
+  private inboxShown = false;
 
   call({ op, screen, roomId, visit, load }: Request): unknown {
     const shown = this.visits.get(screen as string);
     const room = roomId as string;
+    if (op === 'inboxShow') {
+      const opening = !this.inboxShown;
+      this.inboxShown = true;
+      return { opening };
+    }
     if (op === 'threadShow') {
       if (room === '') this.visits.delete(screen as string);
       if (room === '' || shown?.room === room) return { visit: room === '' ? 0 : shown!.id, opening: false };
@@ -44,6 +52,7 @@ export class NativeState {
     this.store = store;
     this.visits.clear();
     this.newest.clear();
+    this.inboxShown = false;
   }
 }
 
@@ -57,14 +66,26 @@ export function onDevice(answer: Answer, state = new NativeState()): Answer {
 const standIn = (inner: Inner, state: NativeState) => new Proxy(inner, {
   get(_, key) {
     if (key === 'call') return (request: Request) => {
+      if (request.op === 'store') {
+        // a native that says nothing of a session leaves the one already signed in.
+        const asked = inner.call?.({ op: 'session' } as never) as { store?: string } | undefined;
+        if (!state.signedOut) state.use(asked?.store ?? state.store);
+        return { store: state.store };
+      }
       const answer = state.call(request) ?? inner.call?.(request as never);
-      if (request.op === 'session') state.use((answer as { store: string }).store);
+      if (request.op === 'session') {
+        state.signedOut = false;
+        state.use((answer as { store: string }).store);
+      }
       return answer;
     };
     if (key === 'later') return async (request: Request) => {
       const answer = await inner.later?.(request as never);
       if (request.op === 'latest') state.wentToLatest(request.visit);
-      if (request.op === 'signOut') state.use('');
+      if (request.op === 'signOut') {
+        state.signedOut = true;
+        state.use('');
+      }
       return answer;
     };
     return Reflect.get(inner, key);

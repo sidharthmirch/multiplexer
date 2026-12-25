@@ -314,26 +314,34 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
 type Native = NonNullable<Parameters<Answer>[4]>;
 const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
-let snapshotStore = '';
-let triedInbox = false;
+// whose copies and cards this realm holds. a fresh realm holds none, so it never says who is signed in.
+let copiesOf = '';
 function useStore(store: string) {
-  if (store === snapshotStore) return;
-  snapshotStore = store;
-  triedInbox = false;
-  latestRoomSnapshot = ++roomRequest;
+  if (store === copiesOf) return;
+  copiesOf = store;
   threadCopies.clear();
   cards.clear();
+}
+// the signed-in account's store as Swift knows it now, "" for none.
+const storeNow = (native: Native) => (native.call({ op: 'store' }) as { store: string }).store;
+function openStore(native: Native) {
+  const store = storeNow(native);
+  useStore(store);
+  return store;
+}
+function sameStore(native: Native, store: string) {
+  if (store !== storeNow(native)) throw new Error('session changed');
 }
 
 async function readSnapshot<T>(native: Native, store: string, roomId: string): Promise<T | undefined> {
   try {
     const { text } = await native.later({ op: 'readSnapshot', store, roomId }) as { text: string };
-    if (text && store === snapshotStore) return JSON.parse(text) as T;
+    if (text && store === storeNow(native)) return JSON.parse(text) as T;
   } catch { /* missing or corrupt snapshots fall through to the live request */ }
 }
 
 function saveSnapshot(native: Native, store: string, roomId: string, answer: unknown) {
-  if (!store || store !== snapshotStore) return;
+  if (!store) return;
   void native.later({ op: 'saveSnapshot', store, roomId, text: JSON.stringify(answer) }).catch(() => {});
 }
 
@@ -480,8 +488,8 @@ export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boole
 
 /** Builds a large chat's rows across turns so long histories stay within the turn budget. */
 async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
-  cached: boolean, opening: boolean, store: string): Promise<Result<'loadMessages'>> {
-  const guard = () => { if (store !== snapshotStore) throw new Error('session changed'); };
+  cached: boolean, opening: boolean, native: Native, store: string): Promise<Result<'loadMessages'>> {
+  const guard = () => sameStore(native, store);
   guard();
   await breathe();
   guard();
@@ -585,9 +593,8 @@ const sources: Sources = {
     native.watch('rooms'); // Matrix.swift says when a room's last message or the list changes
     native.watch('rooms/pictures');
     const snapshot = ++roomRequest;
-    const store = snapshotStore;
-    if (store && !triedInbox) {
-      triedInbox = true;
+    const store = openStore(native);
+    if (store && (native.call({ op: 'inboxShow' }) as { opening: boolean }).opening) {
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
       if (saved && saved.owner === userId && saved.filter === filter &&
           Array.isArray(saved.rooms) && Array.isArray(saved.rooms[0]?.spaces) &&
@@ -610,7 +617,7 @@ const sources: Sources = {
       }
     }
     const answer = (await native.later({ op: 'rooms', filter })) as RoomsAnswer;
-    if (store !== snapshotStore) throw new Error('session changed');
+    sameStore(native, store);
     // a 411-chat answer exceeded the phone's 100 ms turn budget. split row construction
     // across turns, including pin lookups and reminder selection.
     latestRoomSnapshot = Math.max(snapshot, latestRoomSnapshot);
@@ -637,7 +644,8 @@ const sources: Sources = {
       }
     }
     // a newer native answer may finish its batches first.
-    if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
+    const newest = snapshot === latestRoomSnapshot && store === storeNow(native);
+    if (newest) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
     const result = {
       cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [], connectionNotice: connectionNotice(answer.connections ?? []),
       networks: answer.networks, communities: answer.communities, unread: answer.unread,
@@ -645,7 +653,7 @@ const sources: Sources = {
       rooms,
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),
     };
-    if (snapshot === latestRoomSnapshot && store) {
+    if (newest && store) {
       // device contacts are memory-only, including the lead name of a merged chat.
       const safe = originalNames.size === 0 ? result : {
         ...result,
@@ -894,16 +902,16 @@ const sources: Sources = {
       return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
     }
     native.watch(`thread:${roomId}`);
-    const store = snapshotStore;
+    const store = openStore(native);
     // Swift knows what each screen shows and which load is the newest (ScreenVisits.swift): this realm
     // may last one call.
     const { visit, opening } = native.call({ op: 'threadShow', screen, roomId }) as { visit: number; opening: boolean };
-    const copy = opening ? await keptThread(native, store, roomId) : threadCopies.get(roomId);
-    if (store !== snapshotStore) throw new Error('session changed');
+    const copy = threadCopies.get(roomId) ?? await keptThread(native, store, roomId);
+    sameStore(native, store);
     if (opening && copy) {
       // its "New" line is the live answer's to say; its start is the copy's (it shows the same first
       // message), so a chat that shows all of itself opens on "Start of the chat", not a spinner.
-      const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
+      const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store);
       // its links' kept previews, read at once, so the copy shows its cards too (the long-press
       // preview draws none).
       if (screen === 'peek') return thread;
@@ -912,7 +920,7 @@ const sources: Sources = {
       const unknown = [...links].filter((u) => !cards.has(u));
       if (unknown.length) {
         const kept = native.call({ op: 'keptLinkPreviews', known: unknown }) as { items: Card[] };
-        if (store !== snapshotStore) throw new Error('session changed');
+        sameStore(native, store);
         for (const c of kept.items) cards.set(c.url, c);
       }
       // A preview may have arrived while earlier rows were yielding.
@@ -924,22 +932,22 @@ const sources: Sources = {
     // after any kept copy has been shown. A preview preserves an active reader's position.
     if (latest) {
       await native.later({ op: 'latest', roomId, visit });
-      if (store !== snapshotStore) throw new Error('session changed');
+      sameStore(native, store);
     }
     const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
-    if (store !== snapshotStore) throw new Error('session changed');
+    sameStore(native, store);
     if (answer.settling && !answer.messages.length && copy) {
-      return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
+      return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store);
     }
     const shown = withKeptOlder(answer, copy);
     if (now().newest && !(answer.settling && copy)) {
       await breathe();
-      if (store !== snapshotStore) throw new Error('session changed');
+      sameStore(native, store);
       if (now().newest) keepThread(native, store, roomId, answer);
     }
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
-    const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, store);
+    const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, native, store);
     // the chat's links' kept previews join their messages (cards). Fetching and updates are
     // links-members.contract's, so a completed preview updates cards without reloading the chat.
     // The long-press preview draws no cards, and a screen that closed meanwhile needs none.
@@ -949,10 +957,10 @@ const sources: Sources = {
     const unknown = [...links].filter((u) => cards.get(u)?.state !== 'ready');
     if (unknown.length) {
       const previews = (await native.later({ op: 'linkPreviews', known: unknown, fetch: [] })) as { items: Card[] };
-      if (store !== snapshotStore) throw new Error('session changed');
+      sameStore(native, store);
       for (const c of previews.items) cards.set(c.url, c);
       await breathe();
-      if (store !== snapshotStore) throw new Error('session changed');
+      sameStore(native, store);
     }
     // A preview may have arrived while the rows were yielding.
     return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
@@ -981,9 +989,9 @@ const sources: Sources = {
     const asked = [...missingVisible, ...offscreen];
     if (asked.length === 0) return { items: readyItems() };
     native.watch('links');
-    const store = snapshotStore;
+    const store = openStore(native);
     const answer = (await native.later({ op: 'linkPreviews', known: asked, fetch: missingVisible })) as Result<'loadLinkPreviews'>;
-    if (store !== snapshotStore) throw new Error('session changed');
+    sameStore(native, store);
     for (const c of answer.items) cards.set(c.url, c);
     return { items: readyItems() };
   },

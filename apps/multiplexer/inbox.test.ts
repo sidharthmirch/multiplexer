@@ -377,10 +377,73 @@ test('a chat warmed in one JS realm opens in another from its copy, without the 
   const realm = device();
   const list = await realm(), screen = await realm();
   await list('warmThreads', [['a']], ...params);
-  await screen('currentSession', [], ...params);
+  // this realm has not asked who is signed in: only native knows whose copies to show.
   const first = await screen('loadMessages', ['a', true, 'First', 0, 'matrix', 'thread'], ...params);
   expect(first.cached).toBe(true);
   expect(first.messages.map(m => m.body)).toEqual(['hello a']);
+});
+
+test('fresh JS realms show the saved inbox and chat once, then the live ones, and save those', async () => {
+  const saved = (body: string) => JSON.stringify({ atStart: true, settling: false, firstUnread: '', messages: [{ ...row('older'), time: 0 }, row(body)] });
+  const inbox = { owner: 'owner', filter: 'all', communities: [], pinned: [], networks: [], rooms: [
+    { id: 'a', name: 'Saved', inboxHidden: false, spaces: [], numberLabel: '', mergeRooms: [] }] };
+  const disk = new Map([['', JSON.stringify(inbox)], ['a', saved('saved')]]);
+  const early: unknown[] = [];
+  let settling = true;
+  const native = { available: true, watch: () => {}, call: () => ({ userId: 'owner', store: 'kept' }),
+    later: async (ask: { op: string; store?: string; roomId?: string; text?: string; early?: boolean }) => {
+      const { op, store, roomId = '', text = '' } = ask;
+      if (op.endsWith('Snapshot')) expect(store).toBe('kept');
+      if (op === 'readSnapshot') return { text: disk.get(roomId) ?? '' };
+      if (op === 'saveSnapshot') disk.set(roomId, text);
+      if (op === 'rooms') return { ...inbox, rooms: [{ ...inbox.rooms[0], name: 'Live' }], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0 };
+      if (op === 'messages') {
+        early.push(ask.early);
+        // the first live answer still fills: it holds the newest messages only.
+        return { atStart: false, settling, firstUnread: '', messages: [row('saved'), row('live')] };
+      }
+      return {};
+    } };
+  const storage = { fs: { readFile: async () => new TextEncoder().encode('{}') } };
+  // every call is a realm of its own, and none asks who is signed in.
+  const realm = device();
+  const rooms = async () => (await realm())('loadRoomsByRecency', ['owner', 'all'], {} as never, storage as never, native as never);
+  const chat = async () => {
+    const thread = await (await realm())('loadMessages', ['a', true, 'First', 0, 'matrix', 'thread'], {} as never, {} as never, native as never);
+    return [thread.cached, ...thread.messages.map(m => m.body)];
+  };
+  expect(await rooms()).toMatchObject({ cached: true, rooms: [{ name: 'Saved' }] });
+  expect(await rooms()).toMatchObject({ cached: false, rooms: [{ name: 'Live' }] });
+  expect(JSON.parse(disk.get('')!).rooms[0].name).toBe('Live');
+  expect(await chat()).toEqual([true, 'older', 'saved']);
+  // the text already shown stays in front of an answer that still fills, as in one long realm.
+  expect(await chat()).toEqual([false, 'older', 'saved', 'live']);
+  expect(disk.get('a')).toBe(saved('saved'));
+  settling = false;
+  expect(await chat()).toEqual([false, 'saved', 'live']);
+  expect(JSON.parse(disk.get('a')!).messages).toHaveLength(2);
+  expect(early).toEqual([true, true]);
+});
+
+test('a fresh JS realm drops an inbox or chat answer whose session ended meanwhile', async () => {
+  for (const [op, source, args] of [['rooms', 'loadRoomsByRecency', ['owner', 'all']],
+    ['messages', 'loadMessages', ['a', true, 'First', 0, 'matrix', 'thread']]] as const) {
+    let store = 'first', finish!: (answer: unknown) => void, asked!: () => void;
+    const pending = new Promise(resolve => { finish = resolve; }), started = new Promise<void>(resolve => { asked = resolve; });
+    const writes: string[] = [];
+    const native = { available: true, watch: () => {}, call: () => ({ userId: 'owner', store }),
+      later: async (ask: { op: string }) => {
+        if (ask.op === op) { asked(); return pending; }
+        if (ask.op === 'saveSnapshot') writes.push(ask.op);
+        return { text: '' };
+      } };
+    const late = (await device()())(source, args as never, {} as never, {} as never, native as never);
+    await started;
+    store = 'second';
+    finish({ rooms: [], pinned: [], networks: [], communities: [], atStart: true, settling: false, firstUnread: '', messages: [row('late')] });
+    await expect(late).rejects.toThrow('session changed');
+    expect(writes).toEqual([]);
+  }
 });
 
 test('only the device or a page without a module says who is signed in, never the build', async () => {

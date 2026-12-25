@@ -1,7 +1,8 @@
 import Foundation
 
-/// Which chat each screen shows, and which load of a chat is the newest (app.ts's loadMessages). It lives
-/// here because each app.ts call may run in a fresh JS realm, where every load looks like a first open.
+/// Which chat each screen shows, which load of a chat is the newest (app.ts's loadMessages), and whether
+/// the chat list has shown. It lives here because each app.ts call may run in a fresh JS realm, where
+/// every load looks like a first open.
 @MainActor final class ScreenVisits {
     private struct Visit {
         let id: Int, room: String
@@ -12,6 +13,7 @@ import Foundation
     /// Each chat's newest load. Ids are never used again, so an old session's load is never the newest.
     private var newest: [String: Int] = [:]
     private var lastId = 0
+    private var inboxShown = false
 
     /// The screen shows this chat, "" for none. `opening`: it did not show it before.
     func show(_ room: String, on screen: String) -> (visit: Int, opening: Bool) {
@@ -23,6 +25,12 @@ import Foundation
         lastId += 1
         visits[screen] = Visit(id: lastId, room: room)
         return (lastId, true)
+    }
+
+    /// Whether the chat list opens now: its saved copy shows once a session, then only live answers do.
+    func showInbox() -> Bool {
+        defer { inboxShown = true }
+        return !inboxShown
     }
 
     /// A live load begins and is now the chat's newest. `latest`: it asks for the newest messages first.
@@ -54,5 +62,6 @@ import Foundation
     func end() {
         visits = [:]
         newest = [:]
+        inboxShown = false
     }
 }

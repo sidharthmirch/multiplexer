@@ -141,6 +141,11 @@ final class Matrix: ExactModule {
         case "desktopSeen":
             return desktopNotices.see(userId: request["userId"] as? String ?? "", now: (request["now"] as? NSNumber)?.doubleValue ?? 0,
                                       rooms: request["rooms"] as? [[String: Any]] ?? [])
+        case "store":
+            // asked by every load of a chat or the list, and between its batches of rows.
+            return ["store": currentStore]
+        case "inboxShow":
+            return MainActor.assumeIsolated { ["opening": visits.showInbox()] }
         case "threadShow":
             return MainActor.assumeIsolated {
                 let shown = visits.show(request["roomId"] as? String ?? "", on: request["screen"] as? String ?? "")
@@ -160,7 +165,7 @@ final class Matrix: ExactModule {
         case "keptLinkPreviews":
             // a kept copy of a chat shows its links' cards at once: the kept previews, read now.
             return ["items": ((request["known"] as? [String]) ?? []).compactMap { Self.keptLinkPreview(Self.linkPreviewName($0), in: media) }]
-        default: throw ExactNativeRefusal("matrix answers composerSurface, session, desktopBegin, desktopTurn, desktopSeen, threadShow, threadLoad, threadTurn and keptLinkPreviews")
+        default: throw ExactNativeRefusal("matrix answers composerSurface, session, store, desktopBegin, desktopTurn, desktopSeen, inboxShow, threadShow, threadLoad, threadTurn and keptLinkPreviews")
         }
     }
 
@@ -775,15 +780,26 @@ final class Matrix: ExactModule {
     /// unavailable shared stores stay in the keychain. only a confirmed missing store
     /// queues server sign-out; moving or repairing metadata happens before opening the sdk.
     private func stored() throws -> (session: StoredSession, directory: URL)? {
+        knownStore = ""
         guard let stored = try keychain.read() else { return nil }
         switch try sessionStore.prepare(stored, persist: { try keychain.write($0) }) {
-        case .available(let session, let directory): return (session, directory)
+        case .available(let session, let directory):
+            knownStore = session.store
+            return (session, directory)
         case .unavailable: return nil
         case .missing:
             try pending.write(stored)
             try keychain.delete()
             return nil
         }
+    }
+
+    /// The store `stored` last found, "" for none or one not looked for yet: the Keychain is not read for
+    /// each batch of a chat's rows.
+    private var knownStore = ""
+    private var currentStore: String {
+        if knownStore.isEmpty { _ = try? stored() }
+        return knownStore
     }
 
     /// Signs the pending session out on the server in the background. If the server cannot
@@ -1281,6 +1297,7 @@ final class Matrix: ExactModule {
         account = nil
         if !forgotten { try pending.write(stored) }
         try keychain.delete()
+        knownStore = ""
         visits.end()
         try? FileManager.default.removeItem(at: resolved.directory)
         try? FileManager.default.removeItem(at: media)

@@ -58,11 +58,12 @@ function rows(count: number) {
 }
 
 async function load(reply: Record<string, unknown>, messages = rows(50)) {
+  const store = `store-${Math.random()}`;
   const saved: string[] = [];
   const native = {
     available: true,
     watch: () => {},
-    call: () => ({ userId: '@me:server', store: `store-${Math.random()}` }),
+    call: () => ({ userId: '@me:server', store }),
     later: async (req: { op: string; text?: string }) => {
       if (req.op === 'readSnapshot') return { text: '' };
       if (req.op === 'saveSnapshot') { saved.push(req.text ?? ''); return {}; }
@@ -126,12 +127,13 @@ test('the transcript does not follow its end while it pages toward the newest', 
 
 test('newer asks the native window to slide, and the newest page is live again', async () => {
   let atEnd = false;
+  const store = `store-${Math.random()}`;
   const asked: Record<string, unknown>[] = [];
   const saved: string[] = [];
   const native = {
     available: true,
     watch: () => {},
-    call: () => ({ userId: '@me:server', store: `store-${Math.random()}` }),
+    call: () => ({ userId: '@me:server', store }),
     later: async (req: { op: string; roomId?: string; text?: string }) => {
       if (req.op === 'readSnapshot') return { text: '' };
       if (req.op === 'saveSnapshot') { saved.push(req.text ?? ''); return {}; }

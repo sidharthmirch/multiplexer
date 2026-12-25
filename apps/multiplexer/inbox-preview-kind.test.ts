@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { onDevice } from './native-stand-in.ts';
 import { readFileSync } from 'node:fs';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -6,7 +7,7 @@ mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const { answer } = await import('./app');
+const answer = onDevice((await import('./app')).answer);
 const { sampleInbox } = await import('./sample');
 
 const contract = readFileSync(new URL('./app.contract', import.meta.url), 'utf8');

@@ -254,6 +254,7 @@ test('a fresh realm keeps a card that finished after it scrolled away, from the 
   const native = {
     available: true,
     watch() {},
+    call: () => ({ store: 'realm' }),
     async later(req: { op: string; known: string[]; fetch: string[] }) {
       requests.push({ known: req.known, fetch: req.fetch });
       return { items: req.known.map((u) => disk.get(u)).filter(Boolean) };
