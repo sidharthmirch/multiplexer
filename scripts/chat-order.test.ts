@@ -161,7 +161,7 @@ extension RoomSummary {
 }, 60_000);
 
 test('rooms resolves after raw deletion checks and before receipts and merges', () => {
-  const rooms = source('MatrixAccount').split('public func rooms(')[1].split('return rooms')[0];
+  const rooms = source('MatrixAccount').split('private func readRooms(')[1].split('return rooms')[0];
   let offset = 0;
   for (const step of [
     'case .remote(', 'summary.fillLast(timestamp: timestamp', 'latest.fill(&summary)',

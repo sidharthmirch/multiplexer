@@ -42,7 +42,13 @@ final class MatrixAccount: @unchecked Sendable {
     var offline = false
     init(length: Double) { self.length = length }
 ${shared}
-    func startSync(timeout: TimeInterval) async throws { if offline { throw Offline() } }
+    private let lock = NSLock()
+    private var signingOut = false
+    func signOut() { lock.withLock { signingOut = true } }
+    func startSync(timeout: TimeInterval) async throws {
+        if offline { throw Offline() }
+        if lock.withLock({ signingOut }) { throw CancellationError() }
+    }
     private func readRooms() async -> [RoomSummary] { await world.read(for: length) }
 ${rooms}
 }
@@ -82,6 +88,19 @@ ${rooms}
         cancelled.cancel()
         check(try await account.rooms()[0].version == 1, "a read beside a cancelled caller")
         _ = try await cancelled.value
+
+        // signing out while a caller waits for the next read: that read never begins, and the caller
+        // hears of a cancellation, not of an inbox without chats.
+        let leaving = MatrixAccount(length: 0.3)
+        let running = Task { try await leaving.rooms() }
+        while leaving.world.begun == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+        let queued = (0..<3).map { _ in Task { try await leaving.rooms() } }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        leaving.signOut()
+        for caller in queued + [running] {
+            do { let rooms = try await caller.value; check(false, "\\(rooms.count) rooms after sign-out, \\(leaving.world.begun) reads") } catch is CancellationError {}
+        }
+        check(leaving.world.begun == 1, "a read began after sign-out")
 
         // a read that hangs on the server holds the next one a moment, not for good.
         let shared = SharedRead<Int>(patience: 0.1)

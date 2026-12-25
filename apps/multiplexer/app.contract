@@ -1764,7 +1764,7 @@ component Multiplexer
                     overscroll-lights scroller="room-list" seam="top" reduced=(viewport.prefersReducedMotion ? "true" : "false")
                       position="absolute" inset=0 pointer-events="none" testId="overscroll-seam"
               else if not searching
-                if labelLoadFailed or (failed(roomList) and not pending(roomList))
+                if (labelLoadFailed or (failed(roomList) and not pending(roomList))) and not pending(signedOut)
                   column flex=1 justify-content="center" align-items="center" gap=12 padding=24
                     text "Couldn’t load your chats." color="-exact-secondary-label" testId="rooms-error"
                     button press=retryInbox buttonStyle="bordered" testId="rooms-retry"
