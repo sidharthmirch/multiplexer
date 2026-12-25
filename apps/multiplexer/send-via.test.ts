@@ -609,7 +609,7 @@ test('a forward that some chats refused names them', async () => {
   const forwarded = await answer('forwardMessage', ['!open', 'm1', ['!sig', '!plain']] as never, {} as never, {} as never, native);
   const modals: string[] = [];
   const scope = {
-    forwarded, sendViaProblem: '', haptic: () => {}, showModal: (id: string) => modals.push(id),
+    forwarded, failed: () => false, sendViaProblem: '', haptic: () => {}, showModal: (id: string) => modals.push(id),
     forwardChats: [{ id: 'merge:ana', room: '!sig', name: 'Ana' }, { id: '!plain', room: '!plain', name: 'Ben' }],
   };
   compileAction(appContract, 'forwardRefused', scope)();

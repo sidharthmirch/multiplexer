@@ -1421,8 +1421,8 @@ component Multiplexer
     if match forwarded { case some(r) => r.ok, case none => false }
       haptic("success")
   action forwardRefused
-    let failed = match forwarded { case some(r) => r.failed, case none => [] }
-    let names = forwardChats.filter(c => failed.includes(c.room)).map(c => c.name)
+    let refused = failed(forwarded) ? [] : (match forwarded { case some(r) => r.failed, case none => [] })
+    let names = forwardChats.filter(c => refused.includes(c.room)).map(c => c.name)
     sendViaProblem = names.length > 0 ? `Couldn’t forward to ${names.join(", ")}.` : "Couldn’t forward the message."
     haptic("error")
     showModal("send-via-refused")

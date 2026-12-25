@@ -205,6 +205,7 @@ test('Forward buzzes once the chats have it, and every try that fails is told', 
     end();
     app.pass(10);
   }
+  expect(app.read('sendViaProblem')).toBe('Couldn’t forward the message.');
   expect(heard()).toEqual(['success', 'error', 'error', 'error']);
   expect(app.calls.filter(c => c[0] === 'showModal').length).toBe(3);
 });
