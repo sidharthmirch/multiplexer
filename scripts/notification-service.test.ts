@@ -28,8 +28,12 @@ enum StoreLocation { case group, local }
 struct StoredSession { var session = SavedSession(); var store = "store"; var storeLocation = StoreLocation.local }
 struct SessionKeychain {
     static var stored: StoredSession? = StoredSession()
+    static var locked = false
     init(service: String, accessGroup: String) {}
-    func read() throws -> StoredSession? { Self.stored }
+    func read() throws -> StoredSession? {
+        if Self.locked { throw MatrixCoreError.keychain(-25308) }
+        return Self.stored
+    }
     func write(_ value: StoredSession) throws {}
 }
 struct SessionStorage {
@@ -92,11 +96,21 @@ final class Delivery {
         precondition(fallback.badge == nil && fallback.interruptionLevel == .passive)
         SessionKeychain.stored = nil
         let service = NotificationService(), delivery = Delivery(), content = UNMutableNotificationContent()
-        content.userInfo = ["room_id": "!room:example.org", "event_id": "$event", "exact": ["navigate": "/unsafe"], "navigate": "/unsafe"]
+        content.sound = .default
+        content.userInfo = ["room_id": "!room:example.org", "event_id": "$event", "unread_count": 5, "exact": ["navigate": "/unsafe"], "navigate": "/unsafe"]
         service.didReceive(UNNotificationRequest(identifier: "signed-out", content: content, trigger: nil), withContentHandler: delivery.append)
         service.serviceExtensionTimeWillExpire()
         precondition(delivery.values.count == 1)
         precondition(delivery.values[0].userInfo["exact"] == nil && delivery.values[0].userInfo["navigate"] == nil)
+        // a sign-out made offline leaves the pusher on the server.
+        precondition(delivery.values[0].badge == nil && delivery.values[0].sound == nil
+            && delivery.values[0].interruptionLevel == .passive, "a signed-out account's push still alerts")
+        // before the first unlock the item cannot be read: the account may well be signed in.
+        SessionKeychain.locked = true
+        let early = NotificationService(), earlyDelivery = Delivery()
+        early.didReceive(UNNotificationRequest(identifier: "locked", content: content, trigger: nil), withContentHandler: earlyDelivery.append)
+        early.serviceExtensionTimeWillExpire()
+        precondition(earlyDelivery.values[0].badge == 5 && earlyDelivery.values[0].sound != nil, "a locked phone's push went quiet")
         print("service fallback activation passed")
     }
 }
