@@ -11,17 +11,34 @@ const moduleCache = join(tmpdir(), 'mux-swift-module-cache');
 /** The rooms as MatrixCore folds one merge, each with the `merge` field the native module sends. */
 function foldedRooms(): { id: string; name: string; merge: string }[] {
   const expression = read('modules/apple/Matrix.swift').match(/"merge": (.+?), *$/m)![1]!;
+  const count = read('modules/apple/Matrix.swift').match(/"reminders": (.+),$/m)![1]!;
+  const swift = (name: string) => readFileSync(join(core, name + '.swift'), 'utf8');
+  const list = swift('Reminders').match(/    public func reminderList\([\s\S]*?\n    }/)![0];
   const directory = mkdtempSync(join(tmpdir(), 'mux-merge-picker-'));
   try {
     const main = join(directory, 'main.swift');
     writeFileSync(main, `
 import Foundation
+${swift('RoomFilters').split('    /// What the room list service')[0]}
+}
+${swift('NetworkFilter').split('extension MatrixAccount')[0]}
+struct MatrixAccount {
+    let chats: [RoomSummary]
+    func rooms(timeout: TimeInterval) async throws -> [RoomSummary] { chats }
+    static func inPinOrder(_ rooms: [RoomSummary]) -> [RoomSummary] { [] }
+${list}
+}
 var rooms = ["whatsapp", "signal", "alone"].map { name in
     var room = RoomSummary(id: name, name: name, isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 1, unreadCount: 0)
     room.network = name
+    room.reminderAt = name == "signal" ? 10 : 20
     return room
 }
 rooms = MergeStore.fold(rooms, [ChatMerge(id: "m", name: "Ana", rooms: ["whatsapp", "signal"], defaultRoom: "signal")])
+let inbox = try await MatrixAccount(chats: rooms).reminderList()
+precondition(inbox.listed == ["merge:m", "alone"])
+precondition(inbox.rooms.first { $0.id == "merge:m" }?.reminderAt == 10)
+precondition(${count} == 2, "one reminder per visible chat")
 let records = rooms.map { room in ["id": room.id, "name": room.name, "merge": ${expression}] }
 print(String(decoding: try JSONSerialization.data(withJSONObject: records), as: UTF8.self))
 `);
@@ -30,13 +47,15 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: records), as: 
     const build = Bun.spawnSync(['xcrun', '--sdk', 'macosx', 'swiftc', '-module-cache-path', moduleCache,
       '-D', 'MATRIX_CORE_PURE_TESTS', ...sources, main, '-o', binary]);
     if (build.exitCode !== 0) throw new Error(build.stderr.toString());
-    return JSON.parse(Bun.spawnSync([binary]).stdout.toString());
+    const run = Bun.spawnSync([binary]);
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    return JSON.parse(run.stdout.toString());
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-test.skipIf(!Bun.which('xcrun'))('the merge picker offers neither a merged chat nor the rooms folded into it', () => {
+test.skipIf(!Bun.which('xcrun'))('folded rooms stay out of the merge picker, reminder list and reminder count', () => {
   const filter = read('merge-members.contract').match(/^ {2}derive mergeShown = (.+)$/m)![1]!
     .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/(!=|==)/g, '$1=');
   const shown = new Function('roomList', 'mergePicked', 'mergeQuery', `return (${filter});`);
