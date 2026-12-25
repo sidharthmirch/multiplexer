@@ -111,7 +111,7 @@ for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => 
     for (let k = i + 1; k < lines.length && /^(    |\s*$)/.test(lines[k]!); k++) body.push(lines[k]!);
     const joined = [lines[i]!.trim(), ...body.map(l => l.trim()).filter(l => l && !l.startsWith('//'))].join(' ');
     let m: RegExpExecArray | null;
-    if ((m = /^  state (\w+)(?:: [^=]+)? = (.+)$/.exec(lines[i]!))) states[m[1]!] = m[2]!;
+    if ((m = /^  state (\w+)(?:: [^=]+)? = (.+?)(?: persist)?$/.exec(lines[i]!))) states[m[1]!] = m[2]!;
     else if ((m = /^derive (\w+) = ([\s\S]+)$/.exec(joined)) && lines[i]!.startsWith('  derive')) derives[m[1]!] = m[2]!;
     else if ((m = /^  mutation (\w+) .*?(?: then (\w+))?$/.exec(lines[i]!))) thens[m[1]!] = m[2] ?? '';
     else if ((m = /^  action (\w+)(?:\((.*)\))?$/.exec(lines[i]!)))

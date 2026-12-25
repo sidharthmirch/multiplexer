@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { contract } from './contract-harness.ts';
 
 const read = (name: string) => Bun.file(new URL(`./${name}`, import.meta.url)).text();
 const [app, picker, members] = await Promise.all([
@@ -60,4 +61,46 @@ test.each([
   expect(disabled()).toBe(true);
   pressRow(label, choose);
   expect(writes).toEqual([[label.id, labelRooms, included]]);
+});
+
+const labelled = (labels = [{ id: 'friends', name: 'Friends', rooms: ['old', 'new'], unread: 0 }]) =>
+  ({ owner: '@me:x', labels, problem: '' });
+const room = (id: string, archived: boolean) =>
+  ({ id, archived, listed: true, inboxHidden: archived, lowPriority: false, networks: ['signal'], spaces: [], mergeRooms: [] });
+const fromArchive = () => {
+  const app = contract({
+    session: { userId: '@me:x' }, labelList: labelled(),
+    roomList: { rooms: [room('new', false), room('old', true), room('other', true)], pinned: [], communities: [] },
+  });
+  app.act('chooseList', 'archive');
+  app.act('selectLabel', 'friends');
+  // the label shows its archived chats beside the others, and no other archived chat.
+  expect(app.read('labelFilter')).toBe('friends');
+  expect((app.read('listedRooms') as { id: string }[]).map(r => r.id)).toEqual(['new', 'old']);
+  return app;
+};
+const inInbox = (app: ReturnType<typeof fromArchive>) => {
+  expect(app.read('labelFilter')).toBe('');
+  expect(app.read('chatList')).toBe('inbox');
+  expect((app.read('listedRooms') as { id: string }[]).map(r => r.id)).toEqual(['new']);
+};
+
+test('deleting a label chosen from Archive leaves the list in Inbox', () => {
+  const app = fromArchive();
+  app.act('askDeleteLabel', 'friends');
+  app.act('deleteLabel');
+  app.answer('labelDeleted', { ok: true, error: '' });
+  inInbox(app);
+});
+
+test('a label chosen from Archive and deleted on another device leaves the list in Inbox', () => {
+  const app = fromArchive();
+  app.set({ labelList: labelled([]) });
+  inInbox(app);
+});
+
+test.each([['chooseNetwork', ''], ['chooseNetwork', 'signal']])('clearing a label chosen from Archive with %s "%s" leaves the list in Inbox', (action, scope) => {
+  const app = fromArchive();
+  app.act(action, scope);
+  inInbox(app);
 });
