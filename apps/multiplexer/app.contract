@@ -1692,24 +1692,25 @@ component Multiplexer
                       text "Accounts, servers, and connecting your chats" font="-exact-subheadline" color="-exact-secondary-label"
                     image "symbol:forward-chevron" color="-exact-tertiary-label" aria-hidden=true
                 section
-                  row
+                  // at the largest text sizes a field goes under its name, at the row's full width.
+                  row flex-wrap="wrap" row-gap=8 align-items="center"
                     text "Server" width="6.5rem"
                     input id="server" value=server input=editServer submit=toUser placeholder="matrix.org"
                       aria-label="Server" autocomplete="url" inputmode="url" autocapitalize="none" enterkeyhint="next"
-                      disabled=pending(signedIn) testId="server" flex=1 min-width=0
+                      disabled=pending(signedIn) testId="server" flex="1 1 10rem" min-width=0
                   footer
                     text "Your chats from WhatsApp and other networks come through this Matrix server."
                 section
-                  row
+                  row flex-wrap="wrap" row-gap=8 align-items="center"
                     text "User Name" width="6.5rem"
                     input id="user" value=user input=editUser submit=toPassword placeholder="Required"
                       aria-label="User Name" autocomplete="username" autocapitalize="none" enterkeyhint="next"
-                      disabled=pending(signedIn) testId="user" flex=1 min-width=0
-                  row
+                      disabled=pending(signedIn) testId="user" flex="1 1 10rem" min-width=0
+                  row flex-wrap="wrap" row-gap=8 align-items="center"
                     text "Password" width="6.5rem"
                     input id="password" type="password" value=password input=editPassword submit=signIn placeholder="Required"
                       aria-label="Password" autocomplete="current-password" enterkeyhint="go"
-                      disabled=pending(signedIn) testId="password" flex=1 min-width=0
+                      disabled=pending(signedIn) testId="password" flex="1 1 10rem" min-width=0
                 if pending(signedIn)
                   section
                     row gap=8 testId="signing-in"
