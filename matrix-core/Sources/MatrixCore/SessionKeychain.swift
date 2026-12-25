@@ -64,6 +64,33 @@ public struct SessionKeychain: Sendable {
     }
 
     public func write(_ stored: StoredSession) throws {
+        try Self.changes.withLock { try put(stored) }
+    }
+
+    /// Reads the item, changes it and writes it, with no other change by this process in between: the
+    /// sdk saves a refreshed token from its own thread while the app records a pusher, and one of the
+    /// two would otherwise write the other's old value back. `change` returns false to leave the item
+    /// as it is; it must not use the Keychain itself. False when nothing was written, also when there
+    /// is no item (signed out). The notification extension is another process, which this cannot hold.
+    @discardableResult
+    public func update(_ change: (inout StoredSession) throws -> Bool) throws -> Bool {
+        try Self.update(read: read, write: put, change)
+    }
+
+    /// Held for each change of an item.
+    private static let changes = NSLock()
+
+    /// `update` on any storage, so that a test needs no Keychain.
+    static func update(read: () throws -> StoredSession?, write: (StoredSession) throws -> Void,
+                       _ change: (inout StoredSession) throws -> Bool) throws -> Bool {
+        try changes.withLock {
+            guard var stored = try read(), try change(&stored) else { return false }
+            try write(stored)
+            return true
+        }
+    }
+
+    private func put(_ stored: StoredSession) throws {
         let values: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(stored),
                                      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         // update in place: a failed write must leave the old session recoverable after a move.
@@ -77,7 +104,8 @@ public struct SessionKeychain: Sendable {
     }
 
     public func delete() throws {
-        let status = SecItemDelete(item as CFDictionary)
+        // a change under way ends first, so its write does not bring the item back.
+        let status = Self.changes.withLock { SecItemDelete(item as CFDictionary) }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw MatrixCoreError.keychain(status) }
     }
 }

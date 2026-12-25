@@ -891,9 +891,10 @@ final class Matrix: ExactModule {
     private var sessionStorage: SessionStorage {
         let keychain = self.keychain
         return SessionStorage(load: { try? keychain.read()?.session }, save: { session in
-            guard var stored = try? keychain.read() else { return }
-            stored.session = session
-            try? keychain.write(stored)
+            _ = try? keychain.update { stored in
+                stored.session = session
+                return true
+            }
         })
     }
 

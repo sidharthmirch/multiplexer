@@ -25,7 +25,15 @@ import Foundation
 struct Session { var userId = "@test1"; var deviceId = "device"; var accessToken = "old" }
 struct StoredSession { var session = Session(); var store = "store"; var pushkey: String? = "old-key"; var pusherAppId: String? = "app" }
 ${pusher}
-final class Keychain { var value: StoredSession? = StoredSession(); func read() throws -> StoredSession? { value }; func write(_ value: StoredSession) throws { self.value = value } }
+final class Keychain {
+    var value: StoredSession? = StoredSession()
+    func read() throws -> StoredSession? { value }
+    func update(_ change: (inout StoredSession) throws -> Bool) throws -> Bool {
+        guard var current = value, try change(&current) else { return false }
+        value = current
+        return true
+    }
+}
 enum Problem: Error { case offline }
 @MainActor enum PushToken {
     static var appId = "app"; static var isDevelopment = false

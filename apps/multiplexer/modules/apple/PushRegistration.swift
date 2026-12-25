@@ -83,11 +83,12 @@ extension Matrix {
         try await account.setPusher(pusher)
         // sign out, another sign-in or an sdk token refresh can run while the network waits.
         // merge metadata into the current session instead of writing an old access token back.
-        guard var current = try keychain.read(), current.store == stored.store,
-              current.session.deviceId == stored.session.deviceId else { return false }
-        current.pushkey = pusher.pushkey
-        current.pusherAppId = pusher.appId
-        try keychain.write(current)
+        guard try keychain.update({ current in
+            guard current.store == stored.store, current.session.deviceId == stored.session.deviceId else { return false }
+            current.pushkey = pusher.pushkey
+            current.pusherAppId = pusher.appId
+            return true
+        }) else { return false }
         if let oldKey = stored.pushkey, let oldApp = stored.pusherAppId,
            oldKey != pusher.pushkey || oldApp != pusher.appId {
             try? await account.deletePusher(appId: oldApp, pushkey: oldKey)
@@ -121,11 +122,12 @@ extension Matrix {
         guard session.userId == stored.session.userId, session.deviceId == stored.session.deviceId else { return }
         // propagate failure so the view retries disabling instead of forgetting a live pusher.
         try await account.deletePusher(appId: appId, pushkey: pushkey)
-        guard var current = try keychain.read(), current.store == stored.store,
-              current.session.deviceId == stored.session.deviceId else { return }
-        current.pushkey = nil
-        current.pusherAppId = nil
-        try keychain.write(current)
+        guard try keychain.update({ current in
+            guard current.store == stored.store, current.session.deviceId == stored.session.deviceId else { return false }
+            current.pushkey = nil
+            current.pusherAppId = nil
+            return true
+        }) else { return }
         moduleLog("matrix: pusher cleared after notifications left granted")
     }
 }
