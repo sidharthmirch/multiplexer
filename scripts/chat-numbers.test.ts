@@ -31,7 +31,7 @@ test('bridge cache, number labels, merges and native room payload without the SD
     // a one-to-one chat, or a post whose sender name is hidden (a channel's bot), shows no sender picture.
     expect(record).toMatch(/"lastSenderAvatar": \(!room\.isOneToOne && !room\.lastIsOwn && !room\.lastSenderName\.isEmpty && !room\.lastSenderPicture\.isEmpty\)/);
     expect(readFileSync(join(import.meta.dir, '../apps/multiplexer/app.contract'), 'utf8'))
-      .toContain('if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastSenderAvatar != ""');
+      .toContain('if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastMessage != ""');
     const conversations = source('Conversations');
     const convCore = conversations.split('extension MatrixAccount')[0];
     writeFileSync(file, `

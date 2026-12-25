@@ -2905,9 +2905,9 @@ component RoomFace
               ReceiptMark(network=r.network, level=(r.lastStatus == "seen" ? 3 : (r.lastStatus == "delivered" ? 2 : 1)), size=0.95,
                 label=(r.lastStatus == "seen" ? "Seen" : (r.lastStatus == "delivered" ? "Delivered" : "Sent")), identifier=`receipt-${r.id}`)
             // a group's other sender's picture, then the media kind's icon, before the line.
-            if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastSenderAvatar != "" and r.lastMessage != ""
-              image r.lastSenderAvatar width=16 height=16 border-radius=8 object-fit="cover" aria-hidden=true flex-shrink=0
-                testId=`preview-sender-${r.id}`
+            if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastMessage != ""
+              view aria-hidden=true flex-shrink=0 testId=`preview-sender-${r.id}`
+                Face(picture=r.lastSenderAvatar, initials=r.lastSender.slice(0, 1).toUpperCase(), size=16)
             if previewSymbol(r.lastKind) != "" and r.lastMessage != ""
               image previewSymbol(r.lastKind) width="0.95em" height="0.95em" aria-hidden=true flex-shrink=0
                 color="-exact-secondary-label" testId=`preview-kind-${r.id}`

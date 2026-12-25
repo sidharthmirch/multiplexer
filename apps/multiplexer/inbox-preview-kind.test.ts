@@ -62,14 +62,11 @@ const line = contract.slice(contract.indexOf('a group\'s other sender\'s picture
   contract.indexOf('testId=`room-preview-${r.id}`'));
 
 test('only another person in a group shows a sender picture, 16 points round', () => {
-  const guard = line.match(/^ *if (.*r\.lastSenderAvatar.*)$/m)![1];
+  const guard = line.match(/^ *if (.*r\.lastSender .*)$/m)![1];
   expect(guard).toContain('not r.isDirect');
   expect(guard).toContain('not r.lastIsOwn');
-  expect(guard).toContain('r.lastSenderAvatar != ""');
-  const image = line.match(/image r\.lastSenderAvatar .*/)![0];
-  for (const attribute of ['width=16', 'height=16', 'border-radius=8', 'object-fit="cover"', 'aria-hidden=true', 'flex-shrink=0']) {
-    expect(image).toContain(attribute);
-  }
+  expect(guard).not.toContain('lastSenderAvatar');
+  expect(line).toContain('Face(picture=r.lastSenderAvatar, initials=r.lastSender.slice(0, 1).toUpperCase(), size=16)');
   // the sender's name stays in the text.
   expect(contract).toContain('`${r.lastSender.replaceAll(":", ":\\u200B")');
 });
