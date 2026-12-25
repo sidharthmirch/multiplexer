@@ -50,6 +50,8 @@ final class Matrix: ExactModule {
     /// The newest visit of each search below that is not indexed messages, and what stops it.
     @MainActor private var searches: [String: (visit: Int, cancel: () -> Void)] = [:]
     private var conversationRevision = 0
+    /// While Sign Out waits on the server, the account is still here: nothing may warm it.
+    private var signingOut = false
     @MainActor private var typing: RoomTyping?
     @MainActor private lazy var phoneContacts = PhoneContacts()
     /// The chat list's receipt watch reads only while the list is on screen and the app in front.
@@ -695,8 +697,9 @@ final class Matrix: ExactModule {
     @MainActor private func warmThreads(_ request: [String: Any]) async throws {
         let limit = request["limit"] as? Int ?? 20
         try await warming.warm(request["roomIds"] as? [String] ?? []) {
+            let revision = conversationRevision
             let account = try await signedIn()
-            guard let directory = try stored()?.directory else { throw ExactNativeRefusal("the session changed") }
+            guard !signingOut, revision == conversationRevision, let directory = try stored()?.directory else { throw ExactNativeRefusal("the session changed") }
             return ThreadWarming.Source(
                 isKept: { [snapshots] room in
                     await withCheckedContinuation { kept in
@@ -706,6 +709,7 @@ final class Matrix: ExactModule {
                 isOpen: { account.openRoomIds().contains($0) },
                 load: { [self] room in
                     let opening = try await account.opening(roomId: room, limit: limit, early: false)
+                    guard revision == conversationRevision else { throw CancellationError() }
                     // made for every chat, as it also starts its pictures' downloads.
                     let record = threadRecord(account, roomId: room, opening)
                     return try Self.threadCopy(record)
@@ -1287,6 +1291,8 @@ final class Matrix: ExactModule {
     /// could not be reached, the session waits to be signed out there later.
     @MainActor private func signOut() async throws {
         conversationRevision += 1
+        signingOut = true
+        defer { signingOut = false }
         warming.end()
         typing = nil
         indexedSearch?.task?.cancel()

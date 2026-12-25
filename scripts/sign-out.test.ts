@@ -47,7 +47,7 @@ final class ScreenVisits { var ended = false; func end() { ended = true } }
     let warming = ThreadWarming(), visits = ScreenVisits()
     let keychain = SessionKeychain(), pending = SessionKeychain(), online: Bool
     let directory: URL, media: URL, files: URL
-    var available = true, knownStore = "first", conversationRevision = 0, typing: Int?, shownThumbnails = ["a": "b"]
+    var available = true, knownStore = "first", conversationRevision = 0, signingOut = false, typing: Int?, shownThumbnails = ["a": "b"]
     var indexedSearch: (task: Task<Void, Never>?, visit: Int)?
     var searches: [String: (visit: Int, cancel: () -> Void)] = [:]
     var account: Task<MatrixAccount, Error>?
@@ -233,6 +233,110 @@ ${member('Matrix.swift', '    @MainActor private func signIn(').replace('private
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', fixture, '-o', binary]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const run = Bun.spawnSync([binary]);
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 60_000);
+
+// sign-out waits on the server: a list asked or answered meanwhile must not fetch the leaving account's pictures.
+test('nothing warms for an account that is signing out', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mux-sign-out-warming-'));
+  try {
+    const fixture = join(directory, 'Fixture.swift');
+    writeFileSync(fixture, `
+import Foundation
+struct StoredSession { var name = "first" }
+struct ExactNativeRefusal: Error { init(_ text: String) {} }
+final class SessionKeychain {
+    var value: StoredSession? = StoredSession()
+    func read() throws -> StoredSession? { value }
+    func write(_ stored: StoredSession) throws { value = stored }
+    func delete() throws { value = nil }
+}
+enum ChatNotifications { static func clearAll() {} }
+struct ScreenVisits { func end() {} }
+struct ChatOpening {}
+@MainActor final class Gate {
+    var held = false, waiter: CheckedContinuation<Void, Never>?
+    func pass() async { if held { await withCheckedContinuation { waiter = $0 } } }
+    func waits() async { while waiter == nil { await Task.yield() } }
+    func release() { held = false; waiter?.resume(); waiter = nil }
+}
+@MainActor final class MatrixAccount {
+    var avatars: MatrixAccount { self }
+    func stop() async {}
+    let loading = Gate(), leaving = Gate()
+    var opened: [String] = []
+    func signOut() async throws { await leaving.pass() }
+    func openRoomIds() -> Set<String> { [] }
+    func opening(roomId: String, limit: Int, early: Bool) async throws -> ChatOpening { opened.append(roomId); await loading.pass(); return ChatOpening() }
+    func closeMessages(roomId: String) {}
+}
+@MainActor final class Matrix {
+    let warming = ThreadWarming(), visits = ScreenVisits()
+    let keychain = SessionKeychain(), pending = SessionKeychain(), snapshots = DispatchQueue(label: "snapshots")
+    let signed = MatrixAccount(), restoring = Gate()
+    let directory = URL(fileURLWithPath: "/nonexistent/store"), media = URL(fileURLWithPath: "/nonexistent/media"), files = URL(fileURLWithPath: "/nonexistent/files")
+    var knownStore = "first", conversationRevision = 0, typing: Int?, signingOut = false
+    var indexedSearch: (task: Task<Void, Never>?, visit: Int)?
+    var searches: [String: (visit: Int, cancel: () -> Void)] = [:]
+    var account: Task<MatrixAccount, Error>?
+    /// each one starts the chat's picture downloads.
+    var records: [String] = []
+    func stored() throws -> (session: StoredSession, directory: URL)? { keychain.value.map { ($0, directory) } }
+    func signedIn() async throws -> MatrixAccount { await restoring.pass(); return signed }
+    func deletePusher(_ account: MatrixAccount, _ stored: StoredSession?) async {}
+    func signOutPending() {}
+    func resetPictures() {}
+    func threadRecord(_ account: MatrixAccount, roomId: String, _ opening: ChatOpening) -> [String: Any] { records.append(roomId); return [:] }
+    nonisolated static func keepsMessages(in directory: URL, room: String) -> Bool { false }
+    static func threadCopy(_ record: [String: Any]) throws -> String? { nil }
+    nonisolated static func snapshot(in directory: URL, room: String, saving text: String?) throws -> String { "" }
+${member('Matrix.swift', '    @MainActor private func warmThreads(').replace('private ', '')}
+${member('Matrix.swift', '    @MainActor private func signOut()').replace('private ', '')}
+    func warm() -> Task<Void, Never> { Task { try? await warmThreads(["roomIds": ["!a"]]) } }
+}
+@main struct Check {
+    @MainActor static func main() async throws {
+        // asked while the server is told to forget this device.
+        let asked = Matrix()
+        asked.signed.leaving.held = true
+        let leaving = Task { try await asked.signOut() }
+        await asked.signed.leaving.waits()
+        await asked.warm().value
+        precondition(asked.signed.opened.isEmpty && asked.records.isEmpty, "a list asked during sign-out warmed the leaving account")
+        asked.signed.leaving.release()
+        try await leaving.value
+        // the next account's list warms again.
+        asked.keychain.value = StoredSession()
+        await asked.warm().value
+        precondition(asked.records == ["!a"], "warming stayed off after sign-out")
+
+        // asked before, while the account is still being restored or the chat still loading.
+        for restoring in [true, false] {
+            let matrix = Matrix()
+            let gate = restoring ? matrix.restoring : matrix.signed.loading
+            gate.held = true
+            let warming = matrix.warm()
+            await gate.waits()
+            matrix.signed.leaving.held = true
+            // sign-out's own restore is not held.
+            gate.held = false
+            let out = Task { try await matrix.signOut() }
+            await matrix.signed.leaving.waits()
+            gate.release()
+            await warming.value
+            precondition(matrix.records.isEmpty, "warming under way fetched pictures during sign-out")
+            matrix.signed.leaving.release()
+            try await out.value
+        }
+    }
+}
+`.replaceAll('#if os(iOS)', '#if true'));
+    const binary = join(directory, 'check');
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library',
+      join(root, 'apps/multiplexer/modules/apple/ThreadWarming.swift'), fixture, '-o', binary]);
+    if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
+    const run = Bun.spawnSync([binary], { timeout: 20_000 });
     expect(run.exitCode, run.stderr.toString()).toBe(0);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 60_000);
