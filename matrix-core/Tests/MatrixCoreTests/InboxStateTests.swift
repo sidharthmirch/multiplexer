@@ -25,6 +25,14 @@ final class InboxStateTests: XCTestCase {
         XCTAssertFalse(rooms[0].isArchived)
     }
 
+    func testArchivedAndHiddenMembersPutMergeInArchive() {
+        let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "b")
+        var rooms = MergeStore.fold([room("a", at: 11), room("b", at: 12)], [merge])
+        _ = ChatMarks(archived: ["a": 11], hidden: ["b": 12]).apply(to: &rooms)
+        XCTAssertTrue(rooms[0].isArchived)
+        XCTAssertFalse(rooms[0].isHidden)
+    }
+
     func testArchivedOrHiddenLeadDoesNotHideVisibleMember() {
         let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "a")
         var rooms = MergeStore.fold([room("a", at: 11), room("b", at: 12, muted: true)], [merge])

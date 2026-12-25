@@ -370,7 +370,7 @@ struct ChatMarks: Equatable, Sendable {
             let members = rooms[i].mergeRooms.compactMap { folded[$0.id] }
             guard !members.isEmpty else { continue }
             rooms[i].isMuted = members.allSatisfy(\.isMuted)
-            rooms[i].isArchived = members.allSatisfy(\.isArchived)
+            rooms[i].isArchived = members.allSatisfy { $0.isArchived || $0.isHidden } && members.contains(where: \.isArchived)
             rooms[i].isHidden = members.allSatisfy(\.isHidden)
         }
         return returned
