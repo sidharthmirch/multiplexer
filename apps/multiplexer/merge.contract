@@ -60,6 +60,8 @@ component MergeSheet
     close: action
     save: action
   derive chosen = chats.filter(c => picked.includes(c.id))
+  // picked chats stay listed, so none matching is not an empty list.
+  derive unmatched = query.trim() != "" and chats.filter(c => c.name.toLowerCase().includes(query.trim().toLowerCase())).length == 0
   view
     column navigationKey=route navigationPresentation="modal" navigationScroll="merge-sheet" position="absolute" inset=0
       display="flex" flex-direction="column" testId="merge-sheet"
@@ -112,6 +114,8 @@ component MergeSheet
           row
             input type="search" value=query input=typeQuery placeholder="Search" aria-label="Search chats" testId="merge-search"
               flex=1 min-width=0
+          if unmatched
+            text "No chats match" color="-exact-secondary-label" testId="merge-no-match"
           for c in chats key=c.id
             button role="checkbox" aria-checked=picked.includes(c.id) press=toggle(c.id) testId=`merge-pick-${c.id}`
               aria-label=`${c.name}, ${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}`
