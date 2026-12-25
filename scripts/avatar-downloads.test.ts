@@ -144,6 +144,10 @@ final class MatrixAccount {
         precondition(Server.lock.withLock { Server.hits["down"] == 3 && Server.hits["403"] == 1 })
         let cached = inbox.cached(avatarFileName("mxc://remote.invalid/503"), topic: "rooms") { fatalError() }
         precondition(cached.hasPrefix("app:/cache/matrix-media/"))
+        // The sync refreshes an expired token, so the picture can load later in this launch.
+        do { _ = try await next.avatarFile(roomId: "401", directory: directory); preconditionFailure() }
+        catch { precondition((error as? URLError)?.code == .resourceUnavailable) }
+        precondition(Server.lock.withLock { Server.hits["401"] == 1 })
         let missing = try? await next.avatarFile(roomId: "404", directory: directory)
         precondition(missing == nil)
         await next.avatars.stop()

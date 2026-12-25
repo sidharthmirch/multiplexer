@@ -89,6 +89,9 @@ actor AvatarDownloads {
                     try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try Data().write(to: marker, options: .atomic)
                     throw URLError(.resourceUnavailable)
+                case 401:
+                    // An expired token fails every attempt. A later ask uses the one the sync refreshed.
+                    minimum = 60
                 case 429, 500...599:
                     minimum = Self.delay(http.value(forHTTPHeaderField: "Retry-After"))
                 default:
