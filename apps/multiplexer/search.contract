@@ -278,10 +278,11 @@ component PictureTile
         else
           image (message.kind == "video" ? "symbol:icon.video" : "symbol:photo") font-size="1.375rem" color="-exact-secondary-label" aria-hidden=true
         if message.kind == "video"
-          row position="absolute" left=6 bottom=5 gap=3 align-items="center" aria-hidden=true
-            image "symbol:play-fill" font-size="0.6875rem" color="media.ink"
+          row position="absolute" left=4 bottom=4 gap=2 align-items="center" padding="1px 5px" border-radius=8
+            background-color="media.scrim" aria-hidden=true
+            image "symbol:play-fill" font-size="min(-exact-caption2, 14px)" color="media.ink"
             if message.seconds > 0
-              text videoLength(message.seconds) font="-exact-caption2" font-weight=600 color="media.ink" font-variant-numeric="tabular-nums"
+              text videoLength(message.seconds) font-size="min(-exact-caption2, 14px)" font-weight=600 color="media.ink" font-variant-numeric="tabular-nums"
 
 // a found file: its symbol, its name, its size and chat (in one chat, its sender), and its time.
 component FileResult
