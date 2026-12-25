@@ -98,6 +98,21 @@ members Multiplexer
       haptic("error")
       if top(nav).name != "later" and top(nav).name != "laterChange"
         showModal("later-refused")
+  // a failed request runs no `then`: the sheet, the alert or the list says so from here. The failure
+  // is taken away with it, so the next one, of either request, is told too.
+  task scheduleRefused when failed(scheduledSend) or failed(rescheduled)
+    after(1, scheduleFailed)
+  action scheduleFailed
+    if failed(scheduledSend)
+      scheduledSend = none
+    if failed(rescheduled)
+      rescheduled = none
+    laterDone("failed")
+  task changeRefused when failed(scheduledChanged)
+    after(1, changeFailed)
+  action changeFailed
+    laterRefused = "failed"
+    haptic("error")
   action closeLater
     nav = back(nav)
   // the filter sheet's Send Later row passes its value.

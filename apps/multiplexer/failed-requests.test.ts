@@ -34,3 +34,49 @@ test('a group edit after a refused one is not refused before it is made, and clo
   expect(app.read('groupRefused')).toBe(false);
   expect(app.route()).toBe('room');
 });
+
+test('a message that could not be scheduled says so over the chat, each time, and stays in the composer', () => {
+  const app = contract({ ...chat(), clearComposer: () => { throw new Error('the text is lost'); } });
+  for (const tries of [1, 2]) {
+    app.act('sendLaterAt', 'tomorrow');
+    app.fail('scheduledSend');
+    app.pass(10);
+    expect(app.read('laterRefused')).toBe('failed');
+    expect(app.calls.filter(c => c[0] === 'showModal')).toEqual(Array(tries).fill(['showModal', 'later-refused']));
+  }
+});
+
+test('a new time that could not be set shows on its sheet, also after a schedule failed', () => {
+  const app = contract(chat());
+  app.act('sendLaterAt', 'tomorrow');
+  app.fail('scheduledSend');
+  app.pass(10);
+  app.act('changeLaterTime', 'waiting-1');
+  app.act('pickLater', '2026-11-04T09:30');
+  app.act('saveLater');
+  expect(app.read('laterRefused')).toBe('');
+  app.fail('rescheduled');
+  app.pass(10);
+  expect(app.read('laterRefused')).toBe('failed');
+  expect(app.route()).toBe('laterChange');
+  // a second try that lands clears it and closes the sheet.
+  app.act('saveLater');
+  app.answer('rescheduled', { id: 'waiting-1', at: 1, problem: '' });
+  app.pass(10);
+  expect(app.read('laterRefused')).toBe('');
+  expect(app.route()).toBe('room');
+});
+
+test('Send Now or Cancel on a waiting message that failed shows on the list', () => {
+  const app = contract();
+  app.act('openScheduledList');
+  app.act('cancelScheduled', 'waiting-1');
+  app.fail('scheduledChanged');
+  app.pass(10);
+  expect(app.read('laterRefused')).toBe('failed');
+  // a try that lands takes the line away.
+  app.act('cancelScheduled', 'waiting-1');
+  app.answer('scheduledChanged', { ok: true, problem: '' });
+  app.pass(10);
+  expect(app.read('laterRefused')).toBe('');
+});
