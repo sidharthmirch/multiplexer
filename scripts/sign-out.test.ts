@@ -38,7 +38,8 @@ enum ForegroundChat { static func show(_ chat: Int?, in center: UNUserNotificati
 enum ChatNotifications {
 ${member('ChatNotifications.swift', '    @MainActor static func clearAll()')}
 }
-final class MatrixAccount { let online: Bool; init(_ online: Bool) { self.online = online }
+final class MatrixAccount { var avatars: MatrixAccount { self }; func stop() async {}
+    let online: Bool; init(_ online: Bool) { self.online = online }
     func signOut() async throws { if !online { throw Problem.offline } } }
 final class ThreadWarming { var ended = false; func end() { ended = true } }
 final class ScreenVisits { var ended = false; func end() { ended = true } }
@@ -62,6 +63,8 @@ final class ScreenVisits { var ended = false; func end() { ended = true } }
     func signedIn() async throws -> MatrixAccount { MatrixAccount(online) }
     func deletePusher(_ account: MatrixAccount, _ stored: StoredSession?) async {}
     func signOutPending() {}
+    var pictureTasks: [String: Task<Void, Never>] = [:], waiting = ["avatar": ["rooms"]], failedDownloads = ["avatar"]
+${member('Matrix.swift', '    @MainActor private func resetPictures()')}
 ${member('Matrix.swift', '    @MainActor private func signOut()').replace('private ', '')}
 }
 @main struct Check {
@@ -72,6 +75,7 @@ ${member('Matrix.swift', '    @MainActor private func signOut()').replace('priva
             var stopped = false
             matrix.searches["people"] = (1, { stopped = true })
             try await matrix.signOut()
+            precondition(matrix.waiting.isEmpty && matrix.failedDownloads.isEmpty && matrix.shownThumbnails.isEmpty)
             precondition(stopped && matrix.searches.isEmpty, "a signed-out account's search ran on")
             precondition(matrix.warming.ended, "a signed-out account's chats went on warming")
             precondition(matrix.visits.ended && matrix.knownStore.isEmpty, "a signed-out account's screens stayed open")

@@ -1,0 +1,106 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('inbox rows stay ready during stalled authenticated avatars and sign-out cancels them', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mux-avatars-'));
+  const core = (file: string) => readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore', file + '.swift'), 'utf8');
+  const matrix = readFileSync(join(import.meta.dir, '../apps/multiplexer/modules/apple/Matrix.swift'), 'utf8');
+  function method(signature: string) {
+    const start = matrix.indexOf(signature);
+    expect(start).toBeGreaterThan(-1);
+    return matrix.slice(start, matrix.indexOf('\n    }', start) + 6);
+  }
+  try {
+    const swift = join(directory, 'Check.swift'), binary = join(directory, 'check');
+    writeFileSync(swift, String.raw`
+import Foundation
+import CryptoKit
+${core('SavedSession')}
+enum ConversationError: Error { case untrustedEndpoint }
+final class ConversationRedirects${core('Conversations').split('final class ConversationRedirects')[1].split('    static func isMatrixID')[0]}
+}
+${core('PushAvatar').split('extension MatrixPush')[0]}
+${core('AvatarDownloads')}
+${core('RoomSummary')}
+public struct MergedRoom: Equatable, Sendable { var id: String, network: String, numberLabel: String }
+extension RoomSummary { var networks: [String] { [network] }; var opensRoom: String { opens ?? id } }
+func mediaKey${core('MatrixAccount').split('func mediaKey')[1].split('extension MessageImage')[0]}
+
+// A synthetic homeserver at the URL loading boundary. Unanswered requests stay open until cancelled.
+final class Server: URLProtocol, @unchecked Sendable {
+    static let lock = NSLock()
+    static var hits = [String: Int](), cancelled = 0
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let id = request.url!.lastPathComponent
+        precondition(request.url!.host == "home.invalid" && request.value(forHTTPHeaderField: "Authorization") != nil)
+        precondition(request.timeoutInterval == 5)
+        Self.lock.withLock { Self.hits[id, default: 0] += 1 }
+    }
+    override func stopLoading() { Self.lock.withLock { Self.cancelled += 1 } }
+}
+
+final class MatrixAccount {
+    let avatars: AvatarDownloads
+    init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Server.self]
+        avatars = AvatarDownloads(configuration: config)
+    }
+    func savedSession() -> SavedSession {
+        SavedSession(userId: "fixture", deviceId: "test", homeserverUrl: "https://home.invalid",
+                     accessToken: UUID().uuidString, nativeSlidingSync: true)
+    }
+    func avatarFile(roomId: String, directory: URL) async throws -> URL {
+        try await pictureFile(url: "mxc://remote.invalid/" + roomId, directory: directory)
+    }
+    public func pictureFile${core('MatrixAccount').split('public func pictureFile')[1].split('    /// Sends a read receipt')[0]}
+}
+
+@main @MainActor final class Check {
+    let media = URL(fileURLWithPath: CommandLine.arguments[1])
+    var pictureTasks = [String: Task<Void, Never>](), waiting = [String: Set<String>]()
+    var failedDownloads = Set<String>(), shownThumbnails = [String: String]()
+    var changes = [String]()
+    func changed(topic: String) { changes.append(topic) }
+    ${method('@MainActor private func roomRecord')}
+    ${method('@MainActor func cached(_ name: String, topic: String,')}
+    ${method('@MainActor private func resetPictures()')}
+
+    static func main() async throws {
+        let inbox = Check(), account = MatrixAccount()
+        let rooms = (0..<10).map { i in
+            RoomSummary(id: "stall\(i)", name: "Chat", isDirect: true, lastMessage: "ready",
+                        lastSenderName: "", lastIsOwn: false, lastTimestamp: 1,
+                        avatarName: avatarFileName("mxc://remote.invalid/stall\(i)"))
+        }
+        func rows() -> [[String: Any]] {
+            rooms.map { inbox.roomRecord($0, listed: true, account, topic: "rooms/pictures") }
+        }
+        _ = rows()
+        for _ in 0..<100 where Server.lock.withLock({ Server.hits.count < 4 }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let ready = rows()
+        precondition(ready.count == 10 && ready.allSatisfy { $0["avatar"] as? String == "" && $0["lastMessage"] as? String == "ready" })
+        precondition(Server.lock.withLock { Server.hits.count == 4 && Server.hits.values.allSatisfy { $0 == 1 } })
+        await account.avatars.stop()
+        inbox.resetPictures()
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(Server.lock.withLock { Server.cancelled == 4 && Server.hits.count == 4 })
+        precondition(inbox.waiting.isEmpty && inbox.failedDownloads.isEmpty && inbox.changes.isEmpty)
+        precondition(!FileManager.default.fileExists(atPath: inbox.media.path))
+    }
+}
+`);
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-module-cache-path', join(tmpdir(), 'mux-swift-module-cache'), swift, '-o', binary]);
+    expect(compile.exitCode, compile.stderr.toString()).toBe(0);
+    const run = Bun.spawnSync([binary, join(directory, 'media')], { timeout: 20_000 });
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 60_000);

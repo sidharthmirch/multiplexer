@@ -7,6 +7,7 @@ import MatrixRustSDK
 /// One signed-in Matrix account and its local store.
 public final class MatrixAccount: @unchecked Sendable {
     let client: Client
+    let avatars = AvatarDownloads()
     /// The pins this device knows (Pinned.swift).
     let pins = Pins()
     /// The chat actions this device asked for and the server has not confirmed (ChatActions.swift).
@@ -672,17 +673,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// at most `side` pixels a side. Downloaded once; later calls return the same file.
     public func pictureFile(url: String, directory: URL, side: UInt64 = 160, name: String? = nil) async throws -> URL {
         let file = directory.appendingPathComponent(name ?? avatarFileName(url))
-        if FileManager.default.fileExists(atPath: file.path) { return file }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let source = try MediaSource.fromUrl(url: url)
-        let data: Data
-        do {
-            data = try await client.getMediaThumbnail(mediaSource: source, width: side, height: side)
-        } catch {
-            data = try await client.getMediaContent(mediaSource: source)
-        }
-        try data.write(to: file, options: .atomic)
-        return file
+        return try await avatars.load(file: file, avatar: url, side: side, session: savedSession())
     }
 
     /// Sends a read receipt for the room's newest message. Others see it as read; a bridge
@@ -728,6 +719,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // a test run's shared device (the tests' SharedTestDevices) stays signed in for the whole run:
         // a test's sign-out closes only what that test opened, and the run signs it out at its end.
         if lock.withLock({ heldByTests }) { closeOpenedForTests(); return }
+        await avatars.stop()
         let start = lock.withLock {
             signingOut = true
             updateBridgeHealthPoller()

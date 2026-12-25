@@ -117,6 +117,8 @@ final class AccountDataWatch {
 typealias PreviewReceiptWatch = AccountDataWatch
 enum Change { case rooms }
 final class MatrixAccount: @unchecked Sendable {
+    struct Avatars { func stop() async {} }
+    let avatars = Avatars()
     let client = Client()
     let accountDataWatch = AccountDataWatch(), search = AccountDataWatch()
     let whoamiPoller = AccountDataWatch()

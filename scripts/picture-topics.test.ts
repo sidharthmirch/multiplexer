@@ -24,6 +24,7 @@ import Foundation
 
 @MainActor final class Check {
     let media = URL(fileURLWithPath: CommandLine.arguments[1])
+    var pictureTasks: [String: Task<Void, Never>] = [:]
     var waiting: [String: Set<String>] = [:]
     var failedDownloads: Set<String> = []
     var changedTopics: Set<String> = []

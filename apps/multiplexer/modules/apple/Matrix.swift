@@ -110,6 +110,7 @@ final class Matrix: ExactModule {
     var media: URL { context.cache.appendingPathComponent("matrix-media", isDirectory: true) }
     /// Topics waiting for each file. Failed downloads are not retried until the next launch.
     private var waiting: [String: Set<String>] = [:]
+    private var pictureTasks: [String: Task<Void, Never>] = [:]
     private var failedDownloads: Set<String> = []
     /// Each photo's last thumbnail shown, by room and message: a photo this device sent keeps it
     /// while the server's copy, under a new name, comes from the cache.
@@ -830,7 +831,7 @@ final class Matrix: ExactModule {
             guard try keychain.read() == nil else { throw ExactNativeRefusal("an existing session must be available and signed out before signing in") }
             account = nil
             visits.end()
-            shownThumbnails = [:]
+            resetPictures()
             let signedIn = try await MatrixAccount.signIn(homeserver: server, user: user, password: password,
                                                           deviceName: context.agent ? "Mux test" : "Mux",
                                                           storeDirectory: directory, searchIndexKey: searchKey,
@@ -1211,13 +1212,17 @@ final class Matrix: ExactModule {
         let first = waiting[name] == nil
         waiting[name, default: []].insert(topic)
         guard first else { return "" }
-        Task { @MainActor in
+        pictureTasks[name] = Task { @MainActor in
+            defer { if !Task.isCancelled { pictureTasks[name] = nil } }
             do {
+                try Task.checkCancellation()
                 try await fetch()
+                guard !Task.isCancelled else { return }
                 for topic in waiting.removeValue(forKey: name) ?? [] {
                     changed(topic: topic)
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 waiting.removeValue(forKey: name)
                 failedDownloads.insert(name)
             }
@@ -1272,6 +1277,14 @@ final class Matrix: ExactModule {
         }
     }
 
+    @MainActor private func resetPictures() {
+        for task in pictureTasks.values { task.cancel() }
+        pictureTasks.removeAll()
+        waiting.removeAll()
+        failedDownloads.removeAll()
+        shownThumbnails.removeAll()
+    }
+
     /// Asks the server to forget this device, then forgets the session here. If the server
     /// could not be reached, the session waits to be signed out there later.
     @MainActor private func signOut() async throws {
@@ -1293,6 +1306,7 @@ final class Matrix: ExactModule {
         let stored = resolved.session
         var forgotten = false
         if let signedIn = try? await signedIn() {
+            await signedIn.avatars.stop()
             await deletePusher(signedIn, stored)
             forgotten = (try? await signedIn.signOut()) != nil
         }
@@ -1304,7 +1318,7 @@ final class Matrix: ExactModule {
         try? FileManager.default.removeItem(at: resolved.directory)
         try? FileManager.default.removeItem(at: media)
         try? FileManager.default.removeItem(at: files)
-        shownThumbnails = [:]
+        resetPictures()
         #if os(iOS)
         ChatNotifications.clearAll()
         #endif
