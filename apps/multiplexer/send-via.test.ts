@@ -690,3 +690,22 @@ test('signing out drops an attachment send\'s saved draft, so a late refusal bri
   expect(scope.composers).toEqual([]);
   expect(modals).toEqual([]);
 });
+
+test('a second refused forward raises its own alert, though the first refusal is still held', () => {
+  const guard = toJsExpr(appContract.match(/^  task forwardFailed when (.*)$/m)![1]!
+    .replace('match forwarded { case some(r) => not r.ok, case none => false }', '(forwarded ? !forwarded.ok : false)'));
+  const holds = new Function('forwarded', 'pending', 'failed', `return (${guard});`);
+  let alerts = 0, held = false;
+  // a task's timer starts each time its guard turns true.
+  const see = (reply: { ok: boolean } | undefined, sending: boolean) => {
+    const now = Boolean(holds(reply, () => sending, () => false));
+    if (now && !held) alerts++;
+    held = now;
+  };
+  see(undefined, true);
+  see({ ok: false }, false);
+  // the next forward keeps the last reply until its own arrives.
+  see({ ok: false }, true);
+  see({ ok: false }, false);
+  expect(alerts).toBe(2);
+});

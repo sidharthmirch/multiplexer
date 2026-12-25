@@ -714,7 +714,7 @@ component Multiplexer
     after(1, failSendVia)
   task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
-  task forwardFailed when failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false })
+  task forwardFailed when not pending(forwarded) and (failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false }))
     after(1, forwardRefused)
   task hideSendViaToast when sendViaToast != "" key=sendViaToastSerial
     after(2000, clearSendViaToast)
