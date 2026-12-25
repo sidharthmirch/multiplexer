@@ -241,7 +241,7 @@ final class MatrixAccount: @unchecked Sendable {
             for outcome in [Outcome.ready, .timeout] { for errorFirst in [true, false] { group.addTask {
                 let revoked = MatrixAccount(), service = SyncService(outcome)
                 revoked.client.services = [service]
-                let start = Task { try await revoked.startSync(timeout: 0.5) }
+                let start = Task { try await revoked.startSync(timeout: 3) }
                 for await _ in service.started.stream { break }
                 if outcome == .ready { try await start.value }
                 if errorFirst { service.fail() }
@@ -252,7 +252,8 @@ final class MatrixAccount: @unchecked Sendable {
                 try await Task.sleep(nanoseconds: 1_500_000_000)
                 precondition(service.starts == 1 && service.stops >= 1, "an ended login was asked again")
                 if outcome == .timeout {
-                    do { try await start.value; fatalError() } catch MatrixCoreError.timedOut {}
+                    // at a launch the list says so at once, not after the whole wait for an answer.
+                    do { try await start.value; fatalError() } catch MatrixCoreError.loginEnded {}
                     do { try await revoked.startSync(timeout: 0.5); fatalError() } catch MatrixCoreError.loginEnded {}
                 } else { try await revoked.startSync(timeout: 0.5) }
                 precondition(revoked.client.attempts == 1, "an ended login opened another sync")

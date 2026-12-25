@@ -839,7 +839,11 @@ public final class MatrixAccount: @unchecked Sendable {
         await service.start()
         // the first answer brings the newest chats and all the account's own data. `running` waits for 80
         // more chats, and the sdk's search index holds the sync up for each one.
-        try await poll(timeout: timeout, what: "the first sync") { state.hasAnswered }
+        try await poll(timeout: timeout, what: "the first sync") {
+            // a login that ended before this launch never answers.
+            if lock.withLock({ loginEnded }) { throw MatrixCoreError.loginEnded }
+            return state.hasAnswered
+        }
         var waits = lock.withLock { waitsForMoreChats }
         if !waits { waits = (try? await scopeSettings())?.needsUnsyncedData == true }
         if waits {
