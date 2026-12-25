@@ -225,6 +225,17 @@ test('a chat action or a bookmark that failed says which, each time, and one tha
   }
 });
 
+test('a reminder keeps its notification until it is cleared', () => {
+  const app = contract({ openChatId: '!a:example.org' });
+  const closed = () => app.calls.filter(c => c[0] === 'closeNotification');
+  app.act('clearOpenReminder');
+  app.answer('changedChat', { ok: false, change: 'clearReminder:!a:example.org' });
+  expect(closed()).toEqual([]);
+  app.act('clearOpenReminder');
+  app.answer('changedChat', { ok: true, change: 'clearReminder:!a:example.org' });
+  expect(closed()).toEqual([['closeNotification', { tag: 'reminder-!a:example.org' }]]);
+});
+
 test('Forward buzzes once the chats have it, and every try that fails is told', () => {
   const app = contract({ openRoom: '!a', sheetMessage: 'm1', forwardChats: [{ id: 'b', room: '!b', name: 'Ben' }] });
   const heard = () => app.calls.filter(c => c[0] === 'haptic' && c[1] !== 'selection').map(c => c[1]);

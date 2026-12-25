@@ -65,7 +65,6 @@ members Multiplexer
     haptic("error")
   action clearReminder(id: string)
     send changedChat = changeChat(id, "clearReminder")
-    closeNotification(tag=`reminder-${id}`)
   action clearAimedReminder
     clearReminder(aimed)
   action clearOpenReminder

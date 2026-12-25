@@ -1803,6 +1803,9 @@ component Multiplexer
     match changedChat
       case some(r)
         tellChange(r.ok, r.change)
+        // a reminder that could not be cleared still notifies.
+        if r.ok and r.change.startsWith("clearReminder:")
+          closeNotification(tag=`reminder-${r.change.slice(14)}`)
       case none
         actionProblem = ""
   action tellChange(ok: bool, change: string)
