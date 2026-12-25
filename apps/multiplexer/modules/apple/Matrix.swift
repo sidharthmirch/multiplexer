@@ -141,16 +141,33 @@ final class Matrix: ExactModule {
         case "desktopSeen":
             return desktopNotices.see(userId: request["userId"] as? String ?? "", now: (request["now"] as? NSNumber)?.doubleValue ?? 0,
                                       rooms: request["rooms"] as? [[String: Any]] ?? [])
+        case "threadShow":
+            return MainActor.assumeIsolated {
+                let shown = visits.show(request["roomId"] as? String ?? "", on: request["screen"] as? String ?? "")
+                return ["visit": shown.visit, "opening": shown.opening]
+            }
+        case "threadLoad":
+            return MainActor.assumeIsolated {
+                let began = visits.load(request["roomId"] as? String ?? "", on: request["screen"] as? String ?? "",
+                                        visit: request["visit"] as? Int ?? 0)
+                return ["load": began.load, "latest": began.latest]
+            }
+        case "threadTurn":
+            return MainActor.assumeIsolated {
+                ["shown": visits.isShown(request["visit"] as? Int ?? 0, on: request["screen"] as? String ?? ""),
+                 "newest": visits.isNewest(request["load"] as? Int ?? 0, of: request["roomId"] as? String ?? "")]
+            }
         case "keptLinkPreviews":
             // a kept copy of a chat shows its links' cards at once: the kept previews, read now.
             return ["items": ((request["known"] as? [String]) ?? []).compactMap { Self.keptLinkPreview(Self.linkPreviewName($0), in: media) }]
-        default: throw ExactNativeRefusal("matrix answers composerSurface, session, desktopBegin, desktopTurn, desktopSeen and keptLinkPreviews")
+        default: throw ExactNativeRefusal("matrix answers composerSurface, session, desktopBegin, desktopTurn, desktopSeen, threadShow, threadLoad, threadTurn and keptLinkPreviews")
         }
     }
 
     private let pushQueue = PushQueue()
     private let desktopNotices = DesktopNotices()
     @MainActor private lazy var warming = ThreadWarming()
+    @MainActor private lazy var visits = ScreenVisits()
 
     override func later(_ request: [String: Any], reply: ExactReply) {
         pushQueue.submit(request["op"] as? String) { [self] in
@@ -160,7 +177,9 @@ final class Matrix: ExactModule {
                 if operation == "send" || operation == "sendMedia" || operation == "sendVoice" || operation == "latest" {
                     let roomId = request["roomId"] as? String ?? ""
                     let account = try await signedIn()
-                    if account.showLatest(roomId: roomId), operation != "latest" { changed(.room(roomId)) }
+                    // a chat's first live load names its visit; every other ask goes to the newest messages.
+                    if operation != "latest" || visits.takeLatest(request["visit"] as? Int),
+                       account.showLatest(roomId: roomId), operation != "latest" { changed(.room(roomId)) }
                 }
                 switch operation {
                 case "phoneContacts":
@@ -792,6 +811,7 @@ final class Matrix: ExactModule {
             // an unavailable session still owns its keys. replacing it would orphan them.
             guard try keychain.read() == nil else { throw ExactNativeRefusal("an existing session must be available and signed out before signing in") }
             account = nil
+            visits.end()
             shownThumbnails = [:]
             let signedIn = try await MatrixAccount.signIn(homeserver: server, user: user, password: password,
                                                           deviceName: context.agent ? "Mux test" : "Mux",
@@ -1261,6 +1281,7 @@ final class Matrix: ExactModule {
         account = nil
         if !forgotten { try pending.write(stored) }
         try keychain.delete()
+        visits.end()
         try? FileManager.default.removeItem(at: resolved.directory)
         try? FileManager.default.removeItem(at: media)
         try? FileManager.default.removeItem(at: files)

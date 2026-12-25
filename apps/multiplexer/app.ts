@@ -314,9 +314,6 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
 type Native = NonNullable<Parameters<Answer>[4]>;
 const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
-type ThreadVisit = { roomId: string; needsLatest: boolean; latest?: Promise<unknown> };
-const showingLive = new Map<string, ThreadVisit>();
-const threadGenerations = new Map<string, number>();
 let snapshotStore = '';
 let triedInbox = false;
 function useStore(store: string) {
@@ -326,8 +323,6 @@ function useStore(store: string) {
   latestRoomSnapshot = ++roomRequest;
   threadCopies.clear();
   cards.clear();
-  showingLive.clear();
-  threadGenerations.clear();
 }
 
 async function readSnapshot<T>(native: Native, store: string, roomId: string): Promise<T | undefined> {
@@ -895,15 +890,14 @@ const sources: Sources = {
   // screen: which screen asks ("thread" or "peek"); a change on the chat it shows asks live.
   loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen], _store, _storage, native) => {
     if (roomId === '' || !native?.available) {
-      showingLive.delete(screen);
+      if (native?.available) native.call({ op: 'threadShow', screen, roomId: '' });
       return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
     }
     native.watch(`thread:${roomId}`);
     const store = snapshotStore;
-    const previous = showingLive.get(screen);
-    const visit: ThreadVisit = previous?.roomId === roomId ? previous : { roomId, needsLatest: true };
-    const opening = visit !== previous;
-    showingLive.set(screen, visit);
+    // Swift knows what each screen shows and which load is the newest (ScreenVisits.swift): this realm
+    // may last one call.
+    const { visit, opening } = native.call({ op: 'threadShow', screen, roomId }) as { visit: number; opening: boolean };
     const copy = opening ? await keptThread(native, store, roomId) : threadCopies.get(roomId);
     if (store !== snapshotStore) throw new Error('session changed');
     if (opening && copy) {
@@ -924,21 +918,13 @@ const sources: Sources = {
       // A preview may have arrived while earlier rows were yielding.
       return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
     }
-    const generation = (threadGenerations.get(roomId) ?? 0) + 1;
-    threadGenerations.set(roomId, generation);
-    const isCurrent = () => generation === threadGenerations.get(roomId);
+    const { load, latest } = native.call({ op: 'threadLoad', screen, roomId, visit }) as { load: number; latest: boolean };
+    const now = () => native.call({ op: 'threadTurn', screen, roomId, visit, load }) as { shown: boolean; newest: boolean };
     // Native timelines outlive a visit. Reset when the visit first loads live,
     // after any kept copy has been shown. A preview preserves an active reader's position.
-    if (visit.needsLatest) {
-      if (screen === 'thread' || showingLive.get('thread')?.roomId !== roomId) {
-        visit.latest ??= native.later({ op: 'latest', roomId }).catch(error => {
-          visit.latest = undefined;
-          throw error;
-        });
-        await visit.latest;
-        if (store !== snapshotStore) throw new Error('session changed');
-      }
-      visit.needsLatest = false;
+    if (latest) {
+      await native.later({ op: 'latest', roomId, visit });
+      if (store !== snapshotStore) throw new Error('session changed');
     }
     const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
     if (store !== snapshotStore) throw new Error('session changed');
@@ -946,10 +932,10 @@ const sources: Sources = {
       return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, store);
     }
     const shown = withKeptOlder(answer, copy);
-    if (isCurrent() && !(answer.settling && copy)) {
+    if (now().newest && !(answer.settling && copy)) {
       await breathe();
       if (store !== snapshotStore) throw new Error('session changed');
-      if (isCurrent()) keepThread(native, store, roomId, answer);
+      if (now().newest) keepThread(native, store, roomId, answer);
     }
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
@@ -957,7 +943,7 @@ const sources: Sources = {
     // the chat's links' kept previews join their messages (cards). Fetching and updates are
     // links-members.contract's, so a completed preview updates cards without reloading the chat.
     // The long-press preview draws no cards, and a screen that closed meanwhile needs none.
-    if (screen === 'peek' || showingLive.get(screen) !== visit) return thread;
+    if (screen === 'peek' || !now().shown) return thread;
     const links = new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''));
     if (links.size === 0) return thread;
     const unknown = [...links].filter((u) => cards.get(u)?.state !== 'ready');

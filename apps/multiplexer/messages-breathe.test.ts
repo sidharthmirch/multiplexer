@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, test } from 'bun:test';
+import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
@@ -6,7 +7,8 @@ mock.module('@exact/notifications', () => ({
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
 
-const { answer } = await import('./app');
+const app = await import('./app');
+const answer = onDevice(app.answer);
 
 type SchedulerGlobal = { scheduler?: { yield?: () => Promise<void> } };
 const g = globalThis as SchedulerGlobal;

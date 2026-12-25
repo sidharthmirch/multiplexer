@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { onDevice } from './native-stand-in.ts';
 import type { Result, Write } from './app.contract.d.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -6,7 +7,9 @@ mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const { answer, overlay } = await import('./app.ts');
+const app = await import('./app.ts');
+const answer = onDevice(app.answer);
+const { overlay } = app;
 const args = ['room', true, 'Test room', 0, 'matrix', 'thread'] as const;
 const empty: Result<'loadMessages'> = {
   room: 'room', atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [],

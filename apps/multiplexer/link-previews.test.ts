@@ -1,11 +1,13 @@
 import { afterEach, expect, mock, test } from 'bun:test';
+import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const { answer } = await import('./app.ts');
+const app = await import('./app.ts');
+const answer = onDevice(app.answer);
 
 type Card = { url: string; title: string; image: string; width: number; height: number; state: string };
 

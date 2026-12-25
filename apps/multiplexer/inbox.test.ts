@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { NativeState, onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const { answer, threadOf } = await import('./app');
+const app = await import('./app');
+const answer = onDevice(app.answer);
+const { threadOf } = app;
 
 // app.ts keeps the signed-in store for the whole process, across test files too: a store left signed in
 // makes a later test save snapshots. Sign out on both sides of each test.
@@ -256,9 +259,12 @@ test('one unscoped rooms answer serves network, space and overlapping label choi
   expect(requests).toEqual([{ op: 'rooms', filter: 'all' }]);
 });
 
-const realm = async () => (await import(`./app.ts?realm=${crypto.randomUUID()}`)).answer as typeof answer;
+// each call of a device's `realm` makes a fresh one, as Exact 3 may for every data call; native state is shared.
+const device = (state = new NativeState()) => async () =>
+  onDevice((await import(`./app.ts?realm=${crypto.randomUUID()}`)).answer as typeof answer, state);
 
 test('fresh JS realms leave what is warm to native, and an empty list still stops the older one', async () => {
+  const realm = device();
   const lists: string[][] = [];
   let finish!: () => void;
   const waiting = new Promise<void>(resolve => { finish = resolve; });
@@ -279,6 +285,78 @@ test('fresh JS realms leave what is warm to native, and an empty list still stop
   expect(lists).toEqual([['a', 'b'], ['b', 'a'], []]);
 });
 
+const row = (body: string) => ({ id: body, event: `$${body}`, senderName: 'First', body, time: 1,
+  video: {}, audio: {}, file: {}, reply: {}, readers: [] });
+
+test('fresh JS realms take a chat to its newest messages once a visit, and a preview keeps its place', async () => {
+  const realm = device();
+  const latest: string[] = [];
+  let offline = true;
+  const native = { available: true, watch: () => {}, call: () => ({ userId: 'owner', store: 'visits' }),
+    later: async ({ op, roomId = '' }: { op: string; roomId?: string }) => {
+      if (op === 'latest') { latest.push(roomId); if (offline) throw new Error('offline'); }
+      if (op === 'messages') return { atStart: true, atEnd: false, settling: false, firstUnread: roomId, messages: [row(roomId)] };
+      return { text: '' };
+    } };
+  const load = async (room: string, screen = 'thread') => (await realm())('loadMessages',
+    [room, true, 'First', 0, 'matrix', screen], {} as never, {} as never, native as never);
+  // an ask that failed leaves going to the newest messages to the next one.
+  await expect(load('a')).rejects.toThrow('offline');
+  offline = false;
+  await load('a');
+  expect(latest.splice(0)).toEqual(['a', 'a']);
+  // the chat on screen pages through its history: another load keeps it there, and is no opening.
+  expect((await load('a')).openAtUnread).toBe(false);
+  await load('a', 'peek');
+  expect(latest).toEqual([]);
+  // another chat, and back: each is a new visit.
+  expect((await load('b')).openAtUnread).toBe(true);
+  expect((await load('a')).openAtUnread).toBe(true);
+  await load('b', 'peek');
+  expect(latest.splice(0)).toEqual(['b', 'a', 'b']);
+  // a screen that closed opens anew.
+  await load('');
+  await load('a');
+  expect(latest).toEqual(['a']);
+});
+
+test('an older load in another JS realm neither replaces the newest saved copy nor reads links for a closed chat', async () => {
+  const realm = device();
+  const saved: string[] = [], links: string[] = [];
+  const held: (() => void)[] = [];
+  const native = { available: true, watch: () => {}, call: () => ({ userId: 'owner', store: 'order' }),
+    later: async ({ op, text = '' }: { op: string; text?: string }) => {
+      if (op === 'saveSnapshot') saved.push(JSON.parse(text).messages[0].body);
+      if (op === 'linkPreviews') { links.push(op); return { items: [] }; }
+      if (op === 'messages') {
+        const body = `https://example.com/${held.length}`;
+        await new Promise<void>(resolve => { held.push(resolve); });
+        return { atStart: true, settling: false, firstUnread: '', messages: [row(body)] };
+      }
+      return { text: '' };
+    } };
+  const params = [{} as never, {} as never, native as never] as const;
+  const load = async (room: string) => {
+    const screen = await realm();
+    await screen('currentSession', [], ...params);
+    const asked = held.length, answer = screen('loadMessages', [room, true, 'First', 0, 'matrix', 'thread'], ...params);
+    if (room) while (held.length === asked) await Bun.sleep(0);
+    return { answer };
+  };
+  const older = await load('a'), newer = await load('a');
+  held[1]();
+  await newer.answer;
+  held[0]();
+  await older.answer;
+  expect(saved).toEqual(['https://example.com/1']);
+  expect(links.splice(0)).toHaveLength(2);
+  const left = await load('a');
+  await (await load('')).answer;
+  held[2]();
+  await left.answer;
+  expect(links).toEqual([]);
+});
+
 test('a chat warmed in one JS realm opens in another from its copy, without the native timeline', async () => {
   const disk = new Map<string, string>();
   const native = {
@@ -296,6 +374,7 @@ test('a chat warmed in one JS realm opens in another from its copy, without the 
     },
   };
   const params = [{} as never, {} as never, native as never] as const;
+  const realm = device();
   const list = await realm(), screen = await realm();
   await list('warmThreads', [['a']], ...params);
   await screen('currentSession', [], ...params);

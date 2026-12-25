@@ -1,11 +1,13 @@
 import { expect, mock, test } from 'bun:test';
+import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const { answer } = await import('./app');
+const app = await import('./app');
+const answer = onDevice(app.answer);
 
 type NativeCall = { op: string; roomId?: string; known?: string[] };
 type ResourceState = {

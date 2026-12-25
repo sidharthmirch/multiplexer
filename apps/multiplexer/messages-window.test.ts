@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { onDevice } from './native-stand-in.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -8,7 +9,8 @@ mock.module('@exact/notifications', () => ({
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
 
-const { answer } = await import('./app');
+const app = await import('./app');
+const answer = onDevice(app.answer);
 
 const appSource = readFileSync(join(import.meta.dir, 'app.contract'), 'utf8');
 const detailsSource = readFileSync(join(import.meta.dir, 'details.contract'), 'utf8');
