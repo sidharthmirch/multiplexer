@@ -344,9 +344,9 @@ public final class MatrixAccount: @unchecked Sendable {
         if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
             _ = lock.withLock { refreshWhoami(.names) }
         }
+        let reconcile = await fillChatStates(&rooms)
         await fillMerges(&rooms)
         await fillReminders(&rooms)
-        let reconcile = await fillChatStates(&rooms)
         lock.withLock { lastRooms = rooms }
         if reconcile { scheduleGroupMutes() }
         return rooms

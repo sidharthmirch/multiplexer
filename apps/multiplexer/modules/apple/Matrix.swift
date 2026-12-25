@@ -342,7 +342,9 @@ final class Matrix: ExactModule {
                         }
                         let chosen = request["op"] as? String == "chats" ? request["roomIds"] as? [String] ?? [] : [roomId]
                         var rooms: [String] = []
-                        for id in chosen { rooms += await account.roomsOf(id) }
+                        for id in chosen {
+                            rooms += change == .read ? try await account.roomsToMarkRead(id) : await account.roomsOf(id)
+                        }
                         if rooms.count == 1 { try await account.change(roomId: rooms[0], change) } else { try await account.change(roomIds: rooms, change) }
                     }
                     reply.send(["ok": true])

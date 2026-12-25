@@ -70,28 +70,32 @@ enum MergeStore {
         if let alwaysReplyOnDefault { merges[i].alwaysReplyOnDefault = alwaysReplyOnDefault }
     }
 
-    /// The chats with each merge's rooms folded into one chat (`ChatMerge.chatId`) where at least
-    /// two of them are there: the merge's name, the newest message of its rooms, their unread counts
-    /// added, every network in the merge's order, the soonest reminder. Its lists and marks are
-    /// those of the room with the newest message (a new message brings an archived room back). It
-    /// opens that room when its newest message is someone else's, else the default room. The
-    /// folded rooms stay, in no list, so an open one keeps its name.
+    /// Inbox activity wins over archived activity. Deleted rooms never contribute.
+    static func listedMembers(_ chats: [RoomSummary]) -> [RoomSummary] {
+        let shown = chats.filter { !$0.isHidden }
+        let inbox = shown.filter { !$0.isArchived }
+        return inbox.isEmpty ? shown : inbox
+    }
+
+    /// Keep every tab and the reply default, but place the row at its listed members' newest activity.
     static func fold(_ rooms: [RoomSummary], _ merges: [ChatMerge]) -> [RoomSummary] {
         var out = rooms
         for merge in merges {
             let members = merge.rooms.compactMap { id in out.firstIndex { $0.id == id } }
             guard members.count >= 2 else { continue }
             let chats = members.map { out[$0] }
-            guard let lead = chats.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else { continue }
+            let listed = listedMembers(chats)
+            let active = listed.isEmpty ? chats : listed
+            guard let lead = active.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else { continue }
             var row = lead
             row.id = merge.chatId
             row.name = merge.name.isEmpty ? lead.name : merge.name
             if !merge.name.isEmpty { row.nameBeforeContacts = nil }
             row.roomName = row.name
-            row.unreadCount = chats.reduce(0) { $0 + $1.unreadCount }
-            row.unreadMentions = chats.reduce(0) { $0 + $1.unreadMentions }
-            row.isMarkedUnread = chats.contains { $0.isMarkedUnread }
-            row.isMuted = chats.allSatisfy(\.isMuted)
+            row.unreadCount = active.reduce(0) { $0 + $1.unreadCount }
+            row.unreadMentions = active.reduce(0) { $0 + $1.unreadMentions }
+            row.isMarkedUnread = active.contains { $0.isMarkedUnread }
+            row.isMuted = active.allSatisfy(\.isMuted)
             row.isPinned = chats.contains(where: \.isPinned)
             row.pinOrder = chats.compactMap(\.pinOrder).min()
             row.reminderAt = chats.compactMap(\.reminderAt).min()
@@ -104,9 +108,10 @@ enum MergeStore {
             let present = chats.map(\.id)
             row.mergeDefault = present.contains(merge.defaultRoom) ? merge.defaultRoom : ""
             row.mergeAlways = merge.alwaysReplyOnDefault
-            row.opens = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (present.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
+            let ids = Set(active.map(\.id))
+            row.opens = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (ids.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
             for i in members { out[i].foldedInto = merge.id }
-            out.insert(row, at: members.min()!)
+            out.insert(row, at: members.filter { ids.contains(out[$0].id) }.min()!)
         }
         return out
     }
@@ -258,6 +263,14 @@ extension MatrixAccount {
     public func unmerge(_ id: String) async throws {
         let key = id.hasPrefix(MergeStore.prefix) ? String(id.dropFirst(MergeStore.prefix.count)) : id
         try await changeMerges { all in all.removeAll { $0.id == key } }
+    }
+
+    /// Mark only the rooms represented by the row's unread count.
+    public func roomsToMarkRead(_ chatId: String) async throws -> [String] {
+        guard chatId.hasPrefix(MergeStore.prefix) else { return [chatId] }
+        let joined = Set(await roomsOf(chatId))
+        let chats = try await roomsForSearch().filter { joined.contains($0.id) }
+        return MergeStore.listedMembers(chats).map(\.id)
     }
 
     /// The rooms a chat id stands for: a merged chat's rooms, else the room itself.

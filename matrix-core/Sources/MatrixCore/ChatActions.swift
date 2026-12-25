@@ -195,7 +195,7 @@ extension MatrixAccount {
             }
         }
         let marks = await chatMarks()
-        for i in rooms.indices where rooms[i].mergeRooms.isEmpty {
+        for i in rooms.indices {
             rooms[i].isMuted = chats.value(.muted, of: rooms[i].id, onServer: quiet.contains(rooms[i].id))
         }
         let returned = marks.apply(to: &rooms)
@@ -359,19 +359,9 @@ struct ChatMarks: Equatable, Sendable {
     /// Apply marks after mute resolution and report whether archive cleanup is needed.
     func apply(to rooms: inout [RoomSummary]) -> Bool {
         var returned = false
-        var folded: [String: RoomSummary] = [:]
-        for i in rooms.indices where rooms[i].mergeRooms.isEmpty {
+        for i in rooms.indices {
             rooms[i].fillMarks(self)
-            if rooms[i].foldedInto != nil { folded[rooms[i].id] = rooms[i] }
             if archived[rooms[i].id] != nil && !rooms[i].isArchived { returned = true }
-        }
-        // A visible member keeps the merged chat visible.
-        for i in rooms.indices where !rooms[i].mergeRooms.isEmpty {
-            let members = rooms[i].mergeRooms.compactMap { folded[$0.id] }
-            guard !members.isEmpty else { continue }
-            rooms[i].isMuted = members.allSatisfy(\.isMuted)
-            rooms[i].isArchived = members.allSatisfy { $0.isArchived || $0.isHidden } && members.contains(where: \.isArchived)
-            rooms[i].isHidden = members.allSatisfy(\.isHidden)
         }
         return returned
     }

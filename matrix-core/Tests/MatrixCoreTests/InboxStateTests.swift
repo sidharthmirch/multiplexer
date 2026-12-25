@@ -25,28 +25,60 @@ final class InboxStateTests: XCTestCase {
         XCTAssertFalse(rooms[0].isArchived)
     }
 
+    func testOnlyListedMembersDriveMergeActivity() {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["h", "a", "v"], defaultRoom: "h", alwaysReplyOnDefault: true)
+        var chats = [room("h", at: 40), room("a", at: 30), room("other", at: 20), room("v", at: 10, muted: true, own: true)]
+        chats[0].unreadCount = 5
+        chats[0].unreadMentions = 1
+        chats[0].isMarkedUnread = true
+        chats[1].unreadCount = 2
+        chats[3].lastMessage = "visible"
+        _ = ChatMarks(archived: ["a": 30], hidden: ["h": 40]).apply(to: &chats)
+        XCTAssertEqual(MergeStore.listedMembers(chats.filter { merge.rooms.contains($0.id) }).map(\.id), ["v"])
+        let folded = MergeStore.fold(chats, [merge])
+        XCTAssertEqual(folded.filter { $0.foldedInto == nil }.map(\.id), ["other", merge.chatId])
+        let row = folded.first { $0.id == merge.chatId }!
+        XCTAssertEqual(row.lastMessage, "visible")
+        XCTAssertEqual(row.lastTimestamp, 10)
+        XCTAssertEqual(row.opensRoom, "v")
+        XCTAssertTrue(row.isMuted)
+        XCTAssertEqual(row.unreadCount, 0)
+        XCTAssertEqual(row.unreadMentions, 0)
+        XCTAssertFalse(row.isMarkedUnread)
+        XCTAssertEqual(row.mergeRooms.map(\.id), merge.rooms)
+        XCTAssertEqual(row.mergeDefault, "h")
+        XCTAssertTrue(row.mergeAlways)
+        chats[3].isArchived = true
+        let archive = MergeStore.fold(chats, [merge]).first { $0.id == merge.chatId }!
+        XCTAssertEqual(archive.opensRoom, "a")
+        XCTAssertEqual(archive.unreadCount, 2)
+    }
+
     func testArchivedAndHiddenMembersPutMergeInArchive() {
         let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "b")
-        var rooms = MergeStore.fold([room("a", at: 11), room("b", at: 12)], [merge])
+        var rooms = [room("b", at: 12), room("a", at: 11)]
         _ = ChatMarks(archived: ["a": 11], hidden: ["b": 12]).apply(to: &rooms)
-        XCTAssertTrue(rooms[0].isArchived)
-        XCTAssertFalse(rooms[0].isHidden)
+        let row = MergeStore.fold(rooms, [merge]).first { $0.id == merge.chatId }!
+        XCTAssertTrue(row.isArchived)
+        XCTAssertFalse(row.isHidden)
     }
 
     func testArchivedOrHiddenLeadDoesNotHideVisibleMember() {
         let merge = ChatMerge(id: "pair", name: "", rooms: ["a", "b"], defaultRoom: "a")
-        var rooms = MergeStore.fold([room("a", at: 11), room("b", at: 12, muted: true)], [merge])
+        var chats = [room("a", at: 11), room("b", at: 12, muted: true)]
         let marks = ChatMarks(archived: ["a": 10, "b": 10], hidden: ["b": 12])
-        _ = marks.apply(to: &rooms)
+        _ = marks.apply(to: &chats)
+        let rooms = MergeStore.fold(chats, [merge])
         XCTAssertEqual(rooms[0].id, merge.chatId)
         XCTAssertFalse(rooms[0].isArchived)
         XCTAssertFalse(rooms[0].isHidden)
         XCTAssertFalse(rooms[0].isMuted)
         XCTAssertTrue(rooms[2].isArchived)
         XCTAssertTrue(rooms[2].isHidden)
-        _ = ChatMarks(archived: ["a": 11, "b": 12], hidden: ["a": 11, "b": 12]).apply(to: &rooms)
-        XCTAssertTrue(rooms[0].isArchived)
-        XCTAssertTrue(rooms[0].isHidden)
+        _ = ChatMarks(archived: ["a": 11, "b": 12], hidden: ["a": 11, "b": 12]).apply(to: &chats)
+        let hidden = MergeStore.fold(chats, [merge]).first { $0.id == merge.chatId }!
+        XCTAssertTrue(hidden.isArchived)
+        XCTAssertTrue(hidden.isHidden)
     }
 
     func testReplyOnDefaultRoomAnswersOnlyOlderRemindersInMerge() {
