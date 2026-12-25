@@ -33,11 +33,12 @@ enum EventOrTransactionId: Sendable { case eventId(eventId: String), transaction
 enum ProfileDetails: Sendable { case unavailable, pending, ready(displayName: String?, displayNameAmbiguous: Bool, avatarUrl: String?, status: Int?, call: Int?) }
 struct Receipt: Sendable { var timestamp: Timestamp? }
 struct UserReceipt { var eventId: String, receipt: Receipt }
-struct ReactionSenderData: Sendable { var senderId: String }
+struct ReactionSenderData: Sendable { var senderId: String, sendState: EventSendState? = nil }
+enum SendTarget: Equatable { case event, edit, redaction, reaction(key: String) }
 struct Reaction: Sendable { var key: String, senders: [ReactionSenderData] }
 struct AbstractProgress: Sendable { var current: UInt64, total: UInt64 }
 struct MediaUploadProgress: Sendable { var progress: AbstractProgress }
-enum EventSendState: Sendable { case notSentYet(progress: MediaUploadProgress?), sendingFailed, sent }
+enum EventSendState: Sendable { case notSentYet(progress: MediaUploadProgress?), sendingFailed(error: String, isRecoverable: Bool), sent }
 struct MediaSource: Sendable { var address: String; func url() -> String { address } }
 struct FormattedBody: Sendable { enum Format: Sendable { case html, unknown(format: String) }; var format: Format, body: String }
 struct ImageInfo: Sendable { var width: UInt64?, height: UInt64?, mimetype: String?, isAnimated: Bool?, thumbnailSource: MediaSource? }
@@ -76,6 +77,7 @@ struct EventTimelineItem: Sendable {
     var isRemote: Bool, eventOrTransactionId: EventOrTransactionId, sender: String, senderProfile: ProfileDetails
     var isOwn: Bool, isEditable: Bool, content: TimelineItemContent, reactions: [Reaction], timestamp: Timestamp
     var localSendState: EventSendState?, readReceipts: [String: Receipt]
+    var editSendState: EventSendState? = nil, redactionSendState: EventSendState? = nil
 }
 enum TimelineDiff {
     case append(values: [TimelineItem]), clear, pushFront(value: TimelineItem), pushBack(value: TimelineItem), popFront, popBack
@@ -237,7 +239,7 @@ struct Chat {
         let sender = person(), local = sender == me && r.chance(15)
         var receipts: [String: Receipt] = [:]
         if r.chance(20) { for _ in 0...r.int(4) { receipts[person()] = .init(timestamp: r.chance(80) ? UInt64(r.int(30)) : nil) } }
-        let states: [EventSendState] = [.notSentYet(progress: nil), .notSentYet(progress: .init(progress: .init(current: 1, total: 4))), .sendingFailed, .sent]
+        let states: [EventSendState] = [.notSentYet(progress: nil), .notSentYet(progress: .init(progress: .init(current: 1, total: 4))), .sendingFailed(error: "", isRecoverable: true), .sent]
         return TimelineItem("i\\(id)", EventTimelineItem(
             isRemote: !local, eventOrTransactionId: local ? .transactionId(transactionId: "t\\(id)") : .eventId(eventId: "$e\\(id)"),
             sender: sender, senderProfile: profile(), isOwn: sender == me, isEditable: r.chance(50),
@@ -352,6 +354,28 @@ func threads() {
     let ids = items.read { all, _ in all.filter { Message($0.event ?? hidden, id: "", me: me, name: { _ in nil }) != nil }.map(\\.id) }
     check(live.page(limit: 1000, windowed: false).messages.map(\\.id) == ids && items.read { all, _ in all.count } == 360)
 }
+/// A change the server refused for good is withdrawn once, or it holds the chat's later messages; one that waits
+/// for the network stays.
+func refusals() {
+    let items = TimelineItems(me: me)
+    nonisolated(unsafe) var withdrawn: [SendTarget] = []
+    items.onRefused = { _, change in withdrawn.append(change) }
+    let refused = EventSendState.sendingFailed(error: "", isRecoverable: false), offline = EventSendState.sendingFailed(error: "", isRecoverable: true)
+    func message(_ state: EventSendState) -> TimelineItem {
+        var event = hidden
+        event.reactions = [Reaction(key: "👍", senders: [ReactionSenderData(senderId: "@x"), ReactionSenderData(senderId: me, sendState: state)]),
+                           Reaction(key: "👎", senders: [ReactionSenderData(senderId: "@x")])]
+        event.editSendState = state
+        event.redactionSendState = state
+        return TimelineItem("1", event)
+    }
+    items.onUpdate(diff: [.pushBack(value: message(offline))])
+    items.onUpdate(diff: [.set(index: 0, value: message(.notSentYet(progress: nil)))])
+    check(withdrawn.isEmpty, "a change that waits was withdrawn")
+    items.onUpdate(diff: [.set(index: 0, value: message(refused))])
+    items.onUpdate(diff: [.pushBack(value: message(.sent))])
+    check(withdrawn == [.edit, .redaction, .reaction(key: "👍")], "withdrawn: \\(withdrawn)")
+}
 let hidden = EventTimelineItem(isRemote: true, eventOrTransactionId: .eventId(eventId: ""), sender: "", senderProfile: .pending, isOwn: false,
                                isEditable: false, content: .state, reactions: [], timestamp: 0, localSendState: nil, readReceipts: [:])
 
@@ -360,6 +384,7 @@ let hidden = EventTimelineItem(isRemote: true, eventOrTransactionId: .eventId(ev
         DispatchQueue.concurrentPerform(iterations: 40) { compare(seed: UInt64($0)) }
         reads()
         threads()
+        refusals()
         print("ok")
     }
 }
