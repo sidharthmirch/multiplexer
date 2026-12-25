@@ -4,6 +4,7 @@ import Foundation
 actor AvatarDownloads {
     private let transport: URLSession
     private var downloads: [URL: Task<URL, Error>] = [:]
+    private var retryAfter: [URL: Date] = [:]
     private var stopped = false
     private var active = 0
     private var queued: [CheckedContinuation<Void, Never>] = []
@@ -27,6 +28,8 @@ actor AvatarDownloads {
         guard !stopped else { throw CancellationError() }
         if FileManager.default.fileExists(atPath: file.path) { return file }
         if let task = downloads[file] { return try await task.value }
+        if let date = retryAfter[file], date > Date() { throw URLError(.resourceUnavailable) }
+        retryAfter[file] = nil
         guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, timeout: 5) else {
             throw URLError(.badURL)
         }
@@ -55,11 +58,44 @@ actor AvatarDownloads {
     }
 
     private func download(_ request: URLRequest, to file: URL) async throws {
-        let (data, response) = try await fetch(request)
-        try Task.checkCancellation()
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              response.mimeType?.hasPrefix("image/") == true, !data.isEmpty else { throw URLError(.badServerResponse) }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
+        for attempt in 0...2 {
+            var minimum: TimeInterval = 0
+            do {
+                let (data, response) = try await fetch(request)
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                switch http.statusCode {
+                case 200:
+                    guard http.mimeType?.hasPrefix("image/") == true, !data.isEmpty else { throw URLError(.badServerResponse) }
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: file, options: .atomic)
+                    return
+                case 429, 500...599:
+                    minimum = Self.delay(http.value(forHTTPHeaderField: "Retry-After"))
+                default:
+                    throw URLError(.badServerResponse)
+                }
+            } catch let error as URLError where [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+                                                 .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) {
+                try Task.checkCancellation()
+            }
+            // A long server delay still applies on the next render without keeping a sleeper alive.
+            guard attempt < 2, minimum <= 30 else {
+                retryAfter[file] = Date().addingTimeInterval(max(60, minimum))
+                throw URLError(.resourceUnavailable)
+            }
+            let backoff = 0.5 * Double(1 << attempt) * Double.random(in: 0.8...1.2)
+            try await Task.sleep(for: .seconds(max(backoff, minimum)))
+        }
+    }
+
+    private static func delay(_ header: String?) -> TimeInterval {
+        guard let header else { return 0 }
+        if let seconds = UInt(header) { return Double(seconds) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: header)?.timeIntervalSinceNow ?? 0
     }
 }

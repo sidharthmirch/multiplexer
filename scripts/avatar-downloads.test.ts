@@ -31,6 +31,7 @@ func mediaKey${core('MatrixAccount').split('func mediaKey')[1].split('extension 
 // A synthetic homeserver at the URL loading boundary. Unanswered requests stay open until cancelled.
 final class Server: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
+    static var first = [String: Date]()
     static var hits = [String: Int](), cancelled = 0
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -38,7 +39,24 @@ final class Server: URLProtocol, @unchecked Sendable {
         let id = request.url!.lastPathComponent
         precondition(request.url!.host == "home.invalid" && request.value(forHTTPHeaderField: "Authorization") != nil)
         precondition(request.timeoutInterval == 5)
-        Self.lock.withLock { Self.hits[id, default: 0] += 1 }
+        let count = Self.lock.withLock {
+            Self.hits[id, default: 0] += 1
+            if Self.hits[id] == 1 { Self.first[id] = Date() }
+            return Self.hits[id]!
+        }
+        if id.hasPrefix("stall") { return }
+        if count == 1 && (id == "timeout" || id == "lost") {
+            client!.urlProtocol(self, didFailWithError: URLError(id == "timeout" ? .timedOut : .networkConnectionLost))
+            return
+        }
+        let status = id == "down" ? 503 : count == 1 ? Int(id) ?? 200 : 200
+        var headers = ["Content-Type": "image/jpeg"]
+        if status == 429 { headers["Retry-After"] = "1" }
+        if id == "429" && count == 2 { precondition(Self.lock.withLock { -Self.first[id]!.timeIntervalSinceNow >= 0.99 }) }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
+        client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client!.urlProtocol(self, didLoad: Data([1,2,3]))
+        client!.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() { Self.lock.withLock { Self.cancelled += 1 } }
 }
@@ -93,6 +111,23 @@ final class MatrixAccount {
         precondition(Server.lock.withLock { Server.cancelled == 4 && Server.hits.count == 4 })
         precondition(inbox.waiting.isEmpty && inbox.failedDownloads.isEmpty && inbox.changes.isEmpty)
         precondition(!FileManager.default.fileExists(atPath: inbox.media.path))
+
+        let next = MatrixAccount(), directory = inbox.media
+        await withTaskGroup(of: Void.self) { group in
+            for id in ["429", "503", "timeout", "lost", "down", "403"] + Array(repeating: "503", count: 10) {
+                group.addTask {
+                    let result = try? await next.avatarFile(roomId: id, directory: directory)
+                    precondition((result == nil) == (id == "down" || id == "403"))
+                }
+            }
+        }
+        for id in ["429", "503", "timeout", "lost"] {
+            precondition(Server.lock.withLock { Server.hits[id] == 2 })
+        }
+        precondition(Server.lock.withLock { Server.hits["down"] == 3 && Server.hits["403"] == 1 })
+        let cached = inbox.cached(avatarFileName("mxc://remote.invalid/503"), topic: "rooms") { fatalError() }
+        precondition(cached.hasPrefix("app:/cache/matrix-media/"))
+        await next.avatars.stop()
     }
 }
 `);

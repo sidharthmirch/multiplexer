@@ -108,7 +108,7 @@ final class Matrix: ExactModule {
     private var changedTopics: Set<String> = []
     /// Downloaded pictures, as `app:/cache/matrix-media/<name>` in the view.
     var media: URL { context.cache.appendingPathComponent("matrix-media", isDirectory: true) }
-    /// Topics waiting for each file. Failed downloads are not retried until the next launch.
+    /// Topics waiting for each file. Avatar cooldowns belong to the account.
     private var waiting: [String: Set<String>] = [:]
     private var pictureTasks: [String: Task<Void, Never>] = [:]
     private var failedDownloads: Set<String> = []
@@ -1224,7 +1224,9 @@ final class Matrix: ExactModule {
             } catch {
                 guard !Task.isCancelled else { return }
                 waiting.removeValue(forKey: name)
-                failedDownloads.insert(name)
+                if (error as? URLError)?.code != .resourceUnavailable && !(error is CancellationError) {
+                    failedDownloads.insert(name)
+                }
             }
         }
         return ""
