@@ -129,4 +129,4 @@ component ComposerNote
         display="flex" align-items="center" justify-content="center" min-width=44 min-height=44 flex-shrink=0
         view width=24 height=24 border-radius=12 background-color="-exact-tertiary-fill" display="flex" align-items="center"
           justify-content="center"
-          image "symbol:close" font-size="0.65rem" font-weight=700 color="-exact-secondary-label" aria-hidden=true
+          image "symbol:close" font-size="min(-exact-caption2, 14px)" font-weight=700 color="-exact-secondary-label" aria-hidden=true
