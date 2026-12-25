@@ -45,6 +45,7 @@ members Multiplexer
   action holdSend
     haptic("impact-light")
   action sendLaterAt(choice: string)
+    laterFor = ""
     laterText = composer.text.trim()
     laterRefused = ""
     observe("schedule.create.requested")
