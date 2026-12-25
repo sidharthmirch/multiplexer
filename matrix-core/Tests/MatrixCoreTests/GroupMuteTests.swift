@@ -27,7 +27,7 @@ final class GroupMuteTests: XCTestCase {
         let choice = try desired(tie)
         XCTAssertTrue(choice.muted.isEmpty)
         XCTAssertEqual(choice.notifications.first?.count, 5)
-        XCTAssertEqual(choice.networks.count, 2)
+        XCTAssertEqual(choice.networks.count, 4)
         let number = try ScopeSettings(json: tie).changing(kind: "number", id: "whatsapp:123", field: "mute", value: "muted")
         XCTAssertEqual(try desired(number).muted, [id])
         var current = try G.Snapshot(data: Data("""
@@ -154,6 +154,24 @@ final class GroupMuteTests: XCTestCase {
 
     private var defaults: [G.Rule] {
         [G.Rule(".m.rule.master", [], [], enabled: false), G.Rule(".m.rule.message", [], ["notify"])]
+    }
+
+    func testWhatsAppChannelSenderUpgradesExistingNetworkMute() throws {
+        let target = try desired(#"{"network":{"whatsapp":{"mute":"muted"}}}"#)
+        var old = target
+        old.networks = old.networks.filter { $0.id.hasSuffix(".whatsapp") }
+        let existing = try applying(G.plan(old, current: defaults), to: defaults)
+        let upgrade = G.plan(target, current: existing, allowDeletes: false)
+        XCTAssertEqual(upgrade.count, 2)
+        let rules = try applying(upgrade, to: existing)
+        let bot = rules.filter { rule in
+            let sender = (rule.body["conditions"] as? [G.Object])?.first
+            return sender?["key"] as? String == "sender" && sender?["pattern"] as? String == "@whatsappbot:example.org"
+        }
+        XCTAssertEqual(bot.map { ($0.body["conditions"] as? [G.Object])?.count }, [2, 1])
+        XCTAssertEqual(bot.last?.body["actions"] as? [String], [])
+        XCTAssertTrue(G.plan(target, current: rules).isEmpty)
+        XCTAssertEqual(try applying(G.plan(.init(), current: rules), to: rules), defaults)
     }
 
     func testCleanAccountPlacement() throws {

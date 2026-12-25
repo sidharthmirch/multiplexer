@@ -130,9 +130,14 @@ enum GroupMute {
         let exceptions = current.unmuted
         for bridge in RoomNetwork.words where networks.contains(bridge.network) {
             for word in bridge.words {
-                let sender: Object = ["kind": "event_match", "key": "sender", "pattern": "@\(word)_*:\(server)"]
-                result.networks.append(Rule(prefix + "net.mention." + component(word), [sender, mention], [highlight]))
-                result.networks.append(Rule(prefix + "net." + component(word), [sender], []))
+                func muteSender(_ key: String, _ pattern: String) {
+                    let sender: Object = ["kind": "event_match", "key": "sender", "pattern": pattern]
+                    result.networks.append(Rule(prefix + "net.mention." + component(key), [sender, mention], [highlight]))
+                    result.networks.append(Rule(prefix + "net." + component(key), [sender], []))
+                }
+                muteSender(word, "@\(word)_*:\(server)")
+                // WhatsApp channels post as the bot. One pair covers every channel.
+                if bridge.network == "whatsapp" { muteSender(word + "bot", "@\(word)bot:\(server)") }
             }
         }
         // Folded rooms retain their own network, number and memberships.
