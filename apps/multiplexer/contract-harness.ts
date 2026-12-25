@@ -165,8 +165,8 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
       (n: string) => refreshed.push(n))(...given);
   }
   // the gates that read a mutation or resource in play: the rest of the app's tasks need the whole app.
-  const gates = () => tasks.filter(t => [...t.when.matchAll(/(?:failed|pending)\("(\w+)"\)/g)].some(m => m[1]! in touched));
-  const touched: Record<string, true> = Object.fromEntries(Object.keys(resources).map(n => [n, true]));
+  const gates = () => tasks.filter(t => [...t.when.matchAll(/\w+/g)].some(m => m[0] in touched));
+  const touched: Record<string, true> = Object.assign(Object.create(null), Object.fromEntries(Object.keys(resources).map(n => [n, true])));
   function step() {
     for (const t of gates()) {
       if (!evaluate(t.when)) { armed.delete(t.name); continue; }

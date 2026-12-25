@@ -29,24 +29,35 @@ members Multiplexer
   derive heardSoFar = (heard.id == recognitionId and recognitionId != ""
     ? heard.results.map(r => r.alternatives.map(a => a.transcript).slice(0, 1).join("")).join(" ")
     : "")
-  task startTranscribe when transcribing != "" and transcribeFile.message == transcribing and transcribeFile.path != "" and recognitionId == "" and not pending(recognized) key=transcribing
+  task startTranscribe when transcribing != "" and transcribeFile.message == transcribing and transcribeFile.path != "" and recognitionId == "" and not pending(recognized) and not failed(recognized) key=transcribing
     after(1, beginRecognition)
+  // the sound did not download, or the recognizer did not start (a failed request runs no `then`).
+  task transcribeFailed when transcribing != "" and recognitionId == "" and ((failed(transcribeFile) and not pending(transcribeFile)) or failed(recognized)) key=transcribing
+    after(1, transcribeUnanswered)
   task endTranscribe when recognitionId != "" and heard.id == recognitionId and heard.state == "ended" key=recognitionId
     after(1, keepTranscript)
 
   action transcribeHeld
     match heldMessage
       case some(m)
+        // the same message again after its sound failed: its download is asked again.
+        if transcribing == m.id and failed(transcribeFile)
+          refresh transcribeFile
         transcribing = m.id
         transcribeKey = m.audioKey
         transcribeRoom = openRoom
         recognitionId = ""
+        // what an earlier message asked neither answers nor fails this one.
+        recognized = none
       case none
         transcribing = ""
     letGo()
   action beginRecognition
     observe("voice.transcription.requested")
     send recognized = startSpeechRecognition(path=transcribeFile.path, processLocally=true, continuous=true)
+  action transcribeUnanswered
+    recognized = none
+    keepProblem("unavailable")
   action recognitionBegun
     match recognized
       case some(r)

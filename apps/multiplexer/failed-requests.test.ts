@@ -113,3 +113,58 @@ test.each([
   app.act(open);
   expect(app.read(refused)).toBe(false);
 });
+
+const voice = (id: string) => ({ id, audioKey: `key-${id}` });
+const transcriber = () => contract({ openRoom: '!a', session: { userId: '@test1:example.org' }, heldMessage: voice('v1') },
+  { transcribeFile: { value: { message: '', path: '' }, pending: true }, heard: { value: { id: '', state: '', results: [], error: undefined } } });
+
+test('a voice message whose sound does not download stops transcribing and says so', () => {
+  const app = transcriber();
+  app.act('transcribeHeld');
+  app.pass(10);
+  expect(app.read('transcribing')).toBe('v1');
+  app.resource('transcribeFile', { value: { message: '', path: '' }, failed: true });
+  app.pass(10);
+  expect(app.read('transcribing')).toBe('');
+  expect(app.sends).toEqual([{ mutation: 'savedTranscript', source: 'saveTranscript', args: ['@test1:example.org', 'key-v1', '', 'unavailable'] }]);
+});
+
+test('Transcribe on the message whose sound just failed asks for the sound again', () => {
+  const app = transcriber();
+  app.act('transcribeHeld');
+  expect(app.refreshed).toEqual([]);
+  app.resource('transcribeFile', { value: { message: '', path: '' }, failed: true });
+  app.act('transcribeHeld');
+  expect(app.refreshed).toEqual(['transcribeFile']);
+});
+
+test('a recognizer that fails to start is asked once, and the next message starts afresh', () => {
+  const app = transcriber();
+  app.act('transcribeHeld');
+  app.resource('transcribeFile', { value: { message: 'v1', path: 'app:/v1.ogg' } });
+  app.pass(10);
+  app.fail('recognized');
+  app.pass(1000);
+  const starts = () => app.sends.filter(s => s.mutation === 'recognized').length;
+  expect(starts()).toBe(1);
+  expect(app.read('transcribing')).toBe('');
+  expect(app.sends.at(-1)).toMatchObject({ mutation: 'savedTranscript', args: ['@test1:example.org', 'key-v1', '', 'unavailable'] });
+
+  app.set({ heldMessage: voice('v2') });
+  app.act('transcribeHeld');
+  app.resource('transcribeFile', { value: { message: 'v2', path: 'app:/v2.ogg' } });
+  app.pass(10);
+  expect(starts()).toBe(2);
+  expect(app.read('transcribing')).toBe('v2');
+});
+
+test('a recognition started for one message never answers for the next', () => {
+  const app = transcriber();
+  app.act('transcribeHeld');
+  app.resource('transcribeFile', { value: { message: 'v1', path: 'app:/v1.ogg' } });
+  app.pass(10);
+  app.set({ heldMessage: voice('v2') });
+  app.act('transcribeHeld');
+  app.answer('recognized', { id: 'for-v1', error: undefined });
+  expect(app.read('recognitionId')).toBe('');
+});
