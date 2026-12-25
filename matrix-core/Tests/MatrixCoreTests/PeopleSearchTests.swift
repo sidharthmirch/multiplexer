@@ -15,6 +15,14 @@ final class PeopleSearchTests: XCTestCase {
         XCTAssertEqual(found.chatIds, ["merge:m"])
     }
 
+    func testIndexedSearchAfterChatReappears() {
+        let cleared: [String: UInt64] = ["!a": 10]
+        let times: [UInt64] = [9, 10, 11]
+        XCTAssertEqual(times.filter { MatrixAccount.searchable(chat("!a"), at: $0, cleared: cleared) }, [11])
+        XCTAssertEqual(times.filter { MatrixAccount.searchable(chat("!b"), at: $0, cleared: cleared) }, times)
+        XCTAssertFalse(MatrixAccount.searchable(chat("!a", hidden: true), at: 11, cleared: cleared))
+    }
+
     private func chat(_ id: String, _ phones: [String] = [], hidden: Bool = false) -> RoomSummary {
         var c = RoomSummary(id: id, name: id, isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
         c.phones = phones

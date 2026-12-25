@@ -427,6 +427,10 @@ extension MatrixAccount {
         return id
     }
 
+    static func searchable(_ chat: RoomSummary, at timestamp: UInt64, cleared: [String: UInt64]) -> Bool {
+        !chat.isHidden && timestamp > (cleared[chat.id] ?? 0)
+    }
+
     /// The index's messages with every word and one of `also`, the newest first, that `keep`
     /// keeps, read page after page (20 a page) until `limit` are kept or `pages` are read. Those of
     /// chats deleted from this app, or not in the list, are left out.
@@ -438,13 +442,14 @@ extension MatrixAccount {
         try await service.setQuery(query: SearchIndex.query(words, also: also))
         let byId = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let me = (try? client.userId()) ?? ""
+        let cleared = await chatMarks().cleared
         var read = 1
         while true {
             try Task.checkCancellation()
             let results = await Self.results(of: service)
             let found = results.compactMap { result -> FoundMessage? in
                 guard case .message(let room, let message) = result, roomId == nil || room == roomId,
-                      let chat = byId[room], !chat.isHidden,
+                      let chat = byId[room], Self.searchable(chat, at: message.timestamp, cleared: cleared),
                       let found = FoundMessage(message, chat: chat, me: me), keep(found) else { return nil }
                 if case .msgLike(let like) = message.content, case .message(let content) = like.kind { search.keep(found, content.msgType) }
                 return found
