@@ -17,12 +17,23 @@ members Multiplexer
   derive mergeShown = roomList.rooms.filter(r => r.merge == "" and (mergePicked.includes(r.id) or mergeQuery.trim() == "" or r.name.toLowerCase().includes(mergeQuery.trim().toLowerCase())))
   derive mergeCandidates = mergeShown.filter(r => mergePicked.includes(r.id)).concat(mergeShown.filter(r => not mergePicked.includes(r.id))).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
 
+  // the merge last asked for was refused, or failed (a failed one runs no `then`): the sheet says so.
+  derive mergeRefused = not pending(merged) and (failed(merged) or (match merged { case some(r) => not r.ok, case none => false }))
+  derive mergeEditRefused = not pending(mergeEdited) and (failed(mergeEdited) or (match mergeEdited { case some(r) => not r.ok, case none => false }))
+  task mergeFailed when failed(merged)
+    after(1, mergeUnanswered)
+  task mergeEditFailed when failed(mergeEdited)
+    after(1, mergeUnanswered)
+  action mergeUnanswered
+    haptic("error")
+
   // the title menu's Merge Chats.
   action openMergeSheet
     mergePicked = []
     mergeName = ""
     mergeDefault = ""
     mergeQuery = ""
+    merged = none
     nav = push(nav, path("merge"))
   // Select Chats' Merge Chats: the sheet opens with the chosen chats picked, the first naming the
   // merge and its default; the select mode ends.
@@ -34,6 +45,7 @@ members Multiplexer
     mergeQuery = ""
     selecting = false
     selectedChats = []
+    merged = none
     nav = push(nav, path("merge"))
   // a suggestion fills the sheet: its chats picked, the newest naming the merge and its default. The merge waits for Merge.
   // tapping one already taken clears it (the row is a checkbox). A name the person typed stays; one a suggestion gave is replaced.
@@ -108,6 +120,7 @@ members Multiplexer
         mergeDefaultChanged = false
         mergeAlways = m.mergeAlways
         mergeAlwaysInitial = m.mergeAlways
+        mergeEdited = none
         nav = push(nav, path("editMerge"))
       case none
         haptic("error")

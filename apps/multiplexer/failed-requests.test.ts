@@ -92,3 +92,24 @@ test('a reminder that could not be set shows on its sheet, which stays open', ()
   expect(app.calls).toContainEqual(['haptic', 'error']);
   expect(app.calls.some(c => c[0] === 'showNotification')).toBe(false);
 });
+
+test.each([
+  ['openMergeSheet', 'saveMerge', 'merged', 'mergeRefused'],
+  ['editMergeOpen', 'saveMergeEdit', 'mergeEdited', 'mergeEditRefused'],
+])('a merge refused or failed shows on its sheet (%s), until it is opened again', (open, save, mutation, refused) => {
+  const app = contract({ openChatId: 'm', openMerge: { mergeDefault: '', open: '!a', mergeAlways: false } });
+  app.act(open);
+  expect(app.read(refused)).toBe(false);
+  app.act(save);
+  app.fail(mutation);
+  app.pass(10);
+  expect(app.read(refused)).toBe(true);
+  expect(app.calls).toContainEqual(['haptic', 'error']);
+  app.act(save);
+  expect(app.read(refused)).toBe(false);
+  app.answer(mutation, { ok: false, id: '' });
+  expect(app.read(refused)).toBe(true);
+  app.act('closeMergeSheet');
+  app.act(open);
+  expect(app.read(refused)).toBe(false);
+});
