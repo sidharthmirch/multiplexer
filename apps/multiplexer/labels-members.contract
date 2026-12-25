@@ -8,9 +8,13 @@ members Multiplexer
   state labelContext = ""
   state labelRooms: string[] = []
   state labelChatCount = 0
+  // the picker's answered changes ("+id" put on, "-id" taken off), which the list shows only once its
+  // refresh lands; labelSent is the one in flight.
+  state labelWritten: string[] = []
+  state labelSent = ""
   resource labelList = loadLabels(session.userId) as shape LabelList else empty()
   mutation labelEdited as shape LabelWrite refreshes labelList, roomList then afterLabelEdit
-  mutation labelAssigned as shape LabelWrite refreshes labelList, roomList
+  mutation labelAssigned as shape LabelWrite refreshes labelList, roomList then afterLabelAssign
   mutation labelDeleted as shape LabelWrite refreshes labelList, roomList then afterLabelDelete
   derive labelsShown = labelList.owner == session.userId ? labelList.labels : []
   // keep the choice during loading; a label deleted on another device returns to the list.
@@ -61,18 +65,27 @@ members Multiplexer
     labelChatCount = 1
     labelRooms = match first(roomList.rooms.filter(r => r.id == aimed)) { case some(r) => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id], case none => [aimed] }
     labelAssigned = none
+    labelWritten = []
     nav = push(nav, path("labelPick"))
   action labelSelected
     if chosenIds.length > 0
       labelChatCount = chosenIds.length
       labelRooms = chosenRooms.map(r => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id]).flat()
       labelAssigned = none
+      labelWritten = []
       nav = push(nav, path("labelPick"))
   action toggleLabel(id: string)
     if not pending(labelAssigned) and not failed(labelList)
       let members = match first(labelsShown.filter(l => l.id == id)) { case some(l) => l.rooms, case none => [] }
+      let listed = labelRooms.filter(r => members.includes(r)).length != labelRooms.length
+      // while the list is still behind, a second tap undoes the answered change instead of repeating it.
+      let included = pending(labelList) and labelWritten.includes(`+${id}`) ? false : (pending(labelList) and labelWritten.includes(`-${id}`) ? true : listed)
+      labelSent = `${included ? "+" : "-"}${id}`
       observe("label.assign.requested")
-      send labelAssigned = assignLabel(id, labelRooms, labelRooms.filter(r => members.includes(r)).length != labelRooms.length)
+      send labelAssigned = assignLabel(id, labelRooms, included)
+  action afterLabelAssign
+    if match labelAssigned { case some(r) => r.ok, case none => false }
+      labelWritten = labelWritten.filter(w => w.slice(1) != labelSent.slice(1)).concat([labelSent])
   action closeLabelPicker
     if not pending(labelAssigned)
       nav = back(nav)

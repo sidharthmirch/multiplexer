@@ -2,11 +2,9 @@ import { expect, test } from 'bun:test';
 import { contract } from './contract-harness.ts';
 
 const read = (name: string) => Bun.file(new URL(`./${name}`, import.meta.url)).text();
-const [app, picker, members] = await Promise.all([
-  read('app.contract'), read('labels.contract'), read('labels-members.contract'),
-]);
+const [app, picker] = await Promise.all([read('app.contract'), read('labels.contract')]);
 
-// Run the relevant picker and action expressions from the contracts.
+// Run the picker's expressions from the contracts; the actions run in the contract harness.
 const js = (expression: string) =>
   expression.replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\s+/g, '!');
 const pickerCall = app.match(/^ +LabelPicker\(.*\n +loadFailed=.*\n +saving=.*$/m)![0];
@@ -20,15 +18,6 @@ const rowDisabled = new Function('pending', 'failed', 'labelList', 'labelAssigne
   return (saving => ${disabled})(${js(rowSaving)});
 `);
 
-const [, guard, findLabel, assignment] = members.match(
-  /^  action toggleLabel\(id: string\)\n    if (.+)\n      let members = match first\((.+)\) \{ case some\(l\) => l\.rooms, case none => \[\] \}\n      observe\(.+\)\n      send labelAssigned = (assignLabel\(.+\))$/m,
-)!;
-const toggle = new Function('pending', 'failed', 'labelList', 'labelAssigned', 'id', 'labelsShown', 'labelRooms', 'assignLabel', `
-  if (${js(guard)}) {
-    const members = (${findLabel})[0]?.rooms ?? [];
-    ${assignment};
-  }
-`);
 const pressRow = new Function('label', 'choose', press);
 
 test.each([
@@ -38,29 +27,74 @@ test.each([
 ])('label membership dispatches included=$included during refresh with members $rooms', ({ rooms, included }) => {
   const labelRooms = ['one', 'two'];
   const label = { id: 'friends', rooms };
-  const labelList = { pending: true, failed: false };
+  const listSlot = { value: { owner: 'me', labels: [label] }, pending: true, failed: false };
+  const contracts = contract({ session: { userId: 'me' }, activeLabel: '', labelOwner: '', labelRooms }, { labelList: listSlot });
+  const labelList = listSlot;
   const labelAssigned = { pending: false, failed: false };
   const pending = (state: typeof labelList) => state.pending;
   const failed = (state: typeof labelList) => state.failed;
-  const writes: [string, string[], boolean][] = [];
-  const choose = (id: string) => toggle(pending, failed, labelList, labelAssigned, id, [label], labelRooms,
-    (...args: [string, string[], boolean]) => {
-      writes.push(args);
-      labelAssigned.pending = true;
-    });
+  const choose = (id: string) => {
+    contracts.act('toggleLabel', id);
+    labelAssigned.pending = true;
+  };
+  const writes = () => contracts.sends.map(send => send.args);
   const disabled = () => rowDisabled(pending, failed, labelList, labelAssigned);
 
   expect(pickerCall).toContain('toggle=toggleLabel');
   expect(disabled()).toBe(false);
   pressRow(label, choose);
-  expect(writes).toEqual([[label.id, labelRooms, included]]);
+  expect(writes()).toEqual([[label.id, labelRooms, included]]);
 
   // A refresh landing during the write must leave the dispatched intent and save guard intact.
   labelList.pending = false;
   label.rooms = included ? labelRooms : [];
   expect(disabled()).toBe(true);
   pressRow(label, choose);
-  expect(writes).toEqual([[label.id, labelRooms, included]]);
+  expect(writes()).toEqual([[label.id, labelRooms, included]]);
+});
+
+const picked = (rooms: string[]) => {
+  const list = { value: { owner: 'me', labels: [{ id: 'friends', rooms }, { id: 'work', rooms: [] as string[] }] }, pending: false };
+  const app = contract({ session: { userId: 'me' }, roomList: { rooms: [] }, aimed: 'one', activeLabel: '', labelOwner: '' }, { labelList: list });
+  app.act('labelAimed');
+  // tap a label and let its write answer; the list's refresh has not landed, so it shows the old rooms.
+  const tap = (id: string) => {
+    app.act('toggleLabel', id);
+    app.answer('labelAssigned', { ok: true, error: '' });
+    list.pending = true;
+  };
+  const sent = () => app.sends.map(send => [send.args[0], send.args[2]]);
+  return { app, list, tap, sent };
+};
+
+test.each([
+  { rooms: [], first: true },
+  { rooms: ['one'], first: false },
+])('a second tap before the list refreshes undoes the first (from members $rooms)', ({ rooms, first }) => {
+  const { tap, sent } = picked(rooms);
+  tap('friends');
+  tap('work');
+  tap('friends');
+  tap('friends');
+  expect(sent()).toEqual([['friends', first], ['work', true], ['friends', !first], ['friends', first]]);
+});
+
+test('once the list has landed, it decides what a tap does', () => {
+  const { list, tap, sent } = picked([]);
+  tap('friends');
+  list.pending = false; // another device took the label off before this read.
+  tap('friends');
+  expect(sent()).toEqual([['friends', true], ['friends', true]]);
+});
+
+test.each(['refused', 'answered with an error'])('a write %s is tried again, not undone', how => {
+  const { app, list, sent } = picked([]);
+  app.act('toggleLabel', 'friends');
+  if (how === 'refused') app.fail('labelAssigned');
+  else app.answer('labelAssigned', { ok: false, error: 'no' });
+  list.pending = true;
+  app.act('toggleLabel', 'friends');
+  expect(sent()).toEqual([['friends', true], ['friends', true]]);
 });
 
 const labelled = (labels = [{ id: 'friends', name: 'Friends', rooms: ['old', 'new'], unread: 0 }]) =>
