@@ -7,6 +7,22 @@ func isDrawable(_ data: Data) -> Bool {
     CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil
 }
 
+/// Removes the SVGs an older build kept among the downloaded pictures, once: later downloads pass
+/// `isDrawable`. An SVG starts with a tag, which no other file kept there does.
+func removeVectorPictures(in directory: URL) {
+    let files = FileManager.default, marker = directory.appendingPathComponent(".svg-checked")
+    guard !files.fileExists(atPath: marker.path),
+          let kept = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+    for file in kept {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { continue }
+        defer { try? handle.close() }
+        guard let start = try? handle.read(upToCount: 4096), !start.isEmpty else { continue }
+        let first = String(decoding: start, as: UTF8.self).unicodeScalars.first { !$0.properties.isWhitespace && $0 != "\u{FEFF}" }
+        if first == nil || first == "<" { try? files.removeItem(at: file) }
+    }
+    try? Data().write(to: marker)
+}
+
 /// One transport per account. A stalled remote thumbnail never occupies an SDK request.
 actor AvatarDownloads {
     private static let firstByteTimeout: TimeInterval = 15

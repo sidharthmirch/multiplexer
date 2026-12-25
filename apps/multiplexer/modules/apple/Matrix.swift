@@ -134,6 +134,8 @@ final class Matrix: ExactModule {
             return ["id": UUID().uuidString]
         case "session":
             defer { signOutPending() }
+            // asked before any kept screen, whose pictures would show from the cache.
+            removeVectorPictures(in: media)
             let current = try stored()?.session
             return ["userId": current?.session.userId ?? "", "store": current?.store ?? ""]
         case "desktopBegin":

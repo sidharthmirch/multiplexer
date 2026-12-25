@@ -12,6 +12,7 @@ const fixture = () => {
       if (from.includes('unreadable')) throw new Error('permission denied');
       copied.push([from, to]);
     },
+    readFile: async (path: string) => new TextEncoder().encode(path.includes('vector') ? '\ufeff\n<svg/>' : 'pixels').buffer as ArrayBuffer,
   };
   return { fs, copied, created };
 };
@@ -34,4 +35,9 @@ test('a folder, oversized or unreadable file does not discard other valid attach
   expect(result.problem).toContain('large.zip');
   expect(result.problem).toContain('unreadable.txt');
   expect(copied).toHaveLength(1);
+});
+test('an svg named as a photo is staged as a file', async () => {
+  const { fs } = fixture();
+  const result = await stageDroppedFiles(['doc:/1/vector.png', 'doc:/2/photo.png'], fs, 0, 'svg');
+  expect(result.items.map(item => [item.file.name, item.photo])).toEqual([['vector.png', false], ['photo.png', true]]);
 });

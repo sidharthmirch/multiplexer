@@ -420,6 +420,7 @@ extension MatrixAccount {
         } else {
             throw MatrixCoreError.noImage(eventId)
         }
+        guard isDrawable(data) else { throw MatrixCoreError.noImage(eventId) }
         try data.write(to: file, options: .atomic)
         return file
     }
