@@ -121,7 +121,7 @@ component ForwardSheet
       input type="search" value=query input=search placeholder="Search" aria-label="Search Chats" margin="4px 16px 8px"
         font-size="min(-exact-body, 22px)" padding-left=(largeText ? 40 : 0) testId="forward-search"
       if shown.length == 0
-        EmptyState(symbol="symbol:search", title="No Chats Found", message=`No chat’s name has “${query.trim()}”.`)
+        EmptyState(symbol="symbol:search", title=(typed == "" ? "No Chats" : "No Chats Found"), message=(typed == "" ? "There is no chat to forward to yet." : `No chat’s name has “${query.trim()}”.`))
       else
         list id="forward-chats" flex=1 min-height=0 testId="forward-chats"
           for c in shown key=c.id
