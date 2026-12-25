@@ -127,7 +127,21 @@ final class MatrixAccount {
         precondition(Server.lock.withLock { Server.hits["down"] == 3 && Server.hits["403"] == 1 })
         let cached = inbox.cached(avatarFileName("mxc://remote.invalid/503"), topic: "rooms") { fatalError() }
         precondition(cached.hasPrefix("app:/cache/matrix-media/"))
+        let missing = try? await next.avatarFile(roomId: "404", directory: directory)
+        precondition(missing == nil)
         await next.avatars.stop()
+        // A new account object over the same signed-in cache simulates a relaunch.
+        let restored = MatrixAccount()
+        let again = try? await restored.avatarFile(roomId: "404", directory: directory)
+        precondition(again == nil && Server.lock.withLock { Server.hits["404"] == 1 })
+        _ = try await restored.avatarFile(roomId: "changed", directory: directory)
+        precondition(Server.lock.withLock { Server.hits["changed"] == 1 })
+        let marker = directory.appendingPathComponent(mediaKey("mxc://remote.invalid/404") + ".missing")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3601)], ofItemAtPath: marker.path)
+        _ = try await restored.avatarFile(roomId: "404", directory: directory)
+        precondition(Server.lock.withLock { Server.hits["404"] == 2 })
+        precondition(!FileManager.default.fileExists(atPath: marker.path))
+        await restored.avatars.stop()
     }
 }
 `);

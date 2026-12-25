@@ -33,8 +33,14 @@ actor AvatarDownloads {
         guard let request = try PushAvatar.request(session: session, avatar: avatar, side: side, timeout: 5) else {
             throw URLError(.badURL)
         }
+        // A missing MXC applies to all sizes. Only the URL digest survives a relaunch.
+        let marker = file.deletingLastPathComponent().appendingPathComponent(mediaKey(avatar) + ".missing")
+        if let date = try? marker.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+            guard date.timeIntervalSinceNow <= -3600 else { throw URLError(.resourceUnavailable) }
+            try? FileManager.default.removeItem(at: marker)
+        }
         let task = Task {
-            try await download(request, to: file)
+            try await download(request, to: file, marker: marker)
             return file
         }
         downloads[file] = task
@@ -57,7 +63,7 @@ actor AvatarDownloads {
         return try await transport.data(for: request)
     }
 
-    private func download(_ request: URLRequest, to file: URL) async throws {
+    private func download(_ request: URLRequest, to file: URL, marker: URL) async throws {
         for attempt in 0...2 {
             var minimum: TimeInterval = 0
             do {
@@ -70,6 +76,10 @@ actor AvatarDownloads {
                     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try data.write(to: file, options: .atomic)
                     return
+                case 404:
+                    try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try Data().write(to: marker, options: .atomic)
+                    throw URLError(.resourceUnavailable)
                 case 429, 500...599:
                     minimum = Self.delay(http.value(forHTTPHeaderField: "Retry-After"))
                 default:
