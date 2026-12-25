@@ -160,6 +160,9 @@ members Multiplexer
     infoDraft = infoShown.roomName
     infoPicked = []
     infoAsked = false
+    // an earlier edit's refusal is not this one's.
+    renamed = none
+    pictured = none
     nav = push(nav, path("editInfo", openRoom))
   action editNumber
     customDraft = openHasCustomNumberName ? openNumberLabel : ""
