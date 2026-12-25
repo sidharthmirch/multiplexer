@@ -49,7 +49,7 @@ members Multiplexer
   task recentForAccount when session.userId != "" and session.userId != recentOwner
     after(1, startRecent)
   // the chat is open and its messages are here: it pages back to the found message.
-  task jumpWhenOpen when jumpEvent != "" and openRoom == jumpRoom and threadShown key=jumpEvent
+  task jumpWhenOpen when jumpEvent != "" and openRoom == jumpRoom and threadShown and not thread.cached key=jumpEvent
     after(1, startJump)
   task showJump when jumpedTo != "" and threadShown and thread.messages.map(m => m.id).includes(jumpedTo) key=jumpedTo
     after(1, revealJump)

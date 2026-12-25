@@ -142,3 +142,14 @@ test('a merged search row opens its selected room even before the inbox loads', 
   expect(chat.id).toBe('merge:m');
   expect(new Function('chat', 'open', 'return ' + press)(chat, (room: string) => room)).toBe('!b');
 });
+
+test('cached search and bookmark jumps wait for the latest thread', async () => {
+  const tasks = (await Promise.all(['app', 'search-members'].map(name =>
+    Bun.file(new URL(`./${name}.contract`, import.meta.url)).text()))).join('\n');
+  const active = (cached: boolean) => [...tasks.matchAll(/^  task (freshenThread|jumpWhenOpen) when (.*?) key=.*\n    after\(1, (\w+)\)/gm)]
+    .filter(([, , when]) => new Function('thread', 'threadShown', 'openRoom', 'jumpRoom', 'jumpEvent',
+      'return ' + when.replaceAll(' and ', ' && ').replaceAll('not ', '!'))({ cached }, true, '!a', '!a', '$target'))
+    .map(([, , , action]) => action);
+  expect(active(true)).toEqual(['reloadThread']);
+  expect(active(false)).toEqual(['startJump']);
+});
