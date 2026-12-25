@@ -714,6 +714,8 @@ public final class MatrixAccount: @unchecked Sendable {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId), case .transactionId = itemId else { return }
         try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        // the failed send stopped the queue: what waits behind it goes now.
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
     }
 
     /// Creates a private room and returns its id.

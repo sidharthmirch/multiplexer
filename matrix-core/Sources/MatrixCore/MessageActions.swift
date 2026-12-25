@@ -28,9 +28,11 @@ extension MatrixAccount {
     /// (`Message.isDeleted`), here, for the others and in the list's preview. A message still in
     /// the send queue is not sent.
     public func delete(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
-        let live = try await sendingTimeline(roomId, timeout: timeout)
+        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { return }
         try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        // only now: a queue started before would send the message being deleted.
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
     }
 
     /// Sends a copy of a message to another chat, through that chat's send queue: its text, or its

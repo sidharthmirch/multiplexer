@@ -94,3 +94,44 @@ final class MatrixAccount {
 }
 `);
 }, 60_000);
+
+test.each([['delete', 'MessageActions'], ['discard', 'MatrixAccount']])(
+  '%s takes a waiting message out before the chat\'s send queue starts again', (name, file) => {
+    run(`
+import Foundation
+enum EventOrTransactionId { case eventId(eventId: String), transactionId(transactionId: String) }
+/// a chat whose queue a failed send stopped: its messages go once the queue starts.
+final class Room {
+    var running = false
+    var waiting = ["unwanted", "later"], server: [String] = []
+    func enableSendQueue(enable: Bool) { running = enable; flush() }
+    private func flush() { while running, !waiting.isEmpty { server.append(waiting.removeFirst()) } }
+}
+final class Timeline {
+    let room: Room
+    init(_ room: Room) { self.room = room }
+    func redactEvent(eventOrTransactionId: EventOrTransactionId, reason: String?) async throws {
+        if case .transactionId(let id) = eventOrTransactionId { room.waiting.removeAll { $0 == id } }
+    }
+}
+final class Items {
+    func eventOrTransactionId(of id: String) -> EventOrTransactionId? { .transactionId(transactionId: id) }
+}
+struct LiveTimeline { let timeline: Timeline, items = Items() }
+final class MatrixAccount {
+    let chat = Room()
+    func room(_ roomId: String, timeout: TimeInterval) async throws -> Room { chat }
+    func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline { LiveTimeline(timeline: Timeline(chat)) }
+    ${method('MatrixAccount', 'func sendingTimeline(')}
+    ${method(file!, `public func ${name}(roomId`)}
+}
+@main struct Check {
+    static func main() async throws {
+        let account = MatrixAccount()
+        try await account.${name}(roomId: "!a", messageId: "unwanted")
+        precondition(!account.chat.server.contains("unwanted"), "the removed message was sent")
+        precondition(account.chat.server == ["later"], "the messages behind it still wait")
+    }
+}
+`);
+  }, 60_000);
