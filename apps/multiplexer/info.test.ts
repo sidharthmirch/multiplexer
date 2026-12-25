@@ -88,3 +88,24 @@ test('chat info readers watch only the pictures they display', async () => {
   await infoSources.loadExpiry([room], ...args);
   expect(watches).toEqual([base]);
 });
+
+const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+const members = await Bun.file(new URL('./info-members.contract', import.meta.url)).text();
+
+// Run the Info binding and action against a read tab and a separately counted chat.
+test('Info offers and sends the read change for the whole merge', () => {
+  const counts = [...app.matchAll(/^  derive (open(?:Chat)?Unread) = match (\w+) \{ case some\(r\) => (.*), case none => (.*) \}$/gm)]
+    .map(([, name, input, value, fallback]) =>
+      `const ${name} = ${input} ? (r => ${value})(${input}) : ${fallback};`);
+  const unread = app.match(/InfoPage\([\s\S]*? unread=([^,]+)/)![1];
+  const action = members.match(/action readOpen\n    if (.*)\n      send changedChat = (.*)\n.*\n    else\n      send changedChat = (.*)/)!;
+  const run = new Function('openRoomInfo', 'openChatInfo', 'openChatId', 'changeChat', [
+    ...counts, `return [${unread}, ${action[1]} ? ${action[2]} : ${action[3]}, openUnread];`,
+  ].join('\n'));
+  const tab = { unread: 0, markedUnread: false };
+  const change = (id: string, op: string) => [id, op];
+  for (const chat of [{ ...tab, unread: 2 }, { ...tab, markedUnread: true }]) {
+    expect(run(tab, chat, 'merge:m', change)).toEqual([true, ['merge:m', 'read'], 0]);
+  }
+  expect(run(tab, tab, 'merge:m', change)).toEqual([false, ['merge:m', 'unread'], 0]);
+});

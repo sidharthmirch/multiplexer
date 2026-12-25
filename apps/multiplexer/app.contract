@@ -631,6 +631,7 @@ component Multiplexer
   derive threadShown = thread.room == openRoom
   // a chat marked unread by hand counts one: reading it takes the mark away.
   derive openUnread = match openRoomInfo { case some(r) => r.unread + (r.markedUnread ? 1 : 0), case none => 0 }
+  derive openChatUnread = match openChatInfo { case some(r) => r.unread + (r.markedUnread ? 1 : 0), case none => 0 }
   // A space left on another device falls back to every chat.
   derive shownCommunity = first(roomList.communities.filter(c => c.id == community))
   derive spaceId = match shownCommunity { case some(c) => c.id, case none => "" }
@@ -2160,7 +2161,7 @@ component Multiplexer
           InfoPage(addToSpace=openAddToSpace(openRoom), route=`${e.id}`, info=infoShown, loaded=infoLoaded, members=chatMembers.members, total=chatMembers.total,
             viewPicture=viewPicture, copiedField=copiedField, copyField=copyField, mediaFailed=failed(chatMedia), retryMedia=retryMedia,
             media=chatMedia.items, mediaLoaded=(chatMedia.room == openRoom), moreMedia=allMedia, pinned=openPinned, archived=openArchived, lowPriority=openLowPriority,
-            muted=openMuted, unread=(openUnread > 0), close=closeInfo, archive=archiveOpen, moveLowPriority=lowPriorityOpen,
+            muted=openMuted, unread=(openChatUnread > 0), close=closeInfo, archive=archiveOpen, moveLowPriority=lowPriorityOpen,
             pin=togglePinOpen, read=readOpen, mute=toggleMuteOpen, reminder=openReminderAt, remind=remindOpen,
             clearReminder=clearOpenReminder, merged=(openMerge != none), editMerge=editMergeOpen, unmerge=unmergeOpen, now=shown, offset=time.utcOffset, askDelete=askDeleteOpen, deleteChat=deleteOpen, edit=editGroup,
             customize=customize, numberLabel=openNumberLabel, editNumber=editNumber, addMember=addMember, seeMembers=seeAllMembers, seeMedia=seeAllMedia, open=showInfoMedia,

@@ -142,7 +142,7 @@ members Multiplexer
     haptic("success")
   // marked unread, the chat is left, as the chat bar's Mark as Unread does; read, it stays.
   action readOpen
-    if openUnread > 0
+    if openChatUnread > 0
       send changedChat = changeChat(openChatId, "read")
       haptic("success")
     else
