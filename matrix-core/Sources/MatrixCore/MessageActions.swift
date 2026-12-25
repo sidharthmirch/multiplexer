@@ -15,7 +15,13 @@ extension MatrixAccount {
             throw MatrixCoreError.notEditable(messageId)
         }
         try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
-                                     newContent: .roomMessage(content: messageEventContentFromMarkdown(md: text)))
+                                     newContent: .roomMessage(content: try typedContent(text)))
+    }
+
+    /// What a typed text sends: its Markdown as formatting, unless that would drop words of it.
+    func typedContent(_ text: String) throws -> RoomMessageEventContentWithoutRelation {
+        guard FormattedText.losesWords(markdown: text) else { return messageEventContentFromMarkdown(md: text) }
+        return try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
     }
 
     /// Deletes a message for everyone in the chat (a redaction): it then shows as deleted

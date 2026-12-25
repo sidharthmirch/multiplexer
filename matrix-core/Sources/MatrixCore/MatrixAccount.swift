@@ -585,7 +585,7 @@ public final class MatrixAccount: @unchecked Sendable {
                      timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
         let live = try await sendingTimeline(roomId, timeout: timeout)
         let id = try await live.items.enqueue(.text, presentationId: presentationId) {
-            let content = messageEventContentFromMarkdown(md: text)
+            let content = try typedContent(text)
             if let eventId = live.items.replyEventId(replyTo) {
                 _ = try await live.timeline.sendReply(msg: content, eventId: eventId)
             } else {

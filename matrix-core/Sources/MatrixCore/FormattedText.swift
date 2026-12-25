@@ -64,6 +64,12 @@ enum FormattedText {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// text typed here that Markdown would drop from the message: a word in angle brackets (`<name>`)
+    /// passes as an html tag, and a line like `[Ann]: yes` defines a link.
+    static func losesWords(markdown text: String) -> Bool {
+        !text.isEmpty && Pattern.markdownDrops?.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
+    }
+
     /// each pattern compiled once; an NSRegularExpression is immutable and safe on any thread.
     private enum Pattern {
         static let reply = regex(#"(?is)<mx-reply>.*?</mx-reply>"#)
@@ -77,6 +83,7 @@ enum FormattedText {
         static let lineEnds = regex(#" *\n *"#)
         static let emptyLines = regex(#"\n{3,}"#)
         static let codeMark = regex(#"\x{E000}([0-9]+)\x{E001}"#)
+        static let markdownDrops = regex(#"<[A-Za-z/!?]|(?m)^[ >]*\[[^\]\n]+\]:"#)
         static let tag = regex(#"<[^>]+>"#)
         static let entity = regex(#"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);"#)
 

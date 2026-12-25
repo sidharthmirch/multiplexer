@@ -53,6 +53,15 @@ final class FormattedTextTests: XCTestCase {
         XCTAssertEqual(FormattedText.plain(html: "<a href='mailto:a@b.example'>a@b.example</a> <a class=\"x\" href=\"https://a.example/?b&amp;c\"></a>"),
                        "a@b.example https://a.example/?b&c")
     }
+    // words Markdown would take for an html tag or a link's definition go as they were typed.
+    func testTypedWordsMarkdownWouldDropAreFound() {
+        for text in ["Use <name> here", "Dear <Sid>,", "<!-- a --> b", "</b>", "hi\n[Ann]: yes"] {
+            XCTAssertTrue(FormattedText.losesWords(markdown: text), text)
+        }
+        for text in ["", "I <3 you", "a < b and c > d", "x<5", "**bold**", "[a link](https://a.example)", "see [1]: ok"] {
+            XCTAssertFalse(FormattedText.losesWords(markdown: text), text)
+        }
+    }
     // the patterns are shared: many threads at once must read the same text.
     func testManyThreadsReadTheSameText() {
         let html = #"<mx-reply>q</mx-reply><p>a &amp; <b>b</b></p><pre>x  y</pre><ul><li><a href="https://a.example/b">c</a></li></ul>"#

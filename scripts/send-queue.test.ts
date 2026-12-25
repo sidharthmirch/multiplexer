@@ -16,7 +16,7 @@ test('a new message goes after one that failed for now stopped the chat\'s send 
     const fixture = join(directory, 'Fixture.swift');
     writeFileSync(fixture, `
 import Foundation
-func messageEventContentFromMarkdown(md: String) -> String { md }
+func typedContent(_ text: String) -> String { text }
 enum Kind { case text }
 /// a chat as the sdk keeps it: while its queue is stopped, messages wait in it.
 final class Room {
