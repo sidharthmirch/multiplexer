@@ -126,6 +126,7 @@ component VoicePlayMark
 // the waveform. VoiceStill draws one with no buttons.
 component VoiceBubble
   props
+    label: string
     appearance: Appearance
     bars: VoiceBar[]
     // its length in seconds (0 when the sender did not say: the player's is used once it plays).
@@ -154,12 +155,12 @@ component VoiceBubble
   derive played = scrub >= 0 ? scrub : (current and seconds > 0 ? min(1, time / seconds) : -1)
   derive shown = scrub >= 0 ? max(0, ceil(seconds * (1 - scrub))) : (current and time > 0 ? max(0, ceil(seconds - time)) : seconds)
   view
-    column id=identifier testId=identifier role="group" aria-label=`Voice message, ${lengthText(seconds)}` gap=4
+    column id=identifier testId=identifier role="group" aria-label=label gap=4
       width="16.5rem" max-width="100%" box-sizing="border-box" padding=(stacked ? "6px 12px 6px 4px" : "1px 6px 1px 4px")
       border-radius=20 background-color=fill opacity=(dimmed and not outgoing ? 0.6 : 1)
       row align-items="center" gap=8 min-width=0
         // the length in its name, so VoiceOver tells one voice message's button from another's.
-        button appearance="none" press=play aria-label=`${playing ? "Pause" : "Play"}, ${lengthText(seconds)}` testId=`${identifier}-play`
+        button appearance="none" press=play aria-label=`${label}, ${playing ? "Pause" : "Play"}` testId=`${identifier}-play`
           min-width=44 min-height=44 margin="0 -8px 0 -3px" display="flex" align-items="center" justify-content="center" flex-shrink=0
           VoicePlayMark(playing=playing, loading=loading, ink=ink, fill=fill, size=22)
         VoiceScrub(bars=bars, played=played, ink=ink, scrubbing=(scrub >= 0), enabled=(seconds > 0 and not dimmed), down=scrubDown, tap=scrubTap,
@@ -177,6 +178,7 @@ component VoiceBubble
 // chat's preview (itself a button).
 component VoiceStill
   props
+    label: string
     appearance: Appearance
     bars: VoiceBar[]
     seconds: number
@@ -188,7 +190,7 @@ component VoiceStill
   derive ink = outgoing ? appearance.onFill : "-exact-label"
   derive fill = outgoing ? appearance.bubble : "bubble.incoming"
   view
-    column id=identifier testId=identifier role="group" aria-label=`Voice message, ${lengthText(seconds)}` gap=4
+    column id=identifier testId=identifier role="group" aria-label=label gap=4
       width="16.5rem" max-width="100%" box-sizing="border-box" padding=(stacked ? "6px 12px 6px 4px" : "1px 6px 1px 4px")
       border-radius=20 background-color=fill opacity=(dimmed and not outgoing ? 0.6 : 1)
       row align-items="center" gap=8 min-width=0
@@ -196,12 +198,12 @@ component VoiceStill
           VoicePlayMark(playing=false, loading=false, ink=ink, fill=fill, size=22)
         VoiceBars(bars=bars, played=-1, ink=ink, scrubbing=false)
         if not stacked
-          text lengthText(seconds) font="-exact-footnote" color=ink font-variant-numeric="tabular-nums" flex-shrink=0
+          text lengthText(seconds) aria-label=label font="-exact-footnote" color=ink font-variant-numeric="tabular-nums" flex-shrink=0
           view min-width=44 min-height=44 display="flex" align-items="center" justify-content="center" flex-shrink=0
             VoiceSpeedText(appearance=appearance, speed=speed, outgoing=outgoing)
       if stacked
         row align-items="center" justify-content="space-between" gap=8 padding-left=6
-          text lengthText(seconds) font="-exact-footnote" color=ink font-variant-numeric="tabular-nums"
+          text lengthText(seconds) aria-label=label font="-exact-footnote" color=ink font-variant-numeric="tabular-nums"
           VoiceSpeedText(appearance=appearance, speed=speed, outgoing=outgoing)
 
 // the speed chip: "1x" on a faint fill, in a 44-point target.

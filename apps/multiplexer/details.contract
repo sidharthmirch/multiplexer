@@ -168,11 +168,12 @@ component JumpButton
 // a message of one to three emoji and nothing else: large, with no bubble, as Messages shows it.
 component BigEmoji
   props
+    label: string
     body: string
     dimmed: bool
     identifier: string
   view
-    text body id=identifier testId=identifier font-size="2.75rem" line-height=1.15 padding="0 2px"
+    text body id=identifier testId=identifier aria-label=label font-size="2.75rem" line-height=1.15 padding="0 2px"
       opacity=(dimmed ? 0.6 : 1)
 
 // a text with links in a bubble: a tap on a link opens its page. Yours are in the bubble's white,
@@ -182,6 +183,7 @@ component BigEmoji
 // paragraph's, not a run's.
 component RichBalloon
   props
+    label: string
     appearance: Appearance
     runs: Run[]
     outgoing: bool
@@ -195,7 +197,7 @@ component RichBalloon
   view
     BalloonBox(appearance=appearance, outgoing=outgoing, tail=tail, dimmed=dimmed, card=false, identifier=identifier)
       // the paragraph has the runs' ink too: a run's colour is its own, and `check` reads the paragraph's.
-      text id=`${identifier}-text` translate=`${shift}px 0px` transition=shiftMotion position="relative" color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" min-width=0
+      text id=`${identifier}-text` aria-label=label translate=`${shift}px 0px` transition=shiftMotion position="relative" color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" min-width=0
         for r in runs key=r.id
           if r.href != ""
             text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r.href)
@@ -225,6 +227,7 @@ shape LinkPreviews
 // text's card opens from the link in its text. The picture keeps its shape, up to a cap, so a tall one does not fill the screen.
 component LinkBalloon
   props
+    label: string
     appearance: Appearance
     runs: Run[]
     linkOnly: bool
@@ -242,7 +245,7 @@ component LinkBalloon
     BalloonBox(appearance=appearance, outgoing=outgoing, tail=tail, dimmed=dimmed, card=true, identifier=identifier)
       column position="relative" gap=6 width="15.5rem" max-width="100%"
         if not linkOnly
-          text color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" min-width=0 padding="4px 10px 0"
+          text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" min-width=0 padding="4px 10px 0"
             for r in runs key=r.id
               if r.href != ""
                 text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r.href)
@@ -256,9 +259,9 @@ component LinkBalloon
               margin-bottom=3 aria-label="" testId=`card-image-${identifier}`
           column gap=3 padding=(linkOnly and preview.image == "" ? "4px 10px 0" : "0 10px") min-width=0
             if preview.title != ""
-              text preview.title font="-exact-subheadline" font-weight=600 color=ink line-clamp=3 overflow-wrap="break-word" min-width=0
+              text preview.title aria-label=(linkOnly ? label : preview.title) font="-exact-subheadline" font-weight=600 color=ink line-clamp=3 overflow-wrap="break-word" min-width=0
                 testId=`card-title-${identifier}`
-            text site font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
+            text site aria-label=(linkOnly and preview.title == "" ? label : site) font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
               testId=`card-site-${identifier}`
 
 // a photo, a video, a sticker or a file in the chat: a tap opens it, a long press holds it, and a

@@ -137,6 +137,7 @@ component UploadRing
 // accessibility text sizes (stacked) the icon sits above the name, as UIKit stacks its rows.
 component FileBubble
   props
+    label: string
     appearance: Appearance
     name: string
     size: number
@@ -160,7 +161,7 @@ component FileBubble
           image "symbol:document" font-size="min(-exact-title3, 22px)" color=ink aria-hidden=true
       // stacked, the name's box takes the bubble's width, so a long name wraps inside it.
       column min-width=0 max-width="100%" align-self=(stacked ? "stretch" : "auto") gap=1
-        text name color=ink font-weight=600 overflow-wrap="break-word"
+        text name aria-label=label color=ink font-weight=600 overflow-wrap="break-word"
         text fileDetail(name, size) font="-exact-footnote" color=ink
 
 // keep ios's merged glass; appkit's group traps when send and voice controls swap.

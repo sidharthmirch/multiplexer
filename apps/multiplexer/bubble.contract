@@ -16,6 +16,7 @@ component Tail
 // judges the accent's ink on it as it judges a filled button's label.
 component Balloon
   props
+    label: string
     appearance: Appearance
     body: string
     outgoing: bool
@@ -24,7 +25,7 @@ component Balloon
     identifier: string
   view
     BalloonBox(appearance=appearance, outgoing=outgoing, tail=tail, dimmed=dimmed, card=false, identifier=identifier)
-      text body position="relative" color=(outgoing ? appearance.onFill : "-exact-label") white-space="pre-wrap" overflow-wrap="break-word" min-width=0
+      text body aria-label=label position="relative" color=(outgoing ? appearance.onFill : "-exact-label") white-space="pre-wrap" overflow-wrap="break-word" min-width=0
 
 // a bubble's fill and tail around what it holds: a text (Balloon), or a text with links (details.contract's RichBalloon).
 component BalloonBox

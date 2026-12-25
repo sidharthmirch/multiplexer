@@ -154,7 +154,7 @@ component SettingsScreen
                       image "symbol:checkmark" aria-hidden=true
           row gap=10 align-items="center" justify-content="flex-end" testId="accent-preview"
             AccentBadge(appearance=appearance, label="3", muted=false)
-            Balloon(appearance=appearance, body="Your messages", outgoing=true, tail=false, dimmed=false, identifier="accent-preview-bubble")
+            Balloon(appearance=appearance, body="Your messages", label="Your messages", outgoing=true, tail=false, dimmed=false, identifier="accent-preview-bubble")
           row gap=12 align-items=(largeText ? "flex-start" : "center") flex-direction=(largeText ? "column" : "row")
             text "Custom Color" flex=1
             accent-picker selected=appearance.fill message=chooseAccent width=(largeText ? 240 : 100) height=(largeText ? 72 : 44) aria-label="Custom accent color" testId="accent-custom"
