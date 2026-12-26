@@ -42,13 +42,14 @@ enum Outcome { case timeout, listFailure, firstAnswer, unordered, ready }
 final class SyncService {
     var outcome: Outcome
     init(_ outcome: Outcome) { self.outcome = outcome }
-    var starts = 0, stops = 0, subscriptions = 0
+    var starts = 0, stops = 0, subscriptions = 0, stateListeners = 0
     let started = AsyncStream<Void>.makeStream()
     private var stateListener: RoomListState?
     weak var listener: RoomEntries?
     func roomListService() -> SyncService { self }
     fileprivate func state(listener: RoomListState) -> TaskHandle {
         stateListener = listener
+        stateListeners += 1
         return TaskHandle { self.stateListener = nil }
     }
     private var observer: SyncServiceStateObserver?
@@ -151,16 +152,17 @@ final class MatrixAccount: @unchecked Sendable {
     func notify(_ change: Change) { changes += 1 }
     func accountDataChanged(_ types: Set<String>) { changes += 1 }
     ${section('public func signOut()', 'func accountDataChanged(')}
+    var isStarting: Bool { lock.withLock { syncStart != nil } }
     func checkPending() {
-        precondition(lock.withLock { syncStart != nil && syncService == nil })
+        precondition(lock.withLock { syncStart != nil && roomEntries == nil })
     }
     func checkClean() {
-        precondition(syncService == nil && syncStart == nil && roomEntries == nil && roomOrder == nil)
+        precondition(syncStart == nil && roomEntries == nil && roomOrder == nil)
         precondition(search.starts == 0 && accountDataWatch.starts == 0 && receiptWatch.starts == 0)
     }
     func checkLive(_ service: SyncService, backfills: Bool = true) async throws {
-        precondition(syncService === service && roomEntries === service && roomOrder != nil)
-        precondition(service.starts == 1 && service.stops == 0 && service.subscriptions == 1)
+        precondition(roomEntries === service && roomOrder != nil)
+        precondition(service.starts == 1 && service.stops == 0 && service.subscriptions == 1 && service.stateListeners == 1)
         if backfills { try await poll(timeout: 1, what: "the search backfill") { search.starts == 1 } }
         else { try await Task.sleep(nanoseconds: 300_000_000); precondition(search.starts == 0, "the search backfill began with the newest chats only") }
         precondition(accountDataWatch.starts == 1 && receiptWatch.starts == 1)
@@ -204,6 +206,31 @@ final class MatrixAccount: @unchecked Sendable {
                 do { try await account.startSync(timeout: 1); fatalError() } catch MatrixCoreError.loginEnded {}
             } else { try await account.signOut() }
             slow.checkStopped()
+        }
+        // a kept sync that a later try waits for again is still the one that stops.
+        for revoked in [false, true] {
+            let account = MatrixAccount(), slow = SyncService(.timeout)
+            account.client.services = [slow]
+            for _ in 0..<2 {
+                do { try await account.startSync(timeout: -1); fatalError() }
+                catch MatrixCoreError.timedOut("the first sync") {}
+            }
+            let again = Task { try await account.startSync(timeout: 5) }
+            while !account.isStarting { await Task.yield() }
+            precondition(slow.stateListeners == 1 && slow.stops == 0 && slow.watched)
+            if revoked {
+                await account.stopSync()
+                do { try await again.value; fatalError() } catch MatrixCoreError.loginEnded {}
+            } else {
+                try await account.signOut()
+                do { try await again.value; fatalError() } catch is CancellationError {}
+            }
+            precondition(account.client.attempts == 1 && slow.starts == 1 && slow.stops >= 1 && !slow.watched)
+            slow.answer(.running)
+            try await Task.sleep(nanoseconds: 100_000_000)
+            try await account.client.waitForSendQueueStarts(0)
+            account.checkClean()
+            if revoked { try await account.signOut() }
         }
         // the first answer's chats show without the next ones, in the service's order. An account whose
         // rules need more than that answer still waits.
