@@ -541,9 +541,12 @@ test('editing a formatted message starts from its Markdown, and says when saving
 });
 
 test('closing anything over an edit keeps it and Back asks before discarding it', async () => {
-  const source = await Bun.file(new URL('./app.contract', import.meta.url)).text();
-  const back = source.match(/navigationBack="(\w+)"/)![1]!;
-  expect(source).toContain(`unread=otherUnread, back=${back},`);
+  const read = (name: string) => Bun.file(new URL(`./${name}`, import.meta.url)).text();
+  const source = await read('app.contract');
+  // The root names a control's id, not an action. A swipe presses that control, or skips the actions when a screen has none.
+  const id = source.match(/navigationBack="(\w+)"/)![1]!;
+  expect(await read('chat.contract')).toContain(`button id="${id}" press=back`);
+  const back = source.match(/unread=otherUnread, back=(\w+),/)![1]!;
   const room = [{ id: 1, name: 'home', params: [] }, { id: 2, name: 'room', params: ['!a'] }];
   const over = [['photo'], ['video'], ['portrait'], ['member'], ['reactions'], ['forward'], ['gifs'], ['camera'], ['later'], ['info'],
     ['info', 'photo'], ['info', 'video'], ['info', 'member'], ['info', 'editInfo'], ['info', 'customName'], ['info', 'numberName'], ['info', 'addMember'], ['info', 'chatBookmarks']];

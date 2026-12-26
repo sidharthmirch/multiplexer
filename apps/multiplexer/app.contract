@@ -1860,7 +1860,7 @@ component Multiplexer
     haptic("success")
 
   view
-    main accent-color=appearance.tint testId="root" navigationKey=`${top(nav).id}` navigationBack="requestBack" navigate=follow notificationclick=openReminder interactive-widget=(top(nav).name == "room" or top(nav).name == "sampleRoom" ? "overlays-content" : "resizes-content")
+    main accent-color=appearance.tint testId="root" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow notificationclick=openReminder interactive-widget=(top(nav).name == "room" or top(nav).name == "sampleRoom" ? "overlays-content" : "resizes-content")
       width="100%" height="100%" keycapture=desktopShortcut
       for e in stack(nav) key=e.id
         if e.name == "home" or e.name == "signIn"
