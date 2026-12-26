@@ -1037,6 +1037,8 @@ component Multiplexer
     mediaReplyBody = ""
     mediaAttachments = []
     flightDraft = ""
+    rowChanges = []
+    savedRows = []
     unsent = []
     unsentChanged = false
     sendViaVisit = ""
@@ -1821,7 +1823,7 @@ component Multiplexer
     observe("inbox.pin_change.requested")
     send pinned = setPinned(aimed, not aimedPinned)
     haptic("success")
-  // the held chat's other actions (app.ts's changeChat).
+  // the held chat's other actions (app.ts's changeChat and archiveChat).
   action changeAimed(change: string)
     swipeChat(aimed, change)
   // a row's swipe action (its read, archive or mute state flipped), as the long-press menu's; a merged
@@ -1831,17 +1833,19 @@ component Multiplexer
       observe("inbox.chat_change.requested")
       if change == "archive" or change == "unarchive" or change == "delete"
         rowChanges = (pending(changedRow) ? rowChanges : []).concat([`${change}:${id}`])
-        send changedRow = changeChat(id, change)
+        send changedRow = archiveChat(id, change, session.userId)
       else
         send changedChat = changeChat(id, change)
       haptic("success")
   action rowChanged
     match changedRow
       case some(r)
-        rowChanges = rowChanges.filter(c => c != r.change)
-        if r.ok
-          savedRows = savedRows.concat([r.change])
-        tellChange(r.ok, r.change)
+        // Sign Out forgets the changes, so a late answer says nothing to the next account.
+        if rowChanges.includes(r.change)
+          rowChanges = rowChanges.filter(c => c != r.change)
+          if r.ok
+            savedRows = savedRows.concat([r.change])
+          tellChange(r.ok, r.change)
       case none
         rowChanges = []
   action forgetSavedRows

@@ -207,7 +207,7 @@ test('a chat action or a bookmark that failed says which, each time, and one tha
   ] as const;
   for (const [mutation, action, title, ask] of [...changes, ...changes]) for (const ok of [true, false]) {
     ask();
-    expect(app.sends.at(-1)).toMatchObject({ mutation, args: ['!a', action] });
+    expect(app.sends.at(-1)).toMatchObject({ mutation, args: mutation === 'changedRow' ? ['!a', action, '@me'] : ['!a', action] });
     app.answer(mutation, { ok, change: `${action}:!a` });
     app.pass(10);
     if (!ok) { told++; expect(app.read('actionProblem')).toBe(title); }

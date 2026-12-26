@@ -696,7 +696,7 @@ test('a second chat\'s action is sent while the first waits, and each row waits 
   ui.act('swipeChat', '!a', 'archive');
   ui.act('aim', '!b');
   ui.act('changeAimed', 'delete');
-  expect(ui.sends.map(s => s.args)).toEqual([['!a', 'archive'], ['!b', 'delete']]);
+  expect(ui.sends.map(s => s.args)).toEqual([['!a', 'archive', '@me'], ['!b', 'delete', '@me']]);
   expect(ui.read('waitingRows')).toEqual(['!a', '!b']);
 
   // the first is refused while the second is still on its way: only the first comes back.
@@ -740,6 +740,16 @@ test('a mute the server does not answer holds up no archive', () => {
   expect(ui.read('waitingRows')).toEqual(['!b']);
 });
 
+test('an archive that fails after Sign Out dims and tells the next account nothing', () => {
+  const ui = twoChats();
+  ui.act('swipeChat', '!a', 'archive');
+  ui.act('signOut');
+  expect(ui.read('waitingRows')).toEqual([]);
+  ui.answer('changedRow', { ok: false, change: 'archive:!a' });
+  ui.pass(10);
+  expect(ui.calls.filter(c => c[0] === 'showModal')).toEqual([]);
+});
+
 test('a change the list already shows leaves its row usable while the server saves it', () => {
   const ui = twoChats();
   ui.act('swipeChat', '!a', 'read');
@@ -764,4 +774,9 @@ test('a refused chat change is an answer that names it', async () => {
     .toEqual({ ok: true, change: 'archive:!a' });
   expect(await answer('changeChat', ['!a', 'archive'], ...native(async () => { throw new Error('offline'); })))
     .toEqual({ ok: false, change: 'archive:!a' });
+  // archive, unarchive and delete name the account that asked: one that waited through a sign-out is refused.
+  const asked: unknown[] = [];
+  expect(await answer('archiveChat', ['!a', 'delete', '@me'], {} as never, {} as never, { later: async (r: unknown) => { asked.push(r); } } as never))
+    .toEqual({ ok: true, change: 'delete:!a' });
+  expect(asked).toEqual([{ op: 'chat', roomId: '!a', action: 'delete', owner: '@me' }]);
 });

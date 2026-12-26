@@ -351,6 +351,18 @@ function useStore(store: string) {
   cards.clear();
 }
 // the signed-in account's store as Swift knows it now, "" for none.
+// one of a chat's actions. a failed request runs no `then`: a refusal is an answer that names the change,
+// so its row (rowChanges) stops waiting.
+async function chatChange(native: Native, asked: { roomId: string; action: string; owner?: string }) {
+  const change = `${asked.action}:${asked.roomId}`;
+  try {
+    await native.later({ op: 'chat', ...asked });
+    return { ok: true, change };
+  } catch (e) {
+    console.log(`chat change: ${e}`);
+    return { ok: false, change };
+  }
+}
 const storeNow = (native: Native) => (native.call({ op: 'store' }) as { store: string }).store;
 function openStore(native: Native) {
   const store = storeNow(native);
@@ -761,19 +773,10 @@ const sources: Sources = {
     const result = await native!.later({ op: 'scope', kind, id, field, value }) as Result<'setScope'>;
     return { problem: result.problem ?? '' };
   },
-  changeChat: async ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => {
-    // a failed request runs no `then`: a refusal is an answer, so its row (rowChanges) stops waiting.
-    const change = `${action}:${roomId}`;
-    try {
-      await native!.later({ op: 'chat', roomId, action });
-      return { ok: true, change };
-    } catch (e) {
-      console.log(`chat change: ${e}`);
-      return { ok: false, change };
-    }
-  },
-  // select chats: one of changechat's actions, or pin or unpin, on several chats; the list shows
-  // each at once.
+  changeChat: ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => chatChange(native!, { roomId, action }),
+  // archive, unarchive and delete. one that waited behind another through a sign-out is refused: owner asked for it.
+  archiveChat: ([roomId, action, owner], _store, _storage, native): Promise<Result<'archiveChat'>> => chatChange(native!, { roomId, action, owner }),
+  // select chats: one of changechat's or archivechat's actions, or pin or unpin, on several chats.
   changeChats: async ([roomIds, action], _store, _storage, native): Promise<Result<'changeChats'>> => {
     await native!.later({ op: 'chats', roomIds, action });
     return { ok: true };

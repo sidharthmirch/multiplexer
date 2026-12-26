@@ -320,6 +320,9 @@ final class Matrix: ExactModule {
                     // a merged chat's action acts on each of its rooms; its reminder is on the room it opens.
                     let account = try await signedIn()
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
+                    if let owner = request["owner"] as? String, try account.userId != owner {
+                        throw ExactNativeRefusal("the account that asked for this has signed out")
+                    }
                     let action = request["action"] as? String ?? "", roomId = request["roomId"] as? String ?? ""
                     switch action {
                     case "clearReminder" where request["op"] as? String == "chat":
