@@ -360,6 +360,24 @@ test('cached-snapshot path yields across a large snapshot and aborts without cac
   await answer('signOut', [], ...params);
 });
 
+test('a saved row number gives way to the event key when there is no send identity', async () => {
+  const messages = makeMessages(2);
+  messages[0].id = '42';
+  messages[0].body = 'plain';
+  messages[0].presentationId = '';
+  const native = {
+    available: true, watch() {},
+    call: () => ({ userId: '@me:server', store: 'old-rows' }),
+    later: async () => ({ text: JSON.stringify({ messages, atStart: true }) }),
+  };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('currentSession', [], ...params);
+  const thread = await answer('loadMessages', ['!old:server', false, 'Old', 0, 'matrix', 'thread'], ...params);
+  await answer('signOut', [], ...params);
+  expect(thread.cached).toBe(true);
+  expect(thread.messages.map(m => m.presentationId)).toEqual(['$ev-0', 'm-1']);
+});
+
 test('cached rows pick up a preview filled after the first batch without asking for kept cards', async () => {
   const url = 'https://example.com/mid-build';
   const messages = makeMessages(41);

@@ -512,7 +512,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   // a text message's first web link, for its preview card (links.ts), and its kept card.
   const link = media || m.waitingForKey || m.isDeleted ? noLink : linkOf(runs);
   return {
-    id: m.event || m.id, presentationId: m.presentationId || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
+    id: m.event || m.id, presentationId: m.presentationId || m.event || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
     body: m.body, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
     isImage: m.isImage && !m.isSticker, image: isVideo ? m.poster : m.image, imageWidth: width, imageHeight: height,
     isVideo, seconds: isAudio ? secondsOf(m.audio.duration ?? 0) : Math.round((m.video.duration ?? 0) / 1000),

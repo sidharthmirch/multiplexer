@@ -152,7 +152,7 @@ test('a pending text or voice note breaks the read run until the reader catches 
 
 test('pending voice and nested text replies count once through both native echoes', async () => {
   const root = nativeMessage('root');
-  const note = voice('voice-2', 'root');
+  const note = voice('voice-2', root.event);
   const pending = project(await load([root]), [note]);
   expect(pending.messages).toMatchObject([
     { replyRoot: '$root', replyCount: 1, endsRun: true },
