@@ -98,8 +98,8 @@ final class SendQueueRecoveryTests: XCTestCase {
         try await account.delete(roomId: room, messageId: loaded.id)
         try await waitUntil { try await account.messages(roomId: room, limit: 20).first?.isDeleted == true }
         account.closeMessages(roomId: room)
-        let deleted = try await account.editTarget(roomId: room, eventId: original.eventId)
-        XCTAssertEqual(deleted.messages.first?.isDeleted, true)
+        // the chat shows the deletion before the server has it.
+        try await waitUntil { try await account.editTarget(roomId: room, eventId: original.eventId).messages.first?.isDeleted == true }
     }
 
     func testEditsAndTextDrainAfterServerError() async throws {
@@ -298,7 +298,10 @@ final class SendQueueRecoveryTests: XCTestCase {
         }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        // a store can still be writing its last files as its session ends.
+        addTeardownBlock {
+            try await self.waitUntil { (try? FileManager.default.removeItem(at: folder)) != nil || !FileManager.default.fileExists(atPath: folder.path) }
+        }
         _ = try await control("pass")
         let account = try await MatrixAccount.signIn(homeserver: homeserver, user: user, password: password,
                                                      deviceName: "send queue test", storeDirectory: folder.appendingPathComponent("store"))
