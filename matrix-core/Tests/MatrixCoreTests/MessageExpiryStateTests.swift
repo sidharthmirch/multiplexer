@@ -6,9 +6,13 @@ final class MessageExpiryStateTests: XCTestCase {
         let state = Data("""
         [
           {"type":"m.room.name","state_key":"","content":{"disappearing_timer":{"types":["after_send"],"timers":[1]}}},
+          {"type":"m.bridge","state_key":"left","sender":"@old:x","content":{}},
+          {"type":"m.bridge","state_key":"!chat","sender":"@bot:x","content":{"protocol":{"id":"whatsapp"}}},
           {"type":"com.beeper.room_features","state_key":"","content":{}},
-          {"type":"com.beeper.room_features","state_key":"bridge-old","content":{"disappearing_timer":{"types":["after_read"],"timers":[2]}}},
-          {"type":"com.beeper.room_features","state_key":"bridge-v2","content":{"disappearing_timer":{"types":["after_send"],"timers":[604800000,0,86400000,-1]}}}
+          {"type":"com.beeper.room_features","state_key":"member","sender":"@member:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[3]}}},
+          {"type":"com.beeper.room_features","state_key":"left","sender":"@old:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[4]}}},
+          {"type":"com.beeper.room_features","state_key":"bridge-old","sender":"@bot:x","content":{"disappearing_timer":{"types":["after_read"],"timers":[2]}}},
+          {"type":"com.beeper.room_features","state_key":"bridge-v2","sender":"@bot:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[604800000,0,86400000,-1]}}}
         ]
         """.utf8)
 

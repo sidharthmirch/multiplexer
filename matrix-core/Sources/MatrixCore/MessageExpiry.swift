@@ -15,9 +15,16 @@ public struct MessageExpiry: Equatable, Sendable {
     /// The timers the network takes, in milliseconds, shortest first.
     public var choices: [Int]
 
-    /// The first usable timer offer among a room's state events. A bridge can keep it under a state key of its own.
+    /// What says that a bridge serves the room, empty once it left.
+    static let bridgeEventTypes = ["m.bridge", "uk.half-shot.bridge"]
+
+    /// The first usable timer offer among a room's state events. A bridge can keep it under a state key of its own;
+    /// such an offer from anyone else is a member's, which no network keeps.
     static func offeredChoices(in events: [[String: Any]]) -> [Int]? {
-        events.lazy.filter { $0["type"] as? String == featuresEventType }
+        let bridges = events.filter { bridgeEventTypes.contains($0["type"] as? String ?? "") && ($0["content"] as? [String: Any])?.isEmpty == false }
+            .compactMap { $0["sender"] as? String }
+        return events.lazy.filter { $0["type"] as? String == featuresEventType }
+            .filter { $0["state_key"] as? String == "" || bridges.contains($0["sender"] as? String ?? "") }
             .compactMap { ($0["content"] as? [String: Any]).flatMap(choices(from:)) }.first
     }
 
@@ -43,8 +50,8 @@ extension MatrixAccount {
     /// The chat's message expiry; nil when its network has none (a plain Matrix chat, or a
     /// network the bridge gives no timers).
     public func messageExpiry(roomId: String) async throws -> MessageExpiry? {
-        // only these two types: a large group's whole state holds every member.
-        let events = await BridgeInfoServer(session: try savedSession()).state([roomId], types: [Self.expiryFeatures, Self.expiryTimer])
+        // only these types: a large group's whole state holds every member.
+        let events = await BridgeInfoServer(session: try savedSession()).state([roomId], types: MessageExpiry.bridgeEventTypes + [Self.expiryFeatures, Self.expiryTimer])
         guard let events = events?[roomId] else { throw URLError(.badServerResponse) }
         guard let choices = MessageExpiry.offeredChoices(in: events) else { return nil }
         let current = events.first { $0["type"] as? String == Self.expiryTimer && $0["state_key"] as? String == "" }?["content"] as? [String: Any]

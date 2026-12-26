@@ -48,8 +48,8 @@ final class MessageExpiryTests: XCTestCase {
         XCTAssertEqual(cleared?.timer, 0)
     }
 
-    /// A bridge can keep its timers under a state key of its own, beside an unusable event at the empty one, in
-    /// a chat of any size or kind.
+    /// A bridge can keep its timers under a state key of its own, beside an unusable event at the empty one. The
+    /// same offer in a room with no bridge is none: nothing there deletes the messages.
     func testABridgesOwnStateKeyIsRead() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let user = env["MATRIX_TEST_USER"], let password = env["MATRIX_TEST_PASSWORD"], !password.isEmpty else {
@@ -66,6 +66,15 @@ final class MessageExpiryTests: XCTestCase {
         _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryFeatures, "example-bridge"],
                           ["disappearing_timer": ["types": ["after_send"], "timers": [day]]], session: session)
         _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryTimer], [:], session: session)
+        _ = try await api("PUT", ["rooms", roomId, "state", "m.bridge", "example-bridge"], [:], session: session)
+        let unbridged = try await account.messageExpiry(roomId: roomId)
+        XCTAssertNil(unbridged)
+        do {
+            try await account.setMessageExpiry(roomId: roomId, timer: day)
+            XCTFail("a timer no bridge offers was set")
+        } catch MessageExpiryError.notOffered {}
+        _ = try await api("PUT", ["rooms", roomId, "state", "m.bridge", "example-bridge"],
+                          ["bridgebot": user, "protocol": ["id": "example"], "channel": ["id": "1"]], session: session)
         let off = try await account.messageExpiry(roomId: roomId)
         XCTAssertEqual(off, MessageExpiry(timer: 0, choices: [day]))
         try await account.setMessageExpiry(roomId: roomId, timer: day)
