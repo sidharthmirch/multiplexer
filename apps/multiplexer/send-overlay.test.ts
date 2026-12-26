@@ -143,7 +143,7 @@ test('a pending text or voice note breaks the read run until the reader catches 
 
 test('pending voice and nested text replies count once through both native echoes', async () => {
   const root = nativeMessage('root');
-  const note = voice('voice-2', 'root');
+  const note = voice('voice-2', root.event);
   const pending = project(await load([root]), [note]);
   expect(pending.messages).toMatchObject([
     { replyRoot: '$root', replyCount: 1, endsRun: true },
@@ -195,4 +195,10 @@ test('the loaded original supplies an unresolved preview while the server loads 
   expect((await load([{ ...parent, isDeleted: true }, reply])).messages[1]).toMatchObject({
     hasReply: false, replyBody: '', replyName: '',
   });
+});
+
+test('a sent message is named by its event, also from a copy saved with its row number', async () => {
+  const thread = await load([{ ...nativeMessage('a'), id: '12' }, { ...nativeMessage(''), id: 'send-1', presentationId: 'send-1', event: '', state: 'sending' }]) as Result<'loadMessages'>;
+  expect(thread.messages.map(m => m.id)).toEqual(['$a', 'send-1']);
+  expect(thread.messages.map(m => m.presentationId)).toEqual(['$a', 'send-1']);
 });

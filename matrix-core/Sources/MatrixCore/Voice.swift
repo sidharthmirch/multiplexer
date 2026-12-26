@@ -63,7 +63,7 @@ extension MatrixAccount {
         // down to whole milliseconds (3.15 s, a binary 3.1499..., went out as 3149): half a
         // millisecond more makes it the note's own.
         let info = AudioInfo(duration: (Double(note.duration) + 0.5) / 1000, size: UInt64(note.size), mimetype: "audio/ogg")
-        return try await live.items.enqueue(.voice, presentationId: presentationId) {
+        return try await live.items.enqueue(.voice, body: note.file.lastPathComponent, presentationId: presentationId) {
             try await live.timeline.sendAttachment(params: params, attachment: .voice(audioInfo: info, waveform: note.waveform.map(Float.init))).join()
         }
     }

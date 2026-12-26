@@ -118,7 +118,7 @@ func chatMessages(_ items: [TimelineItem], me: String, names: MemberNames, deliv
     return messages
 }
 
-/// The id of the first message from someone else after `receipt` (this account's read
+/// The event id of the first message from someone else after `receipt` (this account's read
 /// receipt) and after this account's own last message, which reads what came before it.
 /// When the receipt's event is not in the timeline (older, or a reaction), the messages sent
 /// after the receipt's time count. Nil for none, and when there is no receipt at all.
@@ -133,11 +133,11 @@ func firstUnreadItem(_ items: [TimelineItem], me: String, receipt: UserReceipt?)
     let from = [receiptIndex, ownIndex].compactMap { $0 }.max()
     let ownTime = ownIndex.flatMap { items[$0].asEvent()?.timestamp } ?? 0
     for (index, item) in items.enumerated() {
-        guard let event = item.asEvent(), event.sender != me, isShown(event) else { continue }
+        guard let event = item.asEvent(), event.sender != me, isShown(event), case .eventId(let eventId) = event.eventOrTransactionId else { continue }
         if receiptIndex != nil, let from {
-            if index > from { return item.uniqueId().id }
+            if index > from { return eventId }
         } else if event.timestamp > max(receipt.receipt.timestamp ?? UInt64.max, ownTime), ownIndex.map({ index > $0 }) ?? true {
-            return item.uniqueId().id
+            return eventId
         }
     }
     return nil
