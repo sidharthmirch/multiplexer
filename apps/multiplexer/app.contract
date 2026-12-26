@@ -451,7 +451,7 @@ component Multiplexer
   state editOriginal = ""
   state editRevision = ""
   state editDraftBeforeSave = ""
-  // unfinished edits, on disk with what is `unsent`. Each comes back when its chat is open; only Save, Cancel or Discard ends it.
+  // unfinished edits, on disk with what is `unsent`. Each comes back when its chat is open; only a save in the send queue, Cancel or Discard ends it.
   state edits: KeptEdit[] = []
   // the event of the message being edited, also once the chat no longer shows that far back.
   state editEvent = ""
@@ -609,7 +609,7 @@ component Multiplexer
   mutation reacted as shape Reply refreshes frequentEmojis
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
   mutation copiedPhoto as shape Reply
-  mutation edited as shape Reply then forgetEdit
+  mutation edited as shape Reply then editQueued
   mutation withdrawnEdit as shape Reply refreshes thread
   mutation deletedMessage as shape Reply
   mutation forwarded as shape ForwardReply then forwardAnswered
@@ -701,6 +701,8 @@ component Multiplexer
   derive editedEvent = editEvent != "" ? editEvent : (match editedMessage { case some(m) => m.event, case none => "" })
   derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
   derive keptEdit = first(edits.filter(e => e.room == openRoom))
+  // the kept edit on its way to the send queue.
+  derive sentEdit = first(edits.filter(e => e.room == editRoom and e.old == editOriginal and e.text == editRevision))
   derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
   derive keptEditMessage = first(thread.messages.filter(m => keptEvent != "" and m.event == keptEvent))
   // a refused edit is told first: its alert's answer frees the field.
@@ -1204,7 +1206,12 @@ component Multiplexer
             editRevision = editText
             editDraftBeforeSave = composer.text
             send edited = editMessage(openRoom, editing, editText.trim())
-          dropEdit()
+            // kept until the queue has it (editQueued).
+            edits = otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)])
+            unsentChanged = true
+            cancelEdit()
+          else
+            dropEdit()
       else if composer.attachments.length > 0
         if not pending(sentMedia)
           // the text is the caption: it goes with the last photo or file, the reply with the first.
@@ -1614,12 +1621,18 @@ component Multiplexer
     editOriginal = ""
     editRevision = ""
     editDraftBeforeSave = ""
+  action editQueued
+    if editRoom != ""
+      edits = edits.filter(e => some(e) != sentEdit)
+      unsentChanged = true
+    forgetEdit()
   action editRefused
     refusedEditMessage = ""
     refusedEditText = editRevision
     tellingRefusedEdit = true
     if openRoom == editRoom and editing == "" and composer.text == editDraftBeforeSave
       editing = editMessageId
+      editEvent = match sentEdit { case some(e) => e.message, case none => "" }
       editOld = editOriginal
       editText = editRevision
     forgetEdit()
@@ -1679,10 +1692,15 @@ component Multiplexer
       case some(e)
         match keptEditMessage
           case some(m)
-            editing = m.id
-            editEvent = e.message
-            editOld = e.old != "" ? e.old : m.editText
-            editText = e.text
+            // the queue had it, and the app ended before the list said so.
+            if e.text.trim() == m.editText
+              edits = edits.filter(x => x != e)
+              unsentChanged = true
+            else
+              editing = m.id
+              editEvent = e.message
+              editOld = e.old != "" ? e.old : m.editText
+              editText = e.text
           case none
             editing = ""
       case none

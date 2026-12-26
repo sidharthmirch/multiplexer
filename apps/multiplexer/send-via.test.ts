@@ -280,7 +280,7 @@ function sendFixture(attachments: unknown[] = []) {
     editText: '',
     editOld: '',
     edited: 'edited', withdrawnEdit: 'withdrawnEdit', editRoom: '', editMessageId: '', editOriginal: '', editRevision: '', forgetEdit: () => {},
-    edits: [] as unknown[], otherEdits: [] as unknown[], cancelEdit: () => {}, dropEdit: () => {},
+    edits: [] as unknown[], otherEdits: [] as unknown[], editedEvent: '', KeptEdit: (parts: object) => parts, cancelEdit: () => {}, dropEdit: () => {},
     unsaved: '',
     saveDraft: (_room: string, _text: string, _reply: string) => {},
     tooLarge: '',

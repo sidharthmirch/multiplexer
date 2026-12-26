@@ -95,6 +95,7 @@ test('sending, cancelling or discarding the edit takes it off the disk at once',
     app.pass(700);
     await app.save();
     if (end === 'undo') { app.act('editDraft', 'Original'); app.pass(700); } else app.act(end);
+    if (end === 'post') app.answer('edited', { ok: true });
     app.pass(10);
     await app.save();
     expect((await app.store.ask('loadUnsent', me)).edits).toEqual([]);
@@ -264,4 +265,46 @@ test('a message still being sent gets its edit back by the event it gets meanwhi
   app.pass(700);
   await app.save();
   expect((await launch(app.store)).field()).toEqual(['row1', 'Original', 'Changed']);
+});
+
+test('an edit stays kept until the send queue has it', async () => {
+  const saving = async () => {
+    const app = await launch();
+    app.type('row1', 'Changed');
+    app.pass(700);
+    app.act('post');
+    app.pass(10);
+    await app.save();
+    expect(app.field()[0]).toBe('');
+    return app;
+  };
+  // the app ends before the queue answers.
+  expect((await launch((await saving()).store)).field()).toEqual(['row1', 'Original', 'Changed']);
+
+  // the queue has it, and the app ends before the list says so.
+  const queued = await launch((await saving()).store, { messages: [row(1, 'Changed')] });
+  await queued.save();
+  expect([queued.field()[0], queued.alerts(), (await queued.store.ask('loadUnsent', me)).edits]).toEqual(['', [], []]);
+
+  const accepted = await saving();
+  accepted.answer('edited', { ok: true });
+  accepted.pass(10);
+  await accepted.save();
+  expect((await accepted.store.ask('loadUnsent', me)).edits).toEqual([]);
+});
+
+test('an edit the queue refuses while another chat is open waits in its own chat', async () => {
+  const app = await launch();
+  app.type('row1', 'Changed');
+  app.act('post');
+  app.act('follow', { name: 'room', params: ['!b'] });
+  app.set({ openRoom: '!b', roomVisit: 'other', thread: thread([row(2, 'Second')]) });
+  app.fail('edited');
+  app.pass(10);
+  expect([app.alerts(), app.field()[0]]).toEqual([['edit-refused'], '']);
+  app.act('closeRefusedEdit');
+  app.act('follow', { name: 'room', params: ['!a'] });
+  app.set({ openRoom: '!a', roomVisit: 'again', thread: thread([row(1, 'Original')]) });
+  app.pass(10);
+  expect(app.field()).toEqual(['row1', 'Original', 'Changed']);
 });
