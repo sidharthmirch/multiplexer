@@ -551,11 +551,16 @@ component Multiplexer
     match scopeChanged { case some(r) => r.problem, case none => "" })
   mutation changedChat as shape ChatChanged queue refreshes roomList then chatChanged
   mutation changedRow as shape ChatChanged queue refreshes roomList then rowChanged
-  // the rows' changes still on their way ("archive:!room"), one for each send.
+  // archive, unarchive and delete ("archive:!room") show only once the server has them: until then the row
+  // waits, dimmed. those on their way, one for each send, and those saved that the list does not show yet.
+  // the other changes show at once (changedChat), so their rows stay usable.
   state rowChanges: string[] = []
-  // archive, unarchive and delete show only once the server's marks are read: until then the row waits,
-  // dimmed. the other changes show at once, so their rows stay usable.
-  derive waitingRows = pending(changedRow) ? roomList.rooms.filter(r => rowChanges.includes(`${r.archived ? "unarchive" : "archive"}:${r.id}`) or rowChanges.includes(`delete:${r.id}`)).map(r => r.id) : []
+  state savedRows: string[] = []
+  derive waitingChanges = savedRows.concat(pending(changedRow) ? rowChanges : []).concat(pending(changedChats) ? chosenChanges : [])
+  derive waitingRows = roomList.rooms.filter(r => waitingChanges.includes(`${r.archived ? "unarchive" : "archive"}:${r.id}`) or waitingChanges.includes(`delete:${r.id}`)).map(r => r.id)
+  // a fresh list shows them: a later change from elsewhere must not dim the row again.
+  task rowsSettled when savedRows.length > 0 and not pending(roomList) and not failed(roomList)
+    after(1, forgetSavedRows)
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session
   mutation sent as shape SentMessage then sentText
@@ -1816,24 +1821,31 @@ component Multiplexer
     observe("inbox.pin_change.requested")
     send pinned = setPinned(aimed, not aimedPinned)
     haptic("success")
-  // the held chat's other actions (app.ts's changeChat); each shows in the list at once.
+  // the held chat's other actions (app.ts's changeChat).
   action changeAimed(change: string)
     swipeChat(aimed, change)
-  // a row's swipe action (its read, archive or mute state flipped); as the long-press menu's, each
-  // shows in the list at once, and a merged chat's acts on each of its rooms (Matrix.swift).
+  // a row's swipe action (its read, archive or mute state flipped), as the long-press menu's; a merged
+  // chat's acts on each of its rooms (Matrix.swift).
   action swipeChat(id: string, change: string)
     if not waitingRows.includes(id)
-      rowChanges = (pending(changedRow) ? rowChanges : []).concat([`${change}:${id}`])
       observe("inbox.chat_change.requested")
-      send changedRow = changeChat(id, change)
+      if change == "archive" or change == "unarchive" or change == "delete"
+        rowChanges = (pending(changedRow) ? rowChanges : []).concat([`${change}:${id}`])
+        send changedRow = changeChat(id, change)
+      else
+        send changedChat = changeChat(id, change)
       haptic("success")
   action rowChanged
     match changedRow
       case some(r)
         rowChanges = rowChanges.filter(c => c != r.change)
+        if r.ok
+          savedRows = savedRows.concat([r.change])
         tellChange(r.ok, r.change)
       case none
         rowChanges = []
+  action forgetSavedRows
+    savedRows = []
   action chatChanged
     match changedChat
       case some(r)
@@ -1997,14 +2009,14 @@ component Multiplexer
                             case none
                               view height=(composerSurface.desktop ? 0 : inboxHeaderHeight)
                               if gridShown
-                                PinnedGrid(rooms=shownPins, open=tapPinned, aim=aim, menu="chat-menu", selecting=selecting,
+                                PinnedGrid(rooms=shownPins, waiting=waitingRows, open=tapPinned, aim=aim, menu="chat-menu", selecting=selecting,
                                   chosen=selectedChats, busy=pending(changedChats), desktop=composerSurface.desktop)
                             case some(r)
                               // choosing chats, a tap chooses the row's chat; else it opens it, and a long press holds it.
                               if selecting
                                 // its spoken name has the chat's networks: at the accessibility sizes no picture, so no logo, shows.
                                 button appearance="none" press=toggleChosen(r.id) disabled=pending(changedChats) role="checkbox" aria-checked=selectedChats.includes(r.id)
-                                  aria-label=chooseLabel(r) id=`room-${r.id}` testId=`room-${r.id}` display="flex" flex-direction="row" align-items="center"
+                                  aria-label=chooseLabel(r) opacity=(waitingRows.includes(r.id) ? 0.5 : 1) id=`room-${r.id}` testId=`room-${r.id}` display="flex" flex-direction="row" align-items="center"
                                   width="100%" min-width=0 text-align="start" padding="0 16px" box-sizing="border-box"
                                   // at the accessibility text sizes the mark takes the picture's place, so the name keeps its width.
                                   view flex-shrink=0 margin=(viewport.accessibilityTextSize ? "8px 12px 8px 0" : "0 12px 0 0")
@@ -2256,7 +2268,7 @@ component Multiplexer
                     text "Clear Search"
               if sampleNeedle == "" and sampleGrid.length > 0
                 column padding=0 border-bottom="none"
-                  PinnedGrid(rooms=sampleGrid, open=openExample, aim=aimExample, menu="sample-pin-menu", selecting=false,
+                  PinnedGrid(rooms=sampleGrid, waiting=[], open=openExample, aim=aimExample, menu="sample-pin-menu", selecting=false,
                     chosen=[], busy=false, desktop=composerSurface.desktop)
               for r in sampleRows key=r.id
                 button appearance="none" press=openExample(r.id) testId=`sample-${r.id}` aria-label=`${r.name}, ${networkName(r.network)}, ${preview(r)}`

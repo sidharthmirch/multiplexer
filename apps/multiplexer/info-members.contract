@@ -133,10 +133,10 @@ members Multiplexer
       nav = push(nav, path("video", openRoom, id))
     else
       nav = push(nav, path("photo", openRoom, id))
-  // the four buttons and More: each shows on the page and in the list at once.
+  // the four buttons and More: each shows on the page and in the list at once, but Archive and Delete
+  // once they are saved (swipeChat).
   action archiveOpen
-    send changedChat = changeChat(openChatId, openArchived ? "unarchive" : "archive")
-    haptic("success")
+    swipeChat(openChatId, openArchived ? "unarchive" : "archive")
   action lowPriorityOpen
     send changedChat = changeChat(openChatId, openLowPriority ? "inbox" : "lowPriority")
     haptic("success")
@@ -152,8 +152,7 @@ members Multiplexer
   action askDeleteOpen
     showModal("info-delete")
   action deleteOpen
-    send changedChat = changeChat(openChatId, "delete")
-    haptic("success")
+    swipeChat(openChatId, "delete")
     nav = back(back(nav))
   // Edit: the group's name (and picture) for everyone, or a name only you see.
   action editGroup

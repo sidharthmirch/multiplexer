@@ -194,15 +194,15 @@ test('a message action that failed says which, and a later one that fails is tol
 
 test('a chat action or a bookmark that failed says which, each time, and one that worked says nothing', () => {
   const app = contract(chat({ openChatId: '!a', openMuted: false, openPinned: false, openArchived: false, openLowPriority: false, openChatUnread: 0,
-    waitingRows: [], aimed: '!a', aimedPinned: true, prepareNavigation: () => {}, heldEvent: '$1', heldBookmarked: false, letGo: () => {} }));
+    waitingRows: [], aimed: '!a', session: { userId: '@me' }, aimedPinned: true, prepareNavigation: () => {}, heldEvent: '$1', heldBookmarked: false, letGo: () => {} }));
   const alerts = () => app.calls.filter(c => c[0] === 'showModal' && c[1] === 'action-failed').length;
   let told = 0;
   const changes = [
     ['changedRow', 'archive', 'Couldn’t Archive the Chat', () => app.act('swipeChat', '!a', 'archive')],
-    ['changedRow', 'read', 'Couldn’t Mark the Chat as Read', () => app.act('changeAimed', 'read')],
+    ['changedChat', 'read', 'Couldn’t Mark the Chat as Read', () => app.act('changeAimed', 'read')],
     ['changedChat', 'mute', 'Couldn’t Mute the Chat', () => app.act('toggleMuteOpen')],
     ['changedChat', 'lowPriority', 'Couldn’t Move the Chat', () => app.act('lowPriorityOpen')],
-    ['changedChat', 'delete', 'Couldn’t Delete the Chat', () => app.act('deleteOpen')],
+    ['changedRow', 'delete', 'Couldn’t Delete the Chat', () => app.act('deleteOpen')],
     ['changedChat', 'clearReminder', 'Couldn’t Clear the Reminder', () => app.act('clearOpenReminder')],
   ] as const;
   for (const [mutation, action, title, ask] of [...changes, ...changes]) for (const ok of [true, false]) {

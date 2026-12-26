@@ -219,6 +219,8 @@ component BottomBar
 component PinnedGrid
   props
     rooms: PinnedChat[]
+    // the chats being archived or deleted, dimmed as their rows are.
+    waiting: string[]
     open: action
     aim: action
     menu: string
@@ -231,7 +233,7 @@ component PinnedGrid
   view
     row id="pinned" flex-wrap="wrap" justify-content="center" padding="4px 8px 12px" border-bottom="none" testId="pinned"
       for r in rooms key=r.id
-        button appearance="none" press=open(r.id) disabled=busy contextmenu=aim(r.id) contextPopover=(selecting ? "" : menu)
+        button appearance="none" press=open(r.id) disabled=(busy or waiting.includes(r.id)) opacity=(waiting.includes(r.id) ? 0.5 : 1) contextmenu=aim(r.id) contextPopover=(selecting ? "" : menu)
           width="33.333%" box-sizing="border-box" aria-label=`${r.name}${r.numberLabel != "" ? `, ${r.numberLabel}` : ""}${r.unread ? ", unread" : ""}` testId=`pinned-${r.id}`
           role=(selecting ? "checkbox" : "button") aria-checked=(selecting and chosen.includes(r.id))
           display="flex" flex-direction="column" align-items="center" gap=6 padding="8px 4px"

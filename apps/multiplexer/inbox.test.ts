@@ -665,7 +665,7 @@ const twoChats = () => {
   const room = (id: string) => ({ id, open: id, archived: false, muted: false });
   return contract({
     composer: { text: '', replyTo: '', attachments: [] }, composerReady: false,
-    roomList: { rooms: [room('!a'), room('!b')] },
+    session: { userId: '@me' }, roomList: { rooms: [room('!a'), room('!b')] },
   });
 };
 
@@ -686,6 +686,8 @@ test('a row action blocks opening and repeat swipes until it finishes, even if i
   ui.act('swipeChat', '!a', 'archive');
   expect(ui.sends).toHaveLength(2);
   ui.answer('changedRow', { ok: true, change: 'archive:!a' });
+  ui.resource('roomList', { pending: false }); // the fresh list landed.
+  ui.pass(10);
   expect(ui.read('waitingRows')).toEqual([]);
 });
 
@@ -702,6 +704,40 @@ test('a second chat\'s action is sent while the first waits, and each row waits 
   ui.resource('changedRow', { pending: true });
   expect(ui.read('waitingRows')).toEqual(['!b']);
   expect(ui.read('actionProblem')).toBe('Couldn’t Archive the Chat');
+});
+
+test('an archived row stays dimmed until the fresh list drops it, and no later refresh dims it again', () => {
+  const ui = twoChats();
+  const list = (archived: boolean, pending: boolean) => {
+    ui.set({ roomList: { rooms: [{ id: '!a', open: '!a', archived, muted: false }, { id: '!b', open: '!b', archived: false, muted: false }] } });
+    ui.resource('roomList', { pending });
+  };
+  for (const act of ['swipeChat', 'archiveOpen', 'changeChosen']) {
+    if (act === 'swipeChat') ui.act(act, '!a', 'archive');
+    else if (act === 'archiveOpen') { ui.set({ openChatId: '!a', openArchived: false }); ui.act(act); }
+    else { ui.set({ openChatId: '' }); ui.act('startSelecting'); ui.act('toggleChosen', '!a'); ui.act(act, 'archive'); }
+    expect(ui.read('waitingRows')).toEqual(['!a']);
+    // saved; the list is asked again and still has the row.
+    ui.resource('roomList', { pending: true });
+    ui.answer(act === 'changeChosen' ? 'changedChats' : 'changedRow', { ok: true, change: 'archive:!a' });
+    ui.pass(10);
+    expect(ui.read('waitingRows')).toEqual(['!a']);
+    list(true, false);
+    ui.pass(10);
+    expect(ui.read('waitingRows')).toEqual([]);
+    // a new message brings the chat back.
+    list(false, true);
+    expect(ui.read('waitingRows')).toEqual([]);
+    list(false, false);
+  }
+});
+
+test('a mute the server does not answer holds up no archive', () => {
+  const ui = twoChats();
+  ui.act('swipeChat', '!a', 'mute');
+  ui.act('swipeChat', '!b', 'archive');
+  expect(ui.sends.map(s => s.mutation)).toEqual(['changedChat', 'changedRow']);
+  expect(ui.read('waitingRows')).toEqual(['!b']);
 });
 
 test('a change the list already shows leaves its row usable while the server saves it', () => {

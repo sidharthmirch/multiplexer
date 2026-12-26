@@ -7,6 +7,8 @@ use ChatsChanged from "./inbox.contract"
 members Multiplexer
   state selecting = false
   state selectedChats: string[] = []
+  // the change on its way for each chosen chat, as rowChanges (app.contract).
+  state chosenChanges: string[] = []
   mutation changedChats as shape ChatsChanged queue refreshes roomList then afterChangingChats
   derive selectionProblem = failed(changedChats) and not pending(changedChats) ? "Couldn't update every chat. Some may have changed. Try again." : ""
   // the chosen chats the list still has (one can leave it while chosen: another device archived it).
@@ -46,13 +48,15 @@ members Multiplexer
       selecting = false
       selectedChats = []
   // read, unread, mute, unmute, archive, unarchive, lowpriority, inbox, pin, unpin or delete, on
-  // every chosen chat; each shows in the list at once.
+  // every chosen chat; archive, unarchive and delete show once they are saved, the others at once.
   action changeChosen(change: string)
     if chosenIds.length > 0 and not pending(changedChats)
       observe("inbox.bulk_change.requested")
+      chosenChanges = chosenIds.map(id => `${change}:${id}`)
       send changedChats = changeChats(chosenIds, change)
   action afterChangingChats
     if match changedChats { case some(r) => r.ok, case none => false }
+      savedRows = savedRows.concat(chosenChanges)
       haptic("success")
       stopSelecting()
   action askDeleteChosen
