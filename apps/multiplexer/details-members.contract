@@ -61,7 +61,6 @@ members Multiplexer
     away = true
     atTranscriptEnd = false
   derive shownVideo = top(nav).name == "video" ? top(nav).params.message : ""
-  derive shownVideoMessage = first(thread.messages.filter(m => m.id == shownVideo))
   resource video = loadVideo(openRoom, shownVideo) as shape VideoFile else empty()
   // the unread messages (others', from the "New" line on) that have been in view since the chat
   // opened: a row says so as it comes into view (sawMessage).

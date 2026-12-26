@@ -29,10 +29,10 @@ members Multiplexer
   state arrival = ""
   state fromDots = false
   derive liveVisit = liveChat and thread.atEnd and not thread.settling ? `${top(nav).id}/${openRoom}` : ""
-  derive liveAnchor = match thread.messages.at(-1) { case some(m) => m.event != "" ? m.event : m.presentationId, case none => "" }
+  derive liveAnchor = match thread.messages.at(-1) { case some(m) => m.id, case none => "" }
   derive appended = (liveVisit != "" and tailVisit == liveVisit and liveAnchor != tailAnchor and
     (match thread.messages.at(-1) { case some(m) => not m.isOwn and m.event != "", case none => false }) and
-    (tailAnchor == "" or thread.messages.filter(m => m.event == tailAnchor or m.presentationId == tailAnchor).length > 0))
+    (tailAnchor == "" or thread.messages.map(m => m.id).includes(tailId)))
   derive replacingDots = appended and dotsRoom == openRoom and not dotsConsumed and lastKey != dotsAfter
   derive playArrival = not viewport.prefersReducedMotion and (replying or not away) and not placing and held == "" and jumpEvent == "" and liveVisit != ""
   derive entering = playArrival and (appended or (arrival != "" and arrival == liveAnchor))

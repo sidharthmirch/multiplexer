@@ -652,11 +652,10 @@ public final class MatrixAccount: @unchecked Sendable {
     /// waits until it is retried.
     public func retry(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
         // the person asks for it now: the automatic retry's wait (`sendRetries`) does not hold it.
         try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
-        if let itemId = live.items.eventOrTransactionId(of: messageId) {
-            _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
-        }
+        _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
     }
 
     /// A photo message's picture as a file in `directory`: its thumbnail (at most
@@ -728,7 +727,8 @@ public final class MatrixAccount: @unchecked Sendable {
     /// queue). A sent message is left alone.
     public func discard(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        guard let itemId = live.items.eventOrTransactionId(of: messageId), case .transactionId = itemId else { return }
+        guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
+        guard case .transactionId = itemId else { return }
         try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
         // the failed send stopped the queue: what waits behind it goes now.
         try await room(roomId, timeout: timeout).enableSendQueue(enable: true)

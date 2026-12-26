@@ -175,3 +175,33 @@ final class MatrixAccount {
 }
 `);
   }, 60_000);
+
+// the saved copy shows a failed message before the live rows have it.
+test.each(['retry', 'discard'])('%s says so when the chat has not loaded the message yet, and starts nothing', name => {
+  run(`
+import Foundation
+enum EventOrTransactionId { case eventId(eventId: String), transactionId(transactionId: String) }
+enum Target { case event }
+final class Room { var running = false; func enableSendQueue(enable: Bool) { running = enable } }
+final class Timeline {
+    func redactEvent(eventOrTransactionId: EventOrTransactionId, reason: String?) async throws {}
+    func retrySend(itemId: EventOrTransactionId, target: Target) async throws -> Bool { true }
+}
+final class Items { func eventOrTransactionId(of id: String) -> EventOrTransactionId? { nil } }
+enum MatrixCoreError: Error { case noMessage(String) }
+struct LiveTimeline { let timeline = Timeline(), items = Items() }
+final class MatrixAccount {
+    let chat = Room()
+    func room(_ roomId: String, timeout: TimeInterval) async throws -> Room { chat }
+    func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline { LiveTimeline() }
+    ${method('MatrixAccount', `public func ${name}(roomId`)}
+}
+@main struct Check {
+    static func main() async throws {
+        let account = MatrixAccount()
+        do { try await account.${name}(roomId: "!a", messageId: "m"); fatalError("nothing was said") } catch MatrixCoreError.noMessage("m") {}
+        precondition(!account.chat.running)
+    }
+}
+`);
+}, 60_000);

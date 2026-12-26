@@ -41,7 +41,7 @@ members Multiplexer
     match heldMessage
       case some(m)
         // the same message again after its sound failed: its download is asked again.
-        if transcribing == m.id and failed(transcribeFile)
+        if transcribingId == m.id and failed(transcribeFile)
           refresh transcribeFile
         transcribing = m.id
         transcribeKey = m.audioKey

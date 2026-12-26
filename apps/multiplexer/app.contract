@@ -401,6 +401,10 @@ fn separateTimes(a: number, b: number, offset: number): bool = b - a > 3600000 o
 fn replyInset(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and m.replyOwn == m.isOwn and not m.isDeleted and not m.waitingForKey ? 54 : 0
 // your quoted message's connector reaches 50 in from the right: end another sender's name before it.
 fn replyNameEnd(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and m.replyOwn and not m.isOwn and not m.isDeleted and not m.waitingForKey ? 54 : 0
+// a send changes a message's id (its `presentationId`, then its event). what the screen remembers is the id it had
+// when touched: isMessage finds its row by it, and rowId is that row's id now (the same id when no row has it).
+fn isMessage(m: Message, id: string): bool = m.id == id or m.presentationId == id
+fn rowId(messages: Message[], id: string): string = match first(messages.filter(m => isMessage(m, id))) { case some(m) => m.id, case none => id }
 fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo" : (m.isVideo ? "Video" : (m.isSticker ? "Sticker" : (m.isFile ? m.fileName : (m.isAudio ? "Voice message" : "")))))
 fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${state == "failed" ? ", not delivered" : (state == "sending" ? ", sending" : "")}`
 // a chat's composer: the one touched in this launch, else the draft kept in the account's store
@@ -631,7 +635,14 @@ component Multiplexer
   // clear on entry, then catch up when live messages replace the cache. only suppress new alerts while reading the end.
   resource clearedChatNotifications = clearChatNotifications(session.userId, openRoom, top(nav).name == "room" and page.visibilityState == "visible" and not replying and not away, `${top(nav).id}`, reading and not away) as shape ClearedNotifications
   derive shownPhoto = top(nav).name == "photo" ? top(nav).params.message : ""
-  derive shownPhotoMessage = first(thread.messages.filter(m => m.id == shownPhoto))
+  derive shownPhotoMessage = first(thread.messages.filter(m => isMessage(m, shownPhoto)))
+  derive shownVideoMessage = first(thread.messages.filter(m => isMessage(m, shownVideo)))
+  // the rows now of the messages held, played, scrubbed, transcribed and last in the chat before.
+  derive heldId = rowId(thread.messages, held)
+  derive voiceId = rowId(thread.messages, voicePlaying)
+  derive scrubId = rowId(thread.messages, scrubOn)
+  derive transcribingId = rowId(thread.messages, transcribing)
+  derive tailId = rowId(thread.messages, tailAnchor)
   resource photo = loadPhoto(openRoom, shownPhoto) as shape Photo else empty()
   derive openRoomInfo = first(roomList.rooms.filter(r => r.id == openRoom))
   // Merge Chats: the merged chat the open room is in, and the chat its actions act on (the merged
@@ -666,13 +677,13 @@ component Multiplexer
   derive unsentHere = unsent.filter(d => d.room == openRoom)
   derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and sendingMedia.room != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
   derive replying = not composerSurface.desktop and threadShown and editing == "" and composer.replyTo != "" and replyVisit == `${top(nav).id}/${openRoom}`
-  derive replyTarget = replying ? first(thread.messages.filter(m => m.id == composer.replyTo or m.event == composer.replyTo or m.presentationId == composer.replyTo)) : none
+  derive replyTarget = replying ? first(thread.messages.filter(m => isMessage(m, composer.replyTo))) : none
   derive replyTargetId = match replyTarget { case some(m) => m.id, case none => "" }
-  derive replyRoot = match replyTarget { case some(m) => m.replyRoot != "" ? m.replyRoot : (m.event != "" ? m.event : m.presentationId), case none => replying ? composer.replyTo : "" }
-  derive replyRows = replying ? thread.messages.filter(m => m.replyRoot == replyRoot or m.event == replyRoot or m.presentationId == replyRoot) : []
+  derive replyRoot = match replyTarget { case some(m) => m.replyRoot != "" ? m.replyRoot : m.id, case none => replying ? composer.replyTo : "" }
+  derive replyRows = replying ? thread.messages.filter(m => m.replyRoot == replyRoot or isMessage(m, replyRoot)) : []
   derive lastReplyKey = match replyRows.at(-1) { case some(m) => m.presentationId, case none => "" }
   derive flightInset = match flightMessage { case some(m) => replying ? 0 : replyInset(m), case none => 0 }
-  derive missingOriginal = replying and first(replyRows.filter(m => m.event == replyRoot or m.presentationId == replyRoot)) == none
+  derive missingOriginal = replying and first(replyRows.filter(m => isMessage(m, replyRoot))) == none
   mutation original as shape Jump refreshes thread
   resource replyOrigin = sendOrigin(replying ? composer.replyTo : "") as shape SendOrigin else empty()
   state replyBarHeight = 60
@@ -697,12 +708,12 @@ component Multiplexer
   // the held message, and what its menu offers: Forward once the server has it, Copy for a text, a
   // caption or a photo (the picture, as Messages copies it), Edit and Delete on your own while its
   // network still takes them.
-  derive heldMessage = first(thread.messages.filter(m => m.id == held or m.presentationId == held))
+  derive heldMessage = first(thread.messages.filter(m => m.id == heldId))
   derive heldText = match heldMessage { case some(m) => m.body, case none => "" }
   derive heldEditText = match heldMessage { case some(m) => m.editText, case none => "" }
   // Prefer the live row once it arrives, even if the edit began off the page.
   derive editRows = match editFound { case some(r) => r.room == openRoom and editSought == roomVisit ? thread.messages.concat(r.messages) : thread.messages, case none => thread.messages }
-  derive editedMessage = editing == "" ? none : first(editRows.filter(m => m.id == editing or m.presentationId == editing))
+  derive editedMessage = editing == "" ? none : first(editRows.filter(m => isMessage(m, editing)))
   derive editedEvent = editing.startsWith("$") ? editing : (match editedMessage { case some(m) => m.event, case none => "" })
   derive editTarget = editedEvent != "" ? editedEvent : editing
   derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
@@ -736,7 +747,7 @@ component Multiplexer
   derive sheetMessage = top(nav).name == "reactions" or top(nav).name == "forward" ? top(nav).params.message : ""
   derive forwardChats = roomList.rooms.map(r => ForwardChat(id=r.id, room=sendsTo(r), name=r.name, avatar=r.avatar, initials=r.initials,
     network=(match first(r.mergeRooms.filter(m => m.id == sendsTo(r))) { case some(m) => m.network, case none => r.network })))
-  derive forwardWhat = match first(thread.messages.filter(m => m.id == sheetMessage)) { case some(m) => messageLine(m), case none => "" }
+  derive forwardWhat = match first(thread.messages.filter(m => isMessage(m, sheetMessage))) { case some(m) => messageLine(m), case none => "" }
   // the reaction sheet's grid: six emoji a row on a phone, more on a wide screen. It is made while
   // a message is held, so the sheet opens full.
   derive emojiColumns = max(6, round((viewport.width - 16) / 64 - 0.5))
@@ -872,7 +883,7 @@ component Multiplexer
   task forwardFailed when not pending(forwarded) and (failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false }))
     after(1, forwardRefused)
   // a failed request runs no `then`. The failure is taken away as it is told, so the next one is told too.
-  task actionFailed when failed(opened) or failed(fetched) or failed(copiedPhoto) or failed(deletedMessage) or failed(pinned) or failed(bookmarked)
+  task actionFailed when failed(opened) or failed(fetched) or failed(copiedPhoto) or failed(retried) or failed(discarded) or failed(deletedMessage) or failed(pinned) or failed(bookmarked)
     after(1, actionRefused)
   task hideSendViaToast when sendViaToast != "" key=sendViaToastSerial
     after(2000, clearSendViaToast)
@@ -1198,7 +1209,7 @@ component Multiplexer
       else if editing != ""
         let changed = editText.trim() != "" and editText.trim() != editOld
         // the network's limit can pass while the edit is typed: the text stays, to copy.
-        if changed and editRows.filter(m => (m.id == editing or m.presentationId == editing) and not within(m.editUntil, shown)).length > 0
+        if changed and editRows.filter(m => isMessage(m, editing) and not within(m.editUntil, shown)).length > 0
           sendViaProblem = "It’s too late to edit this message. Copy your text to send it as a new one."
           haptic("error")
           showModal("send-via-refused")
@@ -1422,7 +1433,7 @@ component Multiplexer
       held = ""
     else if composerReady
       // matrix can attach a reply only once the selected event has a server id.
-      match first(thread.messages.filter(m => (m.id == id or m.presentationId == id) and m.event != "" and m.state == "sent"))
+      match first(thread.messages.filter(m => isMessage(m, id) and m.event != "" and m.state == "sent"))
         case some(m)
           focusReply(m.event, m.id, name, body)
           focus("composer")
@@ -1544,7 +1555,7 @@ component Multiplexer
     haptic("impact-light")
   action letGo
     if held != ""
-      focus(heldKind == "text" ? `bubble-${held}` : `${heldKind}-${held}`)
+      focus(heldKind == "text" ? `bubble-${heldId}` : `${heldKind}-${heldId}`)
     held = ""
   action menuKey(k: string)
     if k == "Escape"
@@ -1580,8 +1591,8 @@ component Multiplexer
         sharing = sharing
     sharing = ""
   action actionRefused
-    actionProblem = failed(opened) ? "Couldn’t Open the File" : (failed(fetched) ? "Couldn’t Share the Message" : (failed(copiedPhoto) ? "Couldn’t Copy the Photo" : (failed(deletedMessage) ? "Couldn’t Delete the Message" :
-      (failed(pinned) ? "Couldn’t Change the Pin" : "Couldn’t Change the Bookmark"))))
+    actionProblem = failed(opened) ? "Couldn’t Open the File" : (failed(fetched) ? "Couldn’t Share the Message" : (failed(copiedPhoto) ? "Couldn’t Copy the Photo" : (failed(retried) ? "Couldn’t Send the Message" :
+      (failed(discarded) or failed(deletedMessage) ? "Couldn’t Delete the Message" : (failed(pinned) ? "Couldn’t Change the Pin" : "Couldn’t Change the Bookmark")))))
     if failed(opened)
       opened = none
       opening = ""
@@ -1590,6 +1601,10 @@ component Multiplexer
       sharing = ""
     if failed(copiedPhoto)
       copiedPhoto = none
+    if failed(retried)
+      retried = none
+    if failed(discarded)
+      discarded = none
     if failed(deletedMessage)
       deletedMessage = none
     if failed(pinned)
@@ -1841,7 +1856,7 @@ component Multiplexer
       scrollIntoView("transcript", lastKey, offset=1000000, behavior="instant")
     sentAway = ""
   action revealNow
-    let key = match first(thread.messages.filter(m => m.id == revealing)) { case some(m) => m.presentationId, case none => revealing }
+    let key = match first(thread.messages.filter(m => isMessage(m, revealing))) { case some(m) => m.presentationId, case none => revealing }
     scrollIntoView("transcript", key, block="nearest", behavior="smooth")
     revealing = ""
   action retryPhoto
@@ -2529,14 +2544,14 @@ component Multiplexer
               problem=(failed(portrait) or (portraitUrl != "" and portrait.url == portraitUrl and portrait.path == "" and not pending(portrait))),
               retry=retryPortrait, close=back)
         if e.name == "photo"
-          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource=`photo-${e.params.message}`
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource=`photo-${rowId(thread.messages, e.params.message)}`
             position="absolute" inset=0 display="flex" flex-direction="column"
             background-color="media.viewer" color="media.ink" color-scheme="dark" status-bar-style="light-content"
             PhotoViewer(title=viewedPhoto.sender, stamp=(viewedPhoto.found ? formatDay(viewedPhoto.time, shown, time.utcOffset, "day-time") : ""),
               caption=viewedPhoto.caption, preview=viewedPhoto.image, original=(photo.message == shownPhoto ? photo.path : ""), kind="photo",
               desktop=composerSurface.desktop, problem=failed(photo), retry=retryPhoto, close=back)
         if e.name == "video"
-          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource=`video-${e.params.message}`
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource=`video-${rowId(thread.messages, e.params.message)}`
             position="absolute" inset=0 display="flex" flex-direction="column"
             background-color="media.viewer" color="media.ink" color-scheme="dark" status-bar-style="light-content"
             MediaBar(title=viewedVideo.sender, stamp=(viewedVideo.found ? formatDay(viewedVideo.time, shown, time.utcOffset, "day-time") : ""),
@@ -2660,7 +2675,7 @@ component Multiplexer
                                 SwipeReply(reply=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m)), open=showPhoto(m.id),
                                   hold=holdMedia(m.id, "photo", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)), label=bubbleLabel(m.isOwn ? "You" : m.senderName, messageLine(m), m.state),
                                   identifier=`photo-${m.id}`)
-                                  view opacity=(held == m.id ? 0 : 1) width=`${m.photoWidth}rem` max-width="100%"
+                                  view opacity=(heldId == m.id ? 0 : 1) width=`${m.photoWidth}rem` max-width="100%"
                                     aspect-ratio=(m.imageWidth > 0 and m.imageHeight > 0 ? `${m.imageWidth} / ${m.imageHeight}` : "4 / 3")
                                     border-radius=18 overflow="hidden" background-color="-exact-secondary-background" position="relative"
                                     if m.image != ""
@@ -2686,27 +2701,27 @@ component Multiplexer
                                   hold=holdMedia(m.id, "file", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)), label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.fileName}, ${fileDetail(m.fileName, m.fileSize)}`, m.state),
                                   identifier=`file-${m.id}`)
                                   FileBubble(appearance=appearance, name=m.fileName, label=m.fileName, size=m.fileSize, outgoing=m.isOwn, progress=(m.state == "sending" ? max(0, m.progress) : -1),
-                                    opening=(opening == m.id and pending(opened)), stacked=viewport.accessibilityTextSize)
+                                    opening=(isMessage(m, opening) and pending(opened)), stacked=viewport.accessibilityTextSize)
                               // a voice message plays here; a swipe right answers it and a long press holds it, as a text's bubble.
                               if m.isAudio
                                 box position="relative" max-width="100%" user-select="none" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
-                                  opacity=(held == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m))
+                                  opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m))
                                   contextmenu=holdMedia(m.id, "voice", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)) testId=`voice-swipe-${m.id}`
                                   view swipeIndicator=true position="absolute" right="calc(100% + 14px)" top=0 bottom=0
                                     display="flex" align-items="center" opacity=0 scale=0.4 aria-hidden=true
                                     transition="opacity -exact-spring(900, 60, 1), scale -exact-spring(900, 60, 1)"
                                     image "symbol:icon.arrowshape-turn-up-left" font-size="min(-exact-body, 28px)" color="-exact-secondary-label"
-                                  VoiceBubble(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, current=(voicePlaying == m.id and voiceRoom == openRoom),
-                                    playing=(voicePlaying == m.id and voiceRoom == openRoom and not voicePaused and voiceSrc != ""),
-                                    loading=(voicePlaying == m.id and voiceSrc == "" and not failed(voiceFile)), time=voiceTime, speed=voiceSpeed,
+                                  VoiceBubble(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, current=(voiceId == m.id and voiceRoom == openRoom),
+                                    playing=(voiceId == m.id and voiceRoom == openRoom and not voicePaused and voiceSrc != ""),
+                                    loading=(voiceId == m.id and voiceSrc == "" and not failed(voiceFile)), time=voiceTime, speed=voiceSpeed,
                                     dimmed=(m.state == "sending"), stacked=viewport.accessibilityTextSize, play=playVoice(m.id), speedUp=speedUp,
-                                    scrub=(scrubbing and scrubOn == m.id ? scrubAt : -1), scrubDown=scrubDown(m.id, `voice-${m.id}-wave`),
+                                    scrub=(scrubbing and scrubId == m.id ? scrubAt : -1), scrubDown=scrubDown(m.id, `voice-${m.id}-wave`),
                                     scrubTap=scrubLand(m.id, m.seconds), scrubDrag=scrubDrag(m.id, `voice-${m.id}-wave`), scrubDrop=scrubDrop(m.id, m.seconds),
                                     label=bubbleLabel(m.isOwn ? "You" : m.senderName, `Voice message, ${lengthText(m.seconds)}`, m.state),
                                     identifier=`voice-${m.id}`)
                                 // its transcript under it (transcribe-members.contract): the words heard while it is
                                 // made, then the text, kept across launches by its sound file's name.
-                                if transcribing == m.id and transcribeRoom == openRoom
+                                if transcribingId == m.id and transcribeRoom == openRoom
                                   text (heardSoFar != "" ? heardSoFar : "Transcribing…") font="-exact-footnote" color="-exact-secondary-label"
                                     max-width="100%" padding="2px 8px" testId=`transcribing-${m.id}`
                                 for t in transcripts.filter(x => x.key == m.audioKey and m.audioKey != "") key=t.key
@@ -2726,7 +2741,7 @@ component Multiplexer
                                 // takes no tap and a press inside a swipe keeps the touch.
                                 match (m.linkOnly and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(m.card, m.previewUrl, linkPreviews.items)) : none)
                                   case some(p)
-                                    view opacity=(held == m.id or (flying and flightId == m.presentationId) ? 0 : 1) max-width="100%"
+                                    view opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) max-width="100%"
                                       SwipeReply(reply=startReply(m.id, m.isOwn ? "You" : m.senderName, m.body), open=openLink(m.previewUrl),
                                         hold=hold(m.id, m.body, m.isOwn ? "You" : m.senderName, m.isOwn, m.endsRun),
                                         label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.linkSite}` : m.linkSite), m.state), identifier=`bubble-${m.id}`)
@@ -2737,7 +2752,7 @@ component Multiplexer
                                     // follows the finger and, with the transition, springs back when it lets go.
                                     box id=`bubble-${m.id}` testId=`bubble-${m.id}` tabindex=0 retainFocus=true user-select="none" max-width="100%"
                                       position="relative" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
-                                      opacity=(held == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id, m.isOwn ? "You" : m.senderName, m.body)
+                                      opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id, m.isOwn ? "You" : m.senderName, m.body)
                                       contextmenu=hold(m.id, m.body, m.isOwn ? "You" : m.senderName, m.isOwn, m.endsRun) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state)
                                       // the reply arrow, left of the bubble's middle: unseen at rest, it grows in as the
                                       // swipe nears the 64 points that answer. On release it leaves faster than the bubble
@@ -2916,11 +2931,11 @@ component Multiplexer
                             id=`focus-${m.id}` testId=`focus-${m.id}` opacity=(flying and flightId == m.presentationId ? 0 : 1)
                             animation=(entering and m.presentationId == lastKey ? "incoming 250ms cubic-bezier(.2,.8,.25,1) both" : "none")
                             if m.isAudio
-                              VoiceBubble(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, current=(voicePlaying == m.id and voiceRoom == openRoom),
-                                playing=(voicePlaying == m.id and voiceRoom == openRoom and not voicePaused and voiceSrc != ""),
-                                loading=(voicePlaying == m.id and voiceSrc == "" and not failed(voiceFile)), time=voiceTime, speed=voiceSpeed,
+                              VoiceBubble(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, current=(voiceId == m.id and voiceRoom == openRoom),
+                                playing=(voiceId == m.id and voiceRoom == openRoom and not voicePaused and voiceSrc != ""),
+                                loading=(voiceId == m.id and voiceSrc == "" and not failed(voiceFile)), time=voiceTime, speed=voiceSpeed,
                                 dimmed=(m.state == "sending"), stacked=viewport.accessibilityTextSize, play=playVoice(m.id), speedUp=speedUp,
-                                scrub=(scrubbing and scrubOn == m.id ? scrubAt : -1), scrubDown=scrubDown(m.id, `focused-voice-${m.id}-wave`),
+                                scrub=(scrubbing and scrubId == m.id ? scrubAt : -1), scrubDown=scrubDown(m.id, `focused-voice-${m.id}-wave`),
                                 scrubTap=scrubLand(m.id, m.seconds), scrubDrag=scrubDrag(m.id, `focused-voice-${m.id}-wave`), scrubDrop=scrubDrop(m.id, m.seconds),
                                 label=bubbleLabel(m.isOwn ? "You" : m.senderName, `Voice message, ${lengthText(m.seconds)}`, m.state),
                                 identifier=`focused-voice-${m.id}`)
@@ -3127,7 +3142,7 @@ component Multiplexer
                   // video's poster, a sticker) or a file.
                   if heldKind == "photo" or heldKind == "video" or heldKind == "sticker"
                     // the margin keeps the menu clear of the picture, which the host enlarges.
-                    view pointer-events="auto" contextTarget=`${heldKind}-${held}` contextMagnify=true width=(heldWidth * heldScale) height=(heldHeight * heldScale)
+                    view pointer-events="auto" contextTarget=`${heldKind}-${heldId}` contextMagnify=true width=(heldWidth * heldScale) height=(heldHeight * heldScale)
                       max-width="100%" border-radius=(heldKind == "sticker" ? 0 : 18) overflow="hidden" position="relative"
                       background-color=(heldKind == "sticker" ? "transparent" : (heldKind == "video" ? "media.backdrop" : "-exact-secondary-background"))
                       margin-bottom=14 testId="held-photo"
@@ -3145,7 +3160,7 @@ component Multiplexer
                             justify-content="center"
                             image "symbol:play-fill" font-size="min(-exact-title2, 24px)" color="media.ink" margin-left=3
                   else if heldKind == "file"
-                    column pointer-events="auto" contextTarget=`file-${held}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-file"
+                    column pointer-events="auto" contextTarget=`file-${heldId}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-file"
                       match heldMessage
                         case some(m)
                           FileBubble(appearance=appearance, name=m.fileName, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.fileName, m.state),
@@ -3154,7 +3169,7 @@ component Multiplexer
                         case none
                           view
                   else if heldKind == "voice"
-                    column pointer-events="auto" contextTarget=`voice-${held}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-voice"
+                    column pointer-events="auto" contextTarget=`voice-${heldId}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-voice"
                       match heldMessage
                         case some(m)
                           VoiceStill(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, speed=voiceSpeed, dimmed=false,
@@ -3163,12 +3178,12 @@ component Multiplexer
                         case none
                           view
                   else if heldBig
-                    column pointer-events="auto" contextTarget=`message-${held}` contextMagnify=true max-width=heldWidth testId="held-emoji"
+                    column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth testId="held-emoji"
                       BigEmoji(body=heldBody, dimmed=false, identifier="held-big-emoji",
                         label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), case none => bubbleLabel(heldName, heldBody, "") }))
                   else
                     // a bubble cut at the cap keeps round corners where it is cut.
-                    column pointer-events="auto" contextTarget=`message-${held}` contextMagnify=true max-width=heldWidth max-height=heldCap overflow="hidden"
+                    column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth max-height=heldCap overflow="hidden"
                       animation=menuLiftMotion
                       border-radius=(heldHeight > heldCap ? 20 : 0)
                       padding-bottom=6.65
