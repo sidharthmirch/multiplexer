@@ -1,6 +1,7 @@
 """Loopback fault proxy for SendQueueRecoveryTests and ChatMarksSaveTests. Prints its port on startup.
-A fault is an HTTP status, -1 (the connection closes), -2 (the server takes the request, its answer is lost)
-or -3 (no answer while the fault lasts, then the connection closes)."""
+A fault is an HTTP status, -1 (the connection closes), -2 (the server takes the request, its answer is lost),
+-3 (no answer while the fault lasts, then the connection closes) or -4 (the connection closes, and the
+server takes the request only at /fixture/land)."""
 from contextlib import suppress
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,7 @@ target = ""
 rejected = 0
 last_refusal = None
 first_recovery = None
+held = []
 
 
 class Proxy(BaseHTTPRequestHandler):
@@ -44,8 +46,11 @@ class Proxy(BaseHTTPRequestHandler):
         if self.path.startswith("/fixture/"):
             with lock:
                 command = self.path.removeprefix("/fixture/")
+                landing = held[:] if command == "land" else []
                 if command == "pass":
                     status = 0
+                elif command == "land":
+                    held.clear()
                 elif command != "stats":
                     kind, code = command.split("/")
                     status, target = int(code), kind
@@ -53,6 +58,8 @@ class Proxy(BaseHTTPRequestHandler):
                 answer = {"rejected": rejected}
                 if first_recovery is not None:
                     answer["recoveryMs"] = int(1000 * (first_recovery - last_refusal))
+            for request in landing:
+                self.forward(*request)
             self.fixture(answer)
             return
 
@@ -77,6 +84,9 @@ class Proxy(BaseHTTPRequestHandler):
                 sleep(0.1)
             if fault == -2:
                 self.forward(body)
+            if fault == -4:
+                with lock:
+                    held.append((body, self.command, self.path, self.headers))
             if fault < 0:
                 self.close_connection = True
                 return
@@ -92,12 +102,12 @@ class Proxy(BaseHTTPRequestHandler):
             data = json.dumps(login).encode()
         self.respond(response.status, data, response.getheaders())
 
-    def forward(self, body):
+    def forward(self, body, command=None, path=None, given=None):
         backend = HTTPConnection("127.0.0.1", 8008, timeout=65)
         try:
-            headers = {key: value for key, value in self.headers.items()
+            headers = {key: value for key, value in (given or self.headers).items()
                        if key.lower() not in {"host", "connection"}}
-            backend.request(self.command, self.path, body or None, headers)
+            backend.request(command or self.command, path or self.path, body or None, headers)
             response = backend.getresponse()
             return response, response.read()
         finally:

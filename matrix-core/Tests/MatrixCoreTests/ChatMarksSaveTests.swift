@@ -70,6 +70,60 @@ final class ChatMarksSaveTests: XCTestCase {
         XCTAssertEqual(hidden, rooms)
     }
 
+    /// a save with no answer can still reach the server, after what was saved since. tried again and saved,
+    /// with another device's archive in between.
+    func testASaveThatLandsAfterItsRetryKeepsWhatAnotherDeviceSaved() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await control("marks/-4")
+        let archive = Task { try await account.archive(roomId: rooms[0]) }
+        try await Task.sleep(for: .milliseconds(500))
+        try await save(account, ["archived": ["!elsewhere:mux.test": ["ts": 5]]])
+        try await control("pass")
+        try await archive.value
+        try await control("land")
+        try await expectArchived(account, ["!elsewhere:mux.test", rooms[0]])
+    }
+
+    func testASaveThatLandsLateDoesNotUndoALaterChange() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await control("marks/-4")
+        let archive = Task { try await account.archive(roomId: rooms[0]) }
+        try await Task.sleep(for: .milliseconds(500))
+        try await control("pass")
+        try await archive.value
+        try await account.unarchive(roomId: rooms[0])
+        try await control("land")
+        try await expectArchived(account, [])
+    }
+
+    func testAFailedSaveThatLandsLateKeepsWhatWasSavedSince() async throws {
+        let (account, rooms, _) = try await account(rooms: 2)
+        try await control("marks/-4")
+        await assertThrows { try await account.archive(roomId: rooms[0]) }
+        try await control("pass")
+        try await account.archive(roomId: rooms[1])
+        var both = try await saved(account).archived.mapValues { ["ts": $0] }
+        both["!elsewhere:mux.test"] = ["ts": 5]
+        try await save(account, ["archived": both])
+        try await Task.sleep(for: .seconds(5))
+        try await control("land")
+        try await expectArchived(account, ["!elsewhere:mux.test", rooms[1]])
+    }
+
+    /// nothing else was asked for here since: the archive counts, and so does another device's.
+    func testAFailedArchiveThatLandsLateIsKeptBesideAnotherDevices() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await control("marks/-4")
+        await assertThrows { try await account.archive(roomId: rooms[0]) }
+        try await control("pass")
+        try await save(account, ["archived": ["!elsewhere:mux.test": ["ts": 5]]])
+        try await Task.sleep(for: .seconds(5))
+        try await control("land")
+        try await expectArchived(account, ["!elsewhere:mux.test", rooms[0]])
+        let listed = try await archivedRooms(account)
+        XCTAssertEqual(listed, [rooms[0]])
+    }
+
     func testARefusalIsToldAtOnceAndWaitingArchivesDoNotEachWaitInFull() async throws {
         let (account, rooms, _) = try await account(rooms: 3)
         try await control("marks/403")
@@ -146,6 +200,17 @@ final class ChatMarksSaveTests: XCTestCase {
         }
         XCTFail("the new rooms did not sync")
         throw CancellationError()
+    }
+
+    /// the server's marks once a late save has landed and was put right.
+    private func expectArchived(_ account: MatrixAccount, _ rooms: Set<String>) async throws {
+        var archived = Set<String>()
+        for _ in 0..<20 {
+            archived = Set(try await saved(account).archived.keys)
+            if archived == rooms { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        XCTAssertEqual(archived, rooms)
     }
 
     private func archivedRooms(_ account: MatrixAccount) async throws -> Set<String> {

@@ -24,7 +24,9 @@ ${block('Bookmarks', 'struct SavedBookmark:').replace(/\n    \/\/\/ What the lis
 ${block('Bookmarks', 'final class BookmarkStates:')}
 ${block('ChatActions', 'final class ChatStates:')}
 ${block('ChatActions', 'struct MarksNotSaved:')}
+${block('ChatActions', 'func marksContent(')}
 ${block('ChatActions', 'func saveMarks(')}
+${block('ChatActions', 'final class LateSaves:')}
 ${block('ChatInfo', 'enum CustomNames {')}
 ${block('ChatInfo', 'final class ChatInfoStates:')}
 ${block('ChatNumbers', 'enum ChatNumbers {')}
@@ -124,6 +126,7 @@ ${block('Bookmarks', 'private func currentBookmarks()')}
 ${block('Bookmarks', 'public func removeBookmark(')}
 ${block('Bookmarks', 'private func changeBookmarks(')}
 ${block('ChatActions', 'private func changeMarks(')}
+${block('ChatActions', 'private func watchLateSaves()')}
 ${block('ChatActions', 'func chatMarks()')}
 ${block('ChatActions', 'public func unmute(')}
 ${block('ChatActions', 'private func expecting(')}

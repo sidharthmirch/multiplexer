@@ -270,6 +270,7 @@ extension MatrixAccount {
     /// server has it, also when another device already made the change and the store does not have it yet.
     /// A save that fails for now is tried again until `patience` is over, each time from the
     /// server's marks as they are then: another device's stay, and a save whose answer was lost is found.
+    /// One that lands late, over what was saved since, is put right (`watchLateSaves`).
     private func changeMarks(patience: TimeInterval = ChatStates.savePatience,
                              _ change: @escaping @Sendable (inout ChatMarks) -> Void) async throws {
         try await chats.serially(\.savingMarks) {
@@ -278,29 +279,53 @@ extension MatrixAccount {
             while true {
                 // the rooms first: nothing slow comes between the read and the write.
                 let rooms = try await self.rooms()
-                let content = try await self.accountDataForChange(ChatMarks.type)
+                let found = try await self.accountDataForChange(ChatMarks.type)
+                let content = try self.chats.lateSaves.puttingRight(found)
                 let before = ChatMarks(json: content)
                 var marks = before
                 change(&marks)
                 marks.dropReturned(rooms)
-                if marks != before {
+                if marks != ChatMarks(json: found) {
                     if let failure, Date() >= deadline {
                         if patience > 0 { self.chats.gaveUp() }
                         throw failure
                     }
+                    let next = try marksContent(marks, on: content, from: before)
                     do {
-                        try await saveMarks(marks, on: content, from: before, session: self.savedSession())
+                        try await saveMarks(next, session: self.savedSession())
+                        self.chats.lateSaves.saved(next)
                     } catch let error as MarksNotSaved where error.isForNow {
                         failure = error
+                        if error.mayLand {
+                            self.chats.lateSaves.unanswered(next, on: content)
+                            self.watchLateSaves()
+                        }
                         let left = max(0, deadline.timeIntervalSinceNow)
                         try await Task.sleep(for: .seconds(min(left, max(wait, error.retryAfter))))
                         wait = min(wait * 2, 4)
                         continue
                     }
                 }
+                self.chats.lateSaves.settled(found)
                 self.chats.wrote(marks)
                 self.notify(.rooms)
                 return
+            }
+        }
+    }
+
+    /// Reads the marks every few seconds while a save that got no answer can still land, and puts right what
+    /// it replaced. The reads are also how it knows what another device saved before that.
+    private func watchLateSaves() {
+        guard chats.lateSaves.startWatching() else { return }
+        Task { [weak self, chats] in
+            while chats.lateSaves.keepWatching() {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self else { break }
+                try? await chats.serially(\.savingMarks) {
+                    _ = try chats.lateSaves.puttingRight(try await self.accountDataForChange(ChatMarks.type))
+                }
+                if chats.lateSaves.hasLanded { try? await self.changeMarks(patience: 0) { _ in } }
             }
         }
     }
@@ -424,26 +449,122 @@ struct MarksNotSaved: Error {
 
     /// Whether a later try can work. An expired token (401) is refreshed as the marks are read again.
     var isForNow: Bool { status.map { $0 >= 500 || $0 == 429 || $0 == 401 } ?? true }
+    /// Whether the server can still take it: no answer came, or a proxy's, which can give up before the server.
+    var mayLand: Bool { status.map { $0 > 500 } ?? true }
+}
+
+/// The event's content with `marks`, and a name of its own for this save: `LateSaves` knows it again by that.
+func marksContent(_ marks: ChatMarks, on content: String?, from before: ChatMarks) throws -> String {
+    var next = try LateSaves.object(applyingChange(from: LateSaves.object(before.json()), to: LateSaves.object(marks.json()),
+                                                   on: LateSaves.object(content)))
+    next[LateSaves.key] = UUID().uuidString
+    return try LateSaves.json(next)
 }
 
 /// Writes the marks once. Not `saveAccountData`: the sdk repeats a failing request for minutes
 /// (`NOTES.md`) and cannot be stopped, so an old copy could replace what another device saved since.
-func saveMarks(_ marks: ChatMarks, on content: String?, from before: ChatMarks, session: SavedSession) async throws {
-    func object(_ json: String) throws -> Any { try JSONSerialization.jsonObject(with: Data(json.utf8)) }
-    let next = try applyingChange(from: object(before.json()), to: object(marks.json()), on: object(content ?? "{}")) ?? [String: Any]()
+func saveMarks(_ content: String, session: SavedSession) async throws {
     guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
     var request = URLRequest(url: base.appendingPathComponent("_matrix/client/v3/user").appendingPathComponent(session.userId)
         .appendingPathComponent("account_data").appendingPathComponent(ChatMarks.type), timeoutInterval: 10)
     request.httpMethod = "PUT"
     request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.httpBody = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
+    request.httpBody = Data(content.utf8)
     guard let (data, response) = try? await URLSession.shared.data(for: request) else { throw MarksNotSaved(status: nil) }
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     // a page that is not the server's (a Wi-Fi's login page) saved nothing.
     guard status == 200, answer != nil else {
         throw MarksNotSaved(status: status, retryAfter: ((answer?["retry_after_ms"] as? NSNumber)?.doubleValue ?? 0) / 1000)
+    }
+}
+
+/// Saves of the marks that got no answer. One can still land, and it holds all the marks as they were when it
+/// was sent, so it replaces what this device or another saved since.
+final class LateSaves: @unchecked Sendable {
+    /// The content's key that names the save it came from; every version keeps the keys it does not know.
+    static let key = "save"
+    /// How long a save can still land.
+    private static let patience: TimeInterval = 60
+    private struct Save {
+        let id: String, content: String, base: String?
+        let until = Date().addingTimeInterval(LateSaves.patience)
+        /// This device saved a change since: what this save asked for no longer counts.
+        var isOld = false
+    }
+
+    private let lock = NSLock()
+    private var saves: [Save] = []
+    /// The marks as this device last read or saved them, without what a late save replaced.
+    private var known: String?
+    private var landed = false
+    private var watching = false
+
+    static func object(_ json: String?) throws -> [String: Any] { try object(JSONSerialization.jsonObject(with: Data((json ?? "{}").utf8))) }
+    static func object(_ value: Any?) throws -> [String: Any] {
+        guard let object = (value ?? [String: Any]()) as? [String: Any] else { throw CocoaError(.propertyListReadCorrupt) }
+        return object
+    }
+    /// The content with each kind of mark, an empty one too, so that two contents' marks are put together.
+    private static func whole(_ json: String?) throws -> [String: Any] {
+        try object(json).merging(["archived": [String: Any](), "hidden": [String: Any](), "cleared": [String: Any]()]) { kept, _ in kept }
+    }
+    static func json(_ object: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+    }
+    private static func id(_ content: String?) -> String? { (try? object(content))?[key] as? String }
+
+    /// The marks a change starts from: `found` on the server or, when a late save landed there, those it
+    /// replaced with what it asked for and what came on top of it.
+    func puttingRight(_ found: String?) throws -> String? {
+        try lock.withLock {
+            saves.removeAll { $0.until < Date() }
+            let id = Self.id(found)
+            let late = saves.first { $0.id == id }
+            landed = late != nil
+            guard let late else { known = found; return found }
+            var kept: Any? = try Self.whole(known)
+            if !late.isOld { kept = try applyingChange(from: Self.whole(late.base), to: Self.whole(late.content), on: kept) }
+            kept = try applyingChange(from: Self.whole(late.content), to: Self.whole(found), on: kept)
+            known = try Self.json(Self.object(kept))
+            return known
+        }
+    }
+
+    func unanswered(_ content: String, on base: String?) {
+        lock.withLock { if let id = Self.id(content) { saves.append(Save(id: id, content: content, base: base)) } }
+    }
+
+    func saved(_ content: String) {
+        lock.withLock {
+            known = content
+            for i in saves.indices { saves[i].isOld = true }
+        }
+    }
+
+    /// The save that `found` came from has landed, and the marks are right again.
+    func settled(_ found: String?) {
+        lock.withLock {
+            let id = Self.id(found)
+            saves.removeAll { $0.id == id }
+            landed = false
+        }
+    }
+
+    var hasLanded: Bool { lock.withLock { landed } }
+    func startWatching() -> Bool {
+        lock.withLock {
+            defer { watching = true }
+            return !watching
+        }
+    }
+    /// Whether a save can still land; when none can, the next one with no answer starts the watch again.
+    func keepWatching() -> Bool {
+        lock.withLock {
+            watching = saves.contains { $0.until > Date() }
+            return watching
+        }
     }
 }
 
@@ -461,6 +582,7 @@ final class ChatStates: @unchecked Sendable {
     private var changing: Task<Void, Error>?
     /// The change of marks under way. Its own, so a mute the server does not answer holds up no archive.
     fileprivate var savingMarks: Task<Void, Error>?
+    fileprivate let lateSaves = LateSaves()
     /// How long a change of the marks is tried again before it fails.
     static let savePatience: TimeInterval = 15
     private var gaveUpAt: Date?
