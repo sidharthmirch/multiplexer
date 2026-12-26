@@ -242,3 +242,21 @@ test('photos that Send Via could not send are kept as well', async () => {
   await app.save();
   expect(names((await launch(on)).composer())).toEqual(['1-2.jpg']);
 });
+
+test('kept photos sent again are kept with their caption until the queue has them', async () => {
+  for (const restarted of [false, true]) {
+    const on = phone();
+    let app = await returned(on);
+    if (restarted) app = await launch(on);
+    app.act('post');
+    app.pass(10);
+    app.act('keepDraftNow');
+    await app.save();
+    expect(app.composer()).toMatchObject({ text: '', attachments: [] });
+    // the app ends before the queue answers.
+    const next = await launch(on);
+    next.pass(1100);
+    expect([next.composer().text, names(next.composer())]).toEqual(['Our trip', ['1-1.jpg', '1-2.jpg']]);
+    expect(on.copies()).toBe(2);
+  }
+});

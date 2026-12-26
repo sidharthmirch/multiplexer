@@ -494,6 +494,8 @@ component Multiplexer
   // the composers whose photos and files came back from a send that failed: their files are kept with `unsent`
   // (loadDraft reads them) until they are sent or taken out. Their text is the chat's kept draft.
   state returned: Composer[] = []
+  // one of them being sent again: on disk among `unsent` until the queue has all of it.
+  state resending: Composer[] = []
   // whose kept ones were read into `unsent`: nothing is written over them before that.
   state unsentOwner = ""
   // the chat list is scrolled from its top: its header softens the chats under it (InboxHeader, R05).
@@ -1102,6 +1104,7 @@ component Multiplexer
     cancelEdit()
     edits = []
     returned = []
+    resending = []
     unsentChanged = false
     sendViaVisit = ""
     sendViaRoom = ""
@@ -1223,6 +1226,7 @@ component Multiplexer
           mediaReplyName = composer.replyName
           mediaReplyBody = composer.replyBody
           mediaAttachments = composer.attachments
+          resending = returned.map(r => r.room).includes(openRoom) ? [composer] : []
           catchingUp = ""
           // The composer below saves its cleared state. A later upload must not erase a newer draft.
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, true)
@@ -1781,8 +1785,9 @@ component Multiplexer
     if match sentMedia { case some(r) => r.ok, case none => false }
       observe("message.media.queued")
       // kept files that went are deleted now that the queue has them.
-      if mediaAttachments.filter(a => a.file.path.startsWith("app:/data/unsent/")).length > 0
+      if resending.length > 0
         unsentChanged = true
+        resending = []
       mediaRoom = ""
       mediaAttachments = []
     if mediaVisit != "" and mediaVisit == roomVisit
@@ -1810,6 +1815,7 @@ component Multiplexer
         unsent = unsent.concat([Composer(source, text=mediaText, replyTo=(whole ? mediaReply : ""), replyName=(whole ? mediaReplyName : ""), replyBody=(whole ? mediaReplyBody : ""), attachments=mediaAttachments.slice(queued))])
         unsentChanged = true
         sendViaProblem = "What didn’t go comes back to the message field once your new draft is sent or cleared."
+      resending = []
       mediaRoom = ""
       mediaAttachments = []
       haptic("error")
@@ -1820,7 +1826,7 @@ component Multiplexer
     returned = keptUnsent.returned.filter(k => not returned.map(r => r.room).includes(k.room)).concat(returned)
     unsentOwner = session.userId
   action saveUnsentNow
-    send savedUnsent = saveUnsent(session.userId, unsent, edits, returnedNow, match savedUnsent { case some(r) => r.copies, case none => [] }, mediaAttachments.concat(sendViaAttachments))
+    send savedUnsent = saveUnsent(session.userId, resending.concat(unsent), edits, returnedNow, match savedUnsent { case some(r) => r.copies, case none => [] }, mediaAttachments.concat(sendViaAttachments))
     unsentChanged = false
   action keepReturnedNow
     returned = returnedNow
