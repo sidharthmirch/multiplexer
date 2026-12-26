@@ -1031,6 +1031,7 @@ component Multiplexer
     mediaReplyName = ""
     mediaReplyBody = ""
     mediaAttachments = []
+    flightDraft = ""
     unsent = []
     unsentChanged = false
     sendViaVisit = ""
@@ -1229,7 +1230,8 @@ component Multiplexer
       unsaved = flightRoom
   action restoreSendDraft
     let draft = composerOf(composers, flightRoom, savedDraft)
-    if not flightVoice and draft.text == ""
+    // Sign Out forgets the text, so a late failure cannot hand it to the next account.
+    if not flightVoice and flightDraft != "" and draft.text == ""
       composers = withComposer(composers, Composer(draft, text=flightDraft, replyTo=flightReply))
       unsaved = flightRoom
   // a press on the field's glass (around the text, or held): the keyboard comes up, as a tap on the

@@ -35,6 +35,16 @@ function launch(kept: Draft[] = [], room = '!a', text = '') {
   return { ...app, world, composer, write, disk };
 }
 
+// a text on its way: Send's flight has begun.
+function sentText(text: string) {
+  const app = launch();
+  app.act('editDraft', text);
+  app.set({ flightRoom: '!a', flightDraft: text, flightReply: '', flightVoice: false, beginSendFlight: () => {}, time: {}, viewport: {}, shown: 1, flightSerial: 1, frame: () => ({}) });
+  app.act('post');
+  expect(app.sends.at(-1)?.mutation).toBe('sent');
+  return app;
+}
+
 test('photos and a caption that did not go wait under a new draft, on disk, and come back once it is cleared', () => {
   for (const result of [undefined, { ok: false, queued: 1 }]) {
     const app = launch();
@@ -104,6 +114,16 @@ test('a late photo failure saves its caption without taking the other chat’s d
   expect(app.sends.filter(s => s.source === 'saveDraft').map(s => s.args)).toEqual([
     ['!a', '', ''], ['!a', 'Caption', ''], ['!b', 'Just typed more', ''],
   ]);
+});
+
+test('a text still going at sign-out never reaches the next account', () => {
+  const app = sentText('Private');
+  app.act('handOffSend');
+  app.act('signOut');
+  app.fail('sent');
+  app.pass(10);
+  expect((app.world.composers as Draft[]).map(c => c.text).join()).toBe('');
+  expect([app.read('unsaved'), app.read('unsent')]).toEqual(['', []]);
 });
 
 test('two failed sends come back one at a time, oldest first, each to its own chat', () => {
