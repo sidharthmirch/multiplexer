@@ -1132,9 +1132,32 @@ extension RoomSummary {
         // join); then there is no preview.
         lastTimestamp = timestamp
         guard let preview = preview(content) else { return }
-        lastMessage = preview
-        lastSenderName = displayName(sender, profile)
-        lastIsOwn = isOwn
+        // the latest event already carries the sender's profile: its picture costs no request.
+        var picture = ""
+        if case .ready(_, _, let avatarUrl?, _, _) = profile { picture = avatarUrl }
+        showLast(message: preview, kind: previewKind(for: content), senderName: displayName(sender, profile),
+                 senderPicture: picture, isOwn: isOwn)
+    }
+}
+
+/// What a newest message is, for the icon before its line (`RoomSummary.lastKind`): "" for text and
+/// for an event that shows no kind. It follows `preview(_:)`.
+func previewKind(for content: TimelineItemContent) -> String {
+    guard case .msgLike(let like) = content else { return "" }
+    switch like.kind {
+    case .message(let message): return previewKind(for: message.msgType)
+    case .sticker: return "sticker"
+    case .poll, .liveLocation, .redacted, .unableToDecrypt, .other: return ""
+    }
+}
+
+func previewKind(for type: MessageType) -> String {
+    switch type {
+    case .image, .gallery: return "photo"
+    case .video: return "video"
+    case .audio(let content): return content.voice == nil ? "audio" : "voice"
+    case .file: return "file"
+    default: return ""
     }
 }
 
