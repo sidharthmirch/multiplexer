@@ -181,7 +181,7 @@ final class OlderMessagesTests: XCTestCase {
         return (live, pages)
     }
 
-    private func shown(_ live: LiveTimeline) -> [Int] { live.shown(limit: 20).compactMap { Int($0.id) } }
+    private func shown(_ live: LiveTimeline) -> [Int] { live.shown(limit: 20).compactMap { Int($0.body) } }
 }
 
 private enum PageError: Error { case offline }
