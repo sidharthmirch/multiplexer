@@ -1335,7 +1335,6 @@ component Multiplexer
       send keptDraft = saveDraft(room, held ? "" : current.text, held or current.text == "" ? "" : current.replyTo)
       unsentChanged = true
   action textQueued
-    sentText()
     match first(sendingText)
       case some(d)
         let current = composerOf(composers, d.room, savedDraft)
@@ -1343,6 +1342,7 @@ component Multiplexer
         sendingText = []
       case none
         sendingText = []
+    sentText()
   action restoreSendDraft
     // A voice send can already own the animation. Restore from the text request itself.
     match first(sendingText)
