@@ -1324,12 +1324,12 @@ component Multiplexer
     let fits = draft.text == "" and draft.attachments.length == 0 and (draft.replyTo == "" or draft.replyTo == d.replyTo)
     // the field may hold the text still, as its flight had not begun.
     let waits = not fits and (d.attachments.length > 0 or draft.text != d.text)
+    unsentChanged = true
     if fits
       putBack(d)
     else if waits
       send keptDraft = saveDraft(d.room, draft.text, draft.replyTo)
       unsent = unsent.concat([d])
-      unsentChanged = true
     if tell or waits
       sendViaProblem = fits ? "What didn’t go is back in the message field. Check it before trying again." : "What didn’t go comes back to the message field once your new draft is sent or cleared."
       haptic("error")

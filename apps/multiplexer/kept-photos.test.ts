@@ -336,6 +336,27 @@ test('a refused text under immediate typing comes back once after restart', asyn
   expect(next.read('unsent')).toEqual([]);
 });
 
+test('a text refused before it left the field does not return beside what the person made of it', async () => {
+  const on = phone();
+  const app = await launch(on);
+  app.set({ flightRoom: '!a', flightDraft: 'First', flightReply: '', flightVoice: false, flightPhase: 1,
+    beginSendFlight: () => {}, viewport: {}, frame: () => ({}), shown: 1, flightSerial: 1 });
+  app.act('editDraft', 'First');
+  app.act('post');
+  app.pass(10);
+  await app.save();
+  app.fail('sent');
+  app.pass(10);
+  expect(app.composer().text).toBe('First');
+  app.act('editDraft', 'First, corrected');
+  app.act('keepDraftNow');
+  app.pass(10);
+  await app.save();
+  const next = await launch(on);
+  expect(next.composer().text).toBe('First, corrected');
+  expect(next.read('unsent')).toEqual([]);
+});
+
 test('two accepted texts leave neither draft, including acceptance before animation handoff', async () => {
   const on = phone();
   const app = await launch(on);
