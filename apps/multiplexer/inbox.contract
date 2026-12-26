@@ -21,6 +21,11 @@ shape Room
   lastIsOwn: bool
   // an own newest message's receipt: "sent", "seen", or "" (not own, or unknown: the preview says "You:").
   lastStatus: string
+  // what the newest message is, for a small icon before its line: "photo", "video", "voice", "audio",
+  // "file", "location", "sticker", "poll", or "" (text).
+  lastKind: string
+  // a group's other sender's picture (a downloaded file), or "": a direct chat or an own message has none.
+  lastSenderAvatar: string
   lastTime: number
   avatar: string
   initials: string
