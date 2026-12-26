@@ -88,6 +88,19 @@ test('an unrelated refresh cannot revive a label write superseded by another dev
   expect(sent()).toEqual([['friends', true], ['work', true], ['friends', true]]);
 });
 
+test('a later refresh cannot revive a label write that an earlier one settled', () => {
+  const { app, list, tap, sent } = picked([]);
+  tap('friends');
+  app.set({});
+  list.pending = false; // another device took the label off before this read.
+  app.set({});
+  app.pass(10);
+  list.pending = true; // a new message reads the list again.
+  app.set({});
+  tap('friends');
+  expect(sent()).toEqual([['friends', true], ['friends', true]]);
+});
+
 test('once the list has landed, it decides what a tap does', () => {
   const { list, tap, sent } = picked([]);
   tap('friends');

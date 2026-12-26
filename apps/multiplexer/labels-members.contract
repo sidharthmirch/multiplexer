@@ -36,6 +36,11 @@ members Multiplexer
     nav = back(nav)
     toTop()
     haptic("selection")
+  // a fresh list decides from here on: a later refresh must not bring these back.
+  task labelsSettled when labelWritten.length > 0 and not pending(labelList) and not failed(labelList)
+    after(1, forgetLabelWrites)
+  action forgetLabelWrites
+    labelWritten = []
   action retryLabels
     refresh labelList
   action newLabel(v: string)
