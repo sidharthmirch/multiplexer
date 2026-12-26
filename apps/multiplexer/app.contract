@@ -1238,6 +1238,12 @@ component Multiplexer
         unsaved = flightRoom
       else
         send keptCaption = saveDraft(flightRoom, flightDraft, flightReply)
+    else if not flightVoice and flightDraft != "" and draft.text != flightDraft
+      unsent = unsent.concat([Composer(draft, text=flightDraft, replyTo=flightReply, replyName="", replyBody="", attachments=[])])
+      unsentChanged = true
+      sendViaProblem = "What didn’t go comes back to the message field once your new draft is sent or cleared."
+      haptic("error")
+      showModal("send-via-refused")
   // a press on the field's glass (around the text, or held): the keyboard comes up, as a tap on the
   // text does. The press also makes the glass interactive (it swells and follows the finger).
   action pressField

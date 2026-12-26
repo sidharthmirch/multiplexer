@@ -131,6 +131,17 @@ test('a late text failure saves its text without taking the other chat’s draft
   ]);
 });
 
+test('a text that did not go waits under a newer draft, on disk, and says so', () => {
+  const app = sentText('Going');
+  app.act('handOffSend');
+  app.act('editDraft', 'Newer');
+  app.fail('sent');
+  app.pass(10);
+  expect(app.composer().text).toBe('Newer');
+  expect(app.disk()).toEqual([{ ...blank('!a'), text: 'Going' }]);
+  expect(app.calls.filter(c => c[0] === 'showModal')).toEqual([['showModal', 'send-via-refused']]);
+});
+
 test('a text still going at sign-out never reaches the next account', () => {
   const app = sentText('Private');
   app.act('handOffSend');
