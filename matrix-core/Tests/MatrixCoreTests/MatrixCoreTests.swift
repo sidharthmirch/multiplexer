@@ -124,8 +124,8 @@ final class MatrixCoreTests: XCTestCase {
         XCTAssertNotNil(b)
         XCTAssertNotEqual(a, b)
         let messages = try await account.messages(roomId: roomId, limit: 20)
-        XCTAssertEqual(messages.first { $0.id == a }?.body, text)
-        XCTAssertEqual(messages.first { $0.id == b }?.body, text)
+        XCTAssertEqual(messages.first { $0.presentationId == a }?.body, text)
+        XCTAssertEqual(messages.first { $0.presentationId == b }?.body, text)
         try await account.signOut()
     }
 
@@ -139,13 +139,14 @@ final class MatrixCoreTests: XCTestCase {
         let roomId = try await testRoom(account, rooms)
         _ = try await account.messages(roomId: roomId, limit: 20)
 
-        // a message shows at once, then as sent, under the same id.
+        // a message shows at once, then as sent, by its event.
         let text = "Send state \(UUID().uuidString)"
         let echoId = try await account.send(roomId: roomId, text: text)
         let queued = try await mine(account, roomId, text, within: 5)
         let sent = try await mine(account, roomId, text, within: 15) { $0.sendState == .sent }
-        XCTAssertEqual(sent.id, queued.id, "the message changed its id when it was sent")
-        XCTAssertEqual(echoId, sent.id)
+        XCTAssertEqual(sent.id, sent.eventId)
+        XCTAssertEqual(sent.presentationId, queued.presentationId, "the message lost its identity when it was sent")
+        XCTAssertEqual(echoId, sent.presentationId)
 
         // a message over the spec's 65,536-byte event limit is refused, and shows as failed.
         let tooLarge = String(repeating: "x", count: 70_000)
@@ -702,8 +703,8 @@ final class MatrixCoreTests: XCTestCase {
             thumbnail: .init(file: small, mimetype: "image/jpeg", size: try size(small), width: 200, height: 300)), caption: caption)
         let queued = try await message(sender, roomId, within: 5) { $0.isOwn && $0.body == caption && $0.image != nil }
         print("the photo showed in the sender's chat after \(String(format: "%.2f", Date().timeIntervalSince(queuedAt))) s, \(queued.sendState)")
-        XCTAssertEqual(echo, queued.id, "sendAttachment names another message")
-        let sent = try await message(sender, roomId, within: 30) { $0.id == queued.id && $0.sendState == .sent }
+        XCTAssertEqual(echo, queued.presentationId, "sendAttachment names another message")
+        let sent = try await message(sender, roomId, within: 30) { $0.presentationId == queued.presentationId && $0.sendState == .sent }
         XCTAssertNil(sent.uploadProgress)
         // the other person gets it at its size, with its caption; its thumbnail is the sender's.
         let seen = try await message(reader, roomId, within: 30) { $0.body == caption && $0.image != nil }

@@ -143,7 +143,7 @@ test('a pending text or voice note breaks the read run until the reader catches 
 
 test('pending voice and nested text replies count once through both native echoes', async () => {
   const root = nativeMessage('root');
-  const note = voice('voice-2', 'root');
+  const note = voice('voice-2', root.event);
   const pending = project(await load([root]), [note]);
   expect(pending.messages).toMatchObject([
     { replyRoot: '$root', replyCount: 1, endsRun: true },
@@ -195,4 +195,30 @@ test('the loaded original supplies an unresolved preview while the server loads 
   expect((await load([{ ...parent, isDeleted: true }, reply])).messages[1]).toMatchObject({
     hasReply: false, replyBody: '', replyName: '',
   });
+});
+
+test('a sent message is named by its event, also from a copy saved with its row number', async () => {
+  const thread = await load([{ ...nativeMessage('a'), id: '12' }, { ...nativeMessage(''), id: 'send-1', presentationId: 'send-1', event: '', state: 'sending' }]) as Result<'loadMessages'>;
+  expect(thread.messages.map(m => m.id)).toEqual(['$a', 'send-1']);
+  expect(thread.messages.map(m => m.presentationId)).toEqual(['$a', 'send-1']);
+});
+
+// the view's own expression for a function or derive, as JavaScript.
+const view = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+const expression = (name: string) => new RegExp(`^ *(?:fn|derive) ${name}\\b(?:\\(.*?\\): \\S+)? = (.+)`, 'm').exec(view)![1]!
+  .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot /g, '!')
+  .replace(/match (.+?) \{ case some\(m\) => (.+), case none => (.+) \}/g, '(m => m ? $2 : $3)($1)');
+
+test('a menu held open on a message stays on it as it is sent', () => {
+  const menu = (held: string, message: object) => new Function('thread', 'held', 'heldOwn', 'within', 'shown', `
+    const first = list => list[0], isMessage = (m, id) => ${expression('isMessage')};
+    const heldMessage = ${expression('heldMessage')};
+    return { message: heldMessage?.id, forward: ${expression('heldCanForward')}, delete: ${expression('heldCanDelete')} };
+  `)({ messages: [{ ...project(empty, [send('send-9')]).messages[0], id: '$other', event: '$other' }, message] }, held, true, () => true, 0);
+  const pending = project(empty, [send('send-1')]).messages[0]!;
+  expect(menu('send-1', pending)).toEqual({ message: 'send-1', forward: false, delete: true });
+  expect(menu('send-1', { ...pending, id: '$event', event: '$event', state: 'sent' })).toEqual({ message: '$event', forward: true, delete: true });
+  // Delete sends the held id, which MatrixCore takes for the same message (MessageIdentityTests).
+  expect(view).toMatch(/action askDeleteMessage\n    deleting = held\n/);
+  expect(view).toMatch(/send deletedMessage = deleteMessage\(openRoom, deleting\)/);
 });
