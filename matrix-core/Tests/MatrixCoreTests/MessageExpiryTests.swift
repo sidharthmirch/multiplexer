@@ -48,6 +48,32 @@ final class MessageExpiryTests: XCTestCase {
         XCTAssertEqual(cleared?.timer, 0)
     }
 
+    /// A bridge can keep its timers under a state key of its own, beside an unusable event at the empty one, in
+    /// a chat of any size or kind.
+    func testABridgesOwnStateKeyIsRead() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let user = env["MATRIX_TEST_USER"], let password = env["MATRIX_TEST_PASSWORD"], !password.isEmpty else {
+            throw XCTSkip("MATRIX_TEST_USER and MATRIX_TEST_PASSWORD are not set")
+        }
+        let account = try await signIn(env["MATRIX_TEST_HOMESERVER"] ?? "matrix.org", user, password)
+        let name = "Multiplexer bridged expiry test"
+        let existing = try await account.rooms(timeout: 120).first { $0.name == name }?.id
+        let roomId: String
+        if let existing { roomId = existing } else { roomId = try await account.createRoom(name: name) }
+        let session = try account.savedSession(), day = 86_400_000
+
+        _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryFeatures], [:], session: session)
+        _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryFeatures, "example-bridge"],
+                          ["disappearing_timer": ["types": ["after_send"], "timers": [day]]], session: session)
+        _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryTimer], [:], session: session)
+        let off = try await account.messageExpiry(roomId: roomId)
+        XCTAssertEqual(off, MessageExpiry(timer: 0, choices: [day]))
+        try await account.setMessageExpiry(roomId: roomId, timer: day)
+        let set = try await account.messageExpiry(roomId: roomId)
+        XCTAssertEqual(set?.timer, day)
+        try await account.setMessageExpiry(roomId: roomId, timer: 0)
+    }
+
     // MARK: helpers
 
     private func signIn(_ homeserver: String, _ user: String, _ password: String) async throws -> MatrixAccount {

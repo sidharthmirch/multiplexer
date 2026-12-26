@@ -15,14 +15,10 @@ public struct MessageExpiry: Equatable, Sendable {
     /// The timers the network takes, in milliseconds, shortest first.
     public var choices: [Int]
 
-    /// The first usable timer offer in a full room state response. Bridges can use their ID
-    /// as the feature event's state key.
-    static func offeredChoices(in state: Data) throws -> [Int]? {
-        guard let events = try JSONSerialization.jsonObject(with: state) as? [[String: Any]] else { return nil }
-        for event in events where event["type"] as? String == featuresEventType {
-            if let content = event["content"] as? [String: Any], let timers = choices(from: content) { return timers }
-        }
-        return nil
+    /// The first usable timer offer among a room's state events. A bridge can keep it under a state key of its own.
+    static func offeredChoices(in events: [[String: Any]]) -> [Int]? {
+        events.lazy.filter { $0["type"] as? String == featuresEventType }
+            .compactMap { ($0["content"] as? [String: Any]).flatMap(choices(from:)) }.first
     }
 
     static func choices(from content: [String: Any]) -> [Int]? {
@@ -47,21 +43,11 @@ extension MatrixAccount {
     /// The chat's message expiry; nil when its network has none (a plain Matrix chat, or a
     /// network the bridge gives no timers).
     public func messageExpiry(roomId: String) async throws -> MessageExpiry? {
-        let session = try client.session()
-        let kind = roomKinds.kind(roomId)
-        let choices: [Int]?
-        if kind == .direct || kind == .group {
-            guard let state = try await roomState(roomId: roomId, session: session) else { return nil }
-            choices = try MessageExpiry.offeredChoices(in: state)
-        } else {
-            // Avoid downloading every membership event in a large unbridged room.
-            guard let data = try await roomState(roomId: roomId, type: Self.expiryFeatures, session: session),
-                  let content = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-            choices = MessageExpiry.choices(from: content)
-        }
-        guard let choices else { return nil }
-        let timerState = try await roomState(roomId: roomId, type: Self.expiryTimer, session: session)
-        let current = try timerState.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        // only these two types: a large group's whole state holds every member.
+        let events = await BridgeInfoServer(session: try savedSession()).state([roomId], types: [Self.expiryFeatures, Self.expiryTimer])
+        guard let events = events?[roomId] else { throw URLError(.badServerResponse) }
+        guard let choices = MessageExpiry.offeredChoices(in: events) else { return nil }
+        let current = events.first { $0["type"] as? String == Self.expiryTimer && $0["state_key"] as? String == "" }?["content"] as? [String: Any]
         let timer = current?["type"] as? String == "after_send" ? ((current?["timer"] as? NSNumber)?.intValue ?? 0) : 0
         return MessageExpiry(timer: timer, choices: choices)
     }
@@ -76,22 +62,6 @@ extension MatrixAccount {
         }
         let content = timer == 0 ? "{}" : "{\"type\":\"after_send\",\"timer\":\(timer)}"
         _ = try await room(roomId, timeout: timeout).sendStateEventRaw(eventType: Self.expiryTimer, stateKey: "", content: content)
-    }
-}
-
-/// Full room state, or one event's content at the empty state key when a type is given.
-private func roomState(roomId: String, type: String? = nil, session: Session) async throws -> Data? {
-    guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
-    var url = base.appendingPathComponent("_matrix/client/v3/rooms").appendingPathComponent(roomId)
-        .appendingPathComponent("state")
-    if let type { url.appendPathComponent(type) }
-    var request = URLRequest(url: url, timeoutInterval: 10)
-    request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-    let (data, response) = try await URLSession.shared.data(for: request)
-    switch (response as? HTTPURLResponse)?.statusCode {
-    case 200: return data
-    case 404: return nil
-    default: throw URLError(.badServerResponse)
     }
 }
 #endif
