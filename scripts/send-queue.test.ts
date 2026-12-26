@@ -49,7 +49,7 @@ final class Timeline {
 }
 final class Items {
     func replyEventId(_ id: String?) -> String? { id }
-    func enqueue(_ kind: Kind, presentationId: String, send: () async throws -> Void) async throws -> String? { try await send(); return "id" }
+    func enqueue(_ kind: Kind, body: String, presentationId: String, send: () async throws -> Void) async throws -> String? { try await send(); return "id" }
 }
 enum MatrixCoreError: Error { case noMessage(String) }
 struct LiveTimeline { let timeline: Timeline, items = Items() }

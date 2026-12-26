@@ -123,7 +123,7 @@ extension MatrixAccount {
         let content = try contentWithoutRelationFromMessage(message: message)
         let target = try await sendingTimeline(targetRoomId, timeout: timeout)
         if let kind = TimelineItems.echoKind(message.msgType) {
-            _ = try await target.items.enqueue(kind, presentationId: "") {
+            _ = try await target.items.enqueue(kind, body: message.body, presentationId: "") {
                 _ = try await target.timeline.send(msg: content)
             }
         } else {

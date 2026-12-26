@@ -420,29 +420,44 @@ func refusedEdits() {
 let hidden = EventTimelineItem(isRemote: true, eventOrTransactionId: .eventId(eventId: ""), sender: "", senderProfile: .pending, isOwn: false,
                                isEditable: false, content: .state, reactions: [], timestamp: 0, localSendState: nil, readReceipts: [:])
 
+func echo(_ id: String, _ message: MessageContent) -> TimelineDiff {
+    var event = hidden
+    event.isRemote = false
+    event.isOwn = true
+    event.eventOrTransactionId = .transactionId(transactionId: id)
+    event.content = .msgLike(content: .init(kind: .message(content: message), inReplyTo: nil))
+    return .pushBack(value: TimelineItem(id, event))
+}
+
 // Delay the forward's echo until the next send is waiting for its own.
 func forwardedEcho(_ type: MessageType, kind: SendEchoes.Kind) async throws {
     let items = TimelineItems(me: me), target = LiveTimeline(timeline: Timeline(), items: items, handle: TaskHandle())
     let message = MessageContent(msgType: type, body: "copy", isEdited: false), content = message
     ${slice('MessageActions', '        let target = try await sendingTimeline(targetRoomId', '\n    }').split('\n').slice(1).join('\n')}
-    _ = try await items.enqueue(kind, presentationId: "draft") {
-        for id in ["forward", "normal"] {
-            var event = hidden
-            event.isRemote = false
-            event.isOwn = true
-            event.eventOrTransactionId = .transactionId(transactionId: id)
-            event.content = .msgLike(content: .init(kind: .message(content: message), inReplyTo: nil))
-            items.onUpdate(diff: [.pushBack(value: TimelineItem(id, event))])
-        }
+    _ = try await items.enqueue(kind, body: "copy", presentationId: "draft") {
+        for id in ["forward", "normal"] { items.onUpdate(diff: [echo(id, message)]) }
     }
     guard case .transactionId(let id) = items.eventOrTransactionId(of: "draft") else { return check(false, "missing draft") }
     check(id == "normal", "draft names " + id)
+}
+
+// The sdk can drop an accepted send's echo when its listener falls behind: the next message keeps its own name.
+func lostEcho() async throws {
+    let items = TimelineItems(me: me)
+    _ = try await items.enqueue(.text, body: "lost", presentationId: "lost") {}
+    // a reply's echo comes without the quoted lines its text starts with.
+    for (id, text) in [("next", "next"), ("quote", "> a line\\n\\nanswer")] {
+        let shown = MessageContent(msgType: .text(content: .init(body: "", formatted: nil)), body: text.components(separatedBy: "\\n").last!, isEdited: false)
+        let name = try await items.enqueue(.text, body: text, presentationId: id) { items.onUpdate(diff: [echo(id, shown)]) }
+        check(name == id, id + " is named " + (name ?? "nothing"))
+    }
 }
 
 @main struct Check {
     static func main() async throws {
         try await forwardedEcho(.text(content: .init(body: "copy", formatted: nil)), kind: .text)
         try await forwardedEcho(.audio(content: .init(filename: "", caption: nil, formattedCaption: nil, source: .init(address: ""), info: nil, audio: nil, voice: true)), kind: .voice)
+        try await lostEcho()
         DispatchQueue.concurrentPerform(iterations: 40) { compare(seed: UInt64($0)) }
         reads()
         threads()

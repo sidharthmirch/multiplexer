@@ -21,37 +21,41 @@ struct SendEchoes {
 
     final class Reservation {
         fileprivate let kind: Kind
+        fileprivate let body: String
         fileprivate let presentationId: String
         fileprivate(set) var itemId: String?
 
-        fileprivate init(_ kind: Kind, presentationId: String) {
+        fileprivate init(_ kind: Kind, body: String, presentationId: String) {
             self.kind = kind
+            self.body = body
             self.presentationId = presentationId
         }
     }
 
-    private var pending: [Kind: [Reservation]] = [:]
+    private var pending: [Reservation] = []
     private var transactions: [String: String] = [:]
     private var items: [String: String] = [:]
     private var events: [String: String] = [:]
 
-    mutating func reserve(_ kind: Kind, presentationId: String) -> Reservation {
-        let reservation = Reservation(kind, presentationId: presentationId)
-        pending[kind, default: []].append(reservation)
+    mutating func reserve(_ kind: Kind, body: String, presentationId: String) -> Reservation {
+        let reservation = Reservation(kind, body: body, presentationId: presentationId)
+        pending.append(reservation)
         return reservation
     }
 
     mutating func cancel(_ reservation: Reservation) {
-        pending[reservation.kind]?.removeAll { $0 === reservation }
+        pending.removeAll { $0 === reservation }
     }
 
     // no reservation: the transaction names the item, also after a relaunch.
-    mutating func recordLocal(_ kind: Kind?, item: String, transaction: String) {
+    mutating func recordLocal(_ kind: Kind?, body: String, item: String, transaction: String) {
         // a retry or a replacement item with the same transaction consumes no new reservation.
         if transactions[transaction] == nil {
             var id = transaction
-            if let kind, let reservation = pending[kind]?.first {
-                pending[kind]?.removeFirst()
+            // the sdk can drop an accepted send's echo, so order alone names the wrong message.
+            // a reply's echo leaves out the quoted lines its text starts with.
+            if let index = pending.firstIndex(where: { $0.kind == kind && $0.body.hasSuffix(body) }) {
+                let reservation = pending.remove(at: index)
                 reservation.itemId = item
                 if !reservation.presentationId.isEmpty { id = reservation.presentationId }
             }

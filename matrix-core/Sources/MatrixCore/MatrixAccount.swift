@@ -609,7 +609,7 @@ public final class MatrixAccount: @unchecked Sendable {
     public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "",
                      timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
         let live = try await sendingTimeline(roomId, timeout: timeout)
-        let id = try await live.items.enqueue(.text, presentationId: presentationId) {
+        let id = try await live.items.enqueue(.text, body: text, presentationId: presentationId) {
             let content = try typedContent(text)
             if let eventId = live.items.replyEventId(replyTo) {
                 _ = try await live.timeline.sendReply(msg: content, eventId: eventId)
@@ -1440,10 +1440,10 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     private let voiceSends = SendGate()
 
     // serialize local enqueue and echo identification within each kind, never server delivery.
-    func enqueue(_ kind: SendEchoes.Kind, presentationId: String, send: () async throws -> Void) async throws -> String? {
+    func enqueue(_ kind: SendEchoes.Kind, body: String, presentationId: String, send: () async throws -> Void) async throws -> String? {
         let gate = kind == .text ? textSends : voiceSends
         await gate.acquire()
-        let reservation = lock.withLock { echoes.reserve(kind, presentationId: presentationId) }
+        let reservation = lock.withLock { echoes.reserve(kind, body: body, presentationId: presentationId) }
         do {
             try await send()
         } catch {
@@ -1670,11 +1670,11 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             echoes.recordEvent(item: id, event: eventId)
         } else if !event.isRemote, event.isOwn,
                   case .transactionId(let transaction) = event.eventOrTransactionId {
-            var kind: SendEchoes.Kind?
+            var kind: SendEchoes.Kind?, body = ""
             if case .msgLike(let like) = event.content, case .message(let message) = like.kind {
-                kind = Self.echoKind(message.msgType)
+                (kind, body) = (Self.echoKind(message.msgType), message.body)
             }
-            echoes.recordLocal(kind, item: id, transaction: transaction)
+            echoes.recordLocal(kind, body: body, item: id, transaction: transaction)
         }
     }
 
