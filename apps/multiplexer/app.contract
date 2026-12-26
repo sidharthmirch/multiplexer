@@ -320,6 +320,12 @@ shape KeptEdit
   old: string
   text: string
 
+// an edit on its way to the send queue: its message's id in the chat, the chat's draft then, and what is kept of it.
+shape SavingEdit
+  message: string
+  draft: string
+  kept: KeptEdit
+
 shape Composer
   room: string
   text: string
@@ -447,12 +453,8 @@ component Multiplexer
   state editing = ""
   state editText = ""
   state editOld = ""
-  state editRoom = ""
-  state editMessageId = ""
-  state editSentEvent = ""
-  state editOriginal = ""
-  state editRevision = ""
-  state editDraftBeforeSave = ""
+  // the edit on its way to the send queue.
+  state savingEdit: option<SavingEdit> = none
   // unfinished edits, on disk with what is `unsent`. Each comes back when its chat is open; only a save in the send queue, Cancel or Discard ends it.
   state edits: KeptEdit[] = []
   // the event of the message being edited, also once the chat no longer shows that far back.
@@ -704,12 +706,10 @@ component Multiplexer
   derive editedEvent = editEvent != "" ? editEvent : (match editedMessage { case some(m) => m.event, case none => "" })
   derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
   derive keptEdit = first(edits.filter(e => e.room == openRoom))
-  // the kept edit on its way to the send queue.
-  derive sentEdit = first(edits.filter(e => e.room == editRoom and e.message == editSentEvent and e.old == editOriginal and e.text == editRevision))
   derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
   derive keptEditMessage = first(editRows.filter(m => keptEvent != "" and m.event == keptEvent))
   // a refused edit is told first: its alert's answer frees the field.
-  derive editReturns = keptEdit != none and editing == "" and liveChat and composerReady and recording == "idle" and editRoom == "" and thread.refusedEdit.message == "" and not tellingRefusedEdit and not pending(withdrawnEdit)
+  derive editReturns = keptEdit != none and editing == "" and liveChat and composerReady and recording == "idle" and savingEdit == none and thread.refusedEdit.message == "" and not tellingRefusedEdit and not pending(withdrawnEdit)
   // the message being edited was deleted, or says something else than when the edit began.
   derive editOvertaken = liveChat and not tellingRefusedEdit and thread.refusedEdit.message != editing and not pending(withdrawnEdit) and (match editedMessage { case some(m) => m.isDeleted or (editOld != "" and m.editText != editOld), case none => false })
   derive editLoses = editing != "" and (match editedMessage { case some(m) => m.editLosesFormatting, case none => false })
@@ -845,12 +845,12 @@ component Multiplexer
     after(1, tellOvertakenEdit)
   task sendViaRefused when sendViaLabel != "" and not sendViaBusy and (sendViaAttachments.length > 0 ? failed(sentViaMedia) : failed(sentVia))
     after(1, failSendVia)
-  task editFailed when editRoom != "" and failed(edited)
+  task editFailed when savingEdit != none and failed(edited)
     after(1, editRefused)
   // the server refuses an edit after it was queued, maybe once the chat or the app was closed: the chat
   // tells it when it is next open, one alert at a time. The queue keeps the text until the alert is answered,
   // so an app that ends under the alert tells it again.
-  task editTurnedDown when thread.refusedEdit.message != "" and editRoom == "" and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
+  task editTurnedDown when thread.refusedEdit.message != "" and savingEdit == none and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
     after(300, tellRefusedEdit)
   // Only retry the withdrawal the user answered, and only in that visit.
   task withdrawFailed when failed(withdrawnEdit)
@@ -1092,7 +1092,7 @@ component Multiplexer
     menuOpen = false
     composers = []
     unsaved = ""
-    forgetEdit()
+    savingEdit = none
     refusedEditText = ""
     tellingRefusedEdit = false
     refusedEditMessage = ""
@@ -1204,15 +1204,11 @@ component Multiplexer
         else
           if changed
             observe("message.edit.requested")
-            editRoom = openRoom
-            editMessageId = editing
-            editSentEvent = editedEvent
-            editOriginal = editOld
-            editRevision = editText
-            editDraftBeforeSave = composer.text
+            let edit = KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)
+            savingEdit = some(SavingEdit(message=editing, draft=composer.text, kept=edit))
             send edited = editMessage(openRoom, editing, editText.trim())
             // kept until the queue has it (editQueued).
-            edits = otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)])
+            edits = otherEdits.concat([edit])
             unsentChanged = true
             cancelEdit()
           else
@@ -1639,30 +1635,30 @@ component Multiplexer
       focus("composer")
       // the caret at the text's end, ready to add to it (an offset past the end is clamped).
       setSelectionRange("composer", 1000000, 1000000)
-  action forgetEdit
-    editRoom = ""
-    editMessageId = ""
-    editSentEvent = ""
-    editOriginal = ""
-    editRevision = ""
-    editDraftBeforeSave = ""
   action editQueued
-    if editRoom != ""
-      edits = edits.filter(e => some(e) != sentEdit)
-      unsentChanged = true
-    forgetEdit()
+    match savingEdit
+      case some(s)
+        edits = edits.filter(e => e != s.kept)
+        unsentChanged = true
+      case none
+        savingEdit = none
+    savingEdit = none
   action editRefused
-    refusedEditMessage = ""
-    refusedEditText = editRevision
-    tellingRefusedEdit = true
-    if openRoom == editRoom and editing == "" and composer.text == editDraftBeforeSave
-      editing = editMessageId
-      editEvent = match sentEdit { case some(e) => e.message, case none => "" }
-      editOld = editOriginal
-      editText = editRevision
-    forgetEdit()
-    haptic("error")
-    showModal("edit-refused")
+    match savingEdit
+      case some(s)
+        refusedEditMessage = ""
+        refusedEditText = s.kept.text
+        tellingRefusedEdit = true
+        if openRoom == s.kept.room and editing == "" and composer.text == s.draft
+          editing = s.message
+          editEvent = s.kept.message
+          editOld = s.kept.old
+          editText = s.kept.text
+        haptic("error")
+        showModal("edit-refused")
+      case none
+        savingEdit = none
+    savingEdit = none
   action tellRefusedEdit
     refusedEditText = thread.refusedEdit.text
     tellingRefusedEdit = true
