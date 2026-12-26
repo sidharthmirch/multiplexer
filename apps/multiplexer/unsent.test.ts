@@ -116,6 +116,21 @@ test('a late photo failure saves its caption without taking the other chat’s d
   ]);
 });
 
+test('a late text failure saves its text without taking the other chat’s draft timer', () => {
+  const app = sentText('Going');
+  app.act('handOffSend');
+  app.act('keepDraftNow');
+  app.set({ openRoom: '!b' });
+  app.act('editDraft', 'Just typed');
+  app.fail('sent');
+  app.pass(10);
+  expect(app.read('unsaved')).toBe('!b');
+  app.act('keepDraftNow');
+  expect(app.sends.filter(s => s.source === 'saveDraft').map(s => s.args)).toEqual([
+    ['!a', '', ''], ['!a', 'Going', ''], ['!b', 'Just typed', ''],
+  ]);
+});
+
 test('a text still going at sign-out never reaches the next account', () => {
   const app = sentText('Private');
   app.act('handOffSend');
