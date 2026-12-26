@@ -1,0 +1,267 @@
+import { expect, mock, test } from 'bun:test';
+import { contract } from './contract-harness.ts';
+
+mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
+mock.module('@exact/notifications', () => ({
+  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
+  setAppBadge: async () => {}, showNotification: async () => {},
+}));
+const { answer } = await import('./app.ts');
+
+const me = '@me:example.org';
+type Row = { id: string; event: string; editText: string; isDeleted?: boolean };
+const row = (n: number, editText: string, more: object = {}): Row => ({ id: `row${n}`, event: `$${n}`, editText, isDeleted: false, editUntil: 0, state: 'sent', ...more }) as Row;
+const noEdit = { message: '', text: '' };
+const blank = (room: string, text = '') => ({ room, text, replyTo: '', replyName: '', replyBody: '', attachments: [] as unknown[] });
+const thread = (messages: Row[], more: object = {}) => ({ messages, refusedEdit: noEdit, settling: false, atEnd: true, cached: false, ...more });
+
+// the app's folder.
+function disk() {
+  const files = new Map<string, Uint8Array>();
+  const missing = () => Object.assign(new Error('missing'), { code: 'ENOENT' });
+  const fs = {
+    mkdir: async () => {},
+    readFile: async (p: string) => { if (!files.has(p)) throw missing(); return files.get(p); },
+    readdir: async (d: string) => [...files.keys()].filter(p => p.startsWith(`${d}/`)).map(p => p.slice(d.length + 1)),
+    copyFile: async (from: string, to: string) => { if (!files.has(from)) throw missing(); files.set(to, files.get(from)!); },
+    atomicWriteFile: async (p: string, bytes: Uint8Array) => { files.set(p, bytes); },
+    rm: async (p: string) => { files.delete(p); },
+  };
+  const ask = (source: string, ...args: unknown[]) => answer(source as never, args as never, {} as never, { fs } as never, { later: async () => ({}) } as never) as Promise<any>;
+  return { files, ask };
+}
+
+// the app from a launch, with what `store` holds; `save` lets each list the app asked for reach the disk.
+async function launch(store = disk(), { room = '!a', messages = [row(1, 'Original')], draft = '', user = me }: { room?: string; messages?: Row[]; draft?: string; user?: string } = {}) {
+  const world: Record<string, unknown> = {
+    openRoom: room, roomVisit: 'visit', session: { userId: user }, page: { visibilityState: 'visible' }, threadShown: true, thread: thread(messages),
+    recording: 'idle', flying: false, replying: false, replyRoom: '', composerFocus: false, holdingSentDraft: false, shown: 1, roomList: { rooms: [] },
+    composers: ['!a', '!b'].map(r => blank(r, r === room ? draft : '')), savedDraft: blank(''), reading: false,
+    Composer: (...parts: object[]) => Object.assign({}, ...parts), KeptEdit: (parts: object) => parts,
+  };
+  const app = contract(world, { keptUnsent: { value: await store.ask('loadUnsent', user) }, savedUnsent: {}, editFound: {}, withdrawnEdit: {} }, ['editing']);
+  app.set({});
+  app.pass(10);
+  let saved = 0;
+  const save = async () => {
+    for (let s = app.sends.filter(x => x.mutation === 'savedUnsent'); s[saved]; s = app.sends.filter(x => x.mutation === 'savedUnsent')) {
+      app.answer('savedUnsent', await store.ask('saveUnsent', ...s[saved++]!.args));
+      app.pass(10);
+    }
+  };
+  const field = () => [app.read('editing'), app.read('editOld'), app.read('editText')];
+  const alerts = () => app.calls.filter(c => c[0] === 'showModal').map(c => c[1]);
+  const type = (id: string, text: string) => {
+    app.set({ held: id });
+    app.act('startEdit');
+    app.act('editDraft', text);
+  };
+  return { ...app, world, store, save, field, alerts, type };
+}
+type App = Awaited<ReturnType<typeof launch>>;
+const composerText = (app: App) => (app.read('composer') as { text: string }).text;
+
+test('an unfinished edit comes back after a restart, on its message, beside the chat\'s draft', async () => {
+  const app = await launch(undefined, { draft: 'A draft' });
+  app.type('row1', '**Changed**');
+  app.pass(300);
+  app.act('editDraft', '**Changed** more');
+  app.pass(300);
+  // as a draft: only once typing stops.
+  expect(app.sends.filter(s => s.mutation === 'savedUnsent')).toEqual([]);
+  app.pass(700);
+  await app.save();
+  // the rows get new ids at each launch.
+  const next = await launch(app.store, { messages: [row(7, 'Other'), { ...row(8, 'Original'), event: '$1' }], draft: 'A draft' });
+  expect(next.field()).toEqual(['row8', 'Original', '**Changed** more']);
+  expect(next.alerts()).toEqual([]);
+  next.act('dropEdit');
+  expect(composerText(next)).toBe('A draft');
+});
+
+test('going to the background keeps the edit at once', async () => {
+  const app = await launch();
+  app.type('row1', 'Changed');
+  app.set({ page: { visibilityState: 'hidden' } });
+  app.pass(10);
+  await app.save();
+  expect((await launch(app.store)).field()).toEqual(['row1', 'Original', 'Changed']);
+});
+
+test('sending, cancelling or discarding the edit takes it off the disk at once', async () => {
+  for (const end of ['post', 'dropEdit', 'discardEdit', 'undo']) {
+    const app = await launch();
+    app.type('row1', 'Changed');
+    app.pass(700);
+    await app.save();
+    if (end === 'undo') { app.act('editDraft', 'Original'); app.pass(700); } else app.act(end);
+    app.pass(10);
+    await app.save();
+    expect((await app.store.ask('loadUnsent', me)).edits).toEqual([]);
+    expect(app.sends.filter(s => s.mutation === 'edited')).toHaveLength(end === 'post' ? 1 : 0);
+    expect((await launch(app.store)).field()).toEqual(['', '', '']);
+  }
+});
+
+test('a notification, a link, another tab or Mark as Unread leaves the edit waiting in its own chat', async () => {
+  for (const leave of ['follow', 'markUnreadOpen', 'openChat', 'switchMerged']) {
+    const app = await launch();
+    app.type('row1', 'Changed');
+    app.act(leave, '!b');
+    app.set({ openRoom: '!b', thread: thread([row(2, 'Second')]) });
+    app.pass(10);
+    expect(app.field()).toEqual(['', '', '']);
+
+
+    app.type('row2', 'Second, changed');
+    app.pass(700);
+    await app.save();
+    for (const [room, message, back] of [['!a', row(1, 'Original'), ['row1', 'Original', 'Changed']], ['!b', row(2, 'Second'), ['row2', 'Second', 'Second, changed']]] as const)
+      expect((await launch(app.store, { room, messages: [message] })).field()).toEqual([...back]);
+  }
+});
+
+test('a message deleted meanwhile gives the text back to the field and says so', async () => {
+  for (const when of ['before', 'after']) {
+    for (const draft of ['', 'A draft']) {
+      const app = await launch();
+      app.type('row1', 'Changed');
+      app.pass(700);
+      await app.save();
+      const next = await launch(app.store, { messages: [row(1, when === 'before' ? '' : 'Original', { isDeleted: when === 'before' })], draft });
+      if (when === 'after') {
+        expect(next.field()[0]).toBe('row1');
+        next.set({ thread: thread([row(1, '', { isDeleted: true })]) });
+      }
+      next.pass(2000);
+      expect(next.field()[0]).toBe('');
+      expect(next.alerts()).toEqual(['edit-overtaken']);
+      expect(next.read('sendViaProblem')).toContain('deleted');
+      expect(composerText(next)).toBe(draft || 'Changed');
+      if (draft) { next.act('editDraft', ''); next.pass(2000); expect(composerText(next)).toBe('Changed'); }
+      await next.save();
+      expect(await next.store.ask('loadUnsent', me)).toMatchObject({ edits: [], items: [] });
+    }
+  }
+});
+
+test('a message edited on another device meanwhile says so once, and keeps the text', async () => {
+  const app = await launch();
+  app.type('row1', 'Mine');
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store);
+  next.set({ thread: thread([row(1, 'Theirs')]) });
+  next.pass(1000);
+  expect(next.field()).toEqual(['row1', 'Theirs', 'Mine']);
+  expect(next.alerts()).toEqual(['edit-overtaken']);
+  expect(next.read('sendViaProblem')).toContain('changed');
+  await next.save();
+  const again = await launch(app.store, { messages: [row(1, 'Theirs')] });
+  again.pass(1000);
+  expect([again.field(), again.alerts()]).toEqual([['row1', 'Theirs', 'Mine'], []]);
+});
+
+test('an older message is loaded first; one that cannot be found gives the text back', async () => {
+  for (const id of ['row1', '']) {
+    const app = await launch();
+    app.type('row1', 'Changed');
+    app.pass(700);
+    await app.save();
+    const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+    expect(next.sends.filter(s => s.source === 'showMessage').map(s => s.args)).toEqual([['!a', '$1']]);
+    expect(next.field()[0]).toBe('');
+    next.answer('editFound', { id });
+    if (id) next.set({ thread: thread([row(1, 'Original'), row(9, 'Newest')]) });
+    next.pass(2000);
+    expect(next.field()).toEqual(id ? ['row1', 'Original', 'Changed'] : ['', '', '']);
+    expect([composerText(next), next.alerts()]).toEqual(id ? ['', []] : ['Changed', ['edit-overtaken']]);
+    expect(next.sends.filter(s => s.source === 'showMessage')).toHaveLength(1);
+  }
+});
+
+test('an edit the server refused is told first and comes back once', async () => {
+  const refused = { refusedEdit: { message: 'row1', text: 'Refused' } };
+  const app = await launch();
+  app.set({ thread: thread([row(1, 'Refused')], refused) });
+  app.pass(400);
+  expect([app.field(), app.alerts()]).toEqual([['row1', '', 'Refused'], ['edit-refused']]);
+  app.act('editDraft', 'Refused, fixed');
+  app.pass(700);
+  await app.save();
+  // the app ends under the alert.
+  const next = await launch(app.store, { messages: [] });
+  next.set({ thread: thread([row(1, 'Refused')], refused) });
+  next.pass(1000);
+  expect([next.alerts(), next.field()[0]]).toEqual([['edit-refused'], '']);
+  next.act('closeRefusedEdit');
+  next.answer('withdrawnEdit', { ok: true });
+  next.set({ thread: thread([row(1, 'Original')]) });
+  next.pass(1000);
+  expect(next.field()).toEqual(['row1', 'Original', 'Refused, fixed']);
+  expect(next.alerts()).toEqual(['edit-refused']);
+});
+
+test('signing out, or another account, leaves nothing of the edit', async () => {
+  for (const leave of ['signOut', 'other']) {
+    const app = await launch();
+    app.type('row1', 'Private');
+    app.pass(700);
+    await app.save();
+    if (leave === 'signOut') {
+      app.act('signOut');
+      await app.store.ask('signOut');
+      app.pass(1000);
+      await app.save();
+      expect([app.field()[0], app.read('edits')]).toEqual(['', []]);
+      expect([...app.store.files]).toEqual([]);
+    }
+    const next = await launch(app.store, { user: '@other:example.org' });
+    expect(next.field()).toEqual(['', '', '']);
+    expect(next.read('edits')).toEqual([]);
+  }
+});
+
+test('a list from before edits were kept still loads', async () => {
+  const store = disk();
+  store.files.set('app:/data/unsent/list.json', new TextEncoder().encode(JSON.stringify({ owner: me, items: [blank('!a', 'Waits')] })));
+  expect(await store.ask('loadUnsent', me)).toMatchObject({ items: [{ text: 'Waits' }], edits: [] });
+});
+
+test('an answer that comes once another chat is open does not end that chat\'s edit', async () => {
+  const app = await launch();
+  app.type('row1', 'In a');
+  app.act('follow', '!b');
+  app.set({ openRoom: '!b', roomVisit: 'other', thread: thread([row(2, 'Second')]) });
+  app.type('row2', 'In b');
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+  next.act('follow', '!b');
+  next.set({ openRoom: '!b', roomVisit: 'other', thread: thread([row(9, 'Newest')], { settling: true }) });
+  next.answer('editFound', { id: '' });
+  next.pass(1000);
+  expect(next.alerts()).toEqual([]);
+  expect((next.read('edits') as { text: string }[]).map(e => e.text)).toEqual(['In a', 'In b']);
+});
+
+test('an edit is kept for its message also once the chat no longer shows it', async () => {
+  const app = await launch();
+  app.type('row1', 'Changed');
+  app.pass(700);
+  app.set({ thread: thread([row(9, 'Newest')]) });
+  app.act('editDraft', 'Changed more');
+  app.pass(700);
+  await app.save();
+  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', old: 'Original', text: 'Changed more' }]);
+});
+
+test('a message still being sent gets its edit back by the event it gets meanwhile', async () => {
+  const app = await launch(undefined, { messages: [row(1, 'Original', { event: '' })] });
+  app.type('row1', 'Changed');
+  app.pass(700);
+  app.set({ thread: thread([row(1, 'Original')]) });
+  app.pass(700);
+  await app.save();
+  expect((await launch(app.store)).field()).toEqual(['row1', 'Original', 'Changed']);
+});

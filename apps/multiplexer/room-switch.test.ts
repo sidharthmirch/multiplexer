@@ -31,6 +31,7 @@ function depart(text: string, attachments: string[], editing: string) {
     composer, composers: [composer, other], composerReady: true, replying: !editing,
     openRoom: 'A', unsaved: 'A', unsavedComposer: composer, editing, composerFocus: true,
     peeking: true, aimed: 'A', menuOpen: true,
+    keepEditNow: () => {}, // kept-edit.test.ts
     saveDraft: (...args: unknown[]) => saved.push(args), blur: () => {},
     Composer: (c: typeof composer, replyTo: string) => ({ ...c, replyTo }),
     withComposer: (cs: typeof composer[], next: typeof composer) => cs.map(c => c.room === next.room ? next : c),

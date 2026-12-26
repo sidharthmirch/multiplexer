@@ -1060,11 +1060,11 @@ const sources: Sources = {
     return { ...answer, attachments: [] };
   },
   loadUnsent: async ([owner], _store, storage): Promise<Result<'loadUnsent'>> => {
-    if (owner === '') return { owner, items: [] };
+    if (owner === '') return { owner, items: [], edits: [] };
     const saved = await storage.fs.readFile(UNSENT_LIST).then(
       (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as UnsentDrafts,
       (e: { code?: string }) => { if (e?.code === 'ENOENT') return undefined; throw e; });
-    if (!saved) return { owner, items: [] };
+    if (!saved) return { owner, items: [], edits: [] };
     const files = (await storage.fs.readdir(UNSENT)).map((name) => `${UNSENT}/${name}`);
     const items = (saved.owner === owner ? saved.items : [])
       .map((d) => ({ ...d, attachments: d.attachments.filter((a) => files.includes(a.file.path)) }))
@@ -1072,9 +1072,9 @@ const sources: Sources = {
     // the copies of what went back to a composer before this launch.
     const used = [UNSENT_LIST, ...items.flatMap((d) => d.attachments.map((a) => a.file.path))];
     for (const path of files) if (!used.includes(path)) await storage.fs.rm(path).catch(() => {});
-    return { owner, items };
+    return { owner, items, edits: (saved.owner === owner && saved.edits) || [] };
   },
-  saveUnsent: async ([owner, drafts], _store, storage): Promise<Result<'saveUnsent'>> => {
+  saveUnsent: async ([owner, drafts, edits], _store, storage): Promise<Result<'saveUnsent'>> => {
     await storage.fs.mkdir(UNSENT).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
     const items = [];
     for (const d of drafts) {
@@ -1082,7 +1082,7 @@ const sources: Sources = {
       for (const a of d.attachments) attachments.push({ ...a, file: { ...a.file, path: await keepUnsentFile(a.file.path, storage) } });
       items.push({ ...d, attachments });
     }
-    await storage.fs.atomicWriteFile(UNSENT_LIST, new TextEncoder().encode(JSON.stringify({ owner, items })));
+    await storage.fs.atomicWriteFile(UNSENT_LIST, new TextEncoder().encode(JSON.stringify({ owner, items, edits })));
     return { ok: true };
   },
   saveDraft: async ([roomId, text, replyTo], _store, _storage, native): Promise<Result<'saveDraft'>> => {

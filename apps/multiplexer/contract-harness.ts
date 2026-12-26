@@ -124,8 +124,9 @@ for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => 
 type Entry = { id: number; name: string; params: string[] };
 type Slot = { value?: unknown; failed?: boolean; pending?: boolean };
 
-// `world` holds what the test decides: resources' slots by name, states and derives by value.
-export function contract(world: Record<string, unknown> = {}, resources: Record<string, Slot> = {}) {
+// `world` holds what the test decides: resources' slots by name, states and derives by value. `also`
+// names states whose tasks run too.
+export function contract(world: Record<string, unknown> = {}, resources: Record<string, Slot> = {}, also: string[] = []) {
   let entry = 1, now = 0;
   const values: Record<string, unknown> = {}, slots: Record<string, Slot> = { ...resources };
   const calls: [string, ...unknown[]][] = [], sends: { mutation: string; source: string; args: unknown[] }[] = [], refreshed: string[] = [];
@@ -180,7 +181,7 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
     return inPlay(derives[n]!, seen);
   });
   const gates = () => tasks.filter(t => inPlay(t.when));
-  const touched: Record<string, true> = Object.assign(Object.create(null), Object.fromEntries(Object.keys(resources).map(n => [n, true])));
+  const touched: Record<string, true> = Object.assign(Object.create(null), Object.fromEntries([...Object.keys(resources), ...also].map(n => [n, true])));
   function step() {
     for (const t of gates()) {
       if (!evaluate(t.when)) { armed.delete(t.name); continue; }

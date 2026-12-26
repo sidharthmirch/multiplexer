@@ -301,6 +301,14 @@ shape OpenedFile
 shape UnsentDrafts
   owner: string
   items: Composer[]
+  edits: KeptEdit[]
+
+// an edit not saved yet: its message by its event ("" while the server has none), what that said, and the text as typed.
+shape KeptEdit
+  room: string
+  message: string
+  old: string
+  text: string
 
 shape Composer
   room: string
@@ -430,6 +438,12 @@ component Multiplexer
   state editOriginal = ""
   state editRevision = ""
   state editDraftBeforeSave = ""
+  // unfinished edits, on disk with what is `unsent`. Each comes back when its chat is open; only Save, Cancel or Discard ends it.
+  state edits: KeptEdit[] = []
+  // the event of the message being edited, also once the chat no longer shows that far back.
+  state editEvent = ""
+  // the kept edit whose message was looked for further back, in this visit.
+  state editSought = ""
   state refusedEditText = ""
   state tellingRefusedEdit = false
   // the edit in the send queue that the alert tells ("" for one the queue never took), and the visit to its chat.
@@ -631,6 +645,7 @@ component Multiplexer
   derive composer = composerOf(composers, openRoom, savedDraft)
   resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
   mutation savedUnsent as shape Reply
+  mutation editFound as shape Jump refreshes thread then editLooked
   derive unsentHere = unsent.filter(d => d.room == openRoom)
   derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and mediaRoom != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
   derive replying = not composerSurface.desktop and threadShown and editing == "" and composer.replyTo != "" and replyVisit == `${top(nav).id}/${openRoom}`
@@ -665,6 +680,16 @@ component Multiplexer
   derive heldMessage = first(thread.messages.filter(m => m.id == held))
   derive heldText = match heldMessage { case some(m) => m.body, case none => "" }
   derive heldEditText = match heldMessage { case some(m) => m.editText, case none => "" }
+  derive editedMessage = first(thread.messages.filter(m => m.id == editing))
+  derive editedEvent = editEvent != "" ? editEvent : (match editedMessage { case some(m) => m.event, case none => "" })
+  derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
+  derive keptEdit = first(edits.filter(e => e.room == openRoom))
+  derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
+  derive keptEditMessage = first(thread.messages.filter(m => keptEvent != "" and m.event == keptEvent))
+  // a refused edit is told first: its alert's answer frees the field.
+  derive editReturns = keptEdit != none and editing == "" and liveChat and composerReady and recording == "idle" and editRoom == "" and thread.refusedEdit.message == "" and not tellingRefusedEdit and not pending(withdrawnEdit)
+  // the message being edited was deleted, or says something else than when the edit began.
+  derive editOvertaken = liveChat and not tellingRefusedEdit and thread.refusedEdit.message != editing and not pending(withdrawnEdit) and (match editedMessage { case some(m) => m.isDeleted or (editOld != "" and m.editText != editOld), case none => false })
   derive editLoses = editing != "" and thread.messages.filter(m => m.id == editing and m.editLosesFormatting).length > 0
   derive heldCanForward = match heldMessage { case some(m) => m.state == "sent" and not m.isSticker, case none => false }
   derive heldCanShare = heldKind != "sticker"
@@ -782,6 +807,17 @@ component Multiplexer
     after(600, keepDraftNow)
   task keepDraftHidden when unsaved != "" and page.visibilityState == "hidden"
     after(1, keepDraftNow)
+  // an edit is kept as a draft is, and follow and back keep it too.
+  task keepEdit when editing != "" key=`${editedEvent}/${editOld}/${editText}`
+    after(600, keepEditNow)
+  task keepEditHidden when editing != "" and page.visibilityState == "hidden"
+    after(1, keepEditNow)
+  task returnEdit when editReturns and keptEditMessage != none
+    after(1, returnEditNow)
+  task findEdit when editReturns and keptEditMessage == none and thread.atEnd and not thread.settling and not pending(thread) and editSought != roomVisit
+    after(1, findEditNow)
+  task tellOvertaken when editOvertaken
+    after(1, tellOvertakenEdit)
   task sendViaRefused when sendViaLabel != "" and not sendViaBusy and (sendViaAttachments.length > 0 ? failed(sentViaMedia) : failed(sentVia))
     after(1, failSendVia)
   task editFailed when editRoom != "" and failed(edited)
@@ -861,8 +897,10 @@ component Multiplexer
       blur("composer")
     if replying and composerReady and composer.text == "" and composer.attachments.length == 0
       composers = withComposer(composers, Composer(composer, replyTo=""))
+    keepEditNow()
     cancelEdit()
     editOld = ""
+    editSought = ""
     deleting = ""
     revealing = ""
     replyVisit = ""
@@ -1040,6 +1078,8 @@ component Multiplexer
     rowChanges = []
     savedRows = []
     unsent = []
+    cancelEdit()
+    edits = []
     unsentChanged = false
     sendViaVisit = ""
     sendViaRoom = ""
@@ -1144,8 +1184,7 @@ component Multiplexer
             editRevision = editText
             editDraftBeforeSave = composer.text
             send edited = editMessage(openRoom, editing, editText.trim())
-          editing = ""
-          editText = ""
+          dropEdit()
       else if composer.attachments.length > 0
         if not pending(sentMedia)
           // the text is the caption: it goes with the last photo or file, the reply with the first.
@@ -1537,6 +1576,7 @@ component Multiplexer
   action startEdit
     if composerReady
       editing = held
+      editEvent = match heldMessage { case some(m) => m.event, case none => "" }
       editText = heldEditText
       editOld = heldEditText
       revealing = held
@@ -1565,10 +1605,14 @@ component Multiplexer
   action tellRefusedEdit
     refusedEditText = thread.refusedEdit.text
     tellingRefusedEdit = true
-    if editing == "" and composer.text == "" and composer.attachments.length == 0 and recording == "idle"
+    // a kept edit is newer than the refused text, and comes back once the alert is answered.
+    if editing == "" and composer.text == "" and composer.attachments.length == 0 and recording == "idle" and keptEdit == none
       editing = thread.refusedEdit.message
       editOld = ""
       editText = thread.refusedEdit.text
+    // the refused text leaves the message when the alert is answered: that is no one's change.
+    else if editing == thread.refusedEdit.message
+      editOld = ""
     refusedEditMessage = thread.refusedEdit.message
     refusedEditVisit = roomVisit
     haptic("error")
@@ -1590,7 +1634,70 @@ component Multiplexer
       withdrawnEdit = none
   action cancelEdit
     editing = ""
+    editEvent = ""
     editText = ""
+  action keepEditNow
+    if editing != ""
+      editEvent = editedEvent
+      edits = editText == editOld ? otherEdits : otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)])
+      unsentChanged = true
+  // the edit ends: saved, cancelled or discarded.
+  action dropEdit
+    edits = otherEdits
+    unsentChanged = true
+    cancelEdit()
+  // Back keeps an edit, so its other chats' and messages' edits are put back after it.
+  action discardEdit
+    let others = otherEdits
+    back()
+    edits = others
+  action returnEditNow
+    match keptEdit
+      case some(e)
+        match keptEditMessage
+          case some(m)
+            editing = m.id
+            editEvent = e.message
+            editOld = e.old != "" ? e.old : m.editText
+            editText = e.text
+          case none
+            editing = ""
+      case none
+        editing = ""
+  action findEditNow
+    editSought = roomVisit
+    send editFound = showMessage(openRoom, keptEvent)
+  action editLooked
+    // the chat was left, or the app hid, as it was looked for: it is looked for again.
+    if editSought == roomVisit and not editReturns
+      editSought = ""
+    else if editSought == roomVisit and keptEditMessage == none and (match editFound { case some(r) => r.id == "", case none => true })
+      returnEditText("Mux couldn’t find the message you were editing.")
+  action tellOvertakenEdit
+    match editedMessage
+      case some(m)
+        if m.isDeleted
+          returnEditText("The message you were editing was deleted.")
+          dropEdit()
+        else
+          if editText == editOld
+            editText = m.editText
+          else if editText != m.editText
+            sendViaProblem = "This message was changed on another device. Your text is still here; saving it replaces that change."
+            showModal("edit-overtaken")
+          editOld = m.editText
+      case none
+        editing = ""
+  // an edit with no message left goes to the field as a new text, or waits for it as what did not go does.
+  action returnEditText(why: string)
+    let text = editing != "" ? editText : (match keptEdit { case some(e) => e.text, case none => "" })
+    if editing == "" or editText != editOld
+      unsent = unsent.concat([Composer(room=openRoom, text=text, replyTo="", replyName="", replyBody="", attachments=[])])
+      sendViaProblem = `${why} Your text comes back to the message field once that is empty.`
+      haptic("error")
+      showModal("edit-overtaken")
+    edits = editing != "" ? otherEdits : edits.filter(e => e.room != openRoom or e.message != keptEvent)
+    unsentChanged = true
   // Delete asks first: it deletes the message for everyone.
   action askDeleteMessage
     deleting = held
@@ -1663,9 +1770,10 @@ component Multiplexer
       showModal("send-via-refused")
   action takeKeptUnsent
     unsent = keptUnsent.items.concat(unsent)
+    edits = keptUnsent.edits.concat(edits)
     unsentOwner = session.userId
   action saveUnsentNow
-    send savedUnsent = saveUnsent(session.userId, unsent)
+    send savedUnsent = saveUnsent(session.userId, unsent, edits)
     unsentChanged = false
   action returnUnsentNow
     composers = withComposer(composers, match first(unsentHere) { case some(d) => d, case none => composer })
@@ -2725,7 +2833,7 @@ component Multiplexer
                     text "Retry"
               // an edit's bar takes the reply bar's place, in its look; the reply waits with the draft.
               if editing != ""
-                ComposerNote(title=(editLoses ? "Editing. Saving removes its formatting." : "Editing"), body=editOld, cancel=cancelEdit, cancelLabel="Cancel Editing", locked=false,
+                ComposerNote(title=(editLoses ? "Editing. Saving removes its formatting." : "Editing"), body=editOld, cancel=dropEdit, cancelLabel="Cancel Editing", locked=false,
                   identifier="edit-bar", cancelIdentifier="cancel-edit")
               else if replying
                 ReplyFocus(shiftX=replyX, shiftY=replyY, phase=replyPhase, reduced=viewport.prefersReducedMotion)
@@ -3040,8 +3148,12 @@ component Multiplexer
         text "Your changes haven’t been saved."
         button commandfor="discard-edit" command="close"
           text "Keep Editing"
-        button press=back destructive=true commandfor="discard-edit" command="close"
+        button press=discardEdit destructive=true commandfor="discard-edit" command="close"
           text "Discard Edit"
+      dialog id="edit-overtaken" role="alertdialog" aria-label="Check Your Edit"
+        text sendViaProblem
+        button commandfor="edit-overtaken" command="close" testId="edit-overtaken-ok"
+          text "OK"
       dialog id="edit-refused" role="alertdialog" aria-label="Couldn’t Save Edit" close=closeRefusedEdit
         text (refusedEditMessage != "" ? "Couldn’t save your edit. Later messages wait until you answer." : "Couldn’t save your edit.")
         button press=copyRefusedEdit commandfor="edit-refused" command="close" testId="edit-refused-copy"

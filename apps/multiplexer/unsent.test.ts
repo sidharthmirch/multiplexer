@@ -25,7 +25,7 @@ function launch(kept: Draft[] = [], room = '!a', text = '') {
     get composer() { return composerOf(this.composers as Draft[], this.openRoom as string); },
     Composer: (...parts: object[]) => Object.assign({}, ...parts), toEnd: () => {},
   };
-  const app = contract(world, { keptUnsent: { value: { owner: me, items: kept } }, savedUnsent: {}, sentMedia: {}, sent: {} });
+  const app = contract(world, { keptUnsent: { value: { owner: me, items: kept, edits: [] } }, savedUnsent: {}, sentMedia: {}, sent: {} });
   const composer = () => world.composer as Draft;
   const write = (change: Partial<Draft>) => app.set({ composers: (world.withComposer as Function)(world.composers, { ...composer(), ...change }) });
   app.set({});
@@ -207,13 +207,13 @@ test('after a relaunch it still waits under the chat\'s draft, and a failure bef
   expect(app.composer()).toEqual(old);
 
   const early = contract({ session: { userId: me }, openRoom: '', unsent: [{ ...old, text: 'Early' }], unsentChanged: true },
-    { keptUnsent: { pending: true, value: { owner: '', items: [] } }, savedUnsent: {} });
+    { keptUnsent: { pending: true, value: { owner: '', items: [], edits: [] } }, savedUnsent: {} });
   early.set({});
   early.pass(5000);
   expect(early.sends).toEqual([]);
-  early.resource('keptUnsent', { value: { owner: me, items: [old] } });
+  early.resource('keptUnsent', { value: { owner: me, items: [old], edits: [] } });
   early.pass(10);
-  expect(early.sends.at(-1)!.args).toMatchObject([me, [{ text: 'Before' }, { text: 'Early' }]]);
+  expect(early.sends.at(-1)!.args.slice(0, 2)).toMatchObject([me, [{ text: 'Before' }, { text: 'Early' }]]);
 });
 
 // the app's folder. `launch` empties what the picker copied, as iOS's launch does.

@@ -280,6 +280,7 @@ function sendFixture(attachments: unknown[] = []) {
     editText: '',
     editOld: '',
     edited: 'edited', withdrawnEdit: 'withdrawnEdit', editRoom: '', editMessageId: '', editOriginal: '', editRevision: '', forgetEdit: () => {},
+    edits: [] as unknown[], otherEdits: [] as unknown[], cancelEdit: () => {}, dropEdit: () => {},
     unsaved: '',
     saveDraft: (_room: string, _text: string, _reply: string) => {},
     tooLarge: '',
@@ -336,6 +337,8 @@ function sendFixture(attachments: unknown[] = []) {
   const action = (name: string) => compileAction(appContract, name, scope);
   scope.sendVia = action('sendVia') as typeof scope.sendVia;
   scope.finishSendVia = action('finishSendVia') as typeof scope.finishSendVia;
+  scope.cancelEdit = action('cancelEdit') as typeof scope.cancelEdit;
+  scope.dropEdit = action('dropEdit') as typeof scope.dropEdit;
   return { scope, action, draft, otherDraft, sentMessages, sentMediaCalls, edits, modals };
 }
 
