@@ -299,7 +299,6 @@ shape OpenedFile
 // its own, so a draft or a reply never moves to another chat.
 // what waits for its chat's composer, by the account that wrote it.
 shape UnsentDrafts
-  recovered: bool
   owner: string
   items: Composer[]
   edits: KeptEdit[]
@@ -403,7 +402,8 @@ fn bubbleLabel(sender: string, content: string, state: string): string = `${send
 fn changeProblem(change: string): string = change.startsWith("archive:") ? "Couldn’t Archive the Chat" : (change.startsWith("unarchive:") ? "Couldn’t Unarchive the Chat" : (change.startsWith("delete:") ? "Couldn’t Delete the Chat" :
   (change.startsWith("mute:") ? "Couldn’t Mute the Chat" : (change.startsWith("unmute:") ? "Couldn’t Unmute the Chat" : (change.startsWith("read:") ? "Couldn’t Mark the Chat as Read" : (change.startsWith("unread:") ? "Couldn’t Mark the Chat as Unread" :
   (change.startsWith("clearReminder:") ? "Couldn’t Clear the Reminder" : "Couldn’t Move the Chat")))))))
-fn composerOf(cs: Composer[], room: string, saved: Composer): Composer = match first(cs.filter(c => c.room == room)) { case some(c) => c, case none => saved.room == room ? saved : Composer(room=room, text="", replyTo="", replyName="", replyBody="", attachments=[]) }
+fn emptyComposer(room: string): Composer = Composer(room=room, text="", replyTo="", replyName="", replyBody="", attachments=[])
+fn composerOf(cs: Composer[], room: string, saved: Composer): Composer = match first(cs.filter(c => c.room == room)) { case some(c) => c, case none => saved.room == room ? saved : emptyComposer(room) }
 fn previewCard(card: LinkPreview, url: string, items: LinkPreview[]): LinkPreview = card.state == "ready" or url == "" ? card : (match first(items.filter(p => p.url == url)) { case some(p) => p, case none => card })
 // cs with c in place of its chat's composer. An empty one stays, so a sent draft that the store
 // still held a moment ago does not show again.
@@ -482,13 +482,10 @@ component Multiplexer
   // a message sent with no flight, until the chat has scrolled to its row (endAfterSend).
   state sentAway = ""
   state mediaVisit = ""
-  // what the last Send of photos and files took from its chat's composer, until the queue has it all.
-  state mediaRoom = ""
-  state mediaText = ""
-  state mediaReply = ""
-  state mediaReplyName = ""
-  state mediaReplyBody = ""
-  state mediaAttachments: Attachment[] = []
+  // what the last Send took from its chat's composer, until the queue has it all (no room: nothing is on its way).
+  // `unsent`'s disk holds it too: what a person wrote leaves the disk only once the queue has it.
+  state sendingText: Composer = emptyComposer("")
+  state sendingMedia: Composer = emptyComposer("")
   // photos, files and a caption that did not go while their composer held a newer draft, oldest first. They wait
   // here, on disk too, until it is empty. Their files are the picker's copies until the app is opened again.
   state unsent: Composer[] = []
@@ -496,11 +493,6 @@ component Multiplexer
   // the composers whose photos and files came back from a send that failed: their files are kept with `unsent`
   // (loadDraft reads them) until they are sent or taken out. Their text is the chat's kept draft.
   state returned: Composer[] = []
-  // A caption in flight, with its files if a failed send gave them back.
-  state resending: Composer[] = []
-  // The SDK draft stays put until acceptance. Keep a second copy for when typing replaces it.
-  state sendingText: Composer[] = []
-  state deferredDraft = ""
   // whose kept ones were read into `unsent`: nothing is written over them before that.
   state unsentOwner = ""
   // the chat list is scrolled from its top: its header softens the chats under it (InboxHeader, R05).
@@ -666,11 +658,11 @@ component Multiplexer
     (savedDraft.room == openRoom and not pending(savedDraft) and not failed(savedDraft)))
   derive composer = composerOf(composers, openRoom, savedDraft)
   resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
-  mutation savedUnsent as shape SavedUnsent
+  mutation savedUnsent as shape SavedUnsent then keepDraftNow
   mutation editFound as shape Thread then editLooked
   derive returnedNow = returned.map(r => Composer(r, attachments=composerOf(composers, r.room, r).attachments)).filter(r => r.attachments.length > 0)
   derive unsentHere = unsent.filter(d => d.room == openRoom)
-  derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and mediaRoom != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
+  derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and sendingMedia.room != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
   derive replying = not composerSurface.desktop and threadShown and editing == "" and composer.replyTo != "" and replyVisit == `${top(nav).id}/${openRoom}`
   derive replyTarget = replying ? first(thread.messages.filter(m => m.id == composer.replyTo or m.event == composer.replyTo or m.presentationId == composer.replyTo)) : none
   derive replyTargetId = match replyTarget { case some(m) => m.id, case none => "" }
@@ -683,8 +675,9 @@ component Multiplexer
   resource replyOrigin = sendOrigin(replying ? composer.replyTo : "") as shape SendOrigin else empty()
   state replyBarHeight = 60
   derive replyHeight = max(84, (replyOrigin.available ? replyOrigin.bottom : viewport.height * 0.6) - replyBarHeight - (viewport.accessibilityTextSize ? 176 : 152) - (missingOriginal ? 52 : 0))
-  derive backingUp = unsentChanged or pending(savedUnsent) or failed(savedUnsent)
-  derive needsBackup = backingUp and sendingText.concat(resending).map(d => d.room).includes(unsaved)
+  derive sending = [sendingText, sendingMedia].filter(d => d.room != "")
+  // the kept draft is the only copy of a text on its way until the list holds it: a newer draft waits.
+  derive needsBackup = (unsentChanged or pending(savedUnsent) or failed(savedUnsent)) and sending.map(d => d.room).includes(unsaved)
   derive unsavedComposer = composerOf(composers, unsaved, savedDraft)
   derive lastId = match thread.messages.at(-1) { case some(m) => m.id, case none => "" }
   derive lastKey = match thread.messages.at(-1) { case some(m) => m.presentationId, case none => "" }
@@ -862,15 +855,13 @@ component Multiplexer
   // Only retry the withdrawal the user answered, and only in that visit.
   task withdrawFailed when failed(withdrawnEdit)
     after(1000, retryWithdrawal)
-  task mediaFailed when mediaRoom != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
+  task mediaFailed when sendingMedia.room != "" and not pending(sentMedia) and (failed(sentMedia) or (match sentMedia { case some(r) => not r.ok, case none => false }))
     after(1, mediaRefused)
   task readUnsent when session.userId != "" and keptUnsent.owner == session.userId and not pending(keptUnsent) and unsentOwner != session.userId
     after(1, takeKeptUnsent)
   // one write at a time, so an older list never lands on a newer one.
   task keepUnsent when unsentChanged and session.userId != "" and unsentOwner == session.userId and not pending(savedUnsent)
     after(1, saveUnsentNow)
-  task draftAfterBackup when deferredDraft != "" and not backingUp
-    after(1, saveDeferredDraft)
   task keepReturned when heldFiles(returnedNow) != heldFiles(returned)
     after(1, keepReturnedNow)
   // a moment after the field empties: a person who clears it to type something else is not interrupted.
@@ -986,16 +977,9 @@ component Multiplexer
   action readNow
     send markedRead = markRead(openRoom)
   action keepDraftNow
-    if needsBackup
-      deferredDraft = unsaved
-      unsaved = ""
-    else if unsaved != "" and composers.map(c => c.room).includes(unsaved)
+    if unsaved != "" and not needsBackup and composers.map(c => c.room).includes(unsaved)
       send keptDraft = saveDraft(unsaved, unsavedComposer.text, replying and unsaved == openRoom and unsavedComposer.text == "" ? "" : unsavedComposer.replyTo)
       unsaved = ""
-  action saveDeferredDraft
-    let d = composerOf(composers, deferredDraft, savedDraft)
-    send keptDraft = saveDraft(deferredDraft, d.text, d.replyTo)
-    deferredDraft = ""
   // the newest message is in view while its row's top is above the chat's bottom edge.
   action scrolled(x: number, y: number, e: ScrollEvent)
     // the first row in view: link previews fetch only for what is on screen (links-members.contract).
@@ -1112,12 +1096,8 @@ component Multiplexer
     refusedEditText = ""
     tellingRefusedEdit = false
     refusedEditMessage = ""
-    mediaRoom = ""
-    mediaText = ""
-    mediaReply = ""
-    mediaReplyName = ""
-    mediaReplyBody = ""
-    mediaAttachments = []
+    sendingText = emptyComposer("")
+    sendingMedia = emptyComposer("")
     flightDraft = ""
     rowChanges = []
     savedRows = []
@@ -1126,9 +1106,6 @@ component Multiplexer
     editFound = none
     edits = []
     returned = []
-    resending = []
-    sendingText = []
-    deferredDraft = ""
     unsentChanged = false
     sendViaVisit = ""
     sendViaRoom = ""
@@ -1245,13 +1222,7 @@ component Multiplexer
           // the text is the caption: it goes with the last photo or file, the reply with the first.
           observe("message.media.requested")
           mediaVisit = roomVisit
-          mediaRoom = openRoom
-          mediaText = composer.text
-          mediaReply = composer.replyTo
-          mediaReplyName = composer.replyName
-          mediaReplyBody = composer.replyBody
-          mediaAttachments = composer.attachments
-          resending = returned.map(r => r.room).includes(openRoom) ? [composer] : [Composer(composer, attachments=[])]
+          sendingMedia = composer
           unsentChanged = true
           keepDraftNow()
           catchingUp = ""
@@ -1260,7 +1231,7 @@ component Multiplexer
           tooLarge = ""
       else if composer.text.trim() != "" and not pending(sent) and not holdingSentDraft
         let sendId = `send-${shown}-${flightSerial + 1}`
-        sendingText = [composer]
+        sendingText = composer
         unsentChanged = true
         keepDraftNow()
         beginSendFlight(sendId, false)
@@ -1334,45 +1305,45 @@ component Multiplexer
       releaseVoiceDraft()
     else if not flightVoice and draft.text == flightDraft and draft.replyTo == flightReply
       composers = withComposer(composers, Composer(draft, text="", replyTo=(replying and flightRoom == openRoom ? flightReply : "")))
+  // the queue has it: the chat's kept draft is only what was typed since.
   action clearQueuedDraft(room: string, held: bool)
     let current = composerOf(composers, room, savedDraft)
-    if room != ""
-      deferredDraft = ""
-      send keptDraft = saveDraft(room, held ? "" : current.text, held or current.text == "" ? "" : current.replyTo)
-      unsentChanged = true
+    send keptDraft = saveDraft(room, held ? "" : current.text, held or current.text == "" ? "" : current.replyTo)
+    unsentChanged = true
   action textQueued
-    match first(sendingText)
-      case some(d)
-        let current = composerOf(composers, d.room, savedDraft)
-        clearQueuedDraft(d.room, flightPhase == 1 and not flightVoice and current.text == d.text and current.replyTo == d.replyTo)
-        sendingText = []
-      case none
-        sendingText = []
+    if sendingText.room != ""
+      let current = composerOf(composers, sendingText.room, savedDraft)
+      clearQueuedDraft(sendingText.room, flightPhase == 1 and not flightVoice and current.text == sendingText.text and current.replyTo == sendingText.replyTo)
+      sendingText = emptyComposer("")
     sentText()
+  // A voice send can already own the animation. Restore from the text request itself.
   action restoreSendDraft
-    // A voice send can already own the animation. Restore from the text request itself.
-    match first(sendingText)
-      case some(d)
-        deferredDraft = ""
-        unsentChanged = true
-        restoreText(d)
-        sendingText = []
-      case none
-        sendingText = []
-  action restoreText(d: Composer)
+    if sendingText.room != ""
+      giveBack(sendingText, false)
+      sendingText = emptyComposer("")
+  // what did not go comes back to its chat's composer; under a newer draft it waits until that is sent or cleared.
+  action giveBack(d: Composer, tell: bool)
     let draft = composerOf(composers, d.room, savedDraft)
-    if draft.text == ""
-      composers = withComposer(composers, Composer(draft, text=d.text, replyTo=d.replyTo, replyName=d.replyName, replyBody=d.replyBody))
-      if d.room == openRoom
-        unsaved = d.room
-      else
-        send keptDraft = saveDraft(d.room, d.text, d.replyTo)
-    else if draft.text != d.text
+    // A focused reply keeps its target when Send clears the field.
+    let fits = draft.text == "" and draft.attachments.length == 0 and (draft.replyTo == "" or draft.replyTo == d.replyTo)
+    // the field may hold the text still, as its flight had not begun.
+    let waits = not fits and (d.attachments.length > 0 or draft.text != d.text)
+    if fits
+      putBack(d)
+    else if waits
       send keptDraft = saveDraft(d.room, draft.text, draft.replyTo)
       unsent = unsent.concat([d])
-      sendViaProblem = "What didn’t go comes back to the message field once your new draft is sent or cleared."
+      unsentChanged = true
+    if tell or waits
+      sendViaProblem = fits ? "What didn’t go is back in the message field. Check it before trying again." : "What didn’t go comes back to the message field once your new draft is sent or cleared."
       haptic("error")
       showModal("send-via-refused")
+  // saved at once: another chat may own the draft timer.
+  action putBack(d: Composer)
+    composers = withComposer(composers, d)
+    returned = returned.filter(r => r.room != d.room).concat([d])
+    send keptDraft = saveDraft(d.room, d.text, d.replyTo)
+    unsentChanged = true
   // a press on the field's glass (around the text, or held): the keyboard comes up, as a tap on the
   // text does. The press also makes the glass interactive (it swells and follows the finger).
   action pressField
@@ -1789,7 +1760,7 @@ component Multiplexer
   action returnEditText(why: string)
     let text = editing != "" ? editText : (match keptEdit { case some(e) => e.text, case none => "" })
     if editing == "" or editText != editOld
-      unsent = unsent.concat([Composer(room=openRoom, text=text, replyTo="", replyName="", replyBody="", attachments=[])])
+      unsent = unsent.concat([Composer(emptyComposer(openRoom), text=text)])
       sendViaProblem = `${why} Your text comes back to the message field once that is empty.`
       haptic("error")
       showModal("edit-overtaken")
@@ -1836,62 +1807,34 @@ component Multiplexer
   action mediaQueued
     if match sentMedia { case some(r) => r.ok, case none => false }
       observe("message.media.queued")
-      clearQueuedDraft(mediaRoom, false)
-      resending = []
-      mediaRoom = ""
-      mediaAttachments = []
+      if sendingMedia.room != ""
+        clearQueuedDraft(sendingMedia.room, false)
+        sendingMedia = emptyComposer("")
     if mediaVisit != "" and mediaVisit == roomVisit
       toEnd()
-  // what did not go comes back to its chat's composer: its caption goes with the last one, its reply with the first.
-  // under a newer draft it waits until that is sent or cleared.
+  // its caption goes with the last one, its reply with the first.
   action mediaRefused
-    deferredDraft = ""
-    if mediaRoom != ""
+    if sendingMedia.room != ""
       let queued = failed(sentMedia) ? 0 : (match sentMedia { case some(r) => r.queued, case none => 0 })
-      let source = composerOf(composers, mediaRoom, savedDraft)
-      // A focused reply keeps its target when Send clears the field.
-      if source.text == "" and source.attachments.length == 0 and (source.replyTo == "" or source.replyTo == mediaReply)
-        let answers = queued == 0 ? mediaReply : source.replyTo
-        composers = withComposer(composers, Composer(source, text=mediaText, replyTo=answers, attachments=mediaAttachments.slice(queued)))
-        returned = returned.filter(r => r.room != mediaRoom).concat([Composer(source, attachments=mediaAttachments.slice(queued))])
-        unsentChanged = true
-        // Another chat owns the draft timer now, even if its first keystroke is still to come.
-        if mediaRoom == openRoom
-          unsaved = mediaRoom
-        else
-          send keptDraft = saveDraft(mediaRoom, mediaText, answers)
-        sendViaProblem = "What didn’t go is back in the message field. Check it before trying again."
-      else
-        send keptDraft = saveDraft(mediaRoom, source.text, source.replyTo)
-        let whole = queued == 0
-        unsent = unsent.concat([Composer(source, text=mediaText, replyTo=(whole ? mediaReply : ""), replyName=(whole ? mediaReplyName : ""), replyBody=(whole ? mediaReplyBody : ""), attachments=mediaAttachments.slice(queued))])
-        unsentChanged = true
-        sendViaProblem = "What didn’t go comes back to the message field once your new draft is sent or cleared."
-      resending = []
-      mediaRoom = ""
-      mediaAttachments = []
-      haptic("error")
-      showModal("send-via-refused")
+      let source = composerOf(composers, sendingMedia.room, savedDraft)
+      let left = sendingMedia
+      let whole = queued == 0 or source.replyTo == left.replyTo
+      giveBack(Composer(left, replyTo=(whole ? left.replyTo : ""), replyName=(whole ? left.replyName : ""), replyBody=(whole ? left.replyBody : ""), attachments=left.attachments.slice(queued)), true)
+      sendingMedia = emptyComposer("")
   action takeKeptUnsent
     unsent = keptUnsent.items.concat(unsent)
     edits = keptUnsent.edits.concat(edits)
     returned = keptUnsent.returned.filter(k => not returned.map(r => r.room).includes(k.room)).concat(returned)
-    if keptUnsent.recovered
-      unsentChanged = true
     unsentOwner = session.userId
   action saveUnsentNow
-    send savedUnsent = saveUnsent(session.userId, unsent, edits, returnedNow, match savedUnsent { case some(r) => r.copies, case none => [] }, mediaAttachments.concat(sendViaAttachments), sendingText.concat(resending))
+    send savedUnsent = saveUnsent(session.userId, unsent, edits, returnedNow, match savedUnsent { case some(r) => r.copies, case none => [] }, sendViaAttachments, sending)
     unsentChanged = false
   action keepReturnedNow
     returned = returnedNow
     unsentChanged = true
   action returnUnsentNow
-    let given = match first(unsentHere) { case some(d) => d, case none => composer }
-    composers = withComposer(composers, given)
-    returned = returned.filter(r => r.room != openRoom).concat([given])
-    unsaved = openRoom
+    putBack(match first(unsentHere) { case some(d) => d, case none => composer })
     unsent = unsent.filter((d, i) => i != unsent.map(x => x.room).indexOf(openRoom))
-    unsentChanged = true
   action toEnd
     if replying
       scrollIntoView("reply-list", lastReplyKey, offset=1000000, behavior="smooth")

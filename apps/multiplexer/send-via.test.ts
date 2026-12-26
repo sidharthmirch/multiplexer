@@ -102,7 +102,7 @@ function compileAction(source: string, name: string, scope: Record<string, unkno
     const stmt = toJsExpr(trimmed
       .replace(/^send \w+ = /, '')
       .replace(/^let /, 'const ')
-      .replace(/Composer\((composer|source), (.*)\)(\)|\]\))$/, (_, draft: string, fields: string, end: string) =>
+      .replace(/Composer\((composer|source|left), (.*)\)(, true\)|\)|\]\))$/, (_, draft: string, fields: string, end: string) =>
         `Composer(${draft}, { ${fields.replace(/(text|replyTo|replyName|replyBody|attachments)=/g, '$1: ')} })${end}`));
     if (stmt.startsWith('if ')) {
       out.push(`if (${stmt.slice(3)}) {`);
@@ -258,6 +258,7 @@ test('hold-Send menu opens in merged chats independently of canLater and hides S
 });
 
 type Draft = { room: string; text: string; replyTo: string; attachments: unknown[] };
+const blank = (room: string): Draft => ({ room, text: '', replyTo: '', attachments: [] });
 
 function sendFixture(attachments: unknown[] = []) {
   const sentMessages: unknown[][] = [];
@@ -290,10 +291,8 @@ function sendFixture(attachments: unknown[] = []) {
     session: { userId: '@me:example.org' },
     get canSendVia() { return evalDerives(this).canSendVia; },
     get sendViaTargetIds() { return evalDerives(this).sendViaTargetIds; },
-    mediaRoom: '',
-    mediaText: '',
-    mediaReply: '', mediaReplyName: '', mediaReplyBody: '',
-    mediaAttachments: [] as unknown[],
+    sendingText: blank(''), sendingMedia: blank(''), emptyComposer: blank,
+    giveBack: (_d: Draft, _tell: boolean) => {}, putBack: (_d: Draft) => {},
     unsent: [] as unknown[], returned: [] as Draft[], unsentChanged: false,
     sendViaVisit: '',
     sendViaRoom: '',
@@ -337,6 +336,8 @@ function sendFixture(attachments: unknown[] = []) {
   const action = (name: string) => compileAction(appContract, name, scope);
   scope.sendVia = action('sendVia') as typeof scope.sendVia;
   scope.finishSendVia = action('finishSendVia') as typeof scope.finishSendVia;
+  scope.giveBack = action('giveBack') as typeof scope.giveBack;
+  scope.putBack = action('putBack') as typeof scope.putBack;
   scope.cancelEdit = action('cancelEdit') as typeof scope.cancelEdit;
   scope.dropEdit = action('dropEdit') as typeof scope.dropEdit;
   return { scope, action, draft, otherDraft, sentMessages, sentMediaCalls, edits, modals };
@@ -656,7 +657,7 @@ test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments 
   action('mediaRefused')();
   action('mediaRefused')();
   expect(scope.composers.find(c => c.room === '!wa')).toEqual(
-    { room: '!wa', text: '  Draft text  ', replyTo: at === 0 ? '$event' : '', attachments: picked.slice(at) });
+    { room: '!wa', text: '  Draft text  ', replyTo: at === 0 ? '$event' : '', attachments: picked.slice(at), ...(at > 0 && { replyName: '', replyBody: '' }) });
   expect(scope.unsaved).toBe('');
   expect(modals).toEqual(['send-via-refused']);
 });
@@ -687,7 +688,7 @@ test('signing out drops an attachment send\'s saved draft, so a late refusal bri
   action('post')();
   Object.assign(scope, { signOut: () => {}, go: () => [], path: () => '', nav: [] });
   compileAction(appContract, 'signOut', scope)();
-  expect(scope).toMatchObject({ mediaRoom: '', mediaText: '', mediaReply: '', mediaAttachments: [] });
+  expect(scope).toMatchObject({ sendingText: blank(''), sendingMedia: blank('') });
 
   // the upload under way fails once the account is gone.
   const native = { later: async () => ({ ok: false }) } as never;

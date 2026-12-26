@@ -297,7 +297,7 @@ test('a pending reply survives a restart once, even under the next draft', async
   }
 });
 
-test('a fresh photo caption stays until the queue accepts it', async () => {
+test('a fresh photo and its caption stay until the queue accepts them', async () => {
   const on = phone();
   const app = await launch(on, { picked: true });
   app.act('attachPhotos', [a]);
@@ -306,11 +306,13 @@ test('a fresh photo caption stays until the queue accepts it', async () => {
   app.act('keepDraftNow');
   app.pass(10);
   await app.save();
-  expect((await launch(on)).composer().text).toBe('Trip');
+  const next = (await launch(on)).composer();
+  expect([next.text, names(next), on.pixels()]).toEqual(['Trip', ['1-1.jpg'], ['pixels of 1-1.jpg']]);
   app.answer('sentMedia', { ok: true, queued: 1 });
   app.pass(10);
   await app.save();
-  expect((await launch(on)).composer().text).toBe('');
+  expect((await launch(on)).composer()).toMatchObject({ text: '', attachments: [] });
+  expect(on.pixels()).toEqual([]);
 });
 
 test('a refused text under immediate typing comes back once after restart', async () => {

@@ -42,9 +42,9 @@ function depart(text: string, attachments: string[], editing: string) {
     set: (_, key, value) => Reflect.set(writes, key, value),
   });
   for (const name of ['prepareNavigation', 'dismissComposerControls', 'cancelEdit', 'forgetNewLine', 'keepDraftNow']) {
-    const code = action(name).replace(/\band\b/g, '&&')
+    const code = action(name).replace(/\band\b/g, '&&').replace(/\bnot /g, '!')
       .replace(/send keptDraft = /g, '').replace('Composer(composer, replyTo=', 'Composer(composer, ')
-      .replace(/^ *(else )?if (.*)((?:\n      .*)+)/gm, '$1if ($2) {$3\n}');
+      .replace(/^ *if (.*)((?:\n      .*)+)/gm, 'if ($1) {$2\n}');
     Object.assign(before, { [name]: new Function('s', `with (s) { ${code} }`).bind(null, scope) });
   }
   Reflect.get(scope, 'prepareNavigation')();

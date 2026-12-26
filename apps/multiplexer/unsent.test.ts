@@ -74,7 +74,7 @@ test('photos and a caption that did not go wait under a new draft, on disk, and 
     app.answer('savedUnsent', { ok: true });
     app.pass(1100);
     expect(app.composer()).toEqual(kept);
-    expect(app.read('unsaved')).toBe('!a');
+    expect(app.sends.filter(s => s.source === 'saveDraft').at(-1)!.args).toEqual(['!a', kept.text, kept.replyTo]);
     expect(app.disk()).toEqual([]);
   }
 });
