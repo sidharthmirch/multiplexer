@@ -1693,7 +1693,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             for item in items {
                 guard item.isEvent(eventId), let event = item.item.asEvent() else { continue }
                 guard let body = preview(event.content) else { return nil }
-                return DraftReply(messageId: item.id, senderName: displayName(event.sender, event.senderProfile),
+                return DraftReply(messageId: eventId, senderName: displayName(event.sender, event.senderProfile),
                                   body: body, isOwn: event.sender == me)
             }
             return nil

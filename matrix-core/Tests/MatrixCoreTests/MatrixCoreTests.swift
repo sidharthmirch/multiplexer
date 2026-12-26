@@ -606,8 +606,7 @@ final class MatrixCoreTests: XCTestCase {
         XCTAssertFalse(reply.reply?.senderName.isEmpty ?? true)
     }
 
-    /// A draft is kept in the account's store with the message it answers, by its id in the chat
-    /// or, for a message the chat has not loaded, by its event id; empty, or once sent, it goes.
+    /// A draft is kept in the account's store with the message it answers, by its event id; empty, or once sent, it goes.
     func testADraftKeepsItsTextAndReplyUntilSent() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let user = env["MATRIX_TEST_USER"], let password = env["MATRIX_TEST_PASSWORD"], !password.isEmpty else {
@@ -625,7 +624,7 @@ final class MatrixCoreTests: XCTestCase {
         try await account.saveDraft(roomId: roomId, text: text, replyTo: target.id)
         let kept = try await account.draft(roomId: roomId)
         XCTAssertEqual(kept?.text, text)
-        XCTAssertEqual(kept?.reply?.messageId, target.id)
+        XCTAssertEqual(kept?.reply?.messageId, target.eventId)
         XCTAssertEqual(kept?.reply?.body, target.body)
         XCTAssertEqual(kept?.reply?.isOwn, target.isOwn)
 

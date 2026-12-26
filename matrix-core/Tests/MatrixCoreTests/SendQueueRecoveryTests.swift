@@ -70,6 +70,18 @@ final class SendQueueRecoveryTests: XCTestCase {
         await again.stopSync()
     }
 
+    /// a text kept through a relaunch keeps its reply too: an id of the open chat names another message in the next launch.
+    func testADraftNamesTheMessageItAnswersByItsEvent() async throws {
+        let (account, room, _) = try await openRoom()
+        try await account.sendAndWait(roomId: room, text: "question")
+        let sent = try await account.messages(roomId: room, limit: 20)
+        let question = try XCTUnwrap(sent.first)
+        try await account.saveDraft(roomId: room, text: "answer", replyTo: question.id)
+        let draft = try await account.draft(roomId: room)
+        XCTAssertEqual(draft?.reply?.messageId, question.eventId)
+        XCTAssertEqual(draft?.reply?.body, "question")
+    }
+
     func testEditTargetDecryptsAndRecognizesRedaction() async throws {
         let (account, _, _) = try await openRoom()
         let room = try await account.createRoom(name: "encrypted edit", encrypted: true)

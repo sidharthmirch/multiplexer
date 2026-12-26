@@ -22,9 +22,8 @@ extension MatrixAccount {
         try await target.saveComposerDraft(draft: draft, threadRoot: nil)
     }
 
-    /// A chat's kept draft, or nil. Its reply names the message by its id in the open chat, or,
-    /// when the chat has not loaded it, by its event id, with its sender and text from the store
-    /// or the server. A reply whose message cannot be loaded is left out; the text stays.
+    /// A chat's kept draft, or nil. Its reply names the message by its event id, which a relaunch
+    /// keeps, with its sender and text from the open chat, the store or the server. A reply whose message cannot be loaded is left out; the text stays.
     public func draft(roomId: String, timeout: TimeInterval = 30) async throws -> Draft? {
         let target = try await room(roomId, timeout: timeout)
         guard let saved = try await target.loadComposerDraft(threadRoot: nil) else { return nil }
