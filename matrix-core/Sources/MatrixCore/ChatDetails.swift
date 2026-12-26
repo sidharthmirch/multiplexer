@@ -92,7 +92,7 @@ final class MemberNames: @unchecked Sendable {
     }
 }
 
-/// The id of the first message from someone else after `receipt` (this account's read
+/// The event id of the first message from someone else after `receipt` (this account's read
 /// receipt) and after this account's own last message, which reads what came before it.
 /// When the receipt's event is not in the timeline (older, or a reaction), the messages sent
 /// after the receipt's time count. Nil for none, and when there is no receipt at all.
@@ -105,9 +105,9 @@ func firstUnreadItem(_ items: [LoadedItem], me: String, receipt: UserReceipt?) -
     for (index, item) in items.enumerated() {
         guard let event = item.event, event.sender != me, event.canBeUnread else { continue }
         if receiptIndex != nil, let from {
-            if index > from { return item.id }
+            if index > from { return event.eventId }
         } else if event.timestamp > max(receipt.receipt.timestamp ?? UInt64.max, ownTime), ownIndex.map({ index > $0 }) ?? true {
-            return item.id
+            return event.eventId
         }
     }
     return nil

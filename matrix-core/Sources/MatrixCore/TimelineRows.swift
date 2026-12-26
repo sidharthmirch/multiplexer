@@ -87,6 +87,16 @@ final class LoadedItem: Sendable {
     func isEvent(_ eventId: String) -> Bool { !eventId.isEmpty && event?.eventId == eventId }
 }
 
+extension SendEchoes {
+    func presentationId(_ item: LoadedItem) -> String { presentationId(item: item.id, event: item.event?.eventId ?? "") }
+
+    /// `Message.id`.
+    func messageId(_ item: LoadedItem) -> String {
+        if let eventId = item.event?.eventId, !eventId.isEmpty { return eventId }
+        return presentationId(item)
+    }
+}
+
 /// A message of a chat, made only when its size or its content is asked for.
 struct ChatRow: WindowRow {
     fileprivate let rows: ChatRows
@@ -166,7 +176,7 @@ final class ChatRows {
     fileprivate func message(_ index: Int) -> Message? {
         if let message = made[index] { return message }
         guard let event = items[index].item.asEvent(),
-              var message = Message(event, id: items[index].id, me: context.me, name: { known[$0] }) else { return nil }
+              var message = Message(event, id: context.echoes.messageId(items[index]), me: context.me, name: { known[$0] }) else { return nil }
         if !message.isOwn, context.channelSenders.contains(event.sender) {
             message.senderName = ""
             message.senderPicture = ""
@@ -174,7 +184,7 @@ final class ChatRows {
         message.readBy = receipts(index, sender: event.sender)
             .map { MessageReader(userId: $0.key, name: known[$0.key] ?? "", timestamp: $0.value.timestamp) }
             .sorted { ($0.timestamp ?? 0, $0.userId) < ($1.timestamp ?? 0, $1.userId) }
-        message.presentationId = context.echoes.presentationId(item: message.id, event: message.eventId)
+        message.presentationId = context.echoes.presentationId(items[index])
         message.isDelivered = context.deliveries?.delivered(message) == true
         made[index] = message
         return message

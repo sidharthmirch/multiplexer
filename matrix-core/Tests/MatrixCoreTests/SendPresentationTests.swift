@@ -19,8 +19,9 @@ final class SendPresentationTests: XCTestCase {
         XCTAssertNotNil(b)
         XCTAssertNotEqual(a, b)
         var messages = try await account.messages(roomId: room.id, limit: 20)
-        XCTAssertEqual(messages.first { $0.id == a }?.presentationId, firstToken)
-        XCTAssertEqual(messages.first { $0.id == b }?.presentationId, secondToken)
+        XCTAssertEqual([a, b], [firstToken, secondToken])
+        XCTAssertTrue(messages.contains { $0.presentationId == a })
+        XCTAssertTrue(messages.contains { $0.presentationId == b })
         let deadline = Date().addingTimeInterval(20)
         while Date() < deadline && messages.filter({ $0.body == text && $0.sendState == .sent }).count != 2 {
             try await Task.sleep(nanoseconds: 100_000_000)

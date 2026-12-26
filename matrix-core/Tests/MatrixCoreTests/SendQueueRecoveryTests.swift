@@ -72,23 +72,79 @@ final class SendQueueRecoveryTests: XCTestCase {
         await again.stopSync()
     }
 
-    /// a row's id names another message once the chat opens anew: an edit by event still reaches its own.
-    func testAnEditByEventReachesItsMessageWhenItsOldRowIsAnothers() async throws {
+    /// The chat's saved copy, and the chat as the next launch opens it: a row there is at another place.
+    private func savedCopy() async throws -> (saved: [Message], again: MatrixAccount, room: String) {
         let (account, room, folder) = try await openRoom()
         for n in 0..<12 { try await account.sendAndWait(roomId: room, text: "\(n)") }
-        let old = try await account.messages(roomId: room, limit: 20)
+        let saved = try await account.messages(roomId: room, limit: 20)
         await account.stopSync()
         let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: folder.appendingPathComponent("fresh"))
         _ = try await again.rooms()
-        let now = try await again.messages(roomId: room, limit: 20)
-        let mine = try XCTUnwrap(old.first { was in
-            now.contains { $0.id == was.id && $0.eventId != was.eventId && $0.isEditable } && now.contains { $0.eventId == was.eventId }
-        }, "no row id names another message")
-        try await again.edit(roomId: room, messageId: mine.eventId, text: "mine, changed")
-        try await waitUntil { try await self.serverBodies(again, room).contains("mine, changed") }
-        let after = try await again.messages(roomId: room, limit: 20)
-        XCTAssertEqual(after.filter { $0.isEdited || $0.body == "mine, changed" }.map(\.eventId), [mine.eventId])
+        return (saved, again, room)
+    }
+
+    func testAnActionOnTheSavedCopyReachesItsOwnMessage() async throws {
+        let (saved, again, room) = try await savedCopy()
+        _ = try await again.messages(roomId: room, limit: 20)
+        let other = try await again.createRoom(name: "forwarded to")
+        func now() async throws -> [Message] { try await again.messages(roomId: room, limit: 20) }
+        for n in [2, 5, 8] { try await again.delete(roomId: room, messageId: saved[n].id) }
+        try await waitUntil { try await now().filter(\.isDeleted).count == 3 }
+        let deleted = try await now().filter(\.isDeleted).map(\.eventId)
+        XCTAssertEqual(deleted, [2, 5, 8].map { saved[$0].eventId })
+        for n in [3, 6, 9] { try await again.toggleReaction(roomId: room, messageId: saved[n].id, key: "👍") }
+        try await waitUntil { try await now().filter { !$0.reactions.isEmpty }.count == 3 }
+        let reacted = try await now().filter { !$0.reactions.isEmpty }.map(\.eventId)
+        XCTAssertEqual(reacted, [3, 6, 9].map { saved[$0].eventId })
+        for n in [4, 7, 10] { try await again.forward(roomId: room, messageId: saved[n].id, to: other) }
+        try await waitUntil { try await serverBodies(again, other).count == 3 }
+        let forwarded = try await serverBodies(again, other)
+        XCTAssertEqual(forwarded, ["4", "7", "10"])
+        try await again.edit(roomId: room, messageId: saved[1].id, text: "mine, changed")
+        try await waitUntil { try await now().contains { $0.body == "mine, changed" } }
+        let edited = try await now().filter { $0.isEdited || $0.body == "mine, changed" }.map(\.eventId)
+        XCTAssertEqual(edited, [saved[1].eventId])
         await again.stopSync()
+    }
+
+    /// a row's number, as an older build's saved copy has, names no message.
+    func testARowNumberReachesNoMessage() async throws {
+        let (_, again, room) = try await savedCopy()
+        let before = try await again.messages(roomId: room, limit: 20)
+        for number in 0..<20 {
+            for act in [{ try await again.delete(roomId: room, messageId: "\(number)") },
+                        { try await again.toggleReaction(roomId: room, messageId: "\(number)", key: "👍") },
+                        { try await again.forward(roomId: room, messageId: "\(number)", to: room) },
+                        { try await again.edit(roomId: room, messageId: "\(number)", text: "changed") }] as [() async throws -> Void] {
+                do { try await act(); XCTFail("row \(number) names a message") } catch {}
+            }
+        }
+        try await again.sendAndWait(roomId: room, text: "after")
+        let after = try await again.messages(roomId: room, limit: 20)
+        XCTAssertEqual(after.dropLast().map(\.body), before.map(\.body))
+        XCTAssertTrue(after.allSatisfy { !$0.isDeleted && $0.reactions.isEmpty })
+        await again.stopSync()
+    }
+
+    /// an unsent message has no event: what names it holds over a relaunch, and once it is sent.
+    func testAnUnsentMessageKeepsItsNameUntilAfterItIsSent() async throws {
+        var (account, room, folder) = try await openRoom()
+        _ = try await control("event/403")
+        for text in ["one", "two"] { try await account.send(roomId: room, text: text) }
+        func failed() async throws -> [Message] { try await account.messages(roomId: room, limit: 20).filter { $0.sendState != .sent } }
+        try await waitUntil { try await failed().map(\.sendState).first == .failed }
+        let saved = try await failed()
+        XCTAssertEqual(Set(saved.map(\.id)).count, 2)
+        (account, _) = try await relaunched(account, folder.appendingPathComponent("store"))
+        try await waitUntil { try await failed().count == 2 }
+        _ = try await control("pass")
+        try await account.discard(roomId: room, messageId: saved[0].id)
+        try await waitUntil { try await serverBodies(account, room).contains("two") }
+        let received = try await serverBodies(account, room)
+        XCTAssertFalse(received.contains("one"))
+        try await account.toggleReaction(roomId: room, messageId: saved[1].id, key: "👍")
+        try await waitUntil { try await account.messages(roomId: room, limit: 20).contains { $0.body == "two" && !$0.reactions.isEmpty } }
+        await account.stopSync()
     }
 
     /// a text kept through a relaunch keeps its reply too: an id of the open chat names another message in the next launch.

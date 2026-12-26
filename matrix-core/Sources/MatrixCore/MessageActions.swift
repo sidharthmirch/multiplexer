@@ -46,7 +46,7 @@ extension MatrixAccount {
         try await timeline.edit(eventOrTransactionId: .eventId(eventId: eventId), newContent: .roomMessage(content: try typedContent(text)))
         let start = Date()
         while Date().timeIntervalSince(start) < timeout {
-            let event = items.rows().all.first.flatMap { items.event(of: $0.windowId) }
+            let event = items.rows().all.first.flatMap { items.event(of: $0.eventId) }
             switch event?.editSendState {
             case .sendingFailed(_, isRecoverable: false)?:
                 _ = try await timeline.abortSend(itemId: .eventId(eventId: eventId), target: .edit)
@@ -92,7 +92,7 @@ extension MatrixAccount {
     /// the send queue is not sent.
     public func delete(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        guard let itemId = live.items.eventOrTransactionId(of: messageId) else { return }
+        guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
         do {
             try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
         } catch {

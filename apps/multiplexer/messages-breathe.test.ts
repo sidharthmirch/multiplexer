@@ -113,7 +113,7 @@ test('loadMessages yields across 420 messages while preserving order, runs, link
   expect(Math.max(...batches)).toBeLessThanOrEqual(40);
   expect(yieldedAfterPreviews).toBe(true);
   expect(thread.messages).toHaveLength(420);
-  expect(thread.messages.map((m) => m.id)).toEqual(raw.map((m) => m.id));
+  expect(thread.messages.map((m) => m.id)).toEqual(raw.map((m) => m.event));
 
   // Verify runs and link metadata.
   expect(thread.messages[0].runs).toEqual([
@@ -198,7 +198,7 @@ test('sign-out during a yield before snapshot save aborts without saving or poll
   const next = await answer('loadMessages', ['!harbour:server', false, 'Harbour Club', 0, 'matrix', 'thread'], ...params);
   expect(next.cached).toBe(false);
   expect(next.messages).toHaveLength(1);
-  expect(next.messages[0].id).toBe('m-0');
+  expect(next.messages[0].id).toBe('$ev-0');
 
   await answer('signOut', [], ...params);
 });
@@ -308,7 +308,7 @@ test('a newer request finishing during a yield prevents an older response from o
   // Re-opening on another screen reads the newer cached copy.
   const cached = await answer('loadMessages', ['!race:server', false, 'Race', 0, 'matrix', 'peek'], ...params);
   expect(cached.cached).toBe(true);
-  expect(cached.messages[0].id).toBe('new-m-0');
+  expect(cached.messages[0].id).toBe('$new-$ev-0');
 
   await answer('signOut', [], ...params);
 });

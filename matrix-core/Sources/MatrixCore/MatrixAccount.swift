@@ -1167,9 +1167,9 @@ final class LiveTimeline: @unchecked Sendable {
     }
 
     /// Whether `shown(limit:)` has the message, without making the messages.
-    func shows(_ messageId: String, limit: Int) -> Bool {
+    func shows(_ eventId: String, limit: Int) -> Bool {
         fetchQuoted()
-        return lock.withLock { shown(items.rows().all, limit: limit) }.contains { $0.windowId == messageId }
+        return lock.withLock { shown(items.rows().all, limit: limit) }.contains { $0.eventId == eventId }
     }
 
     func page(limit: Int, windowed: Bool = false) -> (messages: [Message], atStart: Bool, atEnd: Bool) {
@@ -1309,7 +1309,7 @@ final class LiveTimeline: @unchecked Sendable {
 
     /// Pages back until the timeline holds the event `eventId`, at most `limit` events or to the
     /// room's start, then shows from `context` messages before it (never fewer than it shows).
-    /// The message's id in the chat, or nil when it is not that far back.
+    /// The message's id, or nil when it is not that far back.
     func show(event eventId: String, context: Int, limit: Int) async throws -> String? {
         guard !eventId.isEmpty else { return nil }
         let generation = lock.withLock { latestGeneration }
@@ -1342,7 +1342,7 @@ final class LiveTimeline: @unchecked Sendable {
                start < (all.firstIndex { $0.windowId == firstShown } ?? all.count) {
                 firstShown = first
             }
-            return id
+            return eventId
         }
     }
 
@@ -1435,11 +1435,6 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     /// How many times the sdk cleared or reset the items: a sync with a gap can reset a timeline
     /// to its newest events, after which a page back is needed again.
     private var resets = 0
-    /// Each item's event, by the item's id (`Message.id`). The sdk can replace an item under a new
-    /// id while it holds the same event (seen 2026-11-04: a message's id went from 40 to 47 within
-    /// a minute; most likely its event cache dropping a duplicate and inserting the event anew). A
-    /// caller that holds the old id still means that message, so a lookup falls back to its event.
-    private var eventIds: [String: String] = [:]
     private var echoes = SendEchoes()
     private let textSends = SendGate()
     private let voiceSends = SendGate()
@@ -1462,7 +1457,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         await gate.release()
-        return lock.withLock { reservation.itemId }
+        return lock.withLock { reservation.itemId.map { echoes.presentationId(item: $0, event: "") } }
     }
 
     init(me: String) { self.me = me }
@@ -1537,7 +1532,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         lock.withLock {
             for item in items.reversed() {
                 guard let loaded = item.event, loaded.isMessage, loaded.timestamp > cut, let event = item.item.asEvent(),
-                      var message = Message(event, id: item.id, me: me, name: names.name) else { continue }
+                      var message = Message(event, id: echoes.messageId(item), me: me, name: names.name) else { continue }
                 message.isDelivered = deliveries?.delivered(message) == true
                 return message
             }
@@ -1554,7 +1549,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
 
     /// The ids of the messages the chat shows that are sending or failed to send, oldest first.
     func unsent() -> [String] {
-        lock.withLock { items.filter { $0.event.map { $0.isUnsent && $0.timestamp > cut } ?? false }.map(\.id) }
+        lock.withLock { items.filter { $0.event.map { $0.isUnsent && $0.timestamp > cut } ?? false }.map(echoes.messageId) }
     }
 
     /// The chat's messages as they are now, each made when it is asked for (TimelineRows.swift).
@@ -1641,12 +1636,13 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         }
     }
 
-    /// The item a message's id names: the item with that id or event, else (the sdk replaced it) the item
-    /// that holds the same event now. Called with the lock held.
+    /// The item a `Message.id` names, also one it had before it was sent. A row's number names none; only the
+    /// info page's own timeline is asked by its rows' ids (`MediaTimeline.prefix`). Called with the lock held.
     private func item(of messageId: String) -> LoadedItem? {
-        if let item = items.first(where: { $0.id == messageId || $0.isEvent(messageId) }) { return item }
-        guard let eventId = eventIds[messageId] else { return nil }
-        return items.first { $0.isEvent(eventId) }
+        guard !messageId.isEmpty else { return nil }
+        return items.first {
+            $0.isEvent(messageId) || echoes.presentationId($0) == messageId || ($0.id == messageId && messageId.hasPrefix(MediaTimeline.prefix))
+        }
     }
 
     /// Reads an arriving item's event once. Called with the lock held.
@@ -1663,19 +1659,18 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
 
     private func remember(_ event: EventTimelineItem, id: String) {
         if case .eventId(let eventId) = event.eventOrTransactionId {
-            eventIds[id] = eventId
             echoes.recordEvent(item: id, event: eventId)
         } else if !event.isRemote, event.isOwn,
-                  case .transactionId(let transaction) = event.eventOrTransactionId,
-                  case .msgLike(let like) = event.content, case .message(let message) = like.kind {
-            switch message.msgType {
-            case .text:
-                echoes.recordLocal(.text, item: id, transaction: transaction)
-            case .audio(let audio) where audio.voice != nil:
-                echoes.recordLocal(.voice, item: id, transaction: transaction)
-            default:
-                break
+                  case .transactionId(let transaction) = event.eventOrTransactionId {
+            var kind: SendEchoes.Kind?
+            if case .msgLike(let like) = event.content, case .message(let message) = like.kind {
+                switch message.msgType {
+                case .text: kind = .text
+                case .audio(let audio) where audio.voice != nil: kind = .voice
+                default: break
+                }
             }
+            echoes.recordLocal(kind, item: id, transaction: transaction)
         }
     }
 

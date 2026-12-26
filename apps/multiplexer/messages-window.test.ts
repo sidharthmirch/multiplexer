@@ -152,7 +152,7 @@ test('newer asks the native window to slide, and the newest page is live again',
   expect(asked).toEqual([{ op: 'newer', roomId: args[0] }]);
   const live = await answer('loadMessages', [...args], ...params);
   expect(live.atEnd).toBe(true);
-  expect(live.messages.at(-1)!.id).toBe('m-449');
+  expect(live.messages.at(-1)!.id).toBe('$ev-449');
   expect(saved).toHaveLength(1);
   await answer('signOut', [], ...params);
 });

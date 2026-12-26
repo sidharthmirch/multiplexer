@@ -95,23 +95,42 @@ final class Timeline: Sendable {
 // what every change of an open chat did before only the window's messages were made: every loaded
 // item converted, in order. The rows must stay equal to it.
 const reference = `
+/// the info page's own timeline, whose rows go by their ids (ChatInfo.swift).
+enum MediaTimeline { static let prefix = "media-" }
+/// a window holds its place by the timeline's row, as a message's own id changes once it is sent.
+struct ReferenceRow: WindowRow {
+    var message: Message, windowId: String
+    var windowBytes: Int { message.windowBytes }
+}
 struct Reference {
     let deliveries: Deliveries, services: Set<String>, channel: Set<String>
     let names = MemberNames()
     var items: [TimelineItem] = [], cut: UInt64 = 0
+    /// the transaction of each row that was here before the server had its message.
+    var transactions: [String: String] = [:]
 
-    func messages() -> [Message] {
+    /// its event, else its transaction, which is also what its row keeps.
+    func name(_ item: TimelineItem) -> String {
+        if case .eventId(let id)? = item.event?.eventOrTransactionId { return id }
+        return transactions[item.id] ?? ""
+    }
+
+    func messages() -> [Message] { rows().map(\\.message) }
+
+    func rows() -> [ReferenceRow] {
         let isReading = { (user: String, receipt: Receipt) in !services.contains(user) && !deliveries.isReport(user, receipt.timestamp) }
         var carried: [String: String] = [:]
         for item in items { if let event = item.event, case .ready(let name?, _, _, _, _) = event.senderProfile { carried[event.sender] = name } }
         _ = names.learn(carried, asking: [])
-        var messages: [Message] = [], receipts: [[String: Receipt]] = []
+        var messages: [Message] = [], ids: [String] = [], receipts: [[String: Receipt]] = []
         for item in items {
             guard let event = item.event else { continue }
-            if var message = Message(event, id: item.id, me: me, name: names.name) {
+            if var message = Message(event, id: name(item), me: me, name: names.name) {
                 if !message.isOwn, channel.contains(event.sender) { message.senderName = ""; message.senderPicture = "" }
                 message.isDelivered = message.isOwn && !message.eventId.isEmpty && deliveries.contains(message.eventId)
+                message.presentationId = transactions[item.id] ?? ""
                 messages.append(message)
+                ids.append(item.id)
                 receipts.append(event.readReceipts.filter { $0.key != me && $0.key != event.sender && isReading($0.key, $0.value) })
             } else if let last = messages.last {
                 receipts[receipts.count - 1].merge(event.readReceipts.filter { $0.key != me && $0.key != last.sender && isReading($0.key, $0.value) }) { kept, _ in kept }
@@ -121,7 +140,7 @@ struct Reference {
             messages[i].readBy = receipts[i].map { MessageReader(userId: $0.key, name: names.name($0.key) ?? "", timestamp: $0.value.timestamp) }
                 .sorted { ($0.timestamp ?? 0, $0.userId) < ($1.timestamp ?? 0, $1.userId) }
         }
-        return messages.filter { $0.timestamp > cut }
+        return zip(messages, ids).map { ReferenceRow(message: $0, windowId: $1) }.filter { $0.message.timestamp > cut }
     }
 
     func firstUnread(_ receipt: UserReceipt) -> String? {
@@ -137,7 +156,7 @@ struct Reference {
             guard let event = item.event, event.sender != me, counts(event) else { return false }
             if let read { return index > max(read, own ?? read) }
             return event.timestamp > max(receipt.receipt.timestamp ?? .max, ownTime) && index > own ?? -1
-        }?.element.id
+        }.map { name($0.element) }
     }
 
     func missingQuotes() -> [String] {
@@ -150,6 +169,7 @@ struct Reference {
     }
 
     mutating func apply(_ d: TimelineDiff) {
+        for item in d.values { if case .transactionId(let id)? = item.event?.eventOrTransactionId { transactions[item.id] = id } }
         switch d {
         case .append(let values): items += values
         case .clear: items = []
@@ -290,9 +310,9 @@ func compare(seed: UInt64) {
         }
         // with no first message shown yet, the last ones up to the limit are the chat.
         let limit = [20, 100_000][chat.r.int(2)]
-        let all = reference.messages(), old = window.page(Array(all.suffix(limit)), atStart: false)
+        let rows = reference.rows(), all = rows.map(\\.message), old = window.page(Array(rows.suffix(limit)), atStart: false)
         let new = live.page(limit: limit, windowed: true)
-        check(new.messages == old.messages && new.atEnd == old.atEnd, "seed \\(seed): the window's messages differ")
+        check(new.messages == old.messages.map(\\.message) && new.atEnd == old.atEnd, "seed \\(seed): the window's messages differ")
         // the names of every loaded message are asked for, as before, not only the window's.
         check(items.names.take().sorted() == reference.names.take().sorted(), "seed \\(seed): the names asked for differ")
         check(live.page(limit: limit).messages == Array(all.suffix(limit)) && items.messages() == all, "seed \\(seed): the messages differ")
@@ -302,7 +322,7 @@ func compare(seed: UInt64) {
         let receipt = UserReceipt(eventId: "$e\\(chat.r.int(chat.n + 3))", receipt: .init(timestamp: chat.r.chance(80) ? UInt64(chat.r.int(Int(chat.time))) : nil))
         let unread = items.firstUnread(after: receipt)
         check(unread == reference.firstUnread(receipt), "seed \\(seed): the first unread message differs")
-        check(live.shows(unread ?? "", limit: limit) == all.suffix(limit).contains { $0.id == unread })
+        if let unread { check(live.shows(unread, limit: limit) == all.suffix(limit).contains { $0.id == unread }) }
     }
 }
 
@@ -317,7 +337,7 @@ func reads() {
     TimelineItem.reads = 0
     for row in pair { check(row.windowBytes > 0) }
     let rendered = snapshot.all.suffix(2).compactMap(\\.message)
-    check(rendered.map(\\.id) == pair.map(\\.windowId))
+    check(rendered.map(\\.eventId) == pair.map(\\.eventId))
     check(TimelineItem.reads == 2, "sizing and rendering converted a row twice")
 
     live.show(last: 5000)
@@ -351,8 +371,8 @@ func threads() {
             }
         }
     }
-    let ids = items.read { all, _ in all.filter { Message($0.event ?? hidden, id: "", me: me, name: { _ in nil }) != nil }.map(\\.id) }
-    check(live.page(limit: 1000, windowed: false).messages.map(\\.id) == ids && items.read { all, _ in all.count } == 360)
+    let ids = items.read { all, _ in all.filter { Message($0.event ?? hidden, id: "", me: me, name: { _ in nil }) != nil }.map { $0.id.dropFirst() } }
+    check(live.page(limit: 1000, windowed: false).messages.map { $0.id.drop { !$0.isNumber } } == ids && items.read { all, _ in all.count } == 360)
 }
 /// A change the server refused for good is withdrawn once, or it holds the chat's later messages; one that waits
 /// for the network stays.

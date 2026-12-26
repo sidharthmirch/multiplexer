@@ -51,6 +51,7 @@ final class Items {
     func replyEventId(_ id: String?) -> String? { id }
     func enqueue(_ kind: Kind, presentationId: String, send: () async throws -> Void) async throws -> String? { try await send(); return "id" }
 }
+enum MatrixCoreError: Error { case noMessage(String) }
 struct LiveTimeline { let timeline: Timeline, items = Items() }
 final class MatrixAccount {
     let chat = Room()
@@ -118,6 +119,7 @@ final class Timeline {
 final class Items {
     func eventOrTransactionId(of id: String) -> EventOrTransactionId? { .transactionId(transactionId: id) }
 }
+enum MatrixCoreError: Error { case noMessage(String) }
 struct LiveTimeline { let timeline: Timeline, items = Items() }
 final class MatrixAccount {
     let chat = Room()
@@ -156,6 +158,7 @@ final class Timeline {
 final class Items {
     func eventOrTransactionId(of id: String) -> EventOrTransactionId? { .${kind}(${kind}: id) }
 }
+enum MatrixCoreError: Error { case noMessage(String) }
 struct LiveTimeline { let timeline = Timeline(), items = Items() }
 final class MatrixAccount {
     let chat = Room()

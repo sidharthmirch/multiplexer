@@ -34,9 +34,10 @@ public enum MatrixChange: Hashable, Sendable {
 }
 
 public struct Message: Equatable, Sendable {
-    /// The timeline's id for the message: the same while it is sent and after.
+    /// What every action names it by: its event id, or before the server has it, its `presentationId`. Never
+    /// the timeline's number for the row, which is another message's after a relaunch.
     public var id: String
-    /// the caller's transient identity, retained from local enqueue through acknowledgement.
+    /// the caller's transient identity (else the sdk's transaction), retained from local enqueue through acknowledgement.
     public var presentationId: String = ""
     /// Its event id once the server has it ("" before): what a bookmark keeps.
     public var eventId: String = ""

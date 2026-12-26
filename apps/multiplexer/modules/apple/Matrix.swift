@@ -1133,7 +1133,7 @@ final class Matrix: ExactModule {
     /// A photo message's thumbnail as an `app:/` path once it is here (see `cached`); until then
     /// the one it showed before, if any.
     @MainActor private func thumbnail(_ account: MatrixAccount, roomId: String, message: Message) -> String {
-        let key = "\(roomId)/\(message.id)"
+        let key = "\(roomId)/\(message.presentationId.isEmpty ? message.id : message.presentationId)"
         let path = cached(message.image?.thumbnailName ?? "", then: .room(roomId), origin: MediaOrigin(room: roomId, own: message.isOwn, kind: .images)) {
             _ = try await account.imageFile(roomId: roomId, messageId: message.id, full: false, directory: self.media)
         }

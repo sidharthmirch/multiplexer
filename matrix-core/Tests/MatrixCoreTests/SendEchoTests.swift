@@ -38,7 +38,7 @@ final class SendEchoTests: XCTestCase {
         let next = echoes.reserve(.voice, presentationId: "next")
         echoes.recordLocal(.voice, item: "1", transaction: "old")
         XCTAssertNil(next.itemId)
-        XCTAssertEqual(echoes.presentationId(item: "1", event: ""), "")
+        XCTAssertEqual(echoes.presentationId(item: "1", event: ""), "old")
         echoes.recordLocal(.voice, item: "2", transaction: "new")
         XCTAssertEqual(next.itemId, "2")
         XCTAssertEqual(echoes.presentationId(item: "2", event: ""), "next")

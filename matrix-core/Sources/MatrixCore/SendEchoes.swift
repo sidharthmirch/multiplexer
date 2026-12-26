@@ -45,17 +45,19 @@ struct SendEchoes {
         pending[reservation.kind]?.removeAll { $0 === reservation }
     }
 
-    mutating func recordLocal(_ kind: Kind, item: String, transaction: String) {
+    // no reservation: the transaction names the item, also after a relaunch.
+    mutating func recordLocal(_ kind: Kind?, item: String, transaction: String) {
         // a retry or a replacement item with the same transaction consumes no new reservation.
         if transactions[transaction] == nil {
-            let reservation = pending[kind]?.first
-            if let reservation {
+            var id = transaction
+            if let kind, let reservation = pending[kind]?.first {
                 pending[kind]?.removeFirst()
                 reservation.itemId = item
+                if !reservation.presentationId.isEmpty { id = reservation.presentationId }
             }
-            transactions[transaction] = reservation?.presentationId ?? ""
+            transactions[transaction] = id
         }
-        if let id = transactions[transaction], !id.isEmpty { items[item] = id }
+        items[item] = transactions[transaction]
     }
 
     mutating func recordEvent(item: String, event: String) {

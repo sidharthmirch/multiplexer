@@ -10,7 +10,10 @@ const { answer } = await import('./app.ts');
 
 const me = '@me:example.org';
 type Row = { id: string; event: string; editText: string; isDeleted?: boolean };
-const row = (n: number, editText: string, more: object = {}): Row => ({ id: `row${n}`, event: `$${n}`, editText, isDeleted: false, editUntil: 0, state: 'sent', ...more }) as Row;
+const row = (n: number, editText: string, more: { event?: string } & Record<string, unknown> = {}): Row => {
+  const event = more.event ?? `$${n}`;
+  return { id: event || `row${n}`, presentationId: `row${n}`, event, editText, isDeleted: false, editUntil: 0, state: 'sent', ...more } as Row;
+};
 const noEdit = { message: '', text: '' };
 const blank = (room: string, text = '') => ({ room, text, replyTo: '', replyName: '', replyBody: '', attachments: [] as unknown[] });
 const thread = (messages: Row[], more: object = {}) => ({ messages, refusedEdit: noEdit, settling: false, atEnd: true, cached: false, ...more });
@@ -440,31 +443,26 @@ test('a restored edit saves to its event once the chat has dropped the row it ca
   expect(next.sends.filter(s => s.mutation === 'edited').map(s => s.args[1])).toEqual(['$1', '$1']);
 });
 
-test('an edit begun on the chat\'s kept copy never goes to the message that has the row\'s id now', async () => {
+test('an edit begun on the chat\'s kept copy goes to its own message once the live chat is here', async () => {
   const mine = { isEditable: true, isOwn: true };
   const live = thread([row(12, 'Another of mine', { ...mine, event: '$other' }), row(30, 'Original', { ...mine, event: '$1' })]);
   const app = await launch(undefined, { messages: [row(12, 'Original', { ...mine, event: '$1' })] });
   app.set({ thread: { ...app.world.thread as object, cached: true } });
-  app.type('row12', 'Changed');
+  app.type('$1', 'Changed');
   app.set({ thread: live });
   app.pass(1000);
   expect([app.field().slice(1), app.alerts()]).toEqual([['Original', 'Changed'], []]);
   app.act('post');
   expect(app.sends.filter(s => s.mutation === 'edited').map(s => s.args)).toEqual([['!a', '$1', 'Changed']]);
-
-  // a message with no event yet has only its row's id, so its edit waits for the live chat.
-  const unsent = [row(12, 'Original', { ...mine, event: '' })];
-  for (const cached of [true, false]) {
-    app.set({ held: 'row12', thread: thread(unsent, { cached }) });
-    expect(app.read('heldCanEdit')).toBe(!cached);
-  }
 });
 
 test('an edit begun before its message was sent saves to the event it has by then', async () => {
   for (const [event, target] of [['', 'row1'], ['$1', '$1']]) {
     const app = await launch(undefined, { messages: [row(1, 'Original', { event: '' })] });
     app.type('row1', 'Changed');
-    app.set({ thread: thread([row(1, 'Original', { event })]) });
+    app.set({ held: 'row1', thread: thread([row(1, 'Original', { event })]) });
+    // its open menu still means it.
+    expect(app.read('heldMessage')).toMatchObject({ event });
     app.act('post');
     expect(app.sends.filter(s => s.mutation === 'edited').map(s => s.args)).toEqual([['!a', target, 'Changed']]);
   }

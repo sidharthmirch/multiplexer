@@ -697,12 +697,12 @@ component Multiplexer
   // the held message, and what its menu offers: Forward once the server has it, Copy for a text, a
   // caption or a photo (the picture, as Messages copies it), Edit and Delete on your own while its
   // network still takes them.
-  derive heldMessage = first(thread.messages.filter(m => m.id == held))
+  derive heldMessage = first(thread.messages.filter(m => m.id == held or m.presentationId == held))
   derive heldText = match heldMessage { case some(m) => m.body, case none => "" }
   derive heldEditText = match heldMessage { case some(m) => m.editText, case none => "" }
   // Prefer the live row once it arrives, even if the edit began off the page.
   derive editRows = match editFound { case some(r) => r.room == openRoom and editSought == roomVisit ? thread.messages.concat(r.messages) : thread.messages, case none => thread.messages }
-  derive editedMessage = editing == "" ? none : first(editRows.filter(m => m.id == editing or m.event == editing))
+  derive editedMessage = editing == "" ? none : first(editRows.filter(m => m.id == editing or m.presentationId == editing))
   derive editedEvent = editing.startsWith("$") ? editing : (match editedMessage { case some(m) => m.event, case none => "" })
   derive editTarget = editedEvent != "" ? editedEvent : editing
   derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
@@ -718,7 +718,7 @@ component Multiplexer
   derive heldCanShare = heldKind != "sticker"
   derive heldCanCopy = heldKind == "photo" or heldText != ""
   derive heldBig = match heldMessage { case some(m) => m.bigEmoji, case none => false }
-  derive heldCanEdit = match heldMessage { case some(m) => (editing == "" or editText == editOld) and m.isEditable and (m.event != "" or not thread.cached) and within(m.editUntil, shown), case none => false }
+  derive heldCanEdit = match heldMessage { case some(m) => (editing == "" or editText == editOld) and m.isEditable and within(m.editUntil, shown), case none => false }
   derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => within(m.deleteUntil, shown), case none => true })
   derive heldRows = 1 + (heldEvent != "" ? 2 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
   // the menu's height, so a message low on the screen moves up and the menu fits under it.
@@ -1198,7 +1198,7 @@ component Multiplexer
       else if editing != ""
         let changed = editText.trim() != "" and editText.trim() != editOld
         // the network's limit can pass while the edit is typed: the text stays, to copy.
-        if changed and editRows.filter(m => (m.id == editing or m.event == editing) and not within(m.editUntil, shown)).length > 0
+        if changed and editRows.filter(m => (m.id == editing or m.presentationId == editing) and not within(m.editUntil, shown)).length > 0
           sendViaProblem = "It’s too late to edit this message. Copy your text to send it as a new one."
           haptic("error")
           showModal("send-via-refused")
@@ -1422,9 +1422,9 @@ component Multiplexer
       held = ""
     else if composerReady
       // matrix can attach a reply only once the selected event has a server id.
-      match first(thread.messages.filter(m => m.id == id and m.event != "" and m.state == "sent"))
+      match first(thread.messages.filter(m => (m.id == id or m.presentationId == id) and m.event != "" and m.state == "sent"))
         case some(m)
-          focusReply(m.event, id, name, body)
+          focusReply(m.event, m.id, name, body)
           focus("composer")
         case none
           held = ""
@@ -1626,7 +1626,7 @@ component Multiplexer
   // Edit: the composer takes the message's text, under an "Editing" bar.
   action startEdit
     if composerReady
-      editing = match heldMessage { case some(m) => m.event != "" ? m.event : held, case none => "" }
+      editing = match heldMessage { case some(m) => m.id, case none => "" }
       editText = heldEditText
       editOld = heldEditText
       revealing = held

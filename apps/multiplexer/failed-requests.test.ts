@@ -651,7 +651,7 @@ test('a refused edit retries withdrawal without taking over the chat again', () 
 });
 
 test('an edit refused before queueing cannot overwrite a queued edit alert or withdraw it', () => {
-  const app = refusedChat({ held: 'm2', heldEditText: 'Before', heldMessage: { event: '' } });
+  const app = refusedChat({ held: 'm2', heldEditText: 'Before', heldMessage: { id: 'm2', event: '' } });
   app.act('startEdit');
   app.act('editDraft', 'Second');
   app.act('post');
