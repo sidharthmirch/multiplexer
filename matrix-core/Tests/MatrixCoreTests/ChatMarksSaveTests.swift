@@ -89,6 +89,31 @@ final class ChatMarksSaveTests: XCTestCase {
         XCTAssertEqual(listed, Set(rooms))
     }
 
+    func testAMergedChatIsArchivedWhole() async throws {
+        let (account, rooms, _) = try await account(rooms: 2)
+        let merged = try await account.merge(rooms: rooms, name: "Both", defaultRoom: rooms[0])
+        try await control("marks/403")
+        await assertThrows { try await account.change(chatIds: [merged], .archive) }
+        try await control("pass")
+        let before = try await saved(account)
+        XCTAssertEqual(before.archived, [:])
+        try await account.change(chatIds: [merged], .archive)
+        let marks = try await saved(account)
+        XCTAssertEqual(Set(marks.archived.keys), Set(rooms))
+    }
+
+    /// another device took the merge apart, and this one's list still has its row.
+    func testAMergedChatWhoseRoomsAreNotFoundIsNotReportedAsChanged() async throws {
+        let (account, rooms, _) = try await account(rooms: 2)
+        let merged = try await account.merge(rooms: rooms, name: "Both", defaultRoom: rooms[0])
+        try await account.unmerge(merged)
+        for change in [MatrixAccount.ChatChange.archive, .unarchive, .delete] {
+            await assertThrows("\(change)") { try await account.change(chatIds: [merged], change) }
+        }
+        let marks = try await saved(account)
+        XCTAssertEqual(marks, ChatMarks())
+    }
+
     // MARK: the account, its server and the proxy
 
     private func account(rooms count: Int) async throws -> (MatrixAccount, [String], URL) {
