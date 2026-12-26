@@ -36,7 +36,9 @@ final class SendQueueRecoveryTests: XCTestCase {
         let target = try XCTUnwrap(result.messages.first)
         XCTAssertEqual(target.editText, "changed elsewhere")
         XCTAssertEqual(target.id, event)
+        let saving = ContinuousClock.now
         try await again.edit(roomId: room, messageId: target.id, text: "updated")
+        XCTAssertLessThan(saving.duration(to: .now), .seconds(5), "a saved edit ends its wait at once")
         try await waitUntil { try await self.serverBodies(again, room).contains("updated") }
         let after = try await again.opening(roomId: room, limit: 20, early: false)
         XCTAssertTrue(after.atEnd)

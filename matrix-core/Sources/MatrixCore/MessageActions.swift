@@ -45,16 +45,17 @@ extension MatrixAccount {
         defer { handle.cancel() }
         try await timeline.edit(eventOrTransactionId: .eventId(eventId: eventId), newContent: .roomMessage(content: try typedContent(text)))
         let start = Date()
-        var queued = false
         while Date().timeIntervalSince(start) < timeout {
-            switch items.rows().all.first.flatMap({ items.event(of: $0.windowId) })?.editSendState {
+            let event = items.rows().all.first.flatMap { items.event(of: $0.windowId) }
+            switch event?.editSendState {
             case .sendingFailed(_, isRecoverable: false)?:
                 _ = try await timeline.abortSend(itemId: .eventId(eventId: eventId), target: .edit)
                 throw MatrixCoreError.notEditable(eventId)
             // offline, say: the queue sends it later.
             case .sent?, .sendingFailed?: return
-            case .notSentYet?: queued = true
-            case nil: if queued { return }
+            case .notSentYet?: break
+            // the server's own copy has no send state: the message says the new text.
+            case nil: if case .msgLike(let like)? = event?.content, case .message(let message) = like.kind, message.body == text { return }
             }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
