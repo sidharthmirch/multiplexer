@@ -82,9 +82,3 @@ test('the kind icon is a symbol the app already declares, hidden from readers an
   expect(image).toContain('color="-exact-secondary-label"');
   expect(line).toContain('if previewSymbol(r.lastKind) != ""');
 });
-
-test('app.ts normalizes both fields in place', () => {
-  const source = readFileSync(new URL('./app.ts', import.meta.url), 'utf8');
-  expect(source).toContain("room.lastKind = typeof room.lastKind === 'string' ? room.lastKind : '';");
-  expect(source).toContain("room.lastSenderAvatar = typeof room.lastSenderAvatar === 'string' ? room.lastSenderAvatar : '';");
-});

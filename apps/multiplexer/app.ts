@@ -56,7 +56,7 @@ async function keepUnsentFile(path: string, storage: Storage, copies: Result<'sa
   if (path.startsWith(`${UNSENT}/`)) return path;
   const before = copies.find((c) => c.from === path);
   if (before) return before.to;
-  const kept = `${UNSENT}/${tempId()}${/\.\w+$/.exec(path)?.[0] ?? ''}`;
+  const kept = `${UNSENT}/${crypto.randomUUID()}${/\.\w+$/.exec(path)?.[0] ?? ''}`;
   // a file that cannot be read is maybe why it did not go: the caption and the others are kept.
   return storage.fs.copyFile(path, kept).then(() => { copies.push({ from: path, to: kept }); return kept; }, () => path);
 }
@@ -81,13 +81,10 @@ async function clearUnsent(storage: Storage) {
   for (const name of await storage.fs.readdir(UNSENT)) await storage.fs.rm(`${UNSENT}/${name}`);
 }
 
-// a temp path's random part. not a count, which starts again in each new JS realm; crypto, as
-// Exact's data sources refuse Date.now() and Math.random().
-const tempId = () => crypto.randomUUID();
 async function compressSpacePicture(file: { path: string } | undefined, storage: Storage) {
   if (!file) return;
   await storage.fs.mkdir('app:/tmp/upload/space').catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
-  return storage.fs.compressImage(file.path, `app:/tmp/upload/space/${tempId()}.jpg`, { maxDimension: 1024, maxBytes: 400_000 });
+  return storage.fs.compressImage(file.path, `app:/tmp/upload/space/${crypto.randomUUID()}.jpg`, { maxDimension: 1024, maxBytes: 400_000 });
 }
 
 // what modules/apple/Matrix.swift answers. a refused sign-in names its problem;
@@ -337,7 +334,7 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
   const asIs = { path: f.path, name: f.name, mimetype: f.type, size: f.size, photo: true, width: f.width, height: f.height };
   if (f.type === 'image/gif') return asIs;
   // each photo gets its own folder, so it keeps its name ("IMG_0001.jpg") for the others.
-  const folder = `app:/tmp/upload/${tempId()}`;
+  const folder = `app:/tmp/upload/${crypto.randomUUID()}`;
   await storage.fs.mkdir(folder).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
   const base = f.name.replace(/\.[^.]*$/, '') || 'Photo';
   let full, small;
@@ -548,28 +545,18 @@ export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boole
 /** Builds a large chat's rows across turns so long histories stay within the turn budget. */
 async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
   cached: boolean, opening: boolean, native: Native, store: string): Promise<Result<'loadMessages'>> {
-  const guard = () => sameStore(native, store);
-  guard();
-  await breathe();
-  guard();
+  const turn = async () => { await breathe(); sameStore(native, store); };
+  sameStore(native, store);
+  await turn();
   const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
   const rows: ReturnType<typeof messageRowOf>[] = [];
   for (let i = 0; i < answer.messages.length; i++) {
-    if (i > 0 && i % MESSAGE_BATCH === 0) {
-      await breathe();
-      guard();
-    }
+    if (i > 0 && i % MESSAGE_BATCH === 0) await turn();
     rows.push(messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
   }
-  if (answer.messages.length >= MESSAGE_BATCH) {
-    await breathe();
-    guard();
-  }
+  if (answer.messages.length >= MESSAGE_BATCH) await turn();
   const threaded = withReplyThreads(rows);
-  if (answer.messages.length >= MESSAGE_BATCH) {
-    await breathe();
-    guard();
-  }
+  if (answer.messages.length >= MESSAGE_BATCH) await turn();
   const messages = focusReceipts(threaded, group);
   return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached,

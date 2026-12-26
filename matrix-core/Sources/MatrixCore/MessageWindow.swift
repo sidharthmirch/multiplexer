@@ -129,16 +129,14 @@ public enum MessageWindow {
 
     /// `rows` oldest first. `floorId` is the id the window began at last time, or nil.
     /// `capped`: older rows than `rows` exist in the input and are left out.
-    public static func trim<Row: WindowRow>(_ messages: [Row], maxRows: Int = rowLimit, maxBytes: Int = byteLimit,
-                                            trimRatio: Double = 0.75, floorId: String? = nil)
+    public static func trim<Row: WindowRow>(_ messages: [Row], maxRows: Int = rowLimit, maxBytes: Int = byteLimit, floorId: String? = nil)
         -> (rows: [Row], capped: Bool, newFloor: String?) {
         // a floor that is gone (the timeline reset) starts the window again from the oldest row.
         let start = floorId.flatMap { id in messages.firstIndex { $0.windowId == id } } ?? 0
         // Scan only the suffix that could fit. Remember the hysteresis boundary in
         // the same pass so returning from deep history never sizes the entire timeline.
-        let ratio = min(max(trimRatio, 0), 1)
-        let keepRows = max(1, Int(Double(maxRows) * ratio))
-        let keepBytes = Int(Double(maxBytes) * ratio)
+        let keepRows = max(1, Int(Double(maxRows) * 0.75))
+        let keepBytes = Int(Double(maxBytes) * 0.75)
         var first = start
         var bytes = 0
         var trimmed = messages.count - 1

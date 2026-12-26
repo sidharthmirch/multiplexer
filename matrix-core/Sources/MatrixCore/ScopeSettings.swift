@@ -33,10 +33,6 @@ public struct ScopeSettings: Sendable {
         }
     }
 
-    func changing(kind: String, id: String, inbox: Inbox?) throws -> String {
-        try changing(kind: kind, id: id, field: "inbox", value: inbox?.rawValue)
-    }
-
     // Expose both explicit choices, mapping private receivers to room IDs.
     public func inboxOverrides(for rooms: [RoomSummary]) -> [[String: String]] {
         var result: [[String: String]] = []

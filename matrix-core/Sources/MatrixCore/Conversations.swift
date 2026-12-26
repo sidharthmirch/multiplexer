@@ -92,9 +92,8 @@ struct ConversationWhoami: Decodable {
     func whatsappProfileNames() -> [String: String] {
         guard network.network_id == "whatsapp" else { return [:] }
         var names: [String: String] = [:]
-        for login in logins where !login.id.isEmpty {
-            let trimmed = login.profile?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !trimmed.isEmpty { names["whatsapp:" + login.id] = trimmed }
+        for login in logins where !login.id.isEmpty && !login.profileName.isEmpty {
+            names["whatsapp:" + login.id] = login.profileName
         }
         return names
     }

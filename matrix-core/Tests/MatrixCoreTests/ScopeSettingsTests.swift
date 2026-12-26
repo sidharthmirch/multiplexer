@@ -13,7 +13,7 @@ final class ScopeSettingsTests: XCTestCase {
         let original = try ScopeSettings(json: """
         {"future":[1,true],"network":{"signal":{"inbox":"none","mute":"muted","color":"blue"},"other":{"new":2}}}
         """)
-        let json = try original.changing(kind: "network", id: "signal", inbox: .dms)
+        let json = try original.changing(kind: "network", id: "signal", field: "inbox", value: "dms")
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary)
         XCTAssertEqual(root["future"] as? NSArray, [1, true] as NSArray)
         let network = try XCTUnwrap(root["network"] as? NSDictionary)
@@ -32,9 +32,9 @@ final class ScopeSettingsTests: XCTestCase {
         chat.receiver = "123"
         XCTAssertEqual(settings.inboxOverrides(for: [chat]).filter { $0["kind"] == "number" },
                        [["kind": "number", "id": "chat", "mode": "none", "mute": "inherit"]])
-        let cleared = try ScopeSettings(json: settings.changing(kind: "number", id: "whatsapp:123", inbox: nil))
+        let cleared = try ScopeSettings(json: settings.changing(kind: "number", id: "whatsapp:123", field: "inbox", value: nil))
         XCTAssertEqual(ScopeSettings.resolve(chat, settings: cleared, labelsOf: [], spacesOf: []).inbox, .dms)
-        XCTAssertEqual(try cleared.changing(kind: "network", id: "whatsapp", inbox: nil),
+        XCTAssertEqual(try cleared.changing(kind: "network", id: "whatsapp", field: "inbox", value: nil),
                        #"{"network":{"whatsapp":{"future":1,"mute":"muted"}}}"#)
     }
 
@@ -48,9 +48,9 @@ final class ScopeSettingsTests: XCTestCase {
     func testChangesBeforeSyncKeepBothEditsAndReleaseOnEcho() throws {
         let state = ScopeStates()
         let empty = try ScopeSettings(json: nil)
-        let first = try empty.changing(kind: "network", id: "signal", inbox: ScopeSettings.Inbox.none)
+        let first = try empty.changing(kind: "network", id: "signal", field: "inbox", value: "none")
         state.wrote(try ScopeSettings(json: first))
-        let second = try state.value(stored: empty).changing(kind: "label", id: "work", inbox: .all)
+        let second = try state.value(stored: empty).changing(kind: "label", id: "work", field: "inbox", value: "all")
         let latest = try ScopeSettings(json: second)
         XCTAssertEqual(ScopeSettings.resolve(room("a"), settings: latest, labelsOf: [], spacesOf: []).inbox, .none)
         XCTAssertEqual(ScopeSettings.resolve(room("a"), settings: latest, labelsOf: ["work"], spacesOf: []).inbox, .all)
