@@ -670,6 +670,25 @@ test('an edit refused before queueing cannot overwrite a queued edit alert or wi
   expect(app.calls).toContainEqual(['copyText', '**Revised**']);
 });
 
+test('a withdrawal that ends under a newer alert leaves the newer text to copy', () => {
+  const app = refusedChat({ composer: { ...chat().composer, text: 'A new draft' }, held: 'm2', heldEditText: 'Before', heldMessage: { id: 'm2', event: '' } });
+  app.set({});
+  app.pass(400);
+  app.act('closeRefusedEdit');
+  app.fail('withdrawnEdit');
+  // Save is free until the withdrawal is tried again.
+  app.act('startEdit');
+  app.act('editDraft', 'Second');
+  app.act('post');
+  app.pass(1500);
+  expect(app.sends.map(s => s.mutation)).toEqual(['withdrawnEdit', 'edited', 'withdrawnEdit']);
+  app.fail('edited');
+  app.pass(10);
+  app.answer('withdrawnEdit', { ok: true });
+  app.act('copyRefusedEdit');
+  expect(app.calls.filter(c => c[0] === 'copyText')).toEqual([['copyText', 'Second']]);
+});
+
 test('a failed withdrawal never retries in another chat', () => {
   const app = refusedChat();
   app.set({});
