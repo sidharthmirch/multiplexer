@@ -142,7 +142,7 @@ final class MatrixAccount: @unchecked Sendable {
     let newestMessages = AccountDataWatch(), roomKinds = AccountDataWatch()
     var heldByTests = false, changes = 0
     var changeHandler: (() -> Void)?
-    var timelines: [String:Int] = [:], readyTimelines: [String:Int] = [:]
+    var openChats: [String:Int] = [:]
     var roomEntries: SyncService?, roomOrder: RoomEntries?, listedRooms = 0, backfillStart: Task<Void, Never>?
     var scopes = ScopeSettings()
     func scopeSettings() async throws -> ScopeSettings { scopes }

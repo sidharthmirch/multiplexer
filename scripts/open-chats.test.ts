@@ -139,6 +139,23 @@ func fails(_ task: Task<LiveTimeline, Error>) async -> Bool { do { _ = try await
         fresh.finish(true)
         let current = try await new.value, next = try await quick.open().value
         precondition(stale !== current && next === current && quick.readyTimeline("a") === current && quick.openings == 2)
+
+        // an opening that ends after its chat was let go changes nothing for the ones after it.
+        for (opens, signsOut) in [(true, false), (false, false), (true, true), (false, true)] {
+            let account = MatrixAccount()
+            let old = account.open(), slow = await account.opening(1)
+            if signsOut { account.signOut() } else { account.closeMessages(roomId: "a") }
+            var current: LiveTimeline?
+            if !signsOut {
+                let new = account.open()
+                await account.opening(2).finish(true)
+                current = try await new.value
+            }
+            slow.finish(opens)
+            let failed = await fails(old)
+            precondition(failed != opens && account.readyTimeline("a") === current)
+            precondition(account.openRoomIds() == (signsOut ? [] : ["a"]))
+        }
         print("ok")
     }
 }

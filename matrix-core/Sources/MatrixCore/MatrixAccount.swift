@@ -78,9 +78,12 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Starts the search backfill once the chats after the newest are in.
     private var backfillStart: Task<Void, Never>?
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
-    private var timelines: [String: Task<LiveTimeline, Error>] = [:]
-    /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
-    private var readyTimelines: [String: LiveTimeline] = [:]
+    private var openChats: [String: OpenChat] = [:]
+    private final class OpenChat: @unchecked Sendable {
+        var opening: Task<LiveTimeline, Error>!
+        /// The timeline once it is ready, which `rooms()` reads without waiting.
+        var ready: LiveTimeline?
+    }
     private let roomsRead = SharedRead<[RoomSummary]?>()
     private var lastRooms: [RoomSummary]?
     private var openingSearchRooms: Task<[RoomSummary], Error>?
@@ -328,7 +331,7 @@ public final class MatrixAccount: @unchecked Sendable {
             case .remoteInvite:
                 break
             }
-            if let live = lock.withLock({ readyTimelines[summary.id] }), let newest = live.items.newestForPreview() {
+            if let live = readyTimeline(summary.id), let newest = live.items.newestForPreview() {
                 summary.fillDeleted(newest)
                 // a delivery is known only for a chat that is open, whose newest message is at hand.
                 if summary.lastStatus == "sent", newest.isDelivered,
@@ -349,7 +352,7 @@ public final class MatrixAccount: @unchecked Sendable {
                       fetch: { [weak self] id in await self?.bridgedChat(roomId: id) },
                       // An opening can share the inbox's in-flight lookup. Refresh its bylines too.
                       resolved: { [weak self] id, kind in
-                          guard kind == .group, let self, let live = self.lock.withLock({ self.readyTimelines[id] }),
+                          guard kind == .group, let self, let live = self.readyTimeline(id),
                                 !live.items.channelSenders().isEmpty else { return }
                           self.notify(.room(id))
                       },
@@ -445,12 +448,7 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// releases a timeline after a serialized snapshot consumer has finished reading it.
     /// do not call while another operation is opening or using this room.
-    public func closeMessages(roomId: String) {
-        lock.withLock {
-            timelines[roomId] = nil
-            readyTimelines[roomId] = nil
-        }
-    }
+    public func closeMessages(roomId: String) { lock.withLock { openChats[roomId] = nil } }
 
     /// A room's messages, oldest first. The first call opens the chat's live timeline with
     /// its last `limit` messages; later calls return those and every message since, so a
@@ -484,27 +482,27 @@ public final class MatrixAccount: @unchecked Sendable {
     func closeOpenedForTests() {
         lock.withLock {
             changeHandler = nil
-            timelines = [:]
-            readyTimelines = [:]
+            openChats = [:]
         }
         infoStates.forgetAll()
     }
 
     /// The chats whose timeline is open (or opening).
-    func openRoomIds() -> [String] { lock.withLock { Array(timelines.keys) } }
+    func openRoomIds() -> [String] { lock.withLock { Array(openChats.keys) } }
 
     /// The chat's live timeline, opened the first time with its last `limit` messages.
     func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
-        let opening: Task<LiveTimeline, Error> = lock.withLock {
-            if let open = timelines[roomId] { return open }
-            let task = Task { try await self.openTimeline(roomId, limit: limit, timeout: timeout) }
-            timelines[roomId] = task
-            return task
+        let chat = lock.withLock {
+            if let open = openChats[roomId] { return open }
+            let chat = OpenChat()
+            chat.opening = Task { try await self.openTimeline(roomId, chat, limit: limit, timeout: timeout) }
+            openChats[roomId] = chat
+            return chat
         }
         do {
-            return try await opening.value
+            return try await chat.opening.value
         } catch {
-            lock.withLock { timelines[roomId] = nil }
+            lock.withLock { if openChats[roomId] === chat { openChats[roomId] = nil } }
             throw error
         }
     }
@@ -520,7 +518,7 @@ public final class MatrixAccount: @unchecked Sendable {
         return live
     }
 
-    private func openTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
+    private func openTimeline(_ roomId: String, _ chat: OpenChat, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
         let target = try await room(roomId, timeout: timeout)
         let timeline = try await target.timeline()
         let items = TimelineItems(me: (try? client.userId()) ?? "")
@@ -560,7 +558,7 @@ public final class MatrixAccount: @unchecked Sendable {
             items.names.membersLoaded()
             self.notify(.room(roomId))
         }
-        lock.withLock { readyTimelines[roomId] = live }
+        lock.withLock { chat.ready = live }
         // the list learns a kept delivery of the chat's newest message only from its open chat.
         if items.newestForPreview()?.isDelivered == true { notify(.rooms) }
         // the rest of the chat's first screen comes behind it; the chat hears when it is in.
@@ -569,7 +567,7 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     /// The chat's live timeline if it is open, else nil.
-    func readyTimeline(_ roomId: String) -> LiveTimeline? { lock.withLock { readyTimelines[roomId] } }
+    func readyTimeline(_ roomId: String) -> LiveTimeline? { lock.withLock { openChats[roomId]?.ready } }
 
     public func showLatest(roomId: String) -> Bool {
         readyTimeline(roomId)?.showLatest() ?? false
@@ -769,8 +767,7 @@ public final class MatrixAccount: @unchecked Sendable {
         let sync = lock.withLock {
             roomEntries = nil
             roomOrder = nil
-            timelines = [:]
-            readyTimelines = [:]
+            openChats = [:]
             syncStart = nil
             defer { self.sync = nil }
             return self.sync
