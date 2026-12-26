@@ -443,7 +443,7 @@ component Multiplexer
   state sendViaToastSerial = 0
   // the message held down: its menu and reactions show over the chat.
   state held = ""
-  // its row as it was pressed: the live page can start after a message held on the saved copy.
+  // its row as last loaded: the live page can start after a message held on the saved copy.
   state heldBefore: Message[] = []
   state heldOwn = false
   state heldTail = false
@@ -879,6 +879,9 @@ component Multiplexer
   // a moment after the field empties: a person who clears it to type something else is not interrupted.
   task returnUnsent when unsentReturns
     after(1000, returnUnsentNow)
+  // the row kept for the menu follows the live one, so its last known state is what stays.
+  task followHeld when held != "" and heldMessage != first(heldBefore)
+    after(1, followHeldNow)
   // a refused answer stands until the next one, so the gate closes while that is on its way.
   task forwardFailed when not pending(forwarded) and (failed(forwarded) or (match forwarded { case some(r) => not r.ok, case none => false }))
     after(1, forwardRefused)
@@ -1551,6 +1554,13 @@ component Multiplexer
     heldTail = false
     blur("composer")
     haptic("impact-light")
+  // a deleted message has no menu.
+  action followHeldNow
+    if match heldMessage { case some(m) => m.isDeleted, case none => false }
+      heldBefore = []
+      held = ""
+    else
+      heldBefore = thread.messages.filter(m => isMessage(m, held))
   action letGo
     if held != ""
       focus(heldKind == "text" ? `bubble-${heldId}` : `${heldKind}-${heldId}`)

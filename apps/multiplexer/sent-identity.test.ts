@@ -5,7 +5,7 @@ import { contract } from './contract-harness.ts';
 const row = (more: Record<string, unknown> = {}) => ({ id: 'send-1', presentationId: 'send-1', event: '', state: 'sending', isOwn: true, senderName: 'You', body: 'Look', image: '/thumb.jpg', time: 5, ...more });
 const sent = { id: '$1', event: '$1', state: 'sent' };
 const thread = (message: object) => ({ room: '!a', atEnd: true, atStart: true, cached: false, settling: false, firstUnread: '', refusedEdit: { message: '', text: '' }, messages: [message] });
-const screen = (message: object = row(), more: Record<string, unknown> = {}) => contract({ openRoom: '!a', thread: thread(message), chatMedia: { room: '', items: [] }, frame: () => ({ y: 0, width: 100, height: 40 }), ...more });
+const screen = (message: object = row(), more: Record<string, unknown> = {}) => contract({ openRoom: '!a', thread: thread(message), chatMedia: { room: '', items: [] }, frame: () => ({ y: 0, width: 100, height: 40 }), ...more }, {}, ['held']);
 
 test('a voice note played while it is on its way pauses once it is sent, and keeps its sound', () => {
   const app = screen(row(), { voiceFile: { message: 'send-1', path: '/voice.ogg' } });
@@ -79,6 +79,31 @@ test('a menu open while its message is deleted offers no edit, forward or reply 
   expect(offers(app)).toEqual([false, false, false, false, true]);
   app.act('startReply', app.read('held'));
   expect(app.read('composers')).toMatchObject([{ replyTo: '' }]);
+});
+
+const elsewhere = thread(row({ id: '$9', presentationId: '$9', event: '$9' }));
+test('a menu closes when its message is deleted, and the old text stays gone once the message leaves the page', () => {
+  const { app, shown } = held();
+  app.set({ thread: thread({ ...shown, isDeleted: true, isEditable: false, body: '', editText: '' }) });
+  app.pass(10);
+  expect(app.read('held')).toBe('');
+  app.set({ thread: elsewhere });
+  expect(app.read('heldText')).toBe('');
+  expect(offers(app).slice(0, 4)).toEqual([false, false, false, false]);
+  app.act('startReply', '$1');
+  expect(app.read('composers')).toMatchObject([{ replyTo: '' }]);
+});
+
+test('a menu keeps the edited text of its message once the message leaves the page', () => {
+  const { app, shown } = held();
+  for (const body of ['Look here', 'Look there']) {
+    app.set({ thread: thread({ ...shown, body, editText: body }) });
+    app.pass(10);
+  }
+  app.set({ thread: elsewhere });
+  app.pass(10);
+  expect([app.read('held'), app.read('heldText'), app.read('heldEditText')]).toEqual(['$1', 'Look there', 'Look there']);
+  expect(offers(app)).toEqual([true, true, true, true, true]);
 });
 
 test('an empty id names no message', () => {
