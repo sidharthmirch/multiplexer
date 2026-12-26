@@ -13,6 +13,55 @@ final class SendQueueRecoveryTests: XCTestCase {
         }
     }
 
+    func testRestoringAnOldEditKeepsTheLatestPage() async throws {
+        let (account, room, folder) = try await openRoom()
+        try await account.sendAndWait(roomId: room, text: "original")
+        let first = try await account.messages(roomId: room, limit: 20)
+        let original = try XCTUnwrap(first.first)
+        let event = original.eventId
+        try await account.edit(roomId: room, messageId: original.id, text: "changed elsewhere")
+        try await waitUntil { try await self.serverBodies(account, room).contains("changed elsewhere") }
+        // Exceed the window's byte budget without sending hundreds of messages.
+        for n in 0..<85 {
+            try await account.send(roomId: room, text: "\(n) " + String(repeating: "x", count: 10000))
+        }
+        try await account.sendAndWait(roomId: room, text: "latest", timeout: 60)
+        await account.stopSync()
+        let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: folder.appendingPathComponent("fresh"))
+        _ = try await again.rooms()
+        let before = try await again.opening(roomId: room, limit: 20, early: false)
+        XCTAssertTrue(before.atEnd)
+        XCTAssertFalse(before.messages.contains { $0.eventId == event })
+        let result = try await again.editTarget(roomId: room, eventId: event)
+        let target = try XCTUnwrap(result.messages.first)
+        XCTAssertEqual(target.editText, "changed elsewhere")
+        XCTAssertEqual(target.id, event)
+        try await again.edit(roomId: room, messageId: target.id, text: "updated")
+        try await waitUntil { try await self.serverBodies(again, room).contains("updated") }
+        let after = try await again.opening(roomId: room, limit: 20, early: false)
+        XCTAssertTrue(after.atEnd)
+        XCTAssertEqual(after.messages.last?.body.prefix(10), "latest")
+        await again.stopSync()
+    }
+
+    func testEditTargetDecryptsAndRecognizesRedaction() async throws {
+        let (account, _, _) = try await openRoom()
+        let room = try await account.createRoom(name: "encrypted edit", encrypted: true)
+        try await account.sendAndWait(roomId: room, text: "secret text")
+        let messages = try await account.messages(roomId: room, limit: 20)
+        let original = try XCTUnwrap(messages.first)
+        account.closeMessages(roomId: room)
+        let result = try await account.editTarget(roomId: room, eventId: original.eventId)
+        XCTAssertEqual(result.messages.first?.editText, "secret text")
+        let reopened = try await account.messages(roomId: room, limit: 20)
+        let loaded = try XCTUnwrap(reopened.first)
+        try await account.delete(roomId: room, messageId: loaded.id)
+        try await waitUntil { try await account.messages(roomId: room, limit: 20).first?.isDeleted == true }
+        account.closeMessages(roomId: room)
+        let deleted = try await account.editTarget(roomId: room, eventId: original.eventId)
+        XCTAssertEqual(deleted.messages.first?.isDeleted, true)
+    }
+
     func testEditsAndTextDrainAfterServerError() async throws {
         let (account, room, _) = try await openRoom()
         try await account.sendAndWait(roomId: room, text: "original one")

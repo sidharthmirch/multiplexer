@@ -951,9 +951,11 @@ const sources: Sources = {
       return { id: '' };
     }
   },
-  // as showMessage, but one that could not look (offline) fails: only "" says the message is not there.
-  findMessage: async ([roomId, eventId], _store, _storage, native): Promise<Result<'findMessage'>> =>
-    (await native!.later({ op: 'showMessage', roomId, eventId })) as { id: string },
+  // Keep the edit's row separate from the screen and its cached page.
+  findMessage: async ([roomId, eventId, network], _store, _storage, native): Promise<Result<'findMessage'>> => {
+    const target = await native!.later({ op: 'editTarget', roomId, eventId }) as MessagesAnswer;
+    return threadOf(target, roomId, true, '', 0, network, false);
+  },
   // the messages of a day go together in the reader's zone (utcOffset, in minutes); the chat's
   // network sets how long your own can be edited and deleted (limits.ts). A chat opened before in
   // this session answers at once from its last answer (R04: no spinner while the native side

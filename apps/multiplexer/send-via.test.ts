@@ -314,7 +314,7 @@ function sendFixture(attachments: unknown[] = []) {
     pending: () => false,
     failed: () => false,
     within: (until: number, now: number) => until === 0 || now < until,
-    thread: { messages: [] as unknown[] },
+    editRows: [] as unknown[],
     observe: () => {},
     focus: () => {},
     beginSendFlight: () => { throw new Error('sendVia must not start openRoom flight'); },
@@ -624,14 +624,14 @@ test('a forward that some chats refused names them', async () => {
 
 test('an edit finished after its network\'s limit is not sent, and its text stays', () => {
   const late = sendFixture();
-  Object.assign(late.scope, { editing: 'm1', editText: 'Fixed', editOld: 'Fxied', thread: { messages: [{ id: 'm1', editUntil: 999 }] } });
+  Object.assign(late.scope, { editing: 'm1', editText: 'Fixed', editOld: 'Fxied', editRows: [{ id: 'm1', editUntil: 999 }] });
   late.action('post')();
   expect(late.edits).toEqual([]);
   expect(late.scope).toMatchObject({ editing: 'm1', editText: 'Fixed' });
   expect(late.modals).toEqual(['send-via-refused']);
 
   const inTime = sendFixture();
-  Object.assign(inTime.scope, { editing: 'm1', editText: 'Fixed', editOld: 'Fxied', thread: { messages: [{ id: 'm1', editUntil: 1001 }] } });
+  Object.assign(inTime.scope, { editing: 'm1', editText: 'Fixed', editOld: 'Fxied', editRows: [{ id: 'm1', editUntil: 1001 }] });
   inTime.action('post')();
   expect(inTime.edits).toEqual([['!wa', 'm1', 'Fixed']]);
   expect(inTime.scope).toMatchObject({ editing: '', editText: '' });

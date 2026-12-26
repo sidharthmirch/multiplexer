@@ -397,6 +397,11 @@ final class Matrix: ExactModule {
                     // what the search screen shows (MatrixCore's Search.swift): a kind's messages, the
                     // recent chats before any word, or chats by name, messages and links.
                     reply.send(try await search(request))
+                case "editTarget":
+                    let account = try await signedIn()
+                    let room = request["roomId"] as? String ?? ""
+                    let target = try await account.editTarget(roomId: room, eventId: request["eventId"] as? String ?? "")
+                    reply.send(threadRecord(account, roomId: room, target))
                 case "showMessage":
                     // a found message's chat pages back to it; its id there, or "" when it is further back.
                     let id = try await signedIn().showMessage(roomId: request["roomId"] as? String ?? "", eventId: request["eventId"] as? String ?? "")
@@ -589,7 +594,7 @@ final class Matrix: ExactModule {
                     try await signOut()
                     reply.send(["ok": true])
                 default:
-                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, pin, unpin, chat, messages, warmThreads, markRead, draft, saveDraft, older, newer, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
+                    reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, editTarget, pin, unpin, chat, messages, warmThreads, markRead, draft, saveDraft, older, newer, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
                 }
             } catch {
                 reply.fail(String(describing: error))

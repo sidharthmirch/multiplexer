@@ -34,7 +34,7 @@ function disk() {
 // the app from a launch, with what `store` holds; `save` lets each list the app asked for reach the disk.
 async function launch(store = disk(), { room = '!a', messages = [row(1, 'Original')], draft = '', user = me }: { room?: string; messages?: Row[]; draft?: string; user?: string } = {}) {
   const world: Record<string, unknown> = {
-    openRoom: room, roomVisit: 'visit', session: { userId: user }, page: { visibilityState: 'visible' }, threadShown: true, thread: thread(messages),
+    openRoom: room, openNetwork: 'matrix', roomVisit: 'visit', session: { userId: user }, page: { visibilityState: 'visible' }, threadShown: true, thread: thread(messages),
     recording: 'idle', flying: false, replying: false, replyRoom: '', composerFocus: false, holdingSentDraft: false, shown: 1, roomList: { rooms: [] },
     composers: ['!a', '!b'].map(r => blank(r, r === room ? draft : '')), savedDraft: blank(''), reading: false,
     Composer: (...parts: object[]) => Object.assign({}, ...parts), KeptEdit: (parts: object) => parts,
@@ -74,6 +74,7 @@ test('an unfinished edit comes back after a restart, on its message, beside the 
   // the rows get new ids at each launch.
   const next = await launch(app.store, { messages: [row(7, 'Other'), { ...row(8, 'Original'), event: '$1' }], draft: 'A draft' });
   expect(next.field()).toEqual(['row8', 'Original', '**Changed** more']);
+  expect(next.sends.some(s => s.mutation === 'editFound')).toBe(false);
   expect(next.alerts()).toEqual([]);
   next.act('dropEdit');
   expect(composerText(next)).toBe('A draft');
@@ -170,10 +171,9 @@ test('an older message is loaded first; one that cannot be found gives the text 
     app.pass(700);
     await app.save();
     const next = await launch(app.store, { messages: [row(9, 'Newest')] });
-    expect(next.sends.filter(s => s.source === 'findMessage').map(s => s.args)).toEqual([['!a', '$1']]);
+    expect(next.sends.filter(s => s.source === 'findMessage').map(s => s.args)).toEqual([['!a', '$1', 'matrix']]);
     expect(next.field()[0]).toBe('');
-    next.answer('editFound', { id });
-    if (id) next.set({ thread: thread([row(1, 'Original'), row(9, 'Newest')]) });
+    next.answer('editFound', { room: '!a', messages: id ? [row(1, 'Original')] : [] });
     next.pass(2000);
     expect(next.field()).toEqual(id ? ['row1', 'Original', 'Changed'] : ['', '', '']);
     expect([composerText(next), next.alerts()]).toEqual(id ? ['', []] : ['Changed', ['edit-overtaken']]);
@@ -240,7 +240,7 @@ test('an answer that comes once another chat is open does not end that chat\'s e
   const next = await launch(app.store, { messages: [row(9, 'Newest')] });
   next.act('follow', '!b');
   next.set({ openRoom: '!b', roomVisit: 'other', thread: thread([row(9, 'Newest')], { settling: true }) });
-  next.answer('editFound', { id: '' });
+  next.answer('editFound', { room: '!a', messages: [] });
   next.pass(1000);
   expect(next.alerts()).toEqual([]);
   expect((next.read('edits') as { text: string }[]).map(e => e.text)).toEqual(['In a', 'In b']);
@@ -318,8 +318,7 @@ test('an edit that comes back waits while a person types in the field', async ()
   const next = await launch(app.store, { messages: [row(9, 'Newest')] });
   next.act('composerFocused');
   next.act('editDraft', 'Hel');
-  next.answer('editFound', { id: 'row1' });
-  next.set({ thread: thread([row(1, 'Original'), row(9, 'Newest')]) });
+  next.answer('editFound', { room: '!a', messages: [row(1, 'Original')] });
   next.pass(1000);
   next.act('editDraft', 'Hello');
   expect([next.field()[0], composerText(next)]).toEqual(['', 'Hello']);
@@ -359,4 +358,65 @@ test('saving the same correction on a second message keeps the first unfinished 
   app.pass(10);
   await app.save();
   expect((await app.store.ask('loadUnsent', me)).edits.map((e: { message: string }) => e.message)).toEqual(['$1']);
+});
+
+test('restoring and saving an edit outside the page leaves a search jump alone', async () => {
+  const app = await launch();
+  app.type('row1', 'Mine');
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+  const request = next.sends.find(s => s.mutation === 'editFound')!;
+  const ops: string[] = [];
+  const native = { later: async ({ op }: { op: string }) => {
+    ops.push(op);
+    return thread([row(1, 'Theirs', { id: '$1', body: 'Theirs', senderName: 'Me', isOwn: true, time: 1,
+      readers: [], file: {}, audio: {}, video: {}, reply: {}, reactions: [] })]);
+  } };
+  const found = await answer(request.source as never, request.args as never, {} as never, {} as never, native as never);
+  expect(ops).toEqual(['editTarget']);
+  const search = thread([row(6, 'Search result')], { atEnd: false });
+  next.set({ thread: search });
+  next.answer('editFound', found);
+  next.pass(20);
+  expect(next.field()).toEqual(['$1', 'Theirs', 'Mine']);
+  expect(next.alerts()).toEqual(['edit-overtaken']);
+  expect(next.read('thread')).toEqual(search);
+  next.act('post');
+  expect(next.sends.find(s => s.mutation === 'edited')?.args).toEqual(['!a', '$1', 'Mine']);
+});
+
+test('a stalled lookup expires for this visit and a late answer cannot replace a new visit', async () => {
+  const app = await launch();
+  app.type('row1', 'Mine');
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+  next.pass(16000);
+  next.answer('editFound', { room: '!a', messages: [row(1, 'Original')] });
+  next.pass(20);
+  expect(next.field()[0]).toBe('');
+  expect(next.sends.filter(s => s.mutation === 'editFound')).toHaveLength(1);
+  next.set({ roomVisit: 'again', thread: thread([row(6, 'Saved place')], { atEnd: false }) });
+  next.pass(20);
+  expect(next.sends.filter(s => s.mutation === 'editFound')).toHaveLength(2);
+  next.answer('editFound', { room: '!a', messages: [row(1, '', { isDeleted: true })] });
+  next.pass(2000);
+  expect(composerText(next)).toBe('Mine');
+  expect(next.read('sendViaProblem')).toContain('deleted');
+});
+
+test('leaving a merged room or signing out forgets an in-flight edit lookup', async () => {
+  const app = await launch();
+  app.type('row1', 'Mine');
+  app.pass(700);
+  await app.save();
+  for (const leave of ['switchMerged', 'signOut']) {
+    const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+    next.act(leave, '!b');
+    next.answer('editFound', { room: '!a', messages: [row(1, 'Original')] });
+    next.pass(20);
+    expect(next.read('editFound')).toBeUndefined();
+    expect(next.field()[0]).toBe('');
+  }
 });

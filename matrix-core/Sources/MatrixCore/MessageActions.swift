@@ -6,10 +6,35 @@ import MatrixRustSDK
 /// A message's long-press actions: edit and delete your own, forward a message to another chat,
 /// the original of a photo or file to share, and the emojis this account reacts with most.
 extension MatrixAccount {
+    /// Read a kept edit without paging or repositioning the open chat. A focused timeline
+    /// applies the SDK's decryption, edits and redactions just like the live one.
+    public func editTarget(roomId: String, eventId: String, timeout: TimeInterval = 15) async throws -> ChatOpening {
+        // A local send may have been kept before it acquired an event id.
+        if eventId.isEmpty { return ChatOpening(messages: [], firstUnread: nil, atStart: false, settling: false) }
+        let message: Message?
+        if let loaded = readyTimeline(roomId)?.items.rows().all.first(where: { $0.eventId == eventId }) {
+            message = loaded.message
+        } else {
+            let target = try await room(roomId, timeout: timeout)
+            let focus = try await target.timelineWithConfiguration(configuration: TimelineConfiguration(
+                focus: .event(eventId: eventId, numContextEvents: 0, threadMode: .automatic(hideThreadedEvents: false)),
+                filter: .all, internalIdPrefix: nil, dateDividerMode: .monthly, trackReadReceipts: .disabled, reportUtds: false))
+            let event = try await focus.getEventTimelineItemByEventId(eventId: eventId)
+            message = Message(event, id: eventId, me: try client.userId(), name: { _ in nil })
+        }
+        guard let message, message.isEditable || message.isDeleted else { throw MatrixCoreError.notEditable(eventId) }
+        return ChatOpening(messages: [message], firstUnread: nil, atStart: false, settling: false, limits: roomKinds.limits(roomId))
+    }
+
     /// Changes the text of your own text message (`Message.isEditable`). Everyone in the chat sees
     /// the new text, marked edited; a bridge passes the edit on where its network allows one.
     public func edit(roomId: String, messageId: String, text: String, timeout: TimeInterval = 30) async throws {
         let live = try await sendingTimeline(roomId, timeout: timeout)
+        // An off-page edit is addressed by event id. Timeline.edit requires a loaded item.
+        if messageId.hasPrefix("$") {
+            try await room(roomId, timeout: timeout).edit(eventId: messageId, newContent: try typedContent(text))
+            return
+        }
         guard let event = live.items.event(of: messageId), case .msgLike(let like) = event.content,
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
