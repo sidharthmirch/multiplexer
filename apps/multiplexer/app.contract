@@ -1829,7 +1829,8 @@ component Multiplexer
   // a row's swipe action (its read, archive or mute state flipped), as the long-press menu's; a merged
   // chat's acts on each of its rooms (Matrix.swift).
   action swipeChat(id: string, change: string)
-    if not waitingRows.includes(id)
+    // chat info can delete a chat whose archive still waits: its row cannot.
+    if not waitingRows.includes(id) or (change == "delete" and not waitingChanges.includes(`delete:${id}`))
       observe("inbox.chat_change.requested")
       if change == "archive" or change == "unarchive" or change == "delete"
         rowChanges = (pending(changedRow) ? rowChanges : []).concat([`${change}:${id}`])

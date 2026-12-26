@@ -732,6 +732,21 @@ test('an archived row stays dimmed until the fresh list drops it, and no later r
   }
 });
 
+test('a delete from chat info is sent while the chat\'s archive waits, and once', () => {
+  const ui = twoChats();
+  ui.set({ openChatId: '!a', openArchived: false });
+  ui.act('archiveOpen');
+  ui.act('deleteOpen');
+  expect(ui.sends.map(s => s.args)).toEqual([['!a', 'archive', '@me'], ['!a', 'delete', '@me']]);
+  ui.act('deleteOpen');
+  expect(ui.sends).toHaveLength(2);
+  ui.answer('changedRow', { ok: true, change: 'archive:!a' });
+  ui.resource('changedRow', { pending: true });
+  expect(ui.read('waitingRows')).toEqual(['!a']);
+  ui.answer('changedRow', { ok: false, change: 'delete:!a' });
+  expect(ui.read('actionProblem')).toBe('Couldn’t Delete the Chat');
+});
+
 test('a mute the server does not answer holds up no archive', () => {
   const ui = twoChats();
   ui.act('swipeChat', '!a', 'mute');
