@@ -1,0 +1,160 @@
+import Foundation
+@testable import MatrixCore
+import XCTest
+
+/// Archive, unarchive and delete while the server does not save them. Run against
+/// Tests/Fixtures/send-queue-proxy.py and the loopback synthetic Synapse.
+final class ChatMarksSaveTests: XCTestCase {
+    private var port = 0
+
+    func testAChatStaysInItsListUntilTheServerHasItsArchive() async throws {
+        let (account, rooms, folder) = try await account(rooms: 2)
+        try await control("marks/500")
+        let started = ContinuousClock.now
+        let archive = Task { try await account.archive(roomId: rooms[0]) }
+        // another device archives a chat while the save is retried.
+        try await Task.sleep(for: .milliseconds(1500))
+        try await save(account, ["archived": ["!elsewhere:mux.test": ["ts": 5]]])
+        let waiting = try await archivedRooms(account)
+        XCTAssertEqual(waiting, [], "shown as archived before the server has it")
+        await assertThrows { try await archive.value }
+        XCTAssertLessThan(started.duration(to: .now), .seconds(25), "an unsaved archive must be told soon")
+        // nothing of it goes on: the server recovers, and its marks stay the other device's.
+        try await control("pass")
+        try await Task.sleep(for: .seconds(9))
+        let left = try await saved(account)
+        XCTAssertEqual(left.archived, ["!elsewhere:mux.test": 5])
+        let after = try await archivedRooms(account)
+        XCTAssertEqual(after, [])
+
+        // the same after a relaunch, where the archive then works.
+        await account.stopSync()
+        let copy = folder.appendingPathComponent("relaunched")
+        try FileManager.default.copyItem(at: folder.appendingPathComponent("store"), to: copy)
+        let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: copy)
+        let relaunched = try await archivedRooms(again)
+        XCTAssertEqual(relaunched, [])
+        try await again.archive(roomId: rooms[0])
+        let archived = try await archivedRooms(again)
+        XCTAssertEqual(archived, [rooms[0]])
+        let kept = try await saved(again)
+        XCTAssertEqual(Set(kept.archived.keys), ["!elsewhere:mux.test", rooms[0]])
+        await again.stopSync()
+    }
+
+    func testALateSaveKeepsWhatAnotherDeviceSavedMeanwhile() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        for fault in ["marks/500", "marks/429"] {
+            try await control(fault)
+            let archive = Task { try await account.archive(roomId: rooms[0]) }
+            try await Task.sleep(for: .milliseconds(500))
+            try await save(account, ["archived": ["!elsewhere:mux.test": ["ts": 5]]])
+            try await control("pass")
+            try await archive.value
+            let marks = try await saved(account)
+            XCTAssertEqual(Set(marks.archived.keys), ["!elsewhere:mux.test", rooms[0]], fault)
+            let listed = try await archivedRooms(account)
+            XCTAssertEqual(listed, [rooms[0]], fault)
+            try await account.unarchive(roomId: rooms[0])
+        }
+    }
+
+    func testASaveWhoseAnswerIsLostIsASave() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await control("marks/-2")
+        try await account.archive(roomId: rooms[0])
+        let archived = try await archivedRooms(account)
+        XCTAssertEqual(archived, Set(rooms))
+        try await account.hide(roomId: rooms[0])
+        let hidden = try await account.rooms().filter(\.isHidden).map(\.id)
+        XCTAssertEqual(hidden, rooms)
+    }
+
+    func testARefusalIsToldAtOnceAndWaitingArchivesDoNotEachWaitInFull() async throws {
+        let (account, rooms, _) = try await account(rooms: 3)
+        try await control("marks/403")
+        var started = ContinuousClock.now
+        await assertThrows { try await account.archive(roomId: rooms[0]) }
+        XCTAssertLessThan(started.duration(to: .now), .seconds(3))
+
+        try await control("marks/500")
+        started = .now
+        for room in rooms { await assertThrows { try await account.archive(roomId: room) } }
+        XCTAssertLessThan(started.duration(to: .now), .seconds(25), "each waiting archive waited in full")
+        try await control("pass")
+        let left = try await saved(account)
+        XCTAssertEqual(left.archived, [:])
+        for room in rooms { try await account.archive(roomId: room) }
+        let listed = try await archivedRooms(account)
+        XCTAssertEqual(listed, Set(rooms))
+    }
+
+    // MARK: the account, its server and the proxy
+
+    private func account(rooms count: Int) async throws -> (MatrixAccount, [String], URL) {
+        let env = ProcessInfo.processInfo.environment
+        guard let given = env["MUX_SEND_PROXY_PORT"].flatMap(Int.init) else {
+            throw XCTSkip("Start the loopback send queue proxy and set MUX_SEND_PROXY_PORT.")
+        }
+        guard let user = env["MUX_SEND_TEST_USER"], user.hasPrefix("@w"), user.hasSuffix(":mux.test"),
+              let password = env["MUX_SEND_TEST_PASSWORD"] else {
+            throw XCTSkip("Set the credentials of a fresh synthetic mux.test user.")
+        }
+        port = given
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        try await control("pass")
+        let account = try await MatrixAccount.signIn(homeserver: "http://127.0.0.1:\(port)", user: user, password: password,
+                                                     deviceName: "chat marks test", storeDirectory: folder.appendingPathComponent("store"))
+        addTeardownBlock {
+            try await self.control("pass")
+            try await account.signOut()
+        }
+        _ = try await account.rooms()
+        var rooms: [String] = []
+        for i in 0..<count { rooms.append(try await account.createRoom(name: "chat marks \(i)")) }
+        for _ in 0..<200 {
+            let known = Set(try await account.rooms().map(\.id))
+            if rooms.allSatisfy(known.contains) { return (account, rooms, folder) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("the new rooms did not sync")
+        throw CancellationError()
+    }
+
+    private func archivedRooms(_ account: MatrixAccount) async throws -> Set<String> {
+        Set(try await account.rooms().filter(\.isArchived).map(\.id))
+    }
+
+    /// the marks' event past the proxy, as another device reads and writes it.
+    private func request(_ account: MatrixAccount) throws -> URLRequest {
+        let session = try account.savedSession()
+        let url = "http://127.0.0.1:8008/_matrix/client/v3/user/\(session.userId)/account_data/\(ChatMarks.type)"
+        var request = URLRequest(url: try XCTUnwrap(URL(string: url)))
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func saved(_ account: MatrixAccount) async throws -> ChatMarks {
+        ChatMarks(json: String(decoding: try await URLSession.shared.data(for: request(account)).0, as: UTF8.self))
+    }
+
+    private func save(_ account: MatrixAccount, _ content: [String: Any]) async throws {
+        var request = try request(account)
+        request.httpMethod = "PUT"
+        request.httpBody = try JSONSerialization.data(withJSONObject: content)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    private func control(_ path: String) async throws {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/fixture/\(path)"))
+        let (_, response) = try await URLSession.shared.data(from: url)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    private func assertThrows(_ what: String = "", _ work: () async throws -> Void) async {
+        do { try await work(); XCTFail("an unsaved change was reported as saved \(what)") } catch {}
+    }
+}

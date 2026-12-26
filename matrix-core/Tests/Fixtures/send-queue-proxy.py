@@ -1,12 +1,15 @@
-"""Loopback fault proxy for SendQueueRecoveryTests. Prints its port on startup."""
+"""Loopback fault proxy for SendQueueRecoveryTests and ChatMarksSaveTests. Prints its port on startup.
+A fault is an HTTP status, -1 (the connection closes), -2 (the server takes the request, its answer is lost)
+or -3 (no answer while the fault lasts, then the connection closes)."""
 from contextlib import suppress
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Lock
-from time import monotonic
+from time import monotonic, sleep
 
 RETRY_AFTER_MS = 4000
+MARKS = "/account_data/com.ramimaalouf.multiplexer.chats"
 lock = Lock()
 status = 0
 target = ""
@@ -55,7 +58,8 @@ class Proxy(BaseHTTPRequestHandler):
 
         is_target = (target == "all"
                      or (target == "event" and self.command == "PUT" and "/send/" in self.path)
-                     or (target == "upload" and self.command == "POST" and "/upload" in self.path))
+                     or (target == "upload" and self.command == "POST" and "/upload" in self.path)
+                     or (target == "marks" and self.command == "PUT" and self.path.endswith(MARKS)))
         if is_target:
             with lock:
                 fault = status
@@ -69,7 +73,11 @@ class Proxy(BaseHTTPRequestHandler):
                               "retry_after_ms": RETRY_AFTER_MS}, 429,
                              (("Retry-After", str(RETRY_AFTER_MS // 1000)),))
                 return
-            if fault == -1:
+            while fault == -3 and status == -3:
+                sleep(0.1)
+            if fault == -2:
+                self.forward(body)
+            if fault < 0:
                 self.close_connection = True
                 return
             if fault:
@@ -77,18 +85,21 @@ class Proxy(BaseHTTPRequestHandler):
                 self.fixture({"errcode": kind, "error": "Synthetic send failure"}, fault)
                 return
 
+        response, data = self.forward(body)
+        if self.command == "POST" and self.path.endswith("/login") and response.status == 200:
+            login = json.loads(data)
+            login.pop("well_known", None)  # Keep the SDK on the proxy after login.
+            data = json.dumps(login).encode()
+        self.respond(response.status, data, response.getheaders())
+
+    def forward(self, body):
         backend = HTTPConnection("127.0.0.1", 8008, timeout=65)
         try:
             headers = {key: value for key, value in self.headers.items()
                        if key.lower() not in {"host", "connection"}}
             backend.request(self.command, self.path, body or None, headers)
             response = backend.getresponse()
-            data = response.read()
-            if self.command == "POST" and self.path.endswith("/login") and response.status == 200:
-                login = json.loads(data)
-                login.pop("well_known", None)  # Keep the SDK on the proxy after login.
-                data = json.dumps(login).encode()
-            self.respond(response.status, data, response.getheaders())
+            return response, response.read()
         finally:
             backend.close()
 

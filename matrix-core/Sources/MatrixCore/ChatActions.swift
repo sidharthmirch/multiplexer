@@ -50,7 +50,7 @@ extension MatrixAccount {
         if await chatMarks().archived[roomId] != nil {
             let newest = await newestTimestamp(target)
             // one that another device unarchived meanwhile stays out.
-            try await changeMarks { if $0.archived[roomId] != nil { $0.archived[roomId] = newest } }
+            try await changeMarks { if $0.archived[roomId] != nil { $0.mark(\.archived, roomId, newest) } }
         }
         try await chats.serially {
             try await self.expecting(.muted, roomId, false) {
@@ -95,7 +95,7 @@ extension MatrixAccount {
     /// unless it is muted.
     public func archive(roomId: String, timeout: TimeInterval = 30) async throws {
         let newest = await newestTimestamp(try await room(roomId, timeout: timeout))
-        try await changeMarks { $0.archived[roomId] = newest }
+        try await changeMarks { $0.mark(\.archived, roomId, newest) }
     }
 
     public func unarchive(roomId: String, timeout: TimeInterval = 30) async throws {
@@ -110,8 +110,8 @@ extension MatrixAccount {
     public func hide(roomId: String, timeout: TimeInterval = 30) async throws {
         let newest = await newestTimestamp(try await room(roomId, timeout: timeout))
         try await changeMarks {
-            $0.hidden[roomId] = newest
-            $0.cleared[roomId] = newest
+            $0.mark(\.hidden, roomId, newest)
+            $0.mark(\.cleared, roomId, newest)
         }
         readyTimeline(roomId)?.items.since = newest
     }
@@ -151,10 +151,10 @@ extension MatrixAccount {
             try await changeMarks { marks in
                 for (id, time) in times {
                     if change == .archive {
-                        marks.archived[id] = time
+                        marks.mark(\.archived, id, time)
                     } else {
-                        marks.hidden[id] = time
-                        marks.cleared[id] = time
+                        marks.mark(\.hidden, id, time)
+                        marks.mark(\.cleared, id, time)
                     }
                 }
             }
@@ -203,7 +203,7 @@ extension MatrixAccount {
         // Clear returned chats' marks before a later mute can revive them.
         if returned, chats.startDropping() {
             Task {
-                try? await self.changeMarks { _ in }
+                try? await self.changeMarks(patience: 0) { _ in }
                 self.chats.doneDropping()
             }
         }
@@ -253,26 +253,41 @@ extension MatrixAccount {
     }
 
     /// Changes the marks one change at a time, from the server's, so two changes in a row both
-    /// stay. Marks whose chat came back are dropped on the way. The list shows the result at once,
-    /// also when another device already made the change and the store does not have it yet.
-    private func changeMarks(_ change: @escaping @Sendable (inout ChatMarks) -> Void) async throws {
-        try await chats.serially {
-            // the rooms first: nothing slow comes between the read and the write.
-            let rooms = try await self.rooms()
-            let content = try await self.accountDataForChange(ChatMarks.type)
-            let before = ChatMarks(json: content)
-            var marks = before
-            change(&marks)
-            marks.dropReturned(rooms)
-            self.chats.wrote(marks)
-            self.notify(.rooms)
-            if marks == before { return }
-            do {
-                try await self.saveAccountData(ChatMarks.type, on: content, from: before.json(), to: marks.json())
-            } catch {
-                self.chats.wrote(nil)
+    /// stay. Marks whose chat came back are dropped on the way. The list shows the result once the
+    /// server has it, also when another device already made the change and the store does not have it yet.
+    /// A save that fails for now is tried again until `patience` is over, each time from the
+    /// server's marks as they are then: another device's stay, and a save whose answer was lost is found.
+    private func changeMarks(patience: TimeInterval = ChatStates.savePatience,
+                             _ change: @escaping @Sendable (inout ChatMarks) -> Void) async throws {
+        try await chats.serially(\.savingMarks) {
+            let deadline = Date().addingTimeInterval(self.chats.gaveUpJustNow ? 0 : patience)
+            var wait: TimeInterval = 1, failure: Error?
+            while true {
+                // the rooms first: nothing slow comes between the read and the write.
+                let rooms = try await self.rooms()
+                let content = try await self.accountDataForChange(ChatMarks.type)
+                let before = ChatMarks(json: content)
+                var marks = before
+                change(&marks)
+                marks.dropReturned(rooms)
+                if marks != before {
+                    if let failure, Date() >= deadline {
+                        if patience > 0 { self.chats.gaveUp() }
+                        throw failure
+                    }
+                    do {
+                        try await saveMarks(marks, on: content, from: before, session: self.savedSession())
+                    } catch let error as MarksNotSaved where error.isForNow {
+                        failure = error
+                        let left = max(0, deadline.timeIntervalSinceNow)
+                        try await Task.sleep(for: .seconds(min(left, max(wait, error.retryAfter))))
+                        wait = min(wait * 2, 4)
+                        continue
+                    }
+                }
+                self.chats.wrote(marks)
                 self.notify(.rooms)
-                throw error
+                return
             }
         }
     }
@@ -370,6 +385,11 @@ struct ChatMarks: Equatable, Sendable {
         return returned
     }
 
+    /// Marks a chat, unless another device marked it at a newer message.
+    mutating func mark(_ marks: WritableKeyPath<ChatMarks, [String: UInt64]>, _ roomId: String, _ time: UInt64) {
+        self[keyPath: marks][roomId] = max(time, self[keyPath: marks][roomId] ?? 0)
+    }
+
     /// Drops the marks of chats a newer message brought back (a muted chat's only by our own); a
     /// chat not in `rooms` keeps its mark. A delete's cut stays.
     mutating func dropReturned(_ rooms: [RoomSummary]) {
@@ -383,6 +403,37 @@ struct ChatMarks: Equatable, Sendable {
 }
 
 #if !MATRIX_CORE_PURE_TESTS
+/// The server did not take the marks: `status` is its answer, nil when none came.
+struct MarksNotSaved: Error {
+    let status: Int?
+    /// How long the server asks to wait, in seconds.
+    var retryAfter: TimeInterval = 0
+
+    /// Whether a later try can work. An expired token (401) is refreshed as the marks are read again.
+    var isForNow: Bool { status.map { $0 >= 500 || $0 == 429 || $0 == 401 } ?? true }
+}
+
+/// Writes the marks once. Not `saveAccountData`: the sdk repeats a failing request for minutes
+/// (`NOTES.md`) and cannot be stopped, so an old copy could replace what another device saved since.
+func saveMarks(_ marks: ChatMarks, on content: String?, from before: ChatMarks, session: SavedSession) async throws {
+    func object(_ json: String) throws -> Any { try JSONSerialization.jsonObject(with: Data(json.utf8)) }
+    let next = try applyingChange(from: object(before.json()), to: object(marks.json()), on: object(content ?? "{}")) ?? [String: Any]()
+    guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
+    var request = URLRequest(url: base.appendingPathComponent("_matrix/client/v3/user").appendingPathComponent(session.userId)
+        .appendingPathComponent("account_data").appendingPathComponent(ChatMarks.type), timeoutInterval: 10)
+    request.httpMethod = "PUT"
+    request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
+    guard let (data, response) = try? await URLSession.shared.data(for: request) else { throw MarksNotSaved(status: nil) }
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    // a page that is not the server's (a Wi-Fi's login page) saved nothing.
+    guard status == 200, answer != nil else {
+        throw MarksNotSaved(status: status, retryAfter: ((answer?["retry_after_ms"] as? NSNumber)?.doubleValue ?? 0) / 1000)
+    }
+}
+
 /// What this device asked for and the server has not confirmed yet, so the list shows it at once.
 final class ChatStates: @unchecked Sendable {
     enum Field: Hashable { case markedUnread, muted, lowPriority }
@@ -393,8 +444,13 @@ final class ChatStates: @unchecked Sendable {
     private var expected: [Field: [String: (value: Bool, since: Date)]] = [:]
     /// The marks this device last wrote, until the store has them.
     private var written: (marks: ChatMarks, since: Date)?
-    /// The change of marks under way: the next one waits for it.
+    /// The change of push rules under way: the next one waits for it.
     private var changing: Task<Void, Error>?
+    /// The change of marks under way. Its own, so a mute the server does not answer holds up no archive.
+    fileprivate var savingMarks: Task<Void, Error>?
+    /// How long a change of the marks is tried again before it fails.
+    static let savePatience: TimeInterval = 15
+    private var gaveUpAt: Date?
     /// A change that drops the marks of chats that came back is under way.
     private var dropping = false
     /// The account's push rules (`MatrixAccount.notificationSettings`), made once.
@@ -443,6 +499,10 @@ final class ChatStates: @unchecked Sendable {
         lock.withLock { written = marks.map { ($0, Date()) } }
     }
 
+    /// A change just used up its patience: those that waited behind it try once, so they do not each wait as long.
+    var gaveUpJustNow: Bool { lock.withLock { gaveUpAt.map { Date().timeIntervalSince($0) < 3 } ?? false } }
+    func gaveUp() { lock.withLock { gaveUpAt = Date() } }
+
     func settings(_ make: @escaping @Sendable () async -> NotificationSettings) async -> NotificationSettings {
         let task: Task<NotificationSettings, Never> = lock.withLock {
             if let made = notificationSettings { return made }
@@ -453,14 +513,15 @@ final class ChatStates: @unchecked Sendable {
         return await task.value
     }
 
-    func serially(_ work: @escaping @Sendable () async throws -> Void) async throws {
+    func serially(_ queue: ReferenceWritableKeyPath<ChatStates, Task<Void, Error>?> = \.changing,
+                  _ work: @escaping @Sendable () async throws -> Void) async throws {
         let task: Task<Void, Error> = lock.withLock {
-            let before = changing
+            let before = self[keyPath: queue]
             let next = Task {
                 _ = try? await before?.value
                 try await work()
             }
-            changing = next
+            self[keyPath: queue] = next
             return next
         }
         try await task.value

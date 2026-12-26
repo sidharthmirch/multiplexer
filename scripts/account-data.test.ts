@@ -23,6 +23,8 @@ ${block('Bookmarks', 'struct Bookmarks:')}
 ${block('Bookmarks', 'struct SavedBookmark:').replace(/\n    \/\/\/ What the list shows of a message;[\s\S]*?(?=\n    init\?\(json)/, '')}
 ${block('Bookmarks', 'final class BookmarkStates:')}
 ${block('ChatActions', 'final class ChatStates:')}
+${block('ChatActions', 'struct MarksNotSaved:')}
+${block('ChatActions', 'func saveMarks(')}
 ${block('ChatInfo', 'enum CustomNames {')}
 ${block('ChatInfo', 'final class ChatInfoStates:')}
 ${block('ChatNumbers', 'enum ChatNumbers {')}
@@ -60,7 +62,15 @@ final class FakeHomeserver: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "home.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let server = Server.shared, content = server.events[request.url!.lastPathComponent]
+        let server = Server.shared, type = request.url!.lastPathComponent
+        // the archive and delete marks are written without the sdk.
+        if request.httpMethod == "PUT", let stream = request.httpBodyStream {
+            stream.open()
+            var body = Data(), bytes = [UInt8](repeating: 0, count: 4096)
+            while case let n = stream.read(&bytes, maxLength: bytes.count), n > 0 { body.append(contentsOf: bytes[..<n]) }
+            server.events[type] = String(decoding: body, as: UTF8.self)
+        }
+        let content = server.events[type]
         server.reads += 1
         let known = request.value(forHTTPHeaderField: "Authorization") == "Bearer " + server.token
         let response = HTTPURLResponse(url: request.url!, statusCode: server.foreign?.status ?? (server.down ? 500 : !known ? 401 : content == nil ? 404 : 200),

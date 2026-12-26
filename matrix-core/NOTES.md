@@ -315,8 +315,13 @@ bridgev2 (v0.32.0, under mautrix-whatsapp v0.2610.0) can turn `m.tag` into a Wha
   up to it (`TimelineItems.since`), stops paging back there and counts as at its start; the info
   page's photos and videos leave them out too. A delete on another device cuts at the next load.
 - **Shown at once.** Each action shows in the list before the server confirms it (`ChatStates`,
-  as `Pins` does for a pin); an answer the server never confirms is dropped after 30 s. Changes of
-  the marks go one at a time from the newest content this device knows.
+  as `Pins` does for a pin); an answer the server never confirms is dropped after 30 s. Archive,
+  Unarchive and Delete do not: they show once the server has them, and the app dims the row until then.
+- **A save of the marks that fails.** The sdk repeats a request by itself: measured on 26.10.27, a
+  429 (asking for 4 s) for 80 s, a 500 for 14 minutes, an unanswered one for 30 s; a 403 or a
+  refused connection fails at once. It cannot be stopped, and its late copy replaced what another device had
+  saved since. So `changeMarks` writes the marks itself (`saveMarks`), one at a time, and tries again
+  for 15 s, reading the server's marks before each try. Then it fails, and nothing of it goes on.
 - **Another device's archive or delete** reaches the list through the account's data watch
   (`AccountDataWatch`, `ListFreshness.swift`): the sdk tells no listener of a custom global
   account data event, so the watch reads the store every 2 s while the account syncs, and says
