@@ -448,6 +448,7 @@ component Multiplexer
   state editOld = ""
   state editRoom = ""
   state editMessageId = ""
+  state editSentEvent = ""
   state editOriginal = ""
   state editRevision = ""
   state editDraftBeforeSave = ""
@@ -704,7 +705,7 @@ component Multiplexer
   derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
   derive keptEdit = first(edits.filter(e => e.room == openRoom))
   // the kept edit on its way to the send queue.
-  derive sentEdit = first(edits.filter(e => e.room == editRoom and e.old == editOriginal and e.text == editRevision))
+  derive sentEdit = first(edits.filter(e => e.room == editRoom and e.message == editSentEvent and e.old == editOriginal and e.text == editRevision))
   derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
   derive keptEditMessage = first(thread.messages.filter(m => keptEvent != "" and m.event == keptEvent))
   // a refused edit is told first: its alert's answer frees the field.
@@ -1206,6 +1207,7 @@ component Multiplexer
             observe("message.edit.requested")
             editRoom = openRoom
             editMessageId = editing
+            editSentEvent = editedEvent
             editOriginal = editOld
             editRevision = editText
             editDraftBeforeSave = composer.text
@@ -1623,6 +1625,7 @@ component Multiplexer
   action forgetEdit
     editRoom = ""
     editMessageId = ""
+    editSentEvent = ""
     editOriginal = ""
     editRevision = ""
     editDraftBeforeSave = ""

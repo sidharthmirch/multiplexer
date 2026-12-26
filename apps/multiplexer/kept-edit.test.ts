@@ -347,3 +347,16 @@ test('an edit whose message cannot be looked for now, as offline, stays kept', a
   // the next visit looks again.
   expect((await launch(app.store)).field()).toEqual(['row1', 'Original', 'Changed']);
 });
+
+test('saving the same correction on a second message keeps the first unfinished edit', async () => {
+  const app = await launch(undefined, { messages: [row(1, 'Original'), row(2, 'Original')] });
+  app.act('composerFocused');
+  app.type('row1', 'Changed');
+  app.pass(700);
+  app.type('row2', 'Changed');
+  app.act('post');
+  app.answer('edited', { ok: true });
+  app.pass(10);
+  await app.save();
+  expect((await app.store.ask('loadUnsent', me)).edits.map((e: { message: string }) => e.message)).toEqual(['$1']);
+});
