@@ -175,9 +175,9 @@ test('a message action that failed says which, and a later one that fails is tol
   const alerts = () => app.calls.filter(c => c[0] === 'showModal' && c[1] === 'action-failed').length;
   const actions = [
     ['opened', 'Couldn’t Open the File', () => app.act('openFile', 'm1')],
-    ['fetched', 'Couldn’t Share the Message', () => { app.act('holdMedia', 'm1', 'video', 'Ana', false, ''); app.act('shareHeld'); }],
-    ['copiedPhoto', 'Couldn’t Copy the Photo', () => { app.act('holdMedia', 'm1', 'photo', 'Ana', false, ''); app.act('copyHeld'); }],
-    ['deletedMessage', 'Couldn’t Delete the Message', () => { app.act('holdMedia', 'm1', 'photo', 'You', true, ''); app.act('askDeleteMessage'); app.act('deleteNow'); }],
+    ['fetched', 'Couldn’t Share the Message', () => { app.act('holdMedia', 'm1', 'video', false); app.act('shareHeld'); }],
+    ['copiedPhoto', 'Couldn’t Copy the Photo', () => { app.act('holdMedia', 'm1', 'photo', false); app.act('copyHeld'); }],
+    ['deletedMessage', 'Couldn’t Delete the Message', () => { app.act('holdMedia', 'm1', 'photo', true); app.act('askDeleteMessage'); app.act('deleteNow'); }],
     ['retried', 'Couldn’t Send the Message', () => app.act('retry', 'm1')],
     ['discarded', 'Couldn’t Delete the Message', () => app.act('discard', 'm1')],
   ] as const;

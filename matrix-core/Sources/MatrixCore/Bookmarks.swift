@@ -45,7 +45,7 @@ extension MatrixAccount {
     public func bookmark(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws -> Bookmark {
         try await startSync(timeout: timeout)
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        guard let event = live.items.event(of: messageId), case .eventId(let eventId) = event.eventOrTransactionId,
+        guard let event = await event(of: messageId, in: live, roomId: roomId, timeout: timeout), case .eventId(let eventId) = event.eventOrTransactionId,
               let saved = SavedBookmark(event, roomId: roomId, eventId: eventId, savedAt: Self.now()) else {
             throw MatrixCoreError.notBookmarkable(messageId)
         }

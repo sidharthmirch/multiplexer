@@ -72,6 +72,35 @@ final class SendQueueRecoveryTests: XCTestCase {
         await again.stopSync()
     }
 
+    /// a menu held on the saved copy can outlive its row: it acts on the message as the server has it now.
+    func testAMessageOutsideThePageIsForwardedAndSavedUnlessItWasDeleted() async throws {
+        let (account, room, folder) = try await openRoom()
+        for text in ["kept", "gone"] { try await account.sendAndWait(roomId: room, text: text) }
+        let events = try await account.messages(roomId: room, limit: 20).map(\.eventId)
+        try await account.delete(roomId: room, messageId: events[1])
+        try await waitUntil { try await !self.serverBodies(account, room).contains("gone") }
+        for n in 0..<120 { try await account.send(roomId: room, text: "\(n)") }
+        try await account.sendAndWait(roomId: room, text: "latest", timeout: 60)
+        await account.stopSync()
+        let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: folder.appendingPathComponent("fresh"))
+        _ = try await again.rooms()
+        let other = try await again.createRoom(name: "forwarded to")
+        _ = try await again.opening(roomId: room, limit: 20)
+        XCTAssertFalse(try XCTUnwrap(again.readyTimeline(room)).items.containsEvent(events[0]))
+        try await again.forward(roomId: room, messageId: events[0], to: other)
+        try await waitUntil { try await self.serverBodies(again, other) == ["kept"] }
+        let saved = try await again.bookmark(roomId: room, messageId: events[0])
+        XCTAssertEqual(saved.body, "kept")
+        for act in [{ try await again.forward(roomId: room, messageId: events[1], to: other) },
+                    { _ = try await again.bookmark(roomId: room, messageId: events[1]) },
+                    { try await again.edit(roomId: room, messageId: events[1], text: "back") }] as [() async throws -> Void] {
+            do { try await act(); XCTFail("a deleted message is used") } catch {}
+        }
+        let bodies = try await serverBodies(again, room)
+        XCTAssertFalse(bodies.contains("back"))
+        await again.stopSync()
+    }
+
     /// The chat's saved copy, and the chat as the next launch opens it: a row there is at another place.
     private func savedCopy() async throws -> (saved: [Message], again: MatrixAccount, room: String) {
         let (account, room, folder) = try await openRoom()

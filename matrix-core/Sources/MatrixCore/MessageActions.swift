@@ -61,6 +61,13 @@ extension MatrixAccount {
         }
     }
 
+    /// The chat's message, or the server's when the chat has not loaded it (a menu held on the saved copy).
+    func event(of messageId: String, in live: LiveTimeline, roomId: String, timeout: TimeInterval) async -> EventTimelineItem? {
+        if let event = live.items.event(of: messageId) { return event }
+        guard messageId.hasPrefix("$") else { return nil }
+        return try? await timeline(of: messageId, roomId: roomId, timeout: timeout).getEventTimelineItemByEventId(eventId: messageId)
+    }
+
     /// One message's own timeline, which leaves the open chat's page alone.
     private func timeline(of eventId: String, roomId: String, timeout: TimeInterval) async throws -> Timeline {
         try await room(roomId, timeout: timeout).timelineWithConfiguration(configuration: TimelineConfiguration(
@@ -109,7 +116,7 @@ extension MatrixAccount {
     /// answers no message, and Matrix has no mark for a forwarded message.
     public func forward(roomId: String, messageId: String, to targetRoomId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        guard let event = live.items.event(of: messageId), case .msgLike(let like) = event.content,
+        guard let event = await event(of: messageId, in: live, roomId: roomId, timeout: timeout), case .msgLike(let like) = event.content,
               case .message(let message) = like.kind else {
             throw MatrixCoreError.notForwardable(messageId)
         }

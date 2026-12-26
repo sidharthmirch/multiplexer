@@ -403,7 +403,7 @@ fn replyInset(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and
 fn replyNameEnd(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and m.replyOwn and not m.isOwn and not m.isDeleted and not m.waitingForKey ? 54 : 0
 // a send changes a message's id (its `presentationId`, then its event). what the screen remembers is the id it had
 // when touched: isMessage finds its row by it, and rowId is that row's id now (the same id when no row has it).
-fn isMessage(m: Message, id: string): bool = m.id == id or m.presentationId == id
+fn isMessage(m: Message, id: string): bool = id != "" and (m.id == id or m.presentationId == id)
 fn rowId(messages: Message[], id: string): string = match first(messages.filter(m => isMessage(m, id))) { case some(m) => m.id, case none => id }
 fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo" : (m.isVideo ? "Video" : (m.isSticker ? "Sticker" : (m.isFile ? m.fileName : (m.isAudio ? "Voice message" : "")))))
 fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${state == "failed" ? ", not delivered" : (state == "sending" ? ", sending" : "")}`
@@ -443,8 +443,8 @@ component Multiplexer
   state sendViaToastSerial = 0
   // the message held down: its menu and reactions show over the chat.
   state held = ""
-  state heldBody = ""
-  state heldName = ""
+  // its row as it was pressed: the live page can start after a message held on the saved copy.
+  state heldBefore: Message[] = []
   state heldOwn = false
   state heldTail = false
   state heldY = 0
@@ -638,7 +638,7 @@ component Multiplexer
   derive shownPhotoMessage = first(thread.messages.filter(m => isMessage(m, shownPhoto)))
   derive shownVideoMessage = first(thread.messages.filter(m => isMessage(m, shownVideo)))
   // the rows now of the messages held, played, scrubbed, transcribed and last in the chat before.
-  derive heldId = rowId(thread.messages, held)
+  derive heldId = match heldMessage { case some(m) => m.id, case none => held }
   derive voiceId = rowId(thread.messages, voicePlaying)
   derive scrubId = rowId(thread.messages, scrubOn)
   derive transcribingId = rowId(thread.messages, transcribing)
@@ -708,7 +708,7 @@ component Multiplexer
   // the held message, and what its menu offers: Forward once the server has it, Copy for a text, a
   // caption or a photo (the picture, as Messages copies it), Edit and Delete on your own while its
   // network still takes them.
-  derive heldMessage = first(thread.messages.filter(m => m.id == heldId))
+  derive heldMessage = first(thread.messages.concat(heldBefore).filter(m => isMessage(m, held)))
   derive heldText = match heldMessage { case some(m) => m.body, case none => "" }
   derive heldEditText = match heldMessage { case some(m) => m.editText, case none => "" }
   // Prefer the live row once it arrives, even if the edit began off the page.
@@ -725,7 +725,7 @@ component Multiplexer
   // the message being edited was deleted, or says something else than when the edit began.
   derive editOvertaken = liveChat and not tellingRefusedEdit and thread.refusedEdit.message != editing and not pending(withdrawnEdit) and (match editedMessage { case some(m) => m.isDeleted or (editOld != "" and m.editText != editOld), case none => false })
   derive editLoses = editing != "" and (match editedMessage { case some(m) => m.editLosesFormatting, case none => false })
-  derive heldCanForward = match heldMessage { case some(m) => m.state == "sent" and not m.isSticker, case none => false }
+  derive heldCanForward = match heldMessage { case some(m) => m.state == "sent" and not m.isSticker and not m.isDeleted, case none => false }
   derive heldCanShare = heldKind != "sticker"
   derive heldCanCopy = heldKind == "photo" or heldText != ""
   derive heldBig = match heldMessage { case some(m) => m.bigEmoji, case none => false }
@@ -747,7 +747,7 @@ component Multiplexer
   derive sheetMessage = top(nav).name == "reactions" or top(nav).name == "forward" ? top(nav).params.message : ""
   derive forwardChats = roomList.rooms.map(r => ForwardChat(id=r.id, room=sendsTo(r), name=r.name, avatar=r.avatar, initials=r.initials,
     network=(match first(r.mergeRooms.filter(m => m.id == sendsTo(r))) { case some(m) => m.network, case none => r.network })))
-  derive forwardWhat = match first(thread.messages.filter(m => isMessage(m, sheetMessage))) { case some(m) => messageLine(m), case none => "" }
+  derive forwardWhat = match first(thread.messages.concat(heldBefore).filter(m => isMessage(m, sheetMessage))) { case some(m) => messageLine(m), case none => "" }
   // the reaction sheet's grid: six emoji a row on a phone, more on a wide screen. It is made while
   // a message is held, so the sheet opens full.
   derive emojiColumns = max(6, round((viewport.width - 16) / 64 - 0.5))
@@ -1428,14 +1428,14 @@ component Multiplexer
           focusReply(m.event, m.id, m.isOwn ? "You" : m.senderName, messageLine(m))
         case none
           focusReply(event, "", name, body)
-  action startReply(id: string, name: string, body: string)
+  action startReply(id: string)
     if editing != ""
       held = ""
     else if composerReady
       // matrix can attach a reply only once the selected event has a server id.
-      match first(thread.messages.filter(m => isMessage(m, id) and m.event != "" and m.state == "sent"))
+      match first(thread.messages.concat(heldBefore).filter(m => isMessage(m, id)).slice(0, 1).filter(m => m.event != "" and m.state == "sent" and not m.isDeleted))
         case some(m)
-          focusReply(m.event, m.id, name, body)
+          focusReply(m.event, m.id, m.isOwn ? "You" : m.senderName, messageLine(m))
           focus("composer")
         case none
           held = ""
@@ -1522,7 +1522,7 @@ component Multiplexer
       composers = withComposer(composers, Composer(composer, text=(holdingSentDraft ? "" : composer.text), replyTo=""))
       unsaved = openRoom
   // a long press lifts the bubble where it is, with reactions above it and actions under it.
-  action hold(id: string, body: string, name: string, own: bool, tail: bool)
+  action hold(id: string, own: bool, tail: bool)
     // the clock moves once a minute: Edit and Delete read it fresh.
     now = performanceNow()
     heldY = frame(`message-${id}`).y
@@ -1531,24 +1531,22 @@ component Multiplexer
     // The drawn bubble's width can be too tight when used as a new line-breaking constraint.
     heldWidth = (frame(`row-${id}`).width - 24) * 0.8
     held = id
+    heldBefore = thread.messages.filter(m => isMessage(m, id))
     heldKind = "text"
-    heldBody = body
-    heldName = name
     heldOwn = own
     heldTail = tail
     blur("composer")
     haptic("impact-light")
-  // a long press on a photo or a file lifts it the same way; body is what a reply quotes of it.
-  action holdMedia(id: string, kind: string, name: string, own: bool, body: string)
+  // a long press on a photo or a file lifts it the same way.
+  action holdMedia(id: string, kind: string, own: bool)
     // the clock moves once a minute: Edit and Delete read it fresh.
     now = performanceNow()
     heldY = frame(`${kind}-${id}`).y
     heldHeight = min(320, frame(`${kind}-${id}`).height)
     heldWidth = frame(`${kind}-${id}`).width
     held = id
+    heldBefore = thread.messages.filter(m => isMessage(m, id))
     heldKind = kind
-    heldBody = body
-    heldName = name
     heldOwn = own
     heldTail = false
     blur("composer")
@@ -2672,8 +2670,8 @@ component Multiplexer
                               // a photo keeps its shape while it downloads; a tap opens it, zooming out of its box. A swipe
                               // right answers a photo, a video, a sticker or a file, as a text's bubble (SwipeReply).
                               if m.isImage
-                                SwipeReply(reply=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m)), open=showPhoto(m.id),
-                                  hold=holdMedia(m.id, "photo", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)), label=bubbleLabel(m.isOwn ? "You" : m.senderName, messageLine(m), m.state),
+                                SwipeReply(reply=startReply(m.id), open=showPhoto(m.id),
+                                  hold=holdMedia(m.id, "photo", m.isOwn), label=bubbleLabel(m.isOwn ? "You" : m.senderName, messageLine(m), m.state),
                                   identifier=`photo-${m.id}`)
                                   view opacity=(heldId == m.id ? 0 : 1) width=`${m.photoWidth}rem` max-width="100%"
                                     aspect-ratio=(m.imageWidth > 0 and m.imageHeight > 0 ? `${m.imageWidth} / ${m.imageHeight}` : "4 / 3")
@@ -2687,26 +2685,26 @@ component Multiplexer
                                           align-items="center" justify-content="center" testId=`upload-${m.id}`
                                           UploadRing(fraction=max(0, m.progress), size=32, color="#ffffff", track="rgba(255, 255, 255, 0.3)")
                               if m.isVideo
-                                SwipeReply(reply=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m)), open=showVideo(m.id),
-                                  hold=holdMedia(m.id, "video", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)), label=bubbleLabel(m.isOwn ? "You" : m.senderName, videoLabel(m.seconds), m.state), identifier=`video-${m.id}`)
+                                SwipeReply(reply=startReply(m.id), open=showVideo(m.id),
+                                  hold=holdMedia(m.id, "video", m.isOwn), label=bubbleLabel(m.isOwn ? "You" : m.senderName, videoLabel(m.seconds), m.state), identifier=`video-${m.id}`)
                                   VideoPoster(poster=m.image, width=m.photoWidth, ratio=(m.imageWidth > 0 and m.imageHeight > 0 ? `${m.imageWidth} / ${m.imageHeight}` : "16 / 9"),
                                     seconds=m.seconds, dimmed=(m.state == "sending"))
                               // a sticker opens nothing: its tap lets go of nothing held.
                               if m.isSticker
-                                SwipeReply(reply=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m)), open=letGo,
-                                  hold=holdMedia(m.id, "sticker", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)), label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Sticker", m.state), identifier=`sticker-${m.id}`)
+                                SwipeReply(reply=startReply(m.id), open=letGo,
+                                  hold=holdMedia(m.id, "sticker", m.isOwn), label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Sticker", m.state), identifier=`sticker-${m.id}`)
                                   Sticker(picture=m.image, width=m.photoWidth, ratio=(m.imageWidth > 0 and m.imageHeight > 0 ? `${m.imageWidth} / ${m.imageHeight}` : "1 / 1"))
                               if m.isFile
-                                SwipeReply(reply=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m)), open=openFile(m.id),
-                                  hold=holdMedia(m.id, "file", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)), label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.fileName}, ${fileDetail(m.fileName, m.fileSize)}`, m.state),
+                                SwipeReply(reply=startReply(m.id), open=openFile(m.id),
+                                  hold=holdMedia(m.id, "file", m.isOwn), label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.fileName}, ${fileDetail(m.fileName, m.fileSize)}`, m.state),
                                   identifier=`file-${m.id}`)
                                   FileBubble(appearance=appearance, name=m.fileName, label=m.fileName, size=m.fileSize, outgoing=m.isOwn, progress=(m.state == "sending" ? max(0, m.progress) : -1),
                                     opening=(isMessage(m, opening) and pending(opened)), stacked=viewport.accessibilityTextSize)
                               // a voice message plays here; a swipe right answers it and a long press holds it, as a text's bubble.
                               if m.isAudio
                                 box position="relative" max-width="100%" user-select="none" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
-                                  opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id, m.isOwn ? "You" : m.senderName, messageLine(m))
-                                  contextmenu=holdMedia(m.id, "voice", m.isOwn ? "You" : m.senderName, m.isOwn, messageLine(m)) testId=`voice-swipe-${m.id}`
+                                  opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id)
+                                  contextmenu=holdMedia(m.id, "voice", m.isOwn) testId=`voice-swipe-${m.id}`
                                   view swipeIndicator=true position="absolute" right="calc(100% + 14px)" top=0 bottom=0
                                     display="flex" align-items="center" opacity=0 scale=0.4 aria-hidden=true
                                     transition="opacity -exact-spring(900, 60, 1), scale -exact-spring(900, 60, 1)"
@@ -2742,8 +2740,8 @@ component Multiplexer
                                 match (m.linkOnly and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(m.card, m.previewUrl, linkPreviews.items)) : none)
                                   case some(p)
                                     view opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) max-width="100%"
-                                      SwipeReply(reply=startReply(m.id, m.isOwn ? "You" : m.senderName, m.body), open=openLink(m.previewUrl),
-                                        hold=hold(m.id, m.body, m.isOwn ? "You" : m.senderName, m.isOwn, m.endsRun),
+                                      SwipeReply(reply=startReply(m.id), open=openLink(m.previewUrl),
+                                        hold=hold(m.id, m.isOwn, m.endsRun),
                                         label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.linkSite}` : m.linkSite), m.state), identifier=`bubble-${m.id}`)
                                         LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=true, site=m.linkSite, preview=p, outgoing=m.isOwn,
                                           tail=m.endsRun, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=m.body, open=openLink)
@@ -2752,8 +2750,8 @@ component Multiplexer
                                     // follows the finger and, with the transition, springs back when it lets go.
                                     box id=`bubble-${m.id}` testId=`bubble-${m.id}` tabindex=0 retainFocus=true user-select="none" max-width="100%"
                                       position="relative" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
-                                      opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id, m.isOwn ? "You" : m.senderName, m.body)
-                                      contextmenu=hold(m.id, m.body, m.isOwn ? "You" : m.senderName, m.isOwn, m.endsRun) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state)
+                                      opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id)
+                                      contextmenu=hold(m.id, m.isOwn, m.endsRun) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state)
                                       // the reply arrow, left of the bubble's middle: unseen at rest, it grows in as the
                                       // swipe nears the 64 points that answer. On release it leaves faster than the bubble
                                       // springs back, so it is gone before it reaches a sender's picture. It grows with the
@@ -3179,8 +3177,8 @@ component Multiplexer
                           view
                   else if heldBig
                     column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth testId="held-emoji"
-                      BigEmoji(body=heldBody, dimmed=false, identifier="held-big-emoji",
-                        label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), case none => bubbleLabel(heldName, heldBody, "") }))
+                      BigEmoji(body=heldText, dimmed=false, identifier="held-big-emoji",
+                        label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), case none => "" }))
                   else
                     // a bubble cut at the cap keeps round corners where it is cut.
                     column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth max-height=heldCap overflow="hidden"
@@ -3198,12 +3196,12 @@ component Multiplexer
                               RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, tail=heldTail, dimmed=false,
                                 identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.body, hm.state), open=letGoLink, shift=0, shiftMotion="none")
                         case none
-                          Balloon(appearance=appearance, body=heldBody, outgoing=heldOwn, tail=heldTail, dimmed=false, identifier="held-bubble", label=bubbleLabel(heldName, heldBody, ""))
+                          view
                   // the emoji sheet hides the actions, as Beeper's does: they would show through it.
                   if top(nav).name != "reactions"
                     MessageActions(motion=menuPopMotion, origin=(heldOwn ? "100% 0%" : "0% 0%"), maxHeight=heldMenuRoom, canShare=heldCanShare, canForward=heldCanForward, canCopy=heldCanCopy, canEdit=heldCanEdit, canDelete=heldCanDelete,
                       hasEvent=(heldEvent != ""), bookmarked=heldBookmarked,
-                      reply=startReply(held, heldName, heldBody), share=shareHeld, forward=forwardHeld, copy=copyHeld, canTranscribe=heldCanTranscribe, transcribe=transcribeHeld,
+                      reply=startReply(held), share=shareHeld, forward=forwardHeld, copy=copyHeld, canTranscribe=heldCanTranscribe, transcribe=transcribeHeld,
                       markUnread=markUnreadOpen, bookmark=toggleBookmarkHeld, edit=startEdit, delete=askDeleteMessage)
       // a choice of Send Later's menu the server refused.
       dialog id="later-refused" role="alertdialog" aria-label="Couldn’t Schedule"

@@ -36,7 +36,7 @@ test.each(['Photo', 'Video'])('a %s open in the viewer keeps its sender, date, c
 
 test('a menu held open while its message is sent stays on that message', () => {
   const app = screen();
-  app.act('holdMedia', 'send-1', 'photo', 'You', true, 'Look');
+  app.act('holdMedia', 'send-1', 'photo', true);
   app.set({ thread: thread(row(sent)) });
   app.act('letGo');
   expect(app.calls).toContainEqual(['focus', 'photo-$1']);
@@ -51,6 +51,39 @@ test('what is opened from the saved copy is asked for by its event, and stays op
   expect(app.read('viewedPhoto')).toMatchObject({ found: true });
   app.act('playVoice', '$1');
   expect(app.read('voicePaused')).toBe(true);
+});
+
+// the live page can start after an older message held on the saved copy.
+const held = (more: Record<string, unknown> = {}) => {
+  const shown = row({ ...sent, isEditable: true, editText: 'Look', editUntil: 0, deleteUntil: 0, isSticker: false, isDeleted: false, waitingForKey: false, card: {}, ...more });
+  const composer = { room: '!a', text: '', replyTo: '', attachments: [] };
+  const app = screen(shown, { shown: 9, composerReady: true, composer, composers: [composer], withComposer: (_: unknown, next: object) => [next], roomList: { rooms: [] }, bookmarkList: { bookmarks: [] } });
+  app.act('hold', '$1', true, true);
+  return { app, shown };
+};
+const offers = (app: ReturnType<typeof contract>) => [app.read('heldEvent') !== '', ...['Forward', 'Copy', 'Edit', 'Delete'].map(name => app.read(`heldCan${name}`))];
+
+test('a menu open on the saved copy keeps its actions when the live page comes without its message', () => {
+  const { app } = held();
+  expect(offers(app)).toEqual([true, true, true, true, true]);
+  app.set({ thread: thread(row({ id: '$9', presentationId: '$9', event: '$9' })) });
+  expect(offers(app)).toEqual([true, true, true, true, true]);
+  app.act('startReply', app.read('held'));
+  expect(app.read('composers')).toMatchObject([{ replyTo: '$1', replyName: 'You', replyBody: 'Look' }]);
+  expect(app.read('held')).toBe('');
+});
+
+test('a menu open while its message is deleted offers no edit, forward or reply of the old text', () => {
+  const { app, shown } = held();
+  app.set({ thread: thread({ ...shown, isDeleted: true, isEditable: false, body: '', editText: '' }) });
+  expect(offers(app)).toEqual([false, false, false, false, true]);
+  app.act('startReply', app.read('held'));
+  expect(app.read('composers')).toMatchObject([{ replyTo: '' }]);
+});
+
+test('an empty id names no message', () => {
+  const app = screen(row({ id: '', presentationId: '' }));
+  expect(app.read('heldMessage')).toBeUndefined();
 });
 
 test('no row is compared with a remembered id on its own', async () => {
