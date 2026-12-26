@@ -44,6 +44,32 @@ final class SendQueueRecoveryTests: XCTestCase {
         await again.stopSync()
     }
 
+    /// the chat cannot tell of an edit refused on a message it has not loaded, so saving it fails and nothing holds the queue.
+    func testARefusedEditOutsideThePageFailsAndLeavesTheQueue() async throws {
+        let (account, room, folder) = try await openRoom()
+        try await account.sendAndWait(roomId: room, text: "original")
+        let first = try await account.messages(roomId: room, limit: 20)
+        let event = try XCTUnwrap(first.first).eventId
+        for n in 0..<120 { try await account.send(roomId: room, text: "\(n)") }
+        try await account.sendAndWait(roomId: room, text: "latest", timeout: 60)
+        await account.stopSync()
+        let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: folder.appendingPathComponent("fresh"))
+        _ = try await again.rooms()
+        _ = try await again.opening(roomId: room, limit: 20)
+        XCTAssertFalse(try XCTUnwrap(again.readyTimeline(room)).items.containsEvent(event))
+        _ = try await control("event/403")
+        do {
+            try await again.edit(roomId: room, messageId: event, text: "refused")
+            XCTFail("the refused edit is not reported")
+        } catch MatrixCoreError.notEditable {}
+        _ = try await control("pass")
+        try await again.send(roomId: room, text: "after")
+        try await waitUntil { try await self.serverBodies(again, room).contains("after") }
+        let received = try await serverBodies(again, room)
+        XCTAssertFalse(received.contains("refused"))
+        await again.stopSync()
+    }
+
     func testEditTargetDecryptsAndRecognizesRedaction() async throws {
         let (account, _, _) = try await openRoom()
         let room = try await account.createRoom(name: "encrypted edit", encrypted: true)

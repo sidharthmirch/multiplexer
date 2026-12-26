@@ -15,11 +15,7 @@ extension MatrixAccount {
         if let loaded = readyTimeline(roomId)?.items.rows().all.first(where: { $0.eventId == eventId }) {
             message = loaded.message
         } else {
-            let target = try await room(roomId, timeout: timeout)
-            let focus = try await target.timelineWithConfiguration(configuration: TimelineConfiguration(
-                focus: .event(eventId: eventId, numContextEvents: 0, threadMode: .automatic(hideThreadedEvents: false)),
-                filter: .all, internalIdPrefix: nil, dateDividerMode: .monthly, trackReadReceipts: .disabled, reportUtds: false))
-            let event = try await focus.getEventTimelineItemByEventId(eventId: eventId)
+            let event = try await timeline(of: eventId, roomId: roomId, timeout: timeout).getEventTimelineItemByEventId(eventId: eventId)
             message = Message(event, id: eventId, me: try client.userId(), name: { _ in nil })
         }
         guard let message, message.isEditable || message.isDeleted else { throw MatrixCoreError.notEditable(eventId) }
@@ -30,17 +26,45 @@ extension MatrixAccount {
     /// the new text, marked edited; a bridge passes the edit on where its network allows one.
     public func edit(roomId: String, messageId: String, text: String, timeout: TimeInterval = 30) async throws {
         let live = try await sendingTimeline(roomId, timeout: timeout)
-        // An off-page edit is addressed by event id. Timeline.edit requires a loaded item.
-        if messageId.hasPrefix("$") {
-            try await room(roomId, timeout: timeout).edit(eventId: messageId, newContent: try typedContent(text))
-            return
-        }
-        guard let event = live.items.event(of: messageId), case .msgLike(let like) = event.content,
+        // a kept edit names its message by its event, which the chat may not have loaded.
+        let loaded = messageId.hasPrefix("$") ? live.items.rows().all.first { $0.eventId == messageId }?.windowId : messageId
+        guard let loaded else { return try await editUnloaded(roomId: roomId, eventId: messageId, text: text, timeout: timeout) }
+        guard let event = live.items.event(of: loaded), case .msgLike(let like) = event.content,
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
         }
         try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
                                      newContent: .roomMessage(content: try typedContent(text)))
+    }
+
+    /// The chat tells a refused edit on its message (`refusedEdit`), and shows none it has not loaded: the edit would
+    /// hold the queue unseen. So this one waits for the server's answer, and a refused edit leaves the queue and throws.
+    private func editUnloaded(roomId: String, eventId: String, text: String, timeout: TimeInterval) async throws {
+        let timeline = try await timeline(of: eventId, roomId: roomId, timeout: timeout)
+        let items = TimelineItems(me: try client.userId()), handle = await timeline.addListener(listener: items)
+        defer { handle.cancel() }
+        try await timeline.edit(eventOrTransactionId: .eventId(eventId: eventId), newContent: .roomMessage(content: try typedContent(text)))
+        let start = Date()
+        var queued = false
+        while Date().timeIntervalSince(start) < timeout {
+            switch items.rows().all.first.flatMap({ items.event(of: $0.windowId) })?.editSendState {
+            case .sendingFailed(_, isRecoverable: false)?:
+                _ = try await timeline.abortSend(itemId: .eventId(eventId: eventId), target: .edit)
+                throw MatrixCoreError.notEditable(eventId)
+            // offline, say: the queue sends it later.
+            case .sent?, .sendingFailed?: return
+            case .notSentYet?: queued = true
+            case nil: if queued { return }
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// One message's own timeline, which leaves the open chat's page alone.
+    private func timeline(of eventId: String, roomId: String, timeout: TimeInterval) async throws -> Timeline {
+        try await room(roomId, timeout: timeout).timelineWithConfiguration(configuration: TimelineConfiguration(
+            focus: .event(eventId: eventId, numContextEvents: 0, threadMode: .automatic(hideThreadedEvents: false)),
+            filter: .all, internalIdPrefix: nil, dateDividerMode: .monthly, trackReadReceipts: .disabled, reportUtds: false))
     }
 
     /// Takes back an edit the server refused (`ChatOpening.refusedEdit`), once the person answered its alert: the
