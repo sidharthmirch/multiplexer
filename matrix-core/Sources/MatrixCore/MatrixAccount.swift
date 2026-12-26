@@ -40,6 +40,8 @@ public final class MatrixAccount: @unchecked Sendable {
     let receipts = PreviewReceipts()
     let receiptWatch = PreviewReceiptWatch()
     private var syncService: SyncService?
+    /// A started sync whose first answer has not come yet: a start after a timeout waits on it again.
+    private var firstSync: (SyncService, RoomListState, TaskHandle)?
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
     private var syncStart: Task<Void, Error>?
@@ -523,13 +525,13 @@ public final class MatrixAccount: @unchecked Sendable {
         // a test run's shared device (the tests' SharedTestDevices) stays signed in for the whole run:
         // a test's sign-out closes only what that test opened, and the run signs it out at its end.
         if lock.withLock({ heldByTests }) { closeOpenedForTests(); return }
+        await endSyncStart()
         lock.withLock {
             changeHandler = nil
             roomEntries = nil
             roomOrder = nil
             timelines = [:]
             readyTimelines = [:]
-            syncStart = nil
         }
         search.stop()
         accountDataWatch.stop()
@@ -537,14 +539,31 @@ public final class MatrixAccount: @unchecked Sendable {
         // no request of the newest-message asks may still run when the client signs out.
         await newestMessages.stop()
         await roomKinds.stop()
-        let service = lock.withLock {
-            syncStart = nil
-            return syncService
-        }
+        // a caller may have asked for another start since.
+        await endSyncStart()
+        let service = lock.withLock { syncService }
         await service?.stop()
-        lock.withLock { syncService = nil }
+        lock.withLock { (syncService, firstSync) = (nil, nil) }
         try await client.logout()
     }
+
+    /// Cancels a start still waiting and returns once it has ended, so it opens nothing after this, then
+    /// drops the listener a timed-out first sync left.
+    private func endSyncStart() async {
+        let start = lock.withLock {
+            defer { syncStart = nil }
+            return syncStart
+        }
+        start?.cancel()
+        _ = await start?.result
+        let first = lock.withLock {
+            defer { firstSync = nil }
+            return firstSync
+        }
+        first?.2.cancel()
+    }
+
+    var isStartingSync: Bool { lock.withLock { syncStart != nil } }
 
     /// Starts the sync once, for every caller; a start that failed is tried again at the next call.
     func startSync(timeout: TimeInterval) async throws {
@@ -563,28 +582,37 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     private func openSync(timeout: TimeInterval) async throws {
-        if lock.withLock({ syncService != nil }) { return }
-        let service = try await client.syncService().finish()
-        lock.withLock { syncService = service }
-        let state = RoomListState()
-        let handle = service.roomListService().state(listener: state)
-        defer { handle.cancel() }
+        let service: SyncService, state: RoomListState, handle: TaskHandle
+        if let started = lock.withLock({ firstSync }) {
+            (service, state, handle) = started
+        } else {
+            service = try await client.syncService().finish()
+            try Task.checkCancellation()
+            state = RoomListState()
+            handle = service.roomListService().state(listener: state)
+            lock.withLock { (syncService, firstSync) = (service, (service, state, handle)) }
+        }
+        // a running service ignores it; one that ended with an error starts again.
         await service.start()
         try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
         let order = RoomEntries { [weak self] in self?.notify(.rooms) }
         let entries = try await service.roomListService().allRooms().entriesWithDynamicAdapters(pageSize: 1000, listener: order)
         // invites and spaces must notify too; rooms() keeps spaces out of the chat list.
         _ = entries.controller().setFilter(kind: .any(filters: [.joined, .invite]))
+        try Task.checkCancellation()
         lock.withLock {
             roomEntries = entries
             roomOrder = order
+            firstSync = nil
         }
+        handle.cancel()
         startSearchBackfill()
         // another device's archive, delete, name, reminder or bookmark changes no room: the list
         // and the bookmarks hear of it here.
         // seed before startSync returns: a label read cannot finish before the watch samples
         // its baseline and then miss a marker that the sdk delivered during that read.
         let initial = await AccountDataWatch.values(client)
+        try Task.checkCancellation()
         accountDataWatch.start(client, initial: initial) { [weak self] types in self?.accountDataChanged(types) }
         // another member's read receipt changes no room in the room list: the watch tells the list.
         receiptWatch.start(self) { [weak self] in self?.notify(.rooms) }
