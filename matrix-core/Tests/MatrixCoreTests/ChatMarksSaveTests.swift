@@ -124,6 +124,36 @@ final class ChatMarksSaveTests: XCTestCase {
         XCTAssertEqual(listed, [rooms[0]])
     }
 
+    /// another device deleted the chat again since, after a newer message: the late delete is the older one.
+    func testAFailedDeleteThatLandsLateKeepsANewerDelete() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await control("marks/-4")
+        await assertThrows { try await account.hide(roomId: rooms[0]) }
+        try await control("pass")
+        let newer = UInt64(Date().timeIntervalSince1970 * 1000) + 60_000
+        try await save(account, ["archived": ["!elsewhere:mux.test": ["ts": 5]],
+                                 "hidden": [rooms[0]: ["ts": newer]], "cleared": [rooms[0]: ["ts": newer]]])
+        try await Task.sleep(for: .seconds(5))
+        try await control("land")
+        try await expectArchived(account, ["!elsewhere:mux.test"])
+        let marks = try await saved(account)
+        XCTAssertEqual(marks.hidden, [rooms[0]: newer])
+        XCTAssertEqual(marks.cleared, [rooms[0]: newer])
+    }
+
+    func testAFailedUnarchiveThatLandsLateKeepsANewerArchive() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await account.archive(roomId: rooms[0])
+        try await control("marks/-4")
+        await assertThrows { try await account.unarchive(roomId: rooms[0]) }
+        try await control("pass")
+        let newer = UInt64(Date().timeIntervalSince1970 * 1000) + 60_000
+        try await save(account, ["archived": ["!elsewhere:mux.test": ["ts": 5], rooms[0]: ["ts": newer]]])
+        try await Task.sleep(for: .seconds(5))
+        try await control("land")
+        try await expectArchived(account, ["!elsewhere:mux.test", rooms[0]])
+    }
+
     /// the connection that lost the answer is still down for a moment: that is no failure yet.
     func testASaveIsNotToldAsFailedWhileItsMarksCannotBeRead() async throws {
         let (account, rooms, _) = try await account(rooms: 1)

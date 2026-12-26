@@ -522,6 +522,20 @@ final class LateSaves: @unchecked Sendable {
     }
     private static func id(_ content: String?) -> String? { (try? object(content))?[key] as? String }
 
+    /// `asked`, the marks with what a late save asked for, but a mark that changed since the save's `base`
+    /// stays: the save can only move it to a newer message.
+    private static func keepingNewer(_ known: String?, than base: String?, in asked: [String: Any]) throws -> [String: Any] {
+        let old = ChatMarks(json: base), now = ChatMarks(json: known), before = ChatMarks(json: try json(asked))
+        var kept = before
+        for marks in [\ChatMarks.archived, \.hidden, \.cleared] {
+            for room in Set(old[keyPath: marks].keys).union(now[keyPath: marks].keys)
+            where now[keyPath: marks][room] != old[keyPath: marks][room] {
+                kept[keyPath: marks][room] = now[keyPath: marks][room].map { max($0, before[keyPath: marks][room] ?? 0) }
+            }
+        }
+        return try object(applyingChange(from: object(before.json()), to: object(kept.json()), on: asked))
+    }
+
     /// The marks a change starts from: `found` on the server or, when a late save landed there, those it
     /// replaced with what it asked for and what came on top of it.
     func puttingRight(_ found: String?) throws -> String? {
@@ -532,7 +546,10 @@ final class LateSaves: @unchecked Sendable {
             landed = late != nil
             guard let late else { known = found; return found }
             var kept: Any? = try Self.whole(known)
-            if !late.isOld { kept = try applyingChange(from: Self.whole(late.base), to: Self.whole(late.content), on: kept) }
+            if !late.isOld {
+                let asked = try applyingChange(from: Self.whole(late.base), to: Self.whole(late.content), on: kept)
+                kept = try Self.keepingNewer(known, than: late.base, in: Self.object(asked))
+            }
             kept = try applyingChange(from: Self.whole(late.content), to: Self.whole(found), on: kept)
             known = try Self.json(Self.object(kept))
             return known

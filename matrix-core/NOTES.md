@@ -325,7 +325,8 @@ bridgev2 (v0.32.0, under mautrix-whatsapp v0.2610.0) can turn `m.tag` into a Wha
 - **A save of the marks that lands late.** One with no answer (or a proxy's 502 to 504) can still reach the
   server, over what was saved since. Each save has a name in the content (`save`), so `LateSaves` knows it
   there: for 60 s it reads the marks every 3 s, and puts back what the late save replaced. Told as failed, the
-  late change counts, unless this device saved another one since. Not covered: what another device saves in the
+  late change counts, unless this device saved another one since; a mark that another device changed since stays,
+  or moves only to a newer message. Not covered: what another device saves in the
   last 3 s before it lands, or while this device is offline or the app is closed or suspended.
 - **Another device's archive or delete** reaches the list through the account's data watch
   (`AccountDataWatch`, `ListFreshness.swift`): the sdk tells no listener of a custom global
