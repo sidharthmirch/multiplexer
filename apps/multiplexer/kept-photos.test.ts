@@ -357,6 +357,19 @@ test('a text refused before it left the field does not return beside what the pe
   expect(next.read('unsent')).toEqual([]);
 });
 
+test('what a send left on its way still comes back when the disk is full', async () => {
+  const on = phone();
+  const app = await launch(on, { picked: true });
+  app.act('attachPhotos', [a]);
+  app.act('editDraft', 'Trip');
+  app.act('post');
+  app.pass(10);
+  await app.save();
+  on.fill(true);
+  const next = await launch(on);
+  expect([next.composer().text, names(next.composer())]).toEqual(['Trip', ['1-1.jpg']]);
+});
+
 test('two accepted texts leave neither draft, including acceptance before animation handoff', async () => {
   const on = phone();
   const app = await launch(on);

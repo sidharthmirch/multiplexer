@@ -1096,8 +1096,8 @@ const sources: Sources = {
         if (d.attachments.length) kept.returned.push(d);
       } else if (d.text.trim() || d.attachments.length) kept.items.unshift(d);
     }
-    // settled once: what the person does with it next must not bring it back.
-    if (pending.length) await storage.fs.atomicWriteFile(UNSENT_LIST, new TextEncoder().encode(JSON.stringify(kept)));
+    // settled once: what the person does with it next must not bring it back. A full disk settles it at the next save.
+    if (pending.length) await storage.fs.atomicWriteFile(UNSENT_LIST, new TextEncoder().encode(JSON.stringify(kept))).catch(() => {});
     // copies that a save which did not finish left, and another account's.
     const used = [UNSENT_LIST, ...filesOf(kept.items), ...filesOf(kept.returned)];
     for (const path of await unsentFiles(storage)) if (!used.includes(path)) await storage.fs.rm(path).catch(() => {});
