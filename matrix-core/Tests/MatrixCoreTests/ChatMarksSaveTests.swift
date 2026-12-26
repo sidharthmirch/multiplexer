@@ -154,6 +154,21 @@ final class ChatMarksSaveTests: XCTestCase {
         try await expectArchived(account, ["!elsewhere:mux.test", rooms[0]])
     }
 
+    /// the archive's first try is still on its way when its second is found saved: the first asks for nothing more.
+    func testATryThatLandsAfterItsArchiveWasFoundSavedDoesNotUndoAnotherDevicesUnarchive() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await control("marks/-4")
+        let archive = Task { try await account.archive(roomId: rooms[0]) }
+        try await Task.sleep(for: .milliseconds(500))
+        try await control("marks/-2")
+        try await archive.value
+        try await control("pass")
+        try await save(account, ["archived": ["!elsewhere:mux.test": ["ts": 5]]])
+        try await Task.sleep(for: .seconds(5))
+        try await control("land")
+        try await expectArchived(account, ["!elsewhere:mux.test"])
+    }
+
     /// the connection that lost the answer is still down for a moment: that is no failure yet.
     func testASaveIsNotToldAsFailedWhileItsMarksCannotBeRead() async throws {
         let (account, rooms, _) = try await account(rooms: 1)

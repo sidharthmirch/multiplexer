@@ -497,7 +497,7 @@ final class LateSaves: @unchecked Sendable {
     private struct Save {
         let id: String, content: String, base: String?
         let until = Date().addingTimeInterval(LateSaves.patience)
-        /// This device saved a change since: what this save asked for no longer counts.
+        /// This device saved a change since, or found it saved: what this save asked for no longer counts.
         var isOld = false
     }
 
@@ -567,11 +567,13 @@ final class LateSaves: @unchecked Sendable {
         }
     }
 
-    /// The save that `found` came from has landed, and the marks are right again.
+    /// The save that `found` came from has landed, and the marks are right again. This device's change is
+    /// there, so its earlier tries ask for nothing more.
     func settled(_ found: String?) {
         lock.withLock {
             let id = Self.id(found)
             saves.removeAll { $0.id == id }
+            for i in saves.indices { saves[i].isOld = true }
             landed = false
         }
     }
