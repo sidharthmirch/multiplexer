@@ -279,7 +279,14 @@ extension MatrixAccount {
             while true {
                 // the rooms first: nothing slow comes between the read and the write.
                 let rooms = try await self.rooms()
-                let found = try await self.accountDataForChange(ChatMarks.type)
+                let found: String?
+                do {
+                    found = try await self.accountDataForChange(ChatMarks.type)
+                } catch where failure != nil && Date() < deadline {
+                    // the save can be there: only a read can tell.
+                    try await Task.sleep(for: .seconds(min(1, max(0, deadline.timeIntervalSinceNow))))
+                    continue
+                }
                 let content = try self.chats.lateSaves.puttingRight(found)
                 let before = ChatMarks(json: content)
                 var marks = before

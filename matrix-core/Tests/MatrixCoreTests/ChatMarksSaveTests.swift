@@ -124,6 +124,20 @@ final class ChatMarksSaveTests: XCTestCase {
         XCTAssertEqual(listed, [rooms[0]])
     }
 
+    /// the connection that lost the answer is still down for a moment: that is no failure yet.
+    func testASaveIsNotToldAsFailedWhileItsMarksCannotBeRead() async throws {
+        let (account, rooms, _) = try await account(rooms: 1)
+        try await control("marks/-2")
+        let archive = Task { try await account.archive(roomId: rooms[0]) }
+        try await Task.sleep(for: .milliseconds(500))
+        try await control("all/-1")
+        try await Task.sleep(for: .milliseconds(1500))
+        try await control("pass")
+        try await archive.value
+        let archived = try await archivedRooms(account)
+        XCTAssertEqual(archived, Set(rooms))
+    }
+
     func testARefusalIsToldAtOnceAndWaitingArchivesDoNotEachWaitInFull() async throws {
         let (account, rooms, _) = try await account(rooms: 3)
         try await control("marks/403")
