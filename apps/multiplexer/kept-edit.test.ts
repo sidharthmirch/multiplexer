@@ -308,3 +308,24 @@ test('an edit the queue refuses while another chat is open waits in its own chat
   app.pass(10);
   expect(app.field()).toEqual(['row1', 'Original', 'Changed']);
 });
+
+test('an edit that comes back waits while a person types in the field', async () => {
+  const app = await launch();
+  app.type('row1', 'Changed');
+  app.pass(700);
+  await app.save();
+  // the message is still being looked for.
+  const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+  next.act('composerFocused');
+  next.act('editDraft', 'Hel');
+  next.answer('editFound', { id: 'row1' });
+  next.set({ thread: thread([row(1, 'Original'), row(9, 'Newest')]) });
+  next.pass(1000);
+  next.act('editDraft', 'Hello');
+  expect([next.field()[0], composerText(next)]).toEqual(['', 'Hello']);
+  next.act('composerBlurred');
+  next.pass(10);
+  expect(next.field()).toEqual(['row1', 'Original', 'Changed']);
+  next.act('dropEdit');
+  expect(composerText(next)).toBe('Hello');
+});

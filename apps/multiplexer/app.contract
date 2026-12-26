@@ -833,7 +833,8 @@ component Multiplexer
     after(600, keepEditNow)
   task keepEditHidden when editing != "" and page.visibilityState == "hidden"
     after(1, keepEditNow)
-  task returnEdit when editReturns and keptEditMessage != none
+  // never under a person's fingers: what they type next would go into the edit.
+  task returnEdit when editReturns and keptEditMessage != none and not composerFocus and not panel
     after(1, returnEditNow)
   task findEdit when editReturns and keptEditMessage == none and thread.atEnd and not thread.settling and not pending(thread) and editSought != roomVisit
     after(1, findEditNow)
