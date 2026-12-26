@@ -1712,7 +1712,7 @@ component Multiplexer
         editing = ""
   action findEditNow
     editSought = roomVisit
-    send editFound = showMessage(openRoom, keptEvent)
+    send editFound = findMessage(openRoom, keptEvent)
   action editLooked
     // the chat was left, or the app hid, as it was looked for: it is looked for again.
     if editSought == roomVisit and not editReturns

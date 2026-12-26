@@ -170,14 +170,14 @@ test('an older message is loaded first; one that cannot be found gives the text 
     app.pass(700);
     await app.save();
     const next = await launch(app.store, { messages: [row(9, 'Newest')] });
-    expect(next.sends.filter(s => s.source === 'showMessage').map(s => s.args)).toEqual([['!a', '$1']]);
+    expect(next.sends.filter(s => s.source === 'findMessage').map(s => s.args)).toEqual([['!a', '$1']]);
     expect(next.field()[0]).toBe('');
     next.answer('editFound', { id });
     if (id) next.set({ thread: thread([row(1, 'Original'), row(9, 'Newest')]) });
     next.pass(2000);
     expect(next.field()).toEqual(id ? ['row1', 'Original', 'Changed'] : ['', '', '']);
     expect([composerText(next), next.alerts()]).toEqual(id ? ['', []] : ['Changed', ['edit-overtaken']]);
-    expect(next.sends.filter(s => s.source === 'showMessage')).toHaveLength(1);
+    expect(next.sends.filter(s => s.source === 'findMessage')).toHaveLength(1);
   }
 });
 
@@ -328,4 +328,22 @@ test('an edit that comes back waits while a person types in the field', async ()
   expect(next.field()).toEqual(['row1', 'Original', 'Changed']);
   next.act('dropEdit');
   expect(composerText(next)).toBe('Hello');
+});
+
+test('an edit whose message cannot be looked for now, as offline, stays kept', async () => {
+  const app = await launch();
+  app.type('row1', 'Changed');
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+  const { source, args } = next.sends.find(s => s.mutation === 'editFound')!;
+  const offline = { later: async () => { throw new Error('offline'); } };
+  await (answer(source as never, args as never, {} as never, {} as never, offline as never) as Promise<unknown>)
+    .then(found => next.answer('editFound', found), () => next.fail('editFound'));
+  next.pass(2000);
+  await next.save();
+  expect([next.alerts(), composerText(next)]).toEqual([[], '']);
+  expect(next.sends.filter(s => s.mutation === 'editFound')).toHaveLength(1);
+  // the next visit looks again.
+  expect((await launch(app.store)).field()).toEqual(['row1', 'Original', 'Changed']);
 });
