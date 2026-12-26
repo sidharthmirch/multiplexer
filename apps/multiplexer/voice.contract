@@ -80,8 +80,6 @@ component VoiceBars
 // down notes where the finger landed, since a tap and a drag both start there; a drag up or down is
 // still the chat's scroll (pan-y), and the drag along it is this pan's, not the swipe to reply's.
 // With no length there is nothing to move through, so it is the plain waveform.
-// VoiceOver moves through the one in the player with an unseen range over the waveform, in seconds:
-// a swipe up or down is one step, a twentieth of the length and at least a second.
 component VoiceScrub
   props
     bars: VoiceBar[]
@@ -94,23 +92,11 @@ component VoiceScrub
     drag: action
     drop: action
     identifier: string
-    // it is the one in the player, so there is a sound to move.
-    current: bool
-    seconds: number
-    label: string
-  action seek(to: number)
-    fastSeek("voice-player", to)
   view
     if enabled
-      box position="relative" flex=1 min-width=0 display="flex"
-        box id=identifier testId=identifier flex=1 min-width=0 min-height=44 display="flex" align-items="center" touch-action="pan-y"
-          pointerdown=down press=tap pan=drag panrelease=drop -exact-press-opacity=1 aria-hidden=true
-          VoiceBars(bars=bars, played=played, ink=ink, scrubbing=scrubbing)
-        if current
-          // barely there rather than clear, which VoiceOver would pass over; touches go to the waveform.
-          // its end is scrubLand's, just short of the sound's.
-          input type="range" min=0 max=(seconds - 0.25) value=(played * seconds) change=seek aria-label=`${label}, position in seconds`
-            testId=`${identifier}-position` position="absolute" left=0 right=0 top=0 opacity=0.02 pointer-events="none"
+      box id=identifier testId=identifier flex=1 min-width=0 min-height=44 display="flex" align-items="center" touch-action="pan-y"
+        pointerdown=down press=tap pan=drag panrelease=drop -exact-press-opacity=1 aria-hidden=true
+        VoiceBars(bars=bars, played=played, ink=ink, scrubbing=scrubbing)
     else
       VoiceBars(bars=bars, played=played, ink=ink, scrubbing=false)
 
@@ -178,7 +164,7 @@ component VoiceBubble
           min-width=44 min-height=44 margin="0 -8px 0 -3px" display="flex" align-items="center" justify-content="center" flex-shrink=0
           VoicePlayMark(playing=playing, loading=loading, ink=ink, fill=fill, size=22)
         VoiceScrub(bars=bars, played=played, ink=ink, scrubbing=(scrub >= 0), enabled=(seconds > 0 and not dimmed), down=scrubDown, tap=scrubTap,
-          drag=scrubDrag, drop=scrubDrop, identifier=`${identifier}-wave`, current=current, seconds=seconds, label=label)
+          drag=scrubDrag, drop=scrubDrop, identifier=`${identifier}-wave`)
         if not stacked
           text lengthText(shown) font="-exact-footnote" color=ink font-variant-numeric="tabular-nums" flex-shrink=0
             testId=`${identifier}-time`
@@ -340,6 +326,6 @@ component DraftBar
         display="flex" align-items="center" justify-content="center" flex-shrink=0
         VoicePlayMark(playing=playing, loading=false, ink="AccentColor", fill="-exact-background", size=28)
       VoiceScrub(bars=bars, played=played, ink="AccentColor", scrubbing=(scrub >= 0), enabled=(seconds > 0 and bars.length > 0), down=scrubDown,
-        tap=scrubTap, drag=scrubDrag, drop=scrubDrop, identifier="voice-draft-wave", current=current, seconds=seconds, label="Recording")
+        tap=scrubTap, drag=scrubDrag, drop=scrubDrop, identifier="voice-draft-wave")
       text lengthText(shown) font="-exact-footnote" font-size="min(-exact-footnote, 20px)" color="-exact-secondary-label" font-variant-numeric="tabular-nums"
         flex-shrink=0 testId="voice-draft-time"
