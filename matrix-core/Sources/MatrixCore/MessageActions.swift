@@ -122,7 +122,13 @@ extension MatrixAccount {
         }
         let content = try contentWithoutRelationFromMessage(message: message)
         let target = try await sendingTimeline(targetRoomId, timeout: timeout)
-        _ = try await target.timeline.send(msg: content)
+        if let kind = TimelineItems.echoKind(message.msgType) {
+            _ = try await target.items.enqueue(kind, presentationId: "") {
+                _ = try await target.timeline.send(msg: content)
+            }
+        } else {
+            _ = try await target.timeline.send(msg: content)
+        }
     }
 
     /// Forwards a message to each of these chats, whatever happens to the others: the ones it did not go to.

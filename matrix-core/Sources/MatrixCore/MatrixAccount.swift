@@ -1657,6 +1657,14 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         return loaded
     }
 
+    static func echoKind(_ type: MessageType) -> SendEchoes.Kind? {
+        switch type {
+        case .text: return .text
+        case .audio(let audio) where audio.voice != nil: return .voice
+        default: return nil
+        }
+    }
+
     private func remember(_ event: EventTimelineItem, id: String) {
         if case .eventId(let eventId) = event.eventOrTransactionId {
             echoes.recordEvent(item: id, event: eventId)
@@ -1664,11 +1672,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
                   case .transactionId(let transaction) = event.eventOrTransactionId {
             var kind: SendEchoes.Kind?
             if case .msgLike(let like) = event.content, case .message(let message) = like.kind {
-                switch message.msgType {
-                case .text: kind = .text
-                case .audio(let audio) where audio.voice != nil: kind = .voice
-                default: break
-                }
+                kind = Self.echoKind(message.msgType)
             }
             echoes.recordLocal(kind, item: id, transaction: transaction)
         }

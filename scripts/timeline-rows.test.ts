@@ -87,6 +87,7 @@ enum TimelineDiff {
 protocol TimelineListener { func onUpdate(diff: [TimelineDiff]) }
 final class TaskHandle: Sendable { func cancel() {} }
 final class Timeline: Sendable {
+    func send(msg: MessageContent) async throws {}
     func fetchDetailsForEvent(eventId: String) async throws {}
     func paginateBackwards(numEvents: UInt16) async throws -> Bool { true }
 }
@@ -419,8 +420,29 @@ func refusedEdits() {
 let hidden = EventTimelineItem(isRemote: true, eventOrTransactionId: .eventId(eventId: ""), sender: "", senderProfile: .pending, isOwn: false,
                                isEditable: false, content: .state, reactions: [], timestamp: 0, localSendState: nil, readReceipts: [:])
 
+// Delay the forward's echo until the next send is waiting for its own.
+func forwardedEcho(_ type: MessageType, kind: SendEchoes.Kind) async throws {
+    let items = TimelineItems(me: me), target = LiveTimeline(timeline: Timeline(), items: items, handle: TaskHandle())
+    let message = MessageContent(msgType: type, body: "copy", isEdited: false), content = message
+    ${slice('MessageActions', '        let target = try await sendingTimeline(targetRoomId', '\n    }').split('\n').slice(1).join('\n')}
+    _ = try await items.enqueue(kind, presentationId: "draft") {
+        for id in ["forward", "normal"] {
+            var event = hidden
+            event.isRemote = false
+            event.isOwn = true
+            event.eventOrTransactionId = .transactionId(transactionId: id)
+            event.content = .msgLike(content: .init(kind: .message(content: message), inReplyTo: nil))
+            items.onUpdate(diff: [.pushBack(value: TimelineItem(id, event))])
+        }
+    }
+    guard case .transactionId(let id) = items.eventOrTransactionId(of: "draft") else { return check(false, "missing draft") }
+    check(id == "normal", "draft names " + id)
+}
+
 @main struct Check {
-    static func main() {
+    static func main() async throws {
+        try await forwardedEcho(.text(content: .init(body: "copy", formatted: nil)), kind: .text)
+        try await forwardedEcho(.audio(content: .init(filename: "", caption: nil, formattedCaption: nil, source: .init(address: ""), info: nil, audio: nil, voice: true)), kind: .voice)
         DispatchQueue.concurrentPerform(iterations: 40) { compare(seed: UInt64($0)) }
         reads()
         threads()
