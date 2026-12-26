@@ -289,6 +289,7 @@ function sendFixture(attachments: unknown[] = []) {
     flightSerial: 4,
     shown: 1000,
     session: { userId: '@me:example.org' },
+    get editTarget() { return this.editing; },
     get canSendVia() { return evalDerives(this).canSendVia; },
     get sendViaTargetIds() { return evalDerives(this).sendViaTargetIds; },
     sendingText: blank(''), sendingMedia: blank(''), emptyComposer: blank,

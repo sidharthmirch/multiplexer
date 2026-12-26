@@ -470,7 +470,8 @@ test('unpicking a chat with the merge name cleared takes the first chat still pi
 });
 
 function editingChat() {
-  const app = contract(chat({ held: 'm1', heldEditText: 'Original', thread: { messages: [] }, replyRoom: '', composerFocus: false }));
+  const messages = ['m1', 'm2'].map(id => ({ id, event: '', editUntil: 0 }));
+  const app = contract(chat({ held: 'm1', heldEditText: 'Original', thread: { messages }, replyRoom: '', composerFocus: false }));
   app.act('startEdit');
   app.act('editDraft', ' Revised ');
   app.act('post');
@@ -512,7 +513,7 @@ test('a late failure offers the failed edit for copying without disturbing a new
 });
 
 test('holding another message cannot replace a changed edit', () => {
-  const messages = ['m1', 'm2'].map(id => ({ id, editText: id, isEditable: true, editUntil: 0 }));
+  const messages = ['m1', 'm2'].map(id => ({ id, event: '', editText: id, isEditable: true, editUntil: 0 }));
   const app = contract(chat({ held: 'm1', thread: { messages }, shown: 100 }));
   expect(app.read('heldCanEdit')).toBe(true);
   app.act('startEdit');
@@ -523,7 +524,7 @@ test('holding another message cannot replace a changed edit', () => {
 });
 
 test('editing a formatted message starts from its Markdown, and says when saving drops the formatting', () => {
-  const message = (more: object) => ({ id: 'm1', body: 'bold3', editText: 'bold3', editLosesFormatting: false, editUntil: 0, ...more });
+  const message = (more: object) => ({ id: 'm1', event: '', body: 'bold3', editText: 'bold3', editLosesFormatting: false, editUntil: 0, ...more });
   for (const [row, text, loses] of [[message({ editText: '**bold3**' }), '**bold3**', false], [message({ editLosesFormatting: true }), 'bold3', true], [message({}), 'bold3', false]] as const) {
     const app = contract(chat({ held: 'm1', thread: { messages: [row] }, replyRoom: '', composerFocus: false }));
     app.act('startEdit');
@@ -551,7 +552,7 @@ test('closing anything over an edit keeps it and Back asks before discarding it'
   const over = [['photo'], ['video'], ['portrait'], ['member'], ['reactions'], ['forward'], ['gifs'], ['camera'], ['later'], ['info'],
     ['info', 'photo'], ['info', 'video'], ['info', 'member'], ['info', 'editInfo'], ['info', 'customName'], ['info', 'numberName'], ['info', 'addMember'], ['info', 'chatBookmarks']];
   for (const names of [...over, []]) {
-    const app = contract(chat({ held: 'm1', heldEditText: 'Original', thread: { messages: [] }, reading: false, replying: false, replyRoom: '',
+    const app = contract(chat({ held: 'm1', heldEditText: 'Original', thread: { messages: [{ id: 'm1', event: '' }] }, reading: false, replying: false, replyRoom: '',
       nav: [...room, ...names.map((name, i) => ({ id: 3 + i, name, params: ['!a', 'm2'] }))] }));
     app.act('startEdit');
     app.act('editDraft', 'Original, and more');
@@ -650,7 +651,7 @@ test('a refused edit retries withdrawal without taking over the chat again', () 
 });
 
 test('an edit refused before queueing cannot overwrite a queued edit alert or withdraw it', () => {
-  const app = refusedChat({ held: 'm2', heldEditText: 'Before' });
+  const app = refusedChat({ held: 'm2', heldEditText: 'Before', heldMessage: { event: '' } });
   app.act('startEdit');
   app.act('editDraft', 'Second');
   app.act('post');

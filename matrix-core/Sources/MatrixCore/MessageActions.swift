@@ -27,9 +27,9 @@ extension MatrixAccount {
     public func edit(roomId: String, messageId: String, text: String, timeout: TimeInterval = 30) async throws {
         let live = try await sendingTimeline(roomId, timeout: timeout)
         // a kept edit names its message by its event, which the chat may not have loaded.
-        let loaded = messageId.hasPrefix("$") ? live.items.rows().all.first { $0.eventId == messageId }?.windowId : messageId
-        guard let loaded else { return try await editUnloaded(roomId: roomId, eventId: messageId, text: text, timeout: timeout) }
-        guard let event = live.items.event(of: loaded), case .msgLike(let like) = event.content,
+        let event = live.items.event(of: messageId)
+        if event == nil, messageId.hasPrefix("$") { return try await editUnloaded(roomId: roomId, eventId: messageId, text: text, timeout: timeout) }
+        guard let event, case .msgLike(let like) = event.content,
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
         }

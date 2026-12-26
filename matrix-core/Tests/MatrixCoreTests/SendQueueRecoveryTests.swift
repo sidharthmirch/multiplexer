@@ -72,6 +72,25 @@ final class SendQueueRecoveryTests: XCTestCase {
         await again.stopSync()
     }
 
+    /// a row's id names another message once the chat opens anew: an edit by event still reaches its own.
+    func testAnEditByEventReachesItsMessageWhenItsOldRowIsAnothers() async throws {
+        let (account, room, folder) = try await openRoom()
+        for n in 0..<12 { try await account.sendAndWait(roomId: room, text: "\(n)") }
+        let old = try await account.messages(roomId: room, limit: 20)
+        await account.stopSync()
+        let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: folder.appendingPathComponent("fresh"))
+        _ = try await again.rooms()
+        let now = try await again.messages(roomId: room, limit: 20)
+        let mine = try XCTUnwrap(old.first { was in
+            now.contains { $0.id == was.id && $0.eventId != was.eventId && $0.isEditable } && now.contains { $0.eventId == was.eventId }
+        }, "no row id names another message")
+        try await again.edit(roomId: room, messageId: mine.eventId, text: "mine, changed")
+        try await waitUntil { try await self.serverBodies(again, room).contains("mine, changed") }
+        let after = try await again.messages(roomId: room, limit: 20)
+        XCTAssertEqual(after.filter { $0.isEdited || $0.body == "mine, changed" }.map(\.eventId), [mine.eventId])
+        await again.stopSync()
+    }
+
     /// a text kept through a relaunch keeps its reply too: an id of the open chat names another message in the next launch.
     func testADraftNamesTheMessageItAnswersByItsEvent() async throws {
         let (account, room, _) = try await openRoom()
@@ -215,6 +234,7 @@ final class SendQueueRecoveryTests: XCTestCase {
             _ = try await refusedEdit(account, room, text)
             (account, store) = try await relaunched(account, store)
             let told = try await refusedEdit(account, room, text)
+            XCTAssertTrue(told.messageId.hasPrefix("$"), "a row's id names another message once the chat opens anew")
             if text == "edited two" { _ = try await control("pass") }
             try await account.withdrawEdit(roomId: room, messageId: told.messageId)
             let next = try await account.opening(roomId: room, limit: 20).refusedEdit

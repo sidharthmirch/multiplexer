@@ -1636,14 +1636,15 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     /// keeps it, also over a relaunch, until `MatrixAccount.withdrawEdit`.
     var refusedEdit: RefusedEdit? {
         lock.withLock {
-            items.lazy.compactMap { item in item.event?.refusedEdit.map { RefusedEdit(messageId: item.id, text: $0) } }.first
+            // only a message the server has can have one, so it is named by its event.
+            items.lazy.compactMap { item in item.event.flatMap { event in event.refusedEdit.map { RefusedEdit(messageId: event.eventId, text: $0) } } }.first
         }
     }
 
-    /// The item a message's id names: the item with that id, else (the sdk replaced it) the item
+    /// The item a message's id names: the item with that id or event, else (the sdk replaced it) the item
     /// that holds the same event now. Called with the lock held.
     private func item(of messageId: String) -> LoadedItem? {
-        if let item = items.first(where: { $0.id == messageId }) { return item }
+        if let item = items.first(where: { $0.id == messageId || $0.isEvent(messageId) }) { return item }
         guard let eventId = eventIds[messageId] else { return nil }
         return items.first { $0.isEvent(eventId) }
     }

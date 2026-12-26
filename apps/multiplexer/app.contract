@@ -449,8 +449,9 @@ component Multiplexer
   // what was held: "text" (a bubble or a large emoji), "photo", "video", "sticker" or "file"; the
   // overlay lifts a copy of it.
   state heldKind = "text"
-  // your own message being edited in the open chat ("" for none): the composer holds its new
-  // text, editOld what it said, and the chat's draft waits until the edit ends.
+  // your own message being edited in the open chat ("" for none), by its event; one not sent yet has only its
+  // row's id, which names another message once the chat opens anew. The composer holds its new text, editOld
+  // what it said, and the chat's draft waits until the edit ends.
   state editing = ""
   state editText = ""
   state editOld = ""
@@ -458,8 +459,6 @@ component Multiplexer
   state savingEdit: option<SavingEdit> = none
   // unfinished edits, on disk with what is `unsent`. Each comes back when its chat is open; only a save in the send queue, Cancel or Discard ends it.
   state edits: KeptEdit[] = []
-  // the event of the message being edited, also once the chat no longer shows that far back.
-  state editEvent = ""
   // the kept edit whose message was looked for further back, in this visit.
   state editSought = ""
   state refusedEditText = ""
@@ -703,8 +702,9 @@ component Multiplexer
   derive heldEditText = match heldMessage { case some(m) => m.editText, case none => "" }
   // Prefer the live row once it arrives, even if the edit began off the page.
   derive editRows = match editFound { case some(r) => r.room == openRoom and editSought == roomVisit ? thread.messages.concat(r.messages) : thread.messages, case none => thread.messages }
-  derive editedMessage = first(editRows.filter(m => m.id == editing or (editEvent != "" and m.event == editEvent)))
-  derive editedEvent = editEvent != "" ? editEvent : (match editedMessage { case some(m) => m.event, case none => "" })
+  derive editedMessage = editing == "" ? none : first(editRows.filter(m => m.id == editing or m.event == editing))
+  derive editedEvent = editing.startsWith("$") ? editing : (match editedMessage { case some(m) => m.event, case none => "" })
+  derive editTarget = editedEvent != "" ? editedEvent : editing
   derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
   derive keptEdit = first(edits.filter(e => e.room == openRoom))
   derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
@@ -718,7 +718,7 @@ component Multiplexer
   derive heldCanShare = heldKind != "sticker"
   derive heldCanCopy = heldKind == "photo" or heldText != ""
   derive heldBig = match heldMessage { case some(m) => m.bigEmoji, case none => false }
-  derive heldCanEdit = match heldMessage { case some(m) => (editing == "" or editText == editOld) and m.isEditable and within(m.editUntil, shown), case none => false }
+  derive heldCanEdit = match heldMessage { case some(m) => (editing == "" or editText == editOld) and m.isEditable and (m.event != "" or not thread.cached) and within(m.editUntil, shown), case none => false }
   derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => within(m.deleteUntil, shown), case none => true })
   derive heldRows = 1 + (heldEvent != "" ? 2 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
   // the menu's height, so a message low on the screen moves up and the menu fits under it.
@@ -1198,7 +1198,7 @@ component Multiplexer
       else if editing != ""
         let changed = editText.trim() != "" and editText.trim() != editOld
         // the network's limit can pass while the edit is typed: the text stays, to copy.
-        if changed and editRows.filter(m => m.id == editing and not within(m.editUntil, shown)).length > 0
+        if changed and editRows.filter(m => (m.id == editing or m.event == editing) and not within(m.editUntil, shown)).length > 0
           sendViaProblem = "It’s too late to edit this message. Copy your text to send it as a new one."
           haptic("error")
           showModal("send-via-refused")
@@ -1206,8 +1206,8 @@ component Multiplexer
           if changed
             observe("message.edit.requested")
             let edit = KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)
-            savingEdit = some(SavingEdit(message=editing, draft=composer.text, kept=edit))
-            send edited = editMessage(openRoom, editing, editText.trim())
+            savingEdit = some(SavingEdit(message=editTarget, draft=composer.text, kept=edit))
+            send edited = editMessage(openRoom, editTarget, editText.trim())
             // kept until the queue has it (editQueued).
             edits = otherEdits.concat([edit])
             unsentChanged = true
@@ -1626,8 +1626,7 @@ component Multiplexer
   // Edit: the composer takes the message's text, under an "Editing" bar.
   action startEdit
     if composerReady
-      editing = held
-      editEvent = match heldMessage { case some(m) => m.event, case none => "" }
+      editing = match heldMessage { case some(m) => m.event != "" ? m.event : held, case none => "" }
       editText = heldEditText
       editOld = heldEditText
       revealing = held
@@ -1652,7 +1651,6 @@ component Multiplexer
         tellingRefusedEdit = true
         if openRoom == s.kept.room and editing == "" and composer.text == s.draft
           editing = s.message
-          editEvent = s.kept.message
           editOld = s.kept.old
           editText = s.kept.text
         haptic("error")
@@ -1692,11 +1690,10 @@ component Multiplexer
       withdrawnEdit = none
   action cancelEdit
     editing = ""
-    editEvent = ""
     editText = ""
   action keepEditNow
     if editing != ""
-      editEvent = editedEvent
+      editing = editTarget
       edits = editText == editOld ? otherEdits : otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)])
       unsentChanged = true
   // the edit ends: saved, cancelled or discarded.
@@ -1719,8 +1716,7 @@ component Multiplexer
               edits = edits.filter(x => x != e)
               unsentChanged = true
             else
-              editing = m.id
-              editEvent = e.message
+              editing = e.message
               editOld = e.old != "" ? e.old : m.editText
               editText = e.text
           case none

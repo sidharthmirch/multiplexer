@@ -383,6 +383,7 @@ func refusedEdits() {
     items.onRefused = { _, change in withdrawn.append(change) }
     func message(_ id: String, _ text: String, _ state: EventSendState?) -> TimelineItem {
         var event = hidden
+        event.eventOrTransactionId = .eventId(eventId: "$" + id)
         event.content = .msgLike(content: .init(kind: .message(content: .init(msgType: .text(content: .init(body: text, formatted: .init(format: .html, body: "<b>new</b>"))), body: text, isEdited: true)), inReplyTo: nil))
         event.editSendState = state
         return TimelineItem(id, event)
@@ -391,7 +392,7 @@ func refusedEdits() {
     items.onUpdate(diff: [.pushBack(value: message("1", "old", nil)), .pushBack(value: message("2", "**new**", .sendingFailed(error: "", isRecoverable: true)))])
     check(items.refusedEdit == nil, "an edit that waits for the network is told as refused")
     items.onUpdate(diff: [.set(index: 1, value: message("2", "**new**", refused))])
-    check(items.refusedEdit == RefusedEdit(messageId: "2", text: "**new**") && withdrawn.isEmpty, "a refused edit lost its text")
+    check(items.refusedEdit == RefusedEdit(messageId: "$2", text: "**new**") && withdrawn.isEmpty, "a refused edit lost its text")
     items.onUpdate(diff: [.set(index: 1, value: message("2", "old", nil))])
     check(items.refusedEdit == nil, "an edit taken back is told again")
 }
