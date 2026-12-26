@@ -31,9 +31,10 @@ function phone() {
     atomicWriteFile: async (p: string, bytes: unknown) => { if (full) throw Object.assign(new Error('full'), { code: 'ENOSPC' }); files.set(p, bytes); },
     rm: async (p: string) => { files.delete(p); },
   };
-  const native = { available: true, later: async ({ op, roomId, text }: { op: string; roomId: string; text: string }) => {
-    if (op === 'draft') return { room: roomId, text: drafts.get(roomId) ?? '', replyTo: '', replyName: '', replyBody: '' };
-    if (op === 'saveDraft') drafts.set(roomId, text);
+  const replies = new Map<string, string>();
+  const native = { available: true, later: async ({ op, roomId, text, replyTo }: { replyTo: string; op: string; roomId: string; text: string }) => {
+    if (op === 'draft') return { room: roomId, text: drafts.get(roomId) ?? '', replyTo: replies.get(roomId) ?? '', replyName: '', replyBody: '' };
+    if (op === 'saveDraft') { drafts.set(roomId, text); replies.set(roomId, replyTo); }
     return { ok: true };
   } };
   const ask = (source: string, ...args: unknown[]) => answer(source as never, args as never, {} as never, { fs } as never, native as never) as Promise<any>;
@@ -53,7 +54,7 @@ async function launch(on: Phone, { room = '!a', user = me, picked = false } = {}
     Composer: (...parts: object[]) => Object.assign({}, ...parts),
   };
   const kept = await on.ask('loadUnsent', user);
-  const app = contract(world, { keptUnsent: { value: kept }, savedDraft: { value: await on.ask('loadDraft', room, user) }, savedUnsent: {}, sentMedia: {} }, ['returned']);
+  const app = contract(world, { keptUnsent: { value: kept }, savedDraft: { value: await on.ask('loadDraft', room, user) }, savedUnsent: {}, sentMedia: {}, sent: {} }, ['returned']);
   app.set({});
   app.pass(10);
   let done = 0;
@@ -259,4 +260,137 @@ test('kept photos sent again are kept with their caption until the queue has the
     expect([next.composer().text, names(next.composer())]).toEqual(['Our trip', ['1-1.jpg', '1-2.jpg']]);
     expect(on.copies()).toBe(2);
   }
+});
+
+test('a pending reply survives a restart once, even under the next draft', async () => {
+  for (const newer of ['', 'Next']) {
+    const on = phone();
+    const app = await launch(on);
+    app.set({ composers: [{ ...app.composer(), text: 'First', replyTo: '$one' }], unsaved: '!a',
+      flightRoom: '!a', flightDraft: 'First', flightReply: '$one', flightVoice: false, beginSendFlight: () => {},
+      viewport: { prefersReducedMotion: true }, shown: 1, flightSerial: 1 });
+    app.act('keepDraftNow');
+    await app.save();
+    app.act('post');
+    expect(app.composer().text).toBe('');
+    if (newer) app.act('editDraft', newer);
+    app.pass(700);
+    app.act('keepDraftNow');
+    await app.save();
+    const next = await launch(on);
+    if (newer) {
+      expect(next.composer().text).toBe(newer);
+      next.act('editDraft', '');
+    }
+    next.pass(1100);
+    expect(next.composer()).toMatchObject({ text: 'First', replyTo: '$one' });
+    next.act('editDraft', '');
+    next.pass(1100);
+    expect(next.composer().text).toBe('');
+    app.answer('sent', { ok: true, room: '!a', id: '1' });
+    app.pass(10);
+    await app.save();
+    const accepted = await launch(on);
+    accepted.pass(1100);
+    expect(accepted.composer().text).toBe(newer);
+    expect(accepted.read('unsent')).toEqual([]);
+  }
+});
+
+test('a fresh photo caption stays until the queue accepts it', async () => {
+  const on = phone();
+  const app = await launch(on, { picked: true });
+  app.act('attachPhotos', [a]);
+  app.act('editDraft', 'Trip');
+  app.act('post');
+  app.act('keepDraftNow');
+  app.pass(10);
+  await app.save();
+  expect((await launch(on)).composer().text).toBe('Trip');
+  app.answer('sentMedia', { ok: true, queued: 1 });
+  app.pass(10);
+  await app.save();
+  expect((await launch(on)).composer().text).toBe('');
+});
+
+test('a refused text under immediate typing comes back once after restart', async () => {
+  const on = phone();
+  const app = await launch(on);
+  app.set({ flightRoom: '!a', flightDraft: 'First', flightReply: '', flightVoice: false,
+    beginSendFlight: () => {}, viewport: { prefersReducedMotion: true }, shown: 1, flightSerial: 1 });
+  app.act('editDraft', 'First');
+  app.act('post');
+  app.pass(10);
+  await app.save();
+  app.act('editDraft', 'Next');
+  app.fail('sent');
+  app.pass(10);
+  await app.save();
+  const next = await launch(on);
+  expect(next.composer().text).toBe('Next');
+  next.act('editDraft', '');
+  next.pass(1100);
+  expect(next.composer().text).toBe('First');
+  expect(next.read('unsent')).toEqual([]);
+});
+
+test('two accepted texts leave neither draft, including acceptance before animation handoff', async () => {
+  const on = phone();
+  const app = await launch(on);
+  for (const text of ['First', 'Second']) {
+    app.set({ flightRoom: '!a', flightDraft: text, flightReply: '', flightVoice: false, flightPhase: 1,
+      beginSendFlight: () => {}, viewport: {}, frame: () => ({}), shown: 1, flightSerial: 1 });
+    app.act('editDraft', text);
+    app.act('post');
+    app.pass(10);
+    await app.save();
+    expect(on.drafts.get('!a')).toBe(text);
+    app.answer('sent', { ok: true, room: '!a', id: text });
+    app.act('handOffSend');
+    app.pass(10);
+    await app.save();
+    expect(app.composer().text).toBe('');
+  }
+  const next = await launch(on);
+  next.pass(1100);
+  expect(next.composer().text).toBe('');
+  expect(next.read('unsent')).toEqual([]);
+});
+
+test('clearing a recovered text does not bring it back on another launch', async () => {
+  const on = phone();
+  const app = await launch(on);
+  app.set({ flightRoom: '!a', flightDraft: 'First', flightReply: '', flightVoice: false,
+    beginSendFlight: () => {}, viewport: { prefersReducedMotion: true }, shown: 1, flightSerial: 1 });
+  app.act('editDraft', 'First');
+  app.act('post');
+  app.pass(10);
+  await app.save();
+  const next = await launch(on);
+  expect(next.composer().text).toBe('First');
+  next.act('editDraft', '');
+  next.act('keepDraftNow');
+  next.pass(10);
+  await next.save();
+  const last = await launch(on);
+  last.pass(1100);
+  expect(last.composer().text).toBe('');
+});
+
+test('leaving before the backup lands cannot overwrite the only saved copy', async () => {
+  const on = phone();
+  on.drafts.set('!a', 'First');
+  const app = await launch(on);
+  app.set({ flightRoom: '!a', flightDraft: 'First', flightReply: '', flightVoice: false,
+    beginSendFlight: () => {}, viewport: { prefersReducedMotion: true }, shown: 1, flightSerial: 1 });
+  app.act('post');
+  app.act('editDraft', 'Next');
+  app.act('keepDraftNow');
+  await app.save();
+  expect(on.drafts.get('!a')).toBe('First');
+  app.set({ openRoom: '!b' });
+  app.pass(10);
+  await app.save();
+  expect(on.drafts.get('!a')).toBe('Next');
+  expect((await on.ask('loadUnsent', me)).items).toMatchObject([{ room: '!a', text: 'First' }]);
 });

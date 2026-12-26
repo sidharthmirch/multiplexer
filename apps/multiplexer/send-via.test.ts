@@ -281,7 +281,7 @@ function sendFixture(attachments: unknown[] = []) {
     editOld: '',
     edited: 'edited', withdrawnEdit: 'withdrawnEdit', editRoom: '', editMessageId: '', editOriginal: '', editRevision: '', forgetEdit: () => {},
     edits: [] as unknown[], otherEdits: [] as unknown[], editedEvent: '', KeptEdit: (parts: object) => parts, cancelEdit: () => {}, dropEdit: () => {},
-    unsaved: '',
+    unsaved: '', keepDraftNow: () => {},
     saveDraft: (_room: string, _text: string, _reply: string) => {},
     tooLarge: '',
     holdingSentDraft: false,
@@ -491,7 +491,7 @@ test('Send Via rejects stale targets, replies, edits and another in-flight Send 
   scope.replying = true;
   scope.beginSendFlight = () => {};
   post();
-  expect(sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-5', '@me:example.org', 1000, false]]);
+  expect(sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-5', '@me:example.org', 1000, true]]);
 
   scope.composer = { ...draft, attachments: [file] };
   post();
@@ -657,7 +657,7 @@ test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments 
   action('mediaRefused')();
   expect(scope.composers.find(c => c.room === '!wa')).toEqual(
     { room: '!wa', text: '  Draft text  ', replyTo: at === 0 ? '$event' : '', attachments: picked.slice(at) });
-  expect(scope.unsaved).toBe('!wa');
+  expect(scope.unsaved).toBe('');
   expect(modals).toEqual(['send-via-refused']);
 });
 

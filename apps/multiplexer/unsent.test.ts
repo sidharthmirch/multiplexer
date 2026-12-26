@@ -31,7 +31,12 @@ function launch(kept: Draft[] = [], room = '!a', text = '') {
   app.set({});
   app.pass(10);
   // what the disk now holds.
-  const disk = () => app.sends.filter(s => s.mutation === 'savedUnsent').at(-1)?.args[1] as Draft[] | undefined;
+  const disk = () => {
+    // Let an in-progress backup finish so the queue answer can replace it.
+    app.answer('savedUnsent', { ok: true, copies: [] });
+    app.pass(10);
+    return app.sends.filter(s => s.mutation === 'savedUnsent').at(-1)?.args[1] as Draft[] | undefined;
+  };
   return { ...app, world, composer, write, disk };
 }
 
@@ -82,6 +87,9 @@ test('queueing the first photo after a new draft was saved cannot clear it on di
   const send = app.sends.find(s => s.mutation === 'sentMedia')!;
   app.act('editDraft', 'New');
   app.act('keepDraftNow');
+  app.pass(10);
+  app.answer('savedUnsent', { ok: true, copies: [] });
+  app.pass(10);
   let saved = app.sends.find(s => s.source === 'saveDraft')!.args[1];
   let count = 0;
   const native = { later: async ({ keepDraft }: { keepDraft: boolean }) => {
@@ -112,7 +120,7 @@ test('a late photo failure saves its caption without taking the other chat’s d
   app.act('editDraft', 'Just typed more');
   app.act('keepDraftNow');
   expect(app.sends.filter(s => s.source === 'saveDraft').map(s => s.args)).toEqual([
-    ['!a', '', ''], ['!a', 'Caption', ''], ['!b', 'Just typed more', ''],
+    ['!a', 'Caption', ''], ['!b', 'Just typed more', ''],
   ]);
 });
 
@@ -127,7 +135,7 @@ test('a late text failure saves its text without taking the other chat’s draft
   expect(app.read('unsaved')).toBe('!b');
   app.act('keepDraftNow');
   expect(app.sends.filter(s => s.source === 'saveDraft').map(s => s.args)).toEqual([
-    ['!a', '', ''], ['!a', 'Going', ''], ['!b', 'Just typed', ''],
+    ['!a', 'Going', ''], ['!a', 'Going', ''], ['!b', 'Just typed', ''],
   ]);
 });
 

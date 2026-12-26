@@ -63,16 +63,17 @@ async function keepUnsentFile(path: string, storage: Storage, copies: Result<'sa
 const unsentFiles = async (storage: Storage) => (await storage.fs.readdir(UNSENT)).map((name) => `${UNSENT}/${name}`);
 const filesOf = (drafts: UnsentDrafts['items']) => drafts.flatMap((d) => d.attachments.map((a) => a.file.path));
 // what an account kept, without the files that are gone.
-async function readUnsent(owner: string, storage: Storage): Promise<UnsentDrafts | undefined> {
+type SavedList = UnsentDrafts & { pending?: UnsentDrafts['items'] };
+async function readUnsent(owner: string, storage: Storage): Promise<SavedList | undefined> {
   const saved = await storage.fs.readFile(UNSENT_LIST).then(
-    (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as UnsentDrafts,
+    (bytes) => JSON.parse(new TextDecoder().decode(bytes)) as SavedList,
     (e: { code?: string }) => { if (e?.code === 'ENOENT') return undefined; throw e; });
   if (!saved) return undefined;
-  if (saved.owner !== owner) return { owner, items: [], edits: [], returned: [] };
+  if (saved.owner !== owner) return { owner, recovered: false, items: [], edits: [], returned: [] };
   const files = await unsentFiles(storage);
   const present = (drafts: UnsentDrafts['items']) => drafts.map((d) => ({ ...d, attachments: d.attachments.filter((a) => files.includes(a.file.path)) }));
   // a list from an earlier version has only the items.
-  return { owner, items: present(saved.items).filter((d) => d.text.trim() !== '' || d.attachments.length > 0),
+  return { owner, recovered: !!saved.pending?.length, pending: present(saved.pending ?? []), items: present(saved.items).filter((d) => d.text.trim() !== '' || d.attachments.length > 0),
     edits: saved.edits ?? [], returned: present(saved.returned ?? []).filter((d) => d.attachments.length > 0) };
 }
 
@@ -1078,18 +1079,28 @@ const sources: Sources = {
     if (roomId === '' || !native?.available) return none;
     const answer = (await native.later({ op: 'draft', roomId })) as Omit<typeof none, 'attachments'>;
     const kept = await readUnsent(owner, storage).catch(() => undefined);
-    return { ...answer, attachments: kept?.returned.find((d) => d.room === roomId)?.attachments ?? [] };
+    const sending = kept?.pending?.find(d => d.room === roomId && d.text === answer.text);
+    return { ...answer, attachments: sending?.attachments ?? kept?.returned.find((d) => d.room === roomId)?.attachments ?? [] };
   },
-  loadUnsent: async ([owner], _store, storage): Promise<Result<'loadUnsent'>> => {
+  loadUnsent: async ([owner], _store, storage, native): Promise<Result<'loadUnsent'>> => {
     const saved = owner === '' ? undefined : await readUnsent(owner, storage);
-    if (!saved) return { owner, items: [], edits: [], returned: [] };
+    if (!saved) return { owner, recovered: false, items: [], edits: [], returned: [] };
+    // The app ended during Send. If the SDK still has that draft, give it only its files.
+    // Otherwise the text waits behind the newer draft, like a refused send.
+    for (const d of saved.pending ?? []) {
+      const draft = await native?.later({ op: 'draft', roomId: d.room }).catch(() => undefined) as { text: string } | undefined;
+      if (draft?.text === d.text) {
+        if (d.attachments.length) saved.returned.push(d);
+      } else if (d.text.trim() || d.attachments.length) saved.items.unshift(d);
+    }
+    delete saved.pending;
     // copies that a save which did not finish left, and another account's.
     const used = [UNSENT_LIST, ...filesOf(saved.items), ...filesOf(saved.returned)];
     for (const path of await unsentFiles(storage)) if (!used.includes(path)) await storage.fs.rm(path).catch(() => {});
     return saved;
   },
   // sending: files on their way to the send queue, which reads them from here.
-  saveUnsent: async ([owner, drafts, edits, back, copied, sending], _store, storage): Promise<Result<'saveUnsent'>> => {
+  saveUnsent: async ([owner, drafts, edits, back, copied, sending, pending = []], _store, storage): Promise<Result<'saveUnsent'>> => {
     await storage.fs.mkdir(UNSENT).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
     const files = await unsentFiles(storage);
     const copies = copied.filter((c) => files.includes(c.to));
@@ -1102,9 +1113,9 @@ const sources: Sources = {
       }
       return kept;
     };
-    const items = await keep(drafts), returned = await keep(back);
-    await storage.fs.atomicWriteFile(UNSENT_LIST, new TextEncoder().encode(JSON.stringify({ owner, items, edits, returned })));
-    const used = [UNSENT_LIST, ...filesOf(items), ...filesOf(returned), ...sending.map((a) => a.file.path)];
+    const items = await keep(drafts), returned = await keep(back), going = await keep(pending);
+    await storage.fs.atomicWriteFile(UNSENT_LIST, new TextEncoder().encode(JSON.stringify({ owner, items, edits, returned, pending: going })));
+    const used = [UNSENT_LIST, ...filesOf(items), ...filesOf(returned), ...filesOf(going), ...sending.map((a) => a.file.path)];
     for (const path of files) if (!used.includes(path)) await storage.fs.rm(path).catch(() => {});
     return { ok: true, copies: copies.filter((c) => used.includes(c.to)) };
   },

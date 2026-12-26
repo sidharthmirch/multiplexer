@@ -29,7 +29,7 @@ function depart(text: string, attachments: string[], editing: string) {
   const saved: unknown[][] = [];
   const before = {
     composer, composers: [composer, other], composerReady: true, replying: !editing,
-    openRoom: 'A', unsaved: 'A', unsavedComposer: composer, editing, composerFocus: true,
+    openRoom: 'A', needsBackup: false, unsaved: 'A', unsavedComposer: composer, editing, composerFocus: true,
     peeking: true, aimed: 'A', menuOpen: true,
     keepEditNow: () => {}, // kept-edit.test.ts
     saveDraft: (...args: unknown[]) => saved.push(args), blur: () => {},
@@ -44,7 +44,7 @@ function depart(text: string, attachments: string[], editing: string) {
   for (const name of ['prepareNavigation', 'dismissComposerControls', 'cancelEdit', 'forgetNewLine', 'keepDraftNow']) {
     const code = action(name).replace(/\band\b/g, '&&')
       .replace(/send keptDraft = /g, '').replace('Composer(composer, replyTo=', 'Composer(composer, ')
-      .replace(/^ *if (.*)((?:\n      .*)+)/gm, 'if ($1) {$2\n}');
+      .replace(/^ *(else )?if (.*)((?:\n      .*)+)/gm, '$1if ($2) {$3\n}');
     Object.assign(before, { [name]: new Function('s', `with (s) { ${code} }`).bind(null, scope) });
   }
   Reflect.get(scope, 'prepareNavigation')();
