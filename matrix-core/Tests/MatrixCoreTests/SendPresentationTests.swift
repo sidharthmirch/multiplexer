@@ -10,6 +10,9 @@ final class SendPresentationTests: XCTestCase {
         let account = try await testAccount(env["MATRIX_TEST_HOMESERVER"] ?? "matrix.org", user, password)
         let rooms = try await account.rooms()
         let room = try XCTUnwrap(rooms.first { $0.name == "Multiplexer test" })
+        // a new device's sync still catches up, which can replace the row of a send: these go once one has arrived.
+        try await account.sendAndWait(roomId: room.id, text: "Before the identical sends")
+        _ = try await opened(account, room.id) { !$0.settling }
         let text = "Presentation identity \(UUID().uuidString)"
         let firstToken = UUID().uuidString, secondToken = UUID().uuidString
         async let first = account.send(roomId: room.id, text: text, presentationId: firstToken)
@@ -18,15 +21,11 @@ final class SendPresentationTests: XCTestCase {
         XCTAssertNotNil(a)
         XCTAssertNotNil(b)
         XCTAssertNotEqual(a, b)
-        var messages = try await account.messages(roomId: room.id, limit: 20)
+        var messages = try await opened(account, room.id) { chat in [a, b].allSatisfy { id in chat.messages.contains { $0.presentationId == id } } }
         XCTAssertEqual([a, b], [firstToken, secondToken])
         XCTAssertTrue(messages.contains { $0.presentationId == a })
         XCTAssertTrue(messages.contains { $0.presentationId == b })
-        let deadline = Date().addingTimeInterval(20)
-        while Date() < deadline && messages.filter({ $0.body == text && $0.sendState == .sent }).count != 2 {
-            try await Task.sleep(nanoseconds: 100_000_000)
-            messages = try await account.messages(roomId: room.id, limit: 20)
-        }
+        messages = try await opened(account, room.id) { $0.messages.filter { $0.body == text && $0.sendState == .sent }.count == 2 }
         XCTAssertEqual(messages.filter { $0.body == text && $0.sendState == .sent }.count, 2)
         XCTAssertEqual(Set(messages.filter { $0.body == text }.map(\.presentationId)), Set([firstToken, secondToken]))
         try await account.signOut()

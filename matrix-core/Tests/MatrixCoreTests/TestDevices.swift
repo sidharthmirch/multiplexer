@@ -88,6 +88,17 @@ extension XCTestCase {
         return account
     }
 
+    /// The chat's messages once its opening is `done`, or as they are after 20 s. A late sync can leave only the
+    /// newest rows until the chat fills again, which `opening` starts, as in the app, and `messages` does not.
+    func opened(_ account: MatrixAccount, _ roomId: String, until done: (ChatOpening) -> Bool) async throws -> [Message] {
+        let deadline = Date().addingTimeInterval(20)
+        while true {
+            let chat = try await account.opening(roomId: roomId, limit: 20)
+            if done(chat) || Date() > deadline { return chat.messages }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
     /// Signs in a device with a store of its own and waits for its first sync (120 s at most). The
     /// server limits sign-ins, and other runs sign in as the same users: a refusal waits and tries again.
     static func signInDevice(_ homeserver: String, _ user: String, _ password: String, searchIndexKey: String?,

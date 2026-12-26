@@ -123,6 +123,9 @@ final class MatrixCoreTests: XCTestCase {
         }
         let account = try await signIn(env["MATRIX_TEST_HOMESERVER"] ?? "matrix.org", user, password)
         let roomId = try await testRoom(account, account.rooms())
+        // a new device's sync still catches up, which can replace the row of a send: these go once one has arrived.
+        try await account.sendAndWait(roomId: roomId, text: "Before the identical sends")
+        _ = try await opened(account, roomId) { !$0.settling }
         let text = "Identical send \(UUID().uuidString)"
         async let first: String? = account.send(roomId: roomId, text: text)
         async let second: String? = account.send(roomId: roomId, text: text)
@@ -130,7 +133,7 @@ final class MatrixCoreTests: XCTestCase {
         XCTAssertNotNil(a)
         XCTAssertNotNil(b)
         XCTAssertNotEqual(a, b)
-        let messages = try await account.messages(roomId: roomId, limit: 20)
+        let messages = try await opened(account, roomId) { chat in [a, b].allSatisfy { id in chat.messages.contains { $0.presentationId == id } } }
         // a sent row's id is its event; its presentation id stays the one the send returned.
         XCTAssertEqual(messages.first { $0.presentationId == a }?.body, text)
         XCTAssertEqual(messages.first { $0.presentationId == b }?.body, text)
