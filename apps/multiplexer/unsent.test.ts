@@ -269,3 +269,14 @@ test('signing out, or another account, leaves nothing of it', async () => {
     expect([...files.values()].filter(v => v === 'pixels of a')).toHaveLength(1);
   }
 });
+
+test('a voice flight in another chat cannot take a refused text with it', () => {
+  const app = sentText('First');
+  app.act('handOffSend');
+  app.set({ openRoom: '!b', flightRoom: '!b', flightVoice: true, flightDraft: '' });
+  app.fail('sent');
+  app.pass(10);
+  expect(app.composer().text).toBe('');
+  app.set({ openRoom: '!a' });
+  expect(app.composer().text).toBe('First');
+});

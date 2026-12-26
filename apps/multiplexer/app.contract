@@ -1344,22 +1344,26 @@ component Multiplexer
       case none
         sendingText = []
   action restoreSendDraft
-    deferredDraft = ""
-    sendingText = []
-    unsentChanged = true
-    let draft = composerOf(composers, flightRoom, savedDraft)
-    // Sign Out forgets the text, so a late failure cannot hand it to the next account.
-    if not flightVoice and flightDraft != "" and draft.text == ""
-      composers = withComposer(composers, Composer(draft, text=flightDraft, replyTo=flightReply))
-      // as in mediaRefused, another chat keeps its draft timer.
-      if flightRoom == openRoom
-        unsaved = flightRoom
+    // A voice send can already own the animation. Restore from the text request itself.
+    match first(sendingText)
+      case some(d)
+        deferredDraft = ""
+        unsentChanged = true
+        restoreText(d)
+        sendingText = []
+      case none
+        sendingText = []
+  action restoreText(d: Composer)
+    let draft = composerOf(composers, d.room, savedDraft)
+    if draft.text == ""
+      composers = withComposer(composers, Composer(draft, text=d.text, replyTo=d.replyTo, replyName=d.replyName, replyBody=d.replyBody))
+      if d.room == openRoom
+        unsaved = d.room
       else
-        send keptDraft = saveDraft(flightRoom, flightDraft, flightReply)
-    else if not flightVoice and flightDraft != "" and draft.text != flightDraft
-      send keptDraft = saveDraft(flightRoom, draft.text, draft.replyTo)
-      unsent = unsent.concat([Composer(draft, text=flightDraft, replyTo=flightReply, replyName="", replyBody="", attachments=[])])
-      unsentChanged = true
+        send keptDraft = saveDraft(d.room, d.text, d.replyTo)
+    else if draft.text != d.text
+      send keptDraft = saveDraft(d.room, draft.text, draft.replyTo)
+      unsent = unsent.concat([d])
       sendViaProblem = "What didn’t go comes back to the message field once your new draft is sent or cleared."
       haptic("error")
       showModal("send-via-refused")
