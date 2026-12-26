@@ -43,4 +43,18 @@ final class SendEchoTests: XCTestCase {
         XCTAssertEqual(next.itemId, "2")
         XCTAssertEqual(echoes.presentationId(item: "2", event: ""), "next")
     }
+
+    func testALostEchoLosesItsSlotToNoShorterText() {
+        var echoes = SendEchoes()
+        let lost = echoes.reserve(.text, body: "all ok", presentationId: "lost")
+        let next = echoes.reserve(.text, body: "ok", presentationId: "next")
+        echoes.recordLocal(.text, body: "ok", item: "1", transaction: "a")
+        XCTAssertNil(lost.itemId)
+        XCTAssertEqual(next.itemId, "1")
+        XCTAssertEqual(echoes.presentationId(item: "1", event: ""), "next")
+        // a reply's echo has no exact match: it still takes the slot whose text ends with it.
+        let reply = echoes.reserve(.text, body: "> quoted\n\nyes", presentationId: "reply")
+        echoes.recordLocal(.text, body: "yes", item: "2", transaction: "b")
+        XCTAssertEqual(reply.itemId, "2")
+    }
 }

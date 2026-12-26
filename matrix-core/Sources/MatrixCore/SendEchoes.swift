@@ -54,7 +54,8 @@ struct SendEchoes {
             var id = transaction
             // the sdk can drop an accepted send's echo, so order alone names the wrong message.
             // a reply's echo leaves out the quoted lines its text starts with.
-            if let index = pending.firstIndex(where: { $0.kind == kind && $0.body.hasSuffix(body) }) {
+            if let index = pending.firstIndex(where: { $0.kind == kind && $0.body == body })
+                ?? pending.firstIndex(where: { $0.kind == kind && $0.body.hasSuffix(body) }) {
                 let reservation = pending.remove(at: index)
                 reservation.itemId = item
                 if !reservation.presentationId.isEmpty { id = reservation.presentationId }

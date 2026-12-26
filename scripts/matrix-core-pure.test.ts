@@ -22,7 +22,7 @@ test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
     // The Exact build compiles the bindings in the same module, so canImport alone
     // cannot tell the production build from this offline build.
     const sources = ['Reminders', 'ChatActions', 'RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'Labels', 'GroupMute',
-      'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow']
+      'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow', 'SendEchoes']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
     const roomKinds = join(directory, 'RoomKinds.swift');
     writeFileSync(roomKinds, readFileSync(join(core, 'Sources/MatrixCore/RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]!);
@@ -59,7 +59,7 @@ struct FormattedBody {
 
     const runner = join(directory, 'main.swift');
     const suites = ['InboxStateTests', 'GroupMuteTests', 'ScopeSettingsTests', 'MessageExpiryStateTests', 'ChannelSenderTests', 'MergeSuggestionsTests', 'NumberMaskTests', 'MessageWindowTests', 'RoomKindsTests',
-      'PeopleSearchTests', 'LabelSnapshotTests', 'FormattedTextTests', 'EditableTextTests'];
+      'PeopleSearchTests', 'LabelSnapshotTests', 'FormattedTextTests', 'EditableTextTests', 'SendEchoTests'];
     writeFileSync(runner, `
 import XCTest
 
