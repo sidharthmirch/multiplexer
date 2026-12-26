@@ -25,7 +25,7 @@ function launch(kept: Draft[] = [], room = '!a', text = '') {
     get composer() { return composerOf(this.composers as Draft[], this.openRoom as string); },
     Composer: (...parts: object[]) => Object.assign({}, ...parts), toEnd: () => {},
   };
-  const app = contract(world, { keptUnsent: { value: { owner: me, items: kept, edits: [] } }, savedUnsent: {}, sentMedia: {}, sent: {} });
+  const app = contract(world, { keptUnsent: { value: { owner: me, items: kept, edits: [], returned: [] } }, savedUnsent: {}, sentMedia: {}, sent: {} });
   const composer = () => world.composer as Draft;
   const write = (change: Partial<Draft>) => app.set({ composers: (world.withComposer as Function)(world.composers, { ...composer(), ...change }) });
   app.set({});
@@ -207,11 +207,11 @@ test('after a relaunch it still waits under the chat\'s draft, and a failure bef
   expect(app.composer()).toEqual(old);
 
   const early = contract({ session: { userId: me }, openRoom: '', unsent: [{ ...old, text: 'Early' }], unsentChanged: true },
-    { keptUnsent: { pending: true, value: { owner: '', items: [], edits: [] } }, savedUnsent: {} });
+    { keptUnsent: { pending: true, value: { owner: '', items: [], edits: [], returned: [] } }, savedUnsent: {} });
   early.set({});
   early.pass(5000);
   expect(early.sends).toEqual([]);
-  early.resource('keptUnsent', { value: { owner: me, items: [old], edits: [] } });
+  early.resource('keptUnsent', { value: { owner: me, items: [old], edits: [], returned: [] } });
   early.pass(10);
   expect(early.sends.at(-1)!.args.slice(0, 2)).toMatchObject([me, [{ text: 'Before' }, { text: 'Early' }]]);
 });
@@ -235,18 +235,18 @@ function disk() {
 test('the files survive a relaunch, a missing one leaves the caption and the others, and old copies go', async () => {
   const { files, ask, relaunch } = disk();
   files.set(a.file.path, 'pixels of a');
-  await ask('saveUnsent', me, [{ ...blank('!a'), text: 'Our trip', attachments: [a, b] }]);
+  await ask('saveUnsent', me, [{ ...blank('!a'), text: 'Our trip', attachments: [a, b] }], [], [], [], []);
   relaunch();
   const { items } = await ask('loadUnsent', me);
   expect(items).toMatchObject([{ room: '!a', text: 'Our trip', attachments: [{ file: { name: 'a.jpg' }, photo: true }] }]);
   const [{ file }] = items[0].attachments;
   expect(files.get(file.path)).toBe('pixels of a');
-  // saved again as it is, then gone back to its composer: its copy stays until the next launch.
-  await ask('saveUnsent', me, items);
+  // saved again as it is, then gone to its composer and sent: its copy stays until the queue has it.
+  await ask('saveUnsent', me, items, [], [], [], []);
   expect((await ask('loadUnsent', me)).items).toEqual(items);
-  await ask('saveUnsent', me, []);
+  await ask('saveUnsent', me, [], [], [], [], [{ file, photo: true }]);
   expect(files.has(file.path)).toBe(true);
-  relaunch();
+  await ask('saveUnsent', me, [], [], [], [], []);
   expect((await ask('loadUnsent', me)).items).toEqual([]);
   expect(files.has(file.path)).toBe(false);
 });
@@ -255,7 +255,7 @@ test('signing out, or another account, leaves nothing of it', async () => {
   for (const leave of ['signOut', 'other']) {
     const { files, ask } = disk();
     files.set(a.file.path, 'pixels of a');
-    await ask('saveUnsent', me, [{ ...blank('!a'), text: 'Our trip', attachments: [a] }]);
+    await ask('saveUnsent', me, [{ ...blank('!a'), text: 'Our trip', attachments: [a] }], [], [], [], []);
     if (leave === 'signOut') await ask('signOut');
     expect((await ask('loadUnsent', leave === 'signOut' ? me : '@other:example.org')).items).toEqual([]);
     expect([...files.values()].filter(v => v === 'pixels of a')).toHaveLength(1);

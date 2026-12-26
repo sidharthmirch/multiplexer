@@ -294,7 +294,7 @@ function sendFixture(attachments: unknown[] = []) {
     mediaText: '',
     mediaReply: '', mediaReplyName: '', mediaReplyBody: '',
     mediaAttachments: [] as unknown[],
-    unsent: [] as unknown[], unsentChanged: false,
+    unsent: [] as unknown[], returned: [] as Draft[], unsentChanged: false,
     sendViaVisit: '',
     sendViaRoom: '',
     sendViaText: '',
