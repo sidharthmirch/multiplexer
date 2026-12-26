@@ -42,8 +42,8 @@ final class VoiceTests: XCTestCase {
         let id = try await owner.sendVoice(roomId: roomId, note: note, presentationId: token)
         let echo = try XCTUnwrap(id, "the voice message did not show at once")
         let local = try await owner.messages(roomId: roomId, limit: 20)
-        XCTAssertEqual(local.first { $0.id == echo }?.presentationId, token)
-        let sent = try await message(owner, roomId, within: 30) { $0.id == echo && $0.sendState == .sent }
+        XCTAssertEqual(local.first { $0.presentationId == echo }?.isOwn, true)
+        let sent = try await message(owner, roomId, within: 30) { $0.presentationId == echo && $0.sendState == .sent }
         XCTAssertEqual(sent.presentationId, token)
         XCTAssertEqual(sent.audio?.isVoice, true)
 

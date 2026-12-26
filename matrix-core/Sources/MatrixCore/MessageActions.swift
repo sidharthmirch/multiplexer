@@ -36,9 +36,7 @@ extension MatrixAccount {
               case .message(let message) = like.kind else {
             throw MatrixCoreError.notForwardable(messageId)
         }
-        let content = try contentWithoutRelationFromMessage(message: message)
-        let target = try await liveTimeline(targetRoomId, limit: 20, timeout: timeout)
-        _ = try await target.timeline.send(msg: content)
+        try await liveTimeline(targetRoomId, limit: 20, timeout: timeout).sendCopy(of: message)
     }
 
     /// A photo's, a video's or a file's original in `directory`, under the name its sender gave it,
@@ -120,6 +118,27 @@ extension MatrixAccount {
                 self.emojiUses.wrote(nil)
                 throw error
             }
+        }
+    }
+}
+
+extension LiveTimeline {
+    /// Sends a copy of `message`. A text or voice message takes its turn as any other send, so that its echo
+    /// cannot take the next one's name.
+    func sendCopy(of message: MessageContent) async throws {
+        let content = try contentWithoutRelationFromMessage(message: message)
+        guard let kind = SendEchoes.Kind(message.msgType) else { _ = try await timeline.send(msg: content); return }
+        _ = try await items.enqueue(kind, body: message.body, presentationId: "") { _ = try await timeline.send(msg: content) }
+    }
+}
+
+extension SendEchoes.Kind {
+    /// What the echo of a message of this type takes its turn as; nil when it takes none.
+    init?(_ type: MessageType) {
+        switch type {
+        case .text: self = .text
+        case .audio(let audio) where audio.voice != nil: self = .voice
+        default: return nil
         }
     }
 }

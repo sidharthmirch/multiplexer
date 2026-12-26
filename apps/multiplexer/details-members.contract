@@ -14,7 +14,7 @@ members Multiplexer
   // the list asked for older messages while the chat moved to its line (app.contract's loadOlder).
   state olderWanted = false
   derive shownVideo = top(nav).name == "video" ? top(nav).params.message : ""
-  derive shownVideoMessage = first(thread.messages.filter(m => m.id == shownVideo))
+  derive shownVideoMessage = first(thread.messages.filter(m => m.id == shownVideo or m.presentationId == shownVideo))
   resource video = loadVideo(openRoom, shownVideo) as shape VideoFile else empty()
   // the unread messages (others', from the "New" line on) that have been in view since the chat
   // opened: a row says so as it comes into view (sawMessage).

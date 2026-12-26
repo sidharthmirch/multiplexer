@@ -7,7 +7,7 @@ use LinkPreviews from "./details.contract"
 members Multiplexer
   // the first transcript row in view, from its scroll ("" until it scrolls).
   state topVisible = ""
-  derive topIndex = thread.messages.map(m => m.id).indexOf(topVisible)
+  derive topIndex = thread.messages.map(m => m.presentationId).indexOf(topVisible)
   // scrolled away from the end: from the first row in view ("~older", the row above the oldest
   // message, is the start); at the end, the newest.
   derive viewStart = away ? (topVisible == "~older" ? 0 : (topIndex >= 0 ? topIndex : max(0, thread.messages.length - 13))) : max(0, thread.messages.length - 13)
