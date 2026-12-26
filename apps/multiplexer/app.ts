@@ -738,9 +738,16 @@ const sources: Sources = {
     await native!.later({ op: 'removeBookmark', roomId, eventId });
     return { ok: true };
   },
-  // a found message's chat pages back to it: its id there, or "" when it is further back.
-  showMessage: async ([roomId, eventId], _store, _storage, native): Promise<Result<'showMessage'>> =>
-    (await native!.later({ op: 'showMessage', roomId, eventId })) as { id: string },
+  // a found message's chat pages back to it: its id there, or "" when it is further back. A failure is an
+  // answer too: a refused mutation runs no `then`, and the jump would never end.
+  showMessage: async ([roomId, eventId], _store, _storage, native): Promise<Result<'showMessage'>> => {
+    try {
+      const { id } = (await native!.later({ op: 'showMessage', roomId, eventId })) as { id: string };
+      return { id, failed: false };
+    } catch {
+      return { id: '', failed: true };
+    }
+  },
   // the messages of a day go together in the reader's zone (utcOffset, in minutes); the chat's
   // network sets how long your own can be edited and deleted (limits.ts). A chat opened before in
   // this session answers at once from its last answer (R04: no spinner while the native side
