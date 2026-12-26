@@ -51,13 +51,9 @@ public final class MatrixAccount: @unchecked Sendable {
     let receipts = PreviewReceipts()
     let receiptWatch = PreviewReceiptWatch()
     private var signingOut = false
-    private var syncService: SyncService?
-    /// The same service from before its first sync ends, which a revoked login never reaches.
-    private weak var openedSync: SyncService?
-    private var syncKeeper: SyncKeeper?
-    private var pendingSync: (service: SyncService, keeper: SyncKeeper, state: RoomListState, connection: TaskHandle)?
-    /// Listens for the server's return, kept as long as the sync.
-    private var syncConnection: TaskHandle?
+    /// From before the sync's first start until it fails or the account signs out. A slow first sync stays here
+    /// for the next try. `connection` listens for the server's return.
+    private var sync: (service: SyncService, keeper: SyncKeeper, state: RoomListState, connection: TaskHandle)?
     /// Listens for the server ending this login.
     private var loginWatch: TaskHandle?
     private var sendQueueWatch: TaskHandle?
@@ -770,17 +766,16 @@ public final class MatrixAccount: @unchecked Sendable {
         start?.cancel()
         _ = await start?.result
         stopSendQueueWatch()
-        let (service, keeper) = lock.withLock {
+        let sync = lock.withLock {
             roomEntries = nil
             roomOrder = nil
             timelines = [:]
             readyTimelines = [:]
             syncStart = nil
-            syncConnection = nil
-            pendingSync?.connection.cancel()
-            defer { (syncService, syncKeeper, pendingSync) = (nil, nil, nil) }
-            return (syncService ?? pendingSync?.service, syncKeeper)
+            defer { self.sync = nil }
+            return self.sync
         }
+        sync?.connection.cancel()
         let backfillStart = lock.withLock { self.backfillStart }
         backfillStart?.cancel()
         await backfillStart?.value
@@ -791,8 +786,8 @@ public final class MatrixAccount: @unchecked Sendable {
         await newestMessages.stop()
         await roomKinds.stop()
         await whoamiPoller.stop()
-        await keeper?.stop()
-        await service?.stop()
+        await sync?.keeper.stop()
+        await sync?.service.stop()
         try await client.logout()
     }
 
@@ -822,12 +817,12 @@ public final class MatrixAccount: @unchecked Sendable {
     private func openSync(timeout: TimeInterval) async throws {
         try Task.checkCancellation()
         let service: SyncService, keeper: SyncKeeper, state: RoomListState, connection: TaskHandle
-        let pending = try lock.withLock {
+        let kept = try lock.withLock {
             guard !loginEnded else { throw MatrixCoreError.loginEnded }
-            return pendingSync
+            return sync
         }
-        if let pending {
-            (service, keeper, state, connection) = pending
+        if let kept {
+            (service, keeper, state, connection) = kept
         } else {
             service = try await client.syncService().finish()
             keeper = SyncKeeper()
@@ -836,28 +831,25 @@ public final class MatrixAccount: @unchecked Sendable {
                 Task { await self?.client.enableAllSendQueues(enable: true) }
             }
             connection = service.roomListService().state(listener: state)
-            lock.withLock { (openedSync, syncKeeper) = (service, keeper) }
+            lock.withLock { sync = (service, keeper, state, connection) }
             keeper.start(service)
         }
         do {
             if lock.withLock({ loginEnded }) { throw MatrixCoreError.loginEnded }
-            if pending == nil {
+            if kept == nil {
                 try Task.checkCancellation()
                 try await watchSendQueue()
                 await service.start()
             }
-            try await installSync(service, state: state, connection: connection, timeout: timeout)
+            try await installSync(service, state: state, timeout: timeout)
         } catch {
             // Keep listening between waits. An answer during the retry delay must not be lost.
-            if case MatrixCoreError.timedOut("the first sync") = error, lock.withLock({
-                guard !loginEnded, !signingOut else { return false }
-                pendingSync = (service, keeper, state, connection)
-                return true
-            }) { throw error }
-            lock.withLock { pendingSync = nil }
+            if case MatrixCoreError.timedOut("the first sync") = error,
+               lock.withLock({ !loginEnded && !signingOut }) { throw error }
             connection.cancel()
             await keeper.stop()
             await service.stop()
+            lock.withLock { sync = nil }
             throw error
         }
     }
@@ -867,21 +859,19 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// The server ended this login: neither the keeper nor a later start may ask it again.
     func stopSync() async {
-        let (service, keeper) = lock.withLock {
+        let sync = lock.withLock {
             loginEnded = true
-            pendingSync?.connection.cancel()
-            defer { pendingSync = nil }
-            return (openedSync, syncKeeper)
+            return self.sync
         }
+        sync?.connection.cancel()
         stopSendQueueWatch()
-        await keeper?.stop()
-        await service?.stop()
+        await sync?.keeper.stop()
+        await sync?.service.stop()
         // the list says so.
         notify(.rooms)
     }
 
-    private func installSync(_ service: SyncService, state: RoomListState, connection: TaskHandle,
-                             timeout: TimeInterval) async throws {
+    private func installSync(_ service: SyncService, state: RoomListState, timeout: TimeInterval) async throws {
         // the first answer brings the newest chats and all the account's own data. `running` waits for 80
         // more chats, and the sdk's search index holds the sync up for each one.
         try await poll(timeout: timeout, what: "the first sync") {
@@ -911,9 +901,6 @@ public final class MatrixAccount: @unchecked Sendable {
         try lock.withLock {
             guard !signingOut else { throw CancellationError() }
             guard !loginEnded else { throw MatrixCoreError.loginEnded }
-            pendingSync = nil
-            syncService = service
-            syncConnection = connection
             roomEntries = entries
             roomOrder = order
             if case .loaded(let count) = listed { listedRooms = Int(count ?? 0) }
