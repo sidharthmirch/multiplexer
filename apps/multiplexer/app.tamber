@@ -38,6 +38,7 @@ icons
   // the "+" panel's rows, as Beeper draws them; the svg is for hosts without SF Symbols.
   icon.photos = icon(sf "photo.on.rectangle", svg "icons/photos.svg")
   icon.folder = icon(sf "folder", svg "icons/folder.svg")
+  icon.storage = icon(sf "internaldrive", svg "icons/storage.svg")
   // Beeper's inbox tray, and a pin's Unpin; each has a drawing for the hosts without SF Symbols.
   icon.tray = icon(sf "tray", svg "icons/tray.svg")
   icon.pin-slash = icon(sf "pin.slash", svg "icons/pin-slash.svg")

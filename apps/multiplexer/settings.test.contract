@@ -77,3 +77,11 @@ test "a tester can report that mux is giving them trouble"
   tap "feedback-poor"
   expect text "feedback-thanks" == "Thanks for the feedback."
   expect tree missing "feedback-good"
+
+test "storage opens from settings without a server session"
+  at "/settings"
+  clock data
+  tap "open-storage"
+  clock data
+  expect tree has "storage"
+  expect tree has "media-storage"

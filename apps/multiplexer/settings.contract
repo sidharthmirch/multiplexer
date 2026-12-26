@@ -42,6 +42,7 @@ shape PhoneContacts
 component SettingsScreen
   props
     // the screen's route (its stack entry's id).
+    showStorage: action
     contacts: PhoneContacts
     contactsBusy: bool
     contactsFailed: bool
@@ -132,6 +133,13 @@ component SettingsScreen
                 input type="checkbox" switch checked=contacts.on change=toggleContacts disabled=contactsBusy aria-label="Contacts" testId="contacts-switch"
             footer
               text (contactsFailed ? "Could not load contacts. Try again." : (contacts.denied ? "Allow Contacts in Settings to find people by their saved names." : (contacts.on ? `${contacts.count} ${contacts.count == 1 ? "contact" : "contacts"} connected${contacts.limited ? " (limited access)" : ""}. Search includes people without a chat. Your address book stays on this device.` : "Use your contact names in chats and find people without a conversation. Your address book stays on this device.")))
+        section
+          row
+            button press=showStorage testId="open-storage" flex=1 min-height=44
+              row gap=10 align-items="center" flex=1
+                image "symbol:icon.storage" aria-hidden=true
+                text "Storage" flex=1 text-align="left"
+                image "symbol:forward-chevron" color="-exact-tertiary-label" aria-hidden=true
         section testId="appearance-settings"
           header
             text "Appearance"

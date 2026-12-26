@@ -50,6 +50,11 @@ extension Matrix {
             return nil
         }
         let image = kept["image"] as? String ?? ""
+        // the disk limit may have expired the picture before the metadata.
+        if !image.isEmpty && !FileManager.default.fileExists(atPath: media.appendingPathComponent(image).path) {
+            try? FileManager.default.removeItem(at: file)
+            return nil
+        }
         return ["url": kept["url"] as? String ?? "", "title": kept["title"] as? String ?? "",
                 "image": image.isEmpty ? "" : "app:/cache/matrix-media/\(image)",
                 "width": kept["width"] as? Int ?? 0, "height": kept["height"] as? Int ?? 0,

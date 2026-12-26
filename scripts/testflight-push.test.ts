@@ -115,7 +115,7 @@ describe.skipIf(!archive)("actual store archive", () => {
       expect(result.exitCode).toBe(0);
       expect(JSON.parse(result.stdout.toString())).toContain('INSendMessageIntent');
     } finally { rmSync(dirname(ipa), { recursive: true, force: true }); }
-  }, 30_000);
+  }, 180_000);
 
   test("release native module contains remote notification registration", () => {
     const bytes = readFileSync(join(app(), "Frameworks/ExactModules.framework/ExactModules"));

@@ -22,6 +22,8 @@ test('shared picture downloads wake all readers once and base changes cover thei
     writeFileSync(source, String.raw`
 import Foundation
 
+struct MediaOrigin {}
+
 @MainActor final class Check {
     let media = URL(fileURLWithPath: CommandLine.arguments[1])
     var pictureTasks: [String: Task<Void, Never>] = [:]
@@ -30,6 +32,9 @@ import Foundation
     var changedTopics: Set<String> = []
     var emitted: [String] = []
     var context: Check { self }
+    var downloads: Check { self }
+    var saved: [String] = []
+    func downloaded(_ file: URL, origin: MediaOrigin?) { saved.append(file.lastPathComponent) }
     func changed(_ topic: String) { emitted.append(topic) }
 
     ${method('@MainActor func cached(_ name: String, topic: String,')}
@@ -47,9 +52,9 @@ import Foundation
             batch.changed(topic: topic)
         }
         try await Task.sleep(nanoseconds: 500_000_000)
-        precondition(fetches == 1 && shared.waiting.isEmpty)
+        precondition(fetches == 1 && shared.waiting.isEmpty && shared.saved == ["avatar"])
         precondition(shared.emitted.sorted() == [members, "rooms/pictures"])
-        precondition(failed.emitted.isEmpty && failed.waiting.isEmpty && failed.failedDownloads == ["missing"])
+        precondition(failed.emitted.isEmpty && failed.saved.isEmpty && failed.waiting.isEmpty && failed.failedDownloads == ["missing"])
         precondition(batch.emitted.sorted() == ["info:!group:example.org", "rooms"])
     }
 }

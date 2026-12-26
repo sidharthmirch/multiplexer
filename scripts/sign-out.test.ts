@@ -50,8 +50,9 @@ final class MatrixAccount { var avatars: MatrixAccount { self }; func stop() asy
     func signOut() async throws { if !online { throw Problem.offline } } }
 final class ThreadWarming { var ended = false; func end() { ended = true } }
 final class ScreenVisits { var ended = false; func end() { ended = true } }
+final class Downloads { var resets = 0; func reset() { resets += 1 } }
 @MainActor final class Matrix {
-    let warming = ThreadWarming(), visits = ScreenVisits()
+    let warming = ThreadWarming(), visits = ScreenVisits(), downloads = Downloads()
     let keychain = SessionKeychain(), pending = SessionKeychain(), online: Bool
     let directory: URL, media: URL, files: URL
     var available = true, knownStore = "first", conversationRevision = 0, signingOut = false, typing: Int?, shownThumbnails = ["a": "b"]
@@ -86,6 +87,7 @@ ${member('Matrix.swift', '    @MainActor private func signOut()').replace('priva
             precondition(stopped && matrix.searches.isEmpty, "a signed-out account's search ran on")
             precondition(matrix.warming.ended, "a signed-out account's chats went on warming")
             precondition(matrix.visits.ended && matrix.knownStore.isEmpty, "a signed-out account's screens stayed open")
+            precondition(matrix.downloads.resets == 1, "a signed-out account's media went on downloading")
             precondition(center.delivered.isEmpty, "a signed-out account's notifications stayed")
             precondition(center.badge == 0, "a signed-out account's unread count stayed on the icon")
             for folder in [matrix.directory, matrix.media, matrix.files] { precondition(!FileManager.default.fileExists(atPath: folder.path)) }
@@ -279,8 +281,9 @@ struct ChatOpening {}
     func opening(roomId: String, limit: Int, early: Bool) async throws -> ChatOpening { opened.append(roomId); await loading.pass(); return ChatOpening() }
     func closeMessages(roomId: String) {}
 }
+final class Downloads { var resets = 0; func reset() { resets += 1 } }
 @MainActor final class Matrix {
-    let warming = ThreadWarming(), visits = ScreenVisits()
+    let warming = ThreadWarming(), visits = ScreenVisits(), downloads = Downloads()
     let keychain = SessionKeychain(), pending = SessionKeychain(), snapshots = DispatchQueue(label: "snapshots")
     let signed = MatrixAccount(), restoring = Gate()
     let directory = URL(fileURLWithPath: "/nonexistent/store"), media = URL(fileURLWithPath: "/nonexistent/media"), files = URL(fileURLWithPath: "/nonexistent/files")

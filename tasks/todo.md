@@ -1,5 +1,22 @@
 # Mux: tasks
 
+## iPhone build 20 (2026-12-25)
+
+- [x] Check build 19 on both destinations. It lacked Storage. Bring the Storage changes alone onto main, preserve the earlier notification fixes and leave the toolchain migration on its own branch.
+- [x] Pass the contract check and 151 Bun tests. Seven tests require release artifacts. The first iOS verification caught a 20-point Storage target and a missing cross-platform icon fallback. Add a 44-point minimum and a portable drawing, inspect the Settings and empty Storage screens, then repeat verification on iPhone 17. All 21 tests passed, light and dark checks and relaunch were clean, and all 23 screens fit at maximum text size. The optional Lean tooling was unavailable.
+- [x] Restore missing locked Cargo dependencies and regenerate stale SDK stat caches. Under heavy machine load, packaging the preview exceeded the 30-second test limit twice. With a three-minute limit the same assertions passed in 69 seconds. All 13 applicable archive checks passed. The separate App Store export check was skipped.
+- [x] Publish main at `0844987` to the [existing AppDrop](https://appdrop.app/d/nb2nfrv68c). Recheck the source bundle, recipient signing, build 20 and revision 18. No access changes.
+- [x] Export the same archive with the matching development profiles after automatic signing selected a wildcard profile. Verify signatures, shared groups, notification entitlements, matching executable UUIDs for the app, notification extension and three frameworks, and Storage in both modules. CoreDevice confirmed the in-place update from 0.1.0 build 19 to 20. No app launch, chat access or deletion on the paired phone.
+- [x] Send the approved release diary alone. [Receipt and scope](../docs/exact-feedback/README.md#sent-to-the-exact-team) exclude the 22 other pending diaries, commands and attachments.
+
+## Local media storage (2026-12-20)
+
+- [x] Add Settings > Storage to the shared app sources, with a size chart, cache categories, chat totals, sent and received filters, a review sheet, automatic downloads and an oldest-first size limit. Count hard-linked share copies once. Clean up the recorder and encoder inputs after successful voice enqueue.
+- [x] Exercise the native screen on a dedicated iPhone 17 simulator with a temporary Settings start route and synthetic files. 763.9 MB became 681.4 MB after clearing only 82.5 MB of sent audio. Setting a 500 MB limit left 482.3 MB. Removing 57.5 MB of received audio by chat left 424.8 MB, then Clear Media Cache left 0 B. Checked cancellation, persisted switches, light and dark appearance, an unreadable folder and Try Again. No real account used.
+- [x] Add offline checks for hard links, symlink exclusions, file replacement during review, older file attribution, the size threshold and automatic requests with a fake account. Normalize the Mac's equivalent /var and /private/var paths before checking the removal boundary.
+- [x] The contract check, 113 Bun tests and all 21 native iOS tests passed. The final simulator build cleared the full 763.9 MB fixture and showed an empty folder on disk. Rechecked the chart and stacked rows at the largest system text setting. Restored the normal startup route before the full suite.
+- [ ] Verify playback after redownloading encrypted media, send-queue recovery and cellular behavior on a physical test phone. The chart measures app download files. It excludes the SDK store, temporary working files and system-managed caches.
+
 ## Chat notifications and curved sends (2026-12-20)
 
 - [x] Reproduce a late push with the pinned host presenter. After the initial cleanup it requested both a banner and a list entry. Verify that the open conversation filters matching pushes while at the newest message, forwards taps and other alerts, and restores the host delegate when leaving. Refresh cleanup on activation and when the cached transcript becomes live. See [notification handling](../docs/notification-taps.md).
@@ -12,7 +29,8 @@
 - [x] Deploy the [server change](../server/README.md#suppressing-bridge-setup-and-imported-history) from the configured MacBook after rerunning the ten offline tests. Synapse 1.164.0 restarted successfully. The playbook reported four changes and zero failures. Self-check reported 36 OK and zero failures. The deployed file and configuration matched the local SHA-256 `59b8b862a2a9c87cee27b428dfb372ce850236a40361da76f20de28ac284c090`. Module import passed. Matrix returned 200 and Sygnal rejected GET with the expected 405. Docker logging was disabled, so startup warnings could not be checked.
 - [x] Publish `fbc4b3a` from main to the [existing AppDrop](https://appdrop.app/d/nb2nfrv68c). Independent readback confirmed build 19, revision 17, the original bundle ID and recipient signing. All 13 archive checks passed. The separate distribution export check was skipped. Confirm the foreground handler in the release module and the shared scope source in the matching extension symbols.
 - [x] Send the two approved Exact diaries in isolation. [Receipt and scope](../docs/exact-feedback/README.md#sent-to-the-exact-team) exclude other diaries, commands and attachments.
-- [ ] Check physical delivery, cleanup and live bridge imports with approved test accounts. This release updated the shared preview only. No direct device install, real account access or test messages.
+- [x] Export the published build 19 archive for direct installation. Verify both signatures, profiles, shared access, development push and matching executable UUIDs for the app, notification extension and three frameworks. Update the paired iPhone 16 Pro in place. CoreDevice reported a single Mux installation under the original bundle ID, changing from 0.1.0 build 18 to build 19. The app stayed closed.
+- [ ] Check physical delivery, cleanup and live bridge imports with approved test accounts. No real account access or test messages during installation.
 
 ## iPhone build 18 (2026-12-17)
 

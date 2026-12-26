@@ -12,6 +12,7 @@ extension Matrix {
             guard let url = request["url"] as? String, url.hasPrefix("mxc://") else { return ["path": ""] }
             let file = try await account.pictureFile(url: url, directory: media, side: 1440,
                                                      name: "\(mediaKey(url))-portrait.jpg")
+            downloads.downloaded(file, opened: true)
             return ["path": "app:/cache/matrix-media/\(file.lastPathComponent)"]
         case "chatInfo":
             let info = try await account.chatInfo(roomId: roomId)
@@ -52,7 +53,7 @@ extension Matrix {
                 ["id": item.id, "isVideo": item.isVideo, "time": Double(item.timestamp), "senderName": item.senderName,
                  "isOwn": item.isOwn, "caption": item.caption, "width": item.width, "height": item.height,
                  "duration": item.duration,
-                 "image": cached(item.thumbnailName, topic: "info:\(roomId)/media") {
+                 "image": cached(item.thumbnailName, topic: "info:\(roomId)/media", origin: MediaOrigin(room: roomId, own: item.isOwn, kind: .images)) {
                      if item.isVideo {
                          _ = try await account.videoPoster(roomId: roomId, messageId: item.id, directory: self.media)
                      } else {

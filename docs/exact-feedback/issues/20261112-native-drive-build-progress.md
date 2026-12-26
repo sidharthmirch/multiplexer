@@ -59,3 +59,11 @@ After the launch parts line, the build produced no output for over a minute
 while two Swift compilers were running. The final report attributed 140.5
 seconds to the arms stage. Naming that stage at the start would make it clear
 that the app still needs to be packaged and installed.
+
+On 2026-12-20 the first contract check took 54 seconds with no progress while
+the toolchain compiled. The repeat check took six seconds. A phase indicator
+on stderr would make the initial wait easier to distinguish from a hang.
+
+On 2026-12-25 at 79621e7, the initial JSON errors-only check again stayed
+silent for over a minute. Its final output was `[]`. Phase names on stderr
+would leave stdout available for parsers.

@@ -361,6 +361,7 @@ routes nav
     labelEdit "/labels/edit"
     labelPick "/labels/pick"
     settings "/settings"
+      mediaStorage "/settings/storage"
     bookmarks "/bookmarks"
     scheduled "/scheduled"
       laterChange "/scheduled/:delay/time"
@@ -1900,6 +1901,8 @@ component Multiplexer
     toTop()
   // the up-down button opens the filter sheet; a row chooses a network ("": every network) and
   // closes it.
+  action showStorage
+    nav = push(nav, path("mediaStorage"))
   // Settings from the filter sheet replaces it in the stack.
   action showSettings
     nav = push((top(nav).name == "inboxes" ? back(nav) : nav), path("settings"))
@@ -2480,8 +2483,13 @@ component Multiplexer
                   text "Back to sample inbox"
         if e.name == "loginHelp"
           LoginHelp(route=`${e.id}`, close=back)
+        if e.name == "mediaStorage"
+          column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-grouped-background" testId="storage"
+            header display="flex" align-items="center"
+              text "Storage" role="heading" aria-level=2 flex=1
+            media-storage flex=1 min-height=0 testId="media-storage"
         if e.name == "settings"
-          SettingsScreen(contacts=phoneContacts, contactsBusy=pending(contactsChanged), contactsFailed=(failed(phoneContacts) or failed(contactsChanged)), toggleContacts=togglePhoneContacts, chooseAccent=chooseAccent, resetAccent=resetAccent, appearance=appearance, route=`${e.id}`, userId=session.userId, profile=profile, speed=voiceSpeed, chooseSpeed=chooseSpeed,
+          SettingsScreen(showStorage=showStorage, contacts=phoneContacts, contactsBusy=pending(contactsChanged), contactsFailed=(failed(phoneContacts) or failed(contactsChanged)), toggleContacts=togglePhoneContacts, chooseAccent=chooseAccent, resetAccent=resetAccent, appearance=appearance, route=`${e.id}`, userId=session.userId, profile=profile, speed=voiceSpeed, chooseSpeed=chooseSpeed,
             askResetGroupMutes=askResetGroupMutes, resettingMutes=pending(mutesReset), resetFailed=(failed(mutesReset) and not pending(mutesReset)),
             signOut=askSignOut, recovery=recovery, recoveryDraft=recoveryDraft, unlocking=pending(unlocked), refused=recoveryRefused,
             typeKey=typeRecoveryKey, unlock=unlockRecovery, largeText=viewport.accessibilityTextSize,

@@ -1161,7 +1161,7 @@ const sources: Sources = {
   // the voice message shows in the chat at once, as a photo does; a failure shows on it.
   sendVoice: async ([roomId, draft, replyTo, presentationId], _store, _storage, native): Promise<Result<'sendVoice'>> => {
     const { path, duration, size, waveform } = draft;
-    await native!.later({ op: 'sendVoice', roomId, path, duration, size, waveform, replyTo, presentationId });
+    await native!.later({ op: 'sendVoice', roomId, path, recording: draft.recording, duration, size, waveform, replyTo, presentationId });
     return { ok: true };
   },
   loadPhoto: async ([roomId, messageId], _store, _storage, native): Promise<Result<'loadPhoto'>> => {

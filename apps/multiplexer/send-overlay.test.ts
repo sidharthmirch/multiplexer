@@ -102,7 +102,7 @@ test('voice enqueue passes the prepared file and presentation id to the native q
   if (request.source !== 'sendVoice') throw new Error('expected a voice write');
   await answer('sendVoice', request.args, {} as never, {} as never, { available: true, later } as never);
   expect(later.mock.calls).toEqual([[{
-    op: 'sendVoice', roomId: 'room', path: recording.path, duration: recording.duration, size: recording.size,
+    op: 'sendVoice', roomId: 'room', path: recording.path, recording: recording.recording, duration: recording.duration, size: recording.size,
     waveform: recording.waveform, replyTo: 'quoted', presentationId: 'voice-1',
   }]]);
 });

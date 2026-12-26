@@ -57,3 +57,11 @@ registry and the contacts package test fixture to find `device.contacts` and its
 string. The general permissions recipe demonstrates location only. About five minutes;
 a contacts recipe linking status, reads, limited access and store-change observation
 would remove this discovery cost. No personal contact values were recorded.
+
+### Additional evidence, 2026-12-20
+
+Creating a native view that reads main-actor state in its initializer failed
+with “main actor-isolated property ... can not be referenced from a nonisolated
+context” on the pinned host. The factory needed an explicit
+`MainActor.assumeIsolated` around that initializer. Document which executor
+runs native view creation or express the guarantee in the factory type.

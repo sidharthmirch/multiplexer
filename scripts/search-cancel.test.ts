@@ -31,6 +31,7 @@ struct FoundMessage: @unchecked Sendable {
     var image: Picture?, video: Picture?, audio: Picture?, file: Picture?, senderPictureName = "", senderPicture = ""
 }
 func moduleLog(_ line: String) {}
+struct MediaOrigin { enum Kind { case images }; let room: String, own: Bool, kind: Kind }
 
 final class MatrixAccount: @unchecked Sendable {
     private let lock = NSLock()
@@ -67,7 +68,7 @@ final class MatrixAccount: @unchecked Sendable {
     let account: Task<MatrixAccount, Error>? = Task { MatrixAccount() }
     let media = URL(fileURLWithPath: "/")
     func signedIn() async throws -> MatrixAccount { try await account!.value }
-    func cached(_ name: String, topic: String, fetch: @escaping () async throws -> Void) -> String { "" }
+    func cached(_ name: String, topic: String, origin: MediaOrigin? = nil, fetch: @escaping () async throws -> Void) -> String { "" }
     func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String) -> [String: Any] { [:] }
     func indexedMessages(_ account: MatrixAccount, visit: Int, query: String, kind: SearchKind?) async throws
         -> (messages: [FoundMessage], links: [FoundMessage]) { ([], []) }

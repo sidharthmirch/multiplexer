@@ -127,7 +127,14 @@ final class MatrixAccount {
     public func pictureFile${core('MatrixAccount').split('public func pictureFile')[1].split('    /// Sends a read receipt')[0]}
 }
 
+struct MediaOrigin {}
+@MainActor final class Downloads {
+    var rooms = [String: String]()
+    func downloaded(_ file: URL, origin: MediaOrigin?) {}
+}
+
 @main @MainActor final class Check {
+    let downloads = Downloads()
     let media = URL(fileURLWithPath: CommandLine.arguments[1])
     var pictureTasks = [String: Task<Void, Never>](), waiting = [String: Set<String>]()
     var failedDownloads = Set<String>(), shownThumbnails = [String: String]()

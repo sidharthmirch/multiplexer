@@ -46,7 +46,9 @@ struct MatrixAccount {
     func avatarFile(roomId: String, directory: URL) async throws {}
     func pictureFile(url: String, directory: URL) async throws {}
 }
+final class Downloads { var rooms = [String: String]() }
 struct Payload {
+    let downloads = Downloads()
     var media = FileManager.default.temporaryDirectory
     func cached(_ name: String, topic: String, load: () async throws -> Void) -> String { "" }
     func roomRecord${record}

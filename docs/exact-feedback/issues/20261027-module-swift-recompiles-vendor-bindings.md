@@ -101,3 +101,7 @@ A native integration change at Exact `8536d208c40f97be3f132ea266d5029e2e3c10ba`
 rebuilt unchanged copied vendor bindings. Total build time was 110.4 seconds:
 91.2 seconds in arms and 13.3 seconds of Swift work. Subsequent view-only edits
 used the fast plan path, which avoided repeating that compilation.
+
+On 2026-12-20, two simulator builds with native view changes reported 91.5
+and 118.1 seconds in the arms stage. The Swift compiler processed the same
+generated vendor bindings on both runs.

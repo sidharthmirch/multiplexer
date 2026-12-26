@@ -26,7 +26,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 
 | # | Finding | Cost | Severity | File |
 |---|---|---|---|---|
-| 1 | Each Swift edit compiles all of `modules/apple` again, including a vendor's 2 MB of bindings. Further evidence on 2026-11-04 and 2026-11-12. | 31 to 42 s for each edit; latest branding rebuild: arms 95.8 s; self-hosted configuration rebuild: modules 79.7 s | P2 | [module-swift-recompiles-vendor-bindings](issues/20261027-module-swift-recompiles-vendor-bindings.md) |
+| 1 | Each Swift edit compiles all of `modules/apple` again, including a vendor's 2 MB of bindings. Simulator builds on 2026-12-20 took 91.5 to 118.1 seconds in the arms stage. Further evidence on 2026-11-04 and 2026-11-12. | 31 to 42 s for each edit; latest branding rebuild: arms 95.8 s; self-hosted configuration rebuild: modules 79.7 s | P2 | [module-swift-recompiles-vendor-bindings](issues/20261027-module-swift-recompiles-vendor-bindings.md) |
 | 2 | An authored test cannot read a secret, so `verify` never reaches the screens behind a sign-in. | A text-size bug that `verify` missed | P2 | [authored-tests-cannot-read-a-secret](issues/20261027-authored-tests-cannot-read-a-secret.md) |
 | 3 | A native module can use only real files in `modules/apple`: no links, no local Swift package. | About 20 min, then a copy step after each edit | P3 | [module-swift-only-from-modules-apple](issues/20261027-module-swift-only-from-modules-apple.md) |
 | 4 | A native module cannot keep a secret in Exact's store, so its Keychain items outlive a fresh drive. | A test device left signed in on the server | P3 | [native-module-has-no-secret-store](issues/20261027-native-module-has-no-secret-store.md) |
@@ -34,7 +34,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 6 | `state` prints the value that a password field is bound to. | A password can reach the agent's output | P3 | [agent-state-prints-a-password](issues/20261027-agent-state-prints-a-password.md) |
 | 7 | A `role="status"` readout holding a `progress` is hidden from the iOS bar, with no warning. Fixed in PR #1358 (open). | About 5 min | P3 | [ios-bar-hides-a-status-readout-with-progress](issues/20261027-ios-bar-hides-a-status-readout-with-progress.md) |
 | 8 | An app cannot say that it runs on iOS only. | Web tests fail | P3 | [an-app-cannot-say-it-runs-on-ios-only](issues/20261027-an-app-cannot-say-it-runs-on-ios-only.md) |
-| 9 | The native-module recipe leaves out the module's folders, its Swift mode, how `clock data` treats `later`, and how to hand the view a file the module wrote. Partly fixed in PRs #1341 and #1359 (open). | About 20 min | P3 | [native-module-recipe-gaps](issues/20261027-native-module-recipe-gaps.md) |
+| 9 | The native-module recipe leaves out the module's folders, its Swift mode, how `clock data` treats `later`, and how to hand the view a file the module wrote. Additional evidence on native view isolation on 2026-12-20. Partly fixed in PRs #1341 and #1359 (open). | About 20 min | P3 | [native-module-recipe-gaps](issues/20261027-native-module-recipe-gaps.md) |
 | 10 | `contract vocab` names a tag or property but not its attributes or values. Partly fixed in PR #1359 (open). | About 5 min | P3 | [vocab-gives-no-attributes-or-values](issues/20261027-vocab-gives-no-attributes-or-values.md) |
 | 11 | `prefer root-font-size` enlarges Exact's text but not native fields. Fixed in PR #1342 (open). | About 3 min | P3 | [prefer-root-font-size-leaves-native-text](issues/20261027-prefer-root-font-size-leaves-native-text.md) |
 | 12 | The `chat-thread` recipe fails Exact's own checks as written: `overflow-wrap="anywhere"` (`verify ios`), and a composer field under 44 points (`check`). Fixed in PR #1323 (open). | About 7 min | P3 | [chat-thread-recipe-breaks-inside-words](issues/20261027-chat-thread-recipe-breaks-inside-words.md) |
@@ -200,7 +200,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 168 | A box's `height` refuses a text-style length that its `font-size` takes, and `contract build --json` prints the one refusal once per use site (seven times). | About 2 min | P3 | [a-box-height-refuses-a-text-style](issues/20261114-a-box-height-refuses-a-text-style.md) |
 | 169 | `openURL` and the in-app browser cannot open a link only in an installed app that claims it, then fall back; the app module has no log call. | About 12 min | P3 | [openurl-has-no-universal-links-only](issues/20261114-openurl-has-no-universal-links-only.md) |
 | 170 | A wrapped row in a list section has a tall gap (about 38 points) between its lines on iOS, and `row-gap` is accepted but ignored. | About 6 min | P3 | [a-wrapped-row-in-a-list-section](issues/20261114-a-wrapped-row-in-a-list-section-has-a-tall-line-gap.md) |
-| 166 | Further evidence on 2026-11-18 and 2026-12-17 for the quiet JavaScript bake stage. A screenshot drive waits silently through a native rebuild, then refuses the completed build if an unused Contract file was added during it. | About 3 min | P3 | [native-drive-build-progress](issues/20261112-native-drive-build-progress.md) |
+| 166 | Further evidence on 2026-12-20 and 2026-12-25 for the first contract check and on 2026-11-18 and 2026-12-17 for the quiet JavaScript bake stage. A screenshot drive waits silently through a native rebuild, then refuses the completed build if an unused Contract file was added during it. | About 3 min | P3 | [native-drive-build-progress](issues/20261112-native-drive-build-progress.md) |
 | 171 | `ios --run` installs on a different simulator than the one named in the app's `.exact/simulator` file, so the next `agent ios` builds and installs again. | About 2 min and one extra install | P3 | [ios-run-ignores-the-app-s-simulator-file](issues/20261118-ios-run-ignores-the-app-s-simulator-file.md) |
 | 172 | A clamped text of app data spills past its column without `overflow-wrap`; nothing flags it before a drive, and the sample chat app's reply bar and quote lack it. | One drive | P3 | [a-clamped-text-of-app-data-spills](issues/20261118-a-clamped-text-of-app-data-spills-without-overflow-wrap.md) |
 | 173 | The iOS host places a long-press context panel's lifted copy in one frame, so the app cannot animate it; `contextTarget` and `contextMagnify` are in no doc. | About 40 min, three builds and filmed drives | P3 | [the-host-places-a-context-panel](issues/20261118-the-host-places-a-context-panel-in-one-frame.md) |
@@ -229,6 +229,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 196 | The context preview example omits how to stop watching data on dismissal. | About a minute reading the popover reference and iOS host | P3 | [context preview dismissal](issues/20261213-the-context-preview-example-omits-dismissal.md) |
 | 197 | The motion recipe omits when an in-page shared element scrolls its destination into view. | About a minute reading the iOS host | P3 | [shared element scrolling](issues/20261216-shared-element-scroll.md) |
 | 198 | Two overlapping Contract builds exited 1 without diagnostics in JSON errors-only mode. | About ten seconds plus diagnosis | P3 | [silent contract checks](issues/20261220-contract-build-can-exit-without-a.md) |
+| 199 | An offline iOS build with an incomplete crate cache gives no fetch command. | About one minute | P3 | [offline iOS dependencies](issues/20261225-offline-ios-dependencies.md) |
 
 2026-12-12 added interrupted-drag evidence to 151 and a copied build directory reproduction to 30.
 
@@ -309,6 +310,10 @@ it must keep `!/.exact/diary/`.
 | a temporary native trace rebuilds vendor bindings | several minutes | P2 | [native rebuild](issues/20261027-module-swift-recompiles-vendor-bindings.md) |
 
 ## Sent to the Exact team
+
+Storage release, 2026-12-25. Expo returned receipt `994755ca-9b28-4405-a5fb-598d032483e1` for the [release diary](../../apps/multiplexer/.exact/diary/sent/2026-12-25-storage-release.md). The isolated request contained one approved diary, zero commands and zero attachments. Hashes of the other 22 pending diaries, command log and cursor matched afterward.
+
+Local media storage, 2026-12-20. Expo confirmed receipt `34dbec78-6f4c-4ea0-8349-2fa402ac6846` for the [approved diary](../../apps/multiplexer/.exact/diary/sent/2026-12-20-storage.md) alone. The request contained zero commands and zero attachments. The hashes of the other 22 pending diaries, command log and cursor matched afterward.
 
 Conversation notifications and curved sends, 2026-12-20. Receipt `051df8cf-895b-46f4-ba95-80cb06f5328e` covers the approved [notification diary](../../apps/multiplexer/.exact/diary/sent/2026-12-20-notification-delivery.md) and [send animation diary](../../apps/multiplexer/.exact/diary/sent/2026-12-20-send-curve.md). The isolated submission contained zero logged commands and zero attachments. The other 22 diaries stayed local.
 
