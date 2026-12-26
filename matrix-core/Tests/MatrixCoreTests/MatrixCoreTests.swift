@@ -131,8 +131,9 @@ final class MatrixCoreTests: XCTestCase {
         XCTAssertNotNil(b)
         XCTAssertNotEqual(a, b)
         let messages = try await account.messages(roomId: roomId, limit: 20)
-        XCTAssertEqual(messages.first { $0.id == a }?.body, text)
-        XCTAssertEqual(messages.first { $0.id == b }?.body, text)
+        // a sent row's id is its event; its presentation id stays the one the send returned.
+        XCTAssertEqual(messages.first { $0.presentationId == a }?.body, text)
+        XCTAssertEqual(messages.first { $0.presentationId == b }?.body, text)
         try await account.signOut()
     }
 

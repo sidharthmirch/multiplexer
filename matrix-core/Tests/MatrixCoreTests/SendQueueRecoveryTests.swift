@@ -105,16 +105,22 @@ final class SendQueueRecoveryTests: XCTestCase {
     private func savedCopy() async throws -> (saved: [Message], again: MatrixAccount, room: String) {
         let (account, room, folder) = try await openRoom()
         for n in 0..<12 { try await account.sendAndWait(roomId: room, text: "\(n)") }
-        let saved = try await account.messages(roomId: room, limit: 20)
+        // a sync behind the sends can leave only the newest rows until the chat fills, and two of them swapped.
+        var saved: [Message] = []
+        try await waitUntil {
+            let shown = try await account.opening(roomId: room, limit: 20).messages
+            saved = (0..<12).compactMap { n in shown.first { $0.body == "\(n)" } }
+            return saved.count == 12
+        }
         await account.stopSync()
         let again = try await MatrixAccount.restore(try account.savedSession(), storeDirectory: folder.appendingPathComponent("fresh"))
         _ = try await again.rooms()
+        try await waitUntil { try await again.opening(roomId: room, limit: 20).messages.count == 12 }
         return (saved, again, room)
     }
 
     func testAnActionOnTheSavedCopyReachesItsOwnMessage() async throws {
         let (saved, again, room) = try await savedCopy()
-        _ = try await again.messages(roomId: room, limit: 20)
         let other = try await again.createRoom(name: "forwarded to")
         func now() async throws -> [Message] { try await again.messages(roomId: room, limit: 20) }
         for n in [2, 5, 8] { try await again.delete(roomId: room, messageId: saved[n].id) }
