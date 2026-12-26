@@ -18,14 +18,21 @@ public struct MessageExpiry: Equatable, Sendable {
     /// What says that a bridge serves the room, empty once it left.
     static let bridgeEventTypes = ["m.bridge", "uk.half-shot.bridge"]
 
-    /// The first usable timer offer among a room's state events. A bridge can keep it under a state key of its own;
-    /// such an offer from anyone else is a member's, which no network keeps.
+    /// Prefer the bridge's own offer to the room-wide fallback, regardless of state order.
     static func offeredChoices(in events: [[String: Any]]) -> [Int]? {
         let bridges = events.filter { bridgeEventTypes.contains($0["type"] as? String ?? "") && ($0["content"] as? [String: Any])?.isEmpty == false }
-            .compactMap { $0["sender"] as? String }
-        return events.lazy.filter { $0["type"] as? String == featuresEventType }
-            .filter { $0["state_key"] as? String == "" || bridges.contains($0["sender"] as? String ?? "") }
-            .compactMap { ($0["content"] as? [String: Any]).flatMap(choices(from:)) }.first
+        var fallback: [Int]?
+        for event in events where event["type"] as? String == featuresEventType {
+            guard let key = event["state_key"] as? String, let content = event["content"] as? [String: Any],
+                  let timers = choices(from: content) else { continue }
+            if key.isEmpty {
+                fallback = fallback ?? timers
+            } else if let sender = event["sender"] as? String,
+                      bridges.contains(where: { $0["sender"] as? String == sender && $0["state_key"] as? String == key }) {
+                return timers
+            }
+        }
+        return fallback
     }
 
     static func choices(from content: [String: Any]) -> [Int]? {

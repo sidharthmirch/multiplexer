@@ -7,16 +7,21 @@ final class MessageExpiryStateTests: XCTestCase {
         [
           {"type":"m.room.name","state_key":"","content":{"disappearing_timer":{"types":["after_send"],"timers":[1]}}},
           {"type":"m.bridge","state_key":"left","sender":"@old:x","content":{}},
-          {"type":"m.bridge","state_key":"!chat","sender":"@bot:x","content":{"protocol":{"id":"whatsapp"}}},
-          {"type":"com.beeper.room_features","state_key":"","content":{}},
-          {"type":"com.beeper.room_features","state_key":"member","sender":"@member:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[3]}}},
+          {"type":"m.bridge","state_key":"bridge-v2","sender":"@bot:x","content":{"protocol":{"id":"whatsapp"}}},
+          {"type":"m.bridge","state_key":"other","sender":"@other:x","content":{"protocol":{"id":"example"}}},
+          {"type":"com.beeper.room_features","state_key":"other","sender":"@bot:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[3]}}},
           {"type":"com.beeper.room_features","state_key":"left","sender":"@old:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[4]}}},
-          {"type":"com.beeper.room_features","state_key":"bridge-old","sender":"@bot:x","content":{"disappearing_timer":{"types":["after_read"],"timers":[2]}}},
+          {"type":"com.beeper.room_features","state_key":"bridge-old","sender":"@bot:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[2]}}},
           {"type":"com.beeper.room_features","state_key":"bridge-v2","sender":"@bot:x","content":{"disappearing_timer":{"types":["after_send"],"timers":[604800000,0,86400000,-1]}}}
         ]
         """.utf8)
 
-        XCTAssertEqual(try MessageExpiry.offeredChoices(in: events(state)), [86_400_000, 604_800_000])
+        let keyed = try events(state)
+        let fallback: [String: Any] = ["type": MessageExpiry.featuresEventType, "state_key": "",
+                                       "content": ["disappearing_timer": ["types": ["after_send"], "timers": [5]]]]
+        XCTAssertEqual(MessageExpiry.offeredChoices(in: keyed), [86_400_000, 604_800_000])
+        XCTAssertEqual(MessageExpiry.offeredChoices(in: [fallback] + keyed), [86_400_000, 604_800_000])
+        XCTAssertEqual(MessageExpiry.offeredChoices(in: keyed + [fallback]), [86_400_000, 604_800_000])
     }
 
     func testEmptyStateKeyStillOffersTimers() throws {
