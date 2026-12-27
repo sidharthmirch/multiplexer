@@ -3039,8 +3039,8 @@ component Multiplexer
                         ComposerNetwork(network=sendNetwork)
                     if showingSentText
                       // its end shows, as the field's own does.
-                      column aria-hidden=true pointer-events="none" justify-content="flex-end" width="100%" margin-right="-100%" max-height=(viewport.accessibilityTextSize ? 240 : 140) overflow="hidden"
-                        text flightDraft white-space="pre-wrap" overflow-wrap="break-word" flex-shrink=0 padding="13px 0" line-height=1.25
+                      column aria-hidden=true pointer-events="none" justify-content="flex-end" width="100%" margin-right="-100%" padding="13px 0" max-height=(viewport.accessibilityTextSize ? 240 : 140) overflow="hidden"
+                        text flightDraft white-space="pre-wrap" overflow-wrap="break-word" flex-shrink=0 line-height=1.25
                     if composerSurface.desktop
                       textarea id="composer" key=composeKey paste=composerPaste appearance="none" outline="none" disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
                         placeholder=(showingSentText ? "" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
