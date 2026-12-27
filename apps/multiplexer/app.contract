@@ -1172,9 +1172,7 @@ component Multiplexer
       else
         if sendViaVisit != "" and v != composer.text
           sendViaVisit = ""
-        // The first native change can precede the field's clear. Keep an equal new draft intact.
-        let staleAppend = showingSentText and v != flightDraft and v.startsWith(flightDraft)
-        composers = withComposer(composers, Composer(composer, text=(staleAppend ? v.slice(flightDraft.length) : v)))
+        composers = withComposer(composers, Composer(composer, text=v))
         unsaved = openRoom
   action desktopDrop(event: DragEvent)
     if composerSurface.desktop and composerReady and recording == "idle" and event.files.length > 0
@@ -3040,8 +3038,9 @@ component Multiplexer
                       view flex-shrink=0 -exact-exit-animation="logoOut 150ms ease-in both"
                         ComposerNetwork(network=sendNetwork)
                     if showingSentText
-                      text flightDraft aria-hidden=true pointer-events="none" white-space="pre-wrap" overflow-wrap="break-word"
-                        width="100%" margin-right="-100%" padding="13px 0" line-height=1.25 max-height=(viewport.accessibilityTextSize ? 240 : 140) overflow="hidden"
+                      // its end shows, as the field's own does.
+                      column aria-hidden=true pointer-events="none" justify-content="flex-end" width="100%" margin-right="-100%" max-height=(viewport.accessibilityTextSize ? 240 : 140) overflow="hidden"
+                        text flightDraft white-space="pre-wrap" overflow-wrap="break-word" flex-shrink=0 padding="13px 0" line-height=1.25
                     if composerSurface.desktop
                       textarea id="composer" key=composeKey paste=composerPaste appearance="none" outline="none" disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
                         placeholder=(showingSentText ? "" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))

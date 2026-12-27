@@ -281,14 +281,14 @@ test('a voice flight in another chat cannot take a refused text with it', () => 
   expect(app.composer().text).toBe('First');
 });
 
-test('a stale native append during the scroll hold contributes only the new text', () => {
-  const app = sentText('Going');
+test('one input that begins with the sent text is kept whole', () => {
+  const app = sentText('ok');
   app.set({ flying: true, flightPhase: 1, flightHold: true });
-  expect(app.composer().text).toBe('');
-  app.act('editDraft', 'Goingnext');
-  expect(app.composer().text).toBe('next');
-  app.act('editDraft', 'Goingnext time');
-  expect(app.composer().text).toBe('Goingnext time');
+  for (const typed of ['okay', 'ok']) {
+    app.act('editDraft', typed);
+    expect(app.composer().text).toBe(typed);
+    app.act('editDraft', '');
+  }
 });
 
 test('a refused text waits under an identical new draft', () => {
