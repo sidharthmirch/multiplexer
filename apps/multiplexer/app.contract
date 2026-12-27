@@ -3048,9 +3048,11 @@ component Multiplexer
                         border="none" background-color="transparent" line-height=1.25
                     else
                       textarea id="composer" key=composeKey paste=composerPaste disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
-                        placeholder=(showingSentText ? "" : replying and composer.attachments.length == 0 ? "Reply" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
+                        placeholder=(replying and composer.attachments.length == 0 ? "Reply" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
                         aria-label=(replying ? (thread.group ? `Replying to ${composer.replyName}` : "Reply") : replyPlaceholder(sendNetwork)) testId="composer" flex=1 min-width=0 padding="13px 0"
                         border="none" background-color="transparent" line-height=1.25
+                        ::placeholder
+                          color=(showingSentText ? "transparent" : "-exact-tertiary-label")
                   // Send (or an edit's checkmark): the accent's liquid glass (a tinted glass view), 32
                   // points, 8 from the field's end and bottom, over the field's right padding. It floats:
                   // beside the text in the row, the text's own height was measured at the row's whole width
