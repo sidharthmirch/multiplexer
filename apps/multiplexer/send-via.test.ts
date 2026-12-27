@@ -285,7 +285,7 @@ function sendFixture(attachments: unknown[] = []) {
     unsaved: '', keepDraftNow: () => {},
     saveDraft: (_room: string, _text: string, _reply: string) => {},
     tooLarge: '',
-    holdingSentDraft: false,
+    showingSentText: false,
     flightSerial: 4,
     shown: 1000,
     session: { userId: '@me:example.org' },

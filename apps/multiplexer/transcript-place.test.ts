@@ -14,21 +14,23 @@ const screen = (thread: Record<string, unknown> = {}, more: Record<string, unkno
 const scrolls = (app: ReturnType<typeof contract>) => app.calls.filter(c => c[0] === 'scrollIntoView');
 
 function sending(message: Row | undefined) {
-  type Draft = { room: string; text: string; replyTo: string };
-  const draft: Draft = { room: '!a', text: 'See you at 9', replyTo: '' };
+  type Draft = { room: string; text: string; replyTo: string; attachments: unknown[] };
+  const draft: Draft = { room: '!a', text: 'See you at 9', replyTo: '', attachments: [] };
   const app = contract({
-    ...screen({ messages: message ? [message] : [] }), composer: draft, composers: [draft], savedDraft: draft, recording: 'idle',
+    ...screen({ messages: message ? [message] : [] }), get composer() { return this.composers[0]!; }, composers: [draft], savedDraft: draft, recording: 'idle',
     frame: () => ({ unavailable: false, provisional: false, x: 0, y: 700, width: 300, height: 48 }),
     composerOf: (all: Draft[], room: string) => all.find(c => c.room === room),
     withComposer: (all: Draft[], next: Draft) => all.map(c => c.room === next.room ? next : c),
-    performanceNow: () => 0,
-  });
-  app.act('beginSendFlight', 'send-1', false);
+    performanceNow: () => 0, composerReady: true, editing: '', replyRoom: '', composerFocus: false,
+    session: { userId: '@me:example.org' }, shown: 1, flightSerial: 0, roomList: { rooms: [] },
+  }, { sent: {}, keptDraft: {} });
+  app.act('post');
+  expect(app.read('flightDraft')).toBe(draft.text);
   return { app, text: () => (app.read('composers') as Draft[])[0]!.text };
 }
 
 test('a send the server refuses at once empties the composer: its bubble has the text', () => {
-  const { app, text } = sending(row('txn', { presentationId: 'send-1', state: 'failed', isOwn: true }));
+  const { app, text } = sending(row('txn', { presentationId: 'send-1-1', state: 'failed', isOwn: true }));
   app.act('animateSend');
   expect(text()).toBe('');
   expect(app.read('flying')).toBe(false);

@@ -430,3 +430,25 @@ test('leaving before the backup lands cannot overwrite the only saved copy', asy
   expect(on.drafts.get('!a')).toBe('Next');
   expect((await on.ask('loadUnsent', me)).items).toMatchObject([{ room: '!a', text: 'First' }]);
 });
+
+for (const phase of [1, 2, 3, 4, 0]) for (const next of ['again', 'new']) {
+  test(`append ${next} in phase ${phase} survives acceptance and relaunch`, async () => {
+    const on = phone(), app = await launch(on);
+    app.set({ flightRoom: '!a', flightDraft: 'again', flightReply: '', flightVoice: false, flightPhase: 1,
+      beginSendFlight: () => {}, viewport: {}, frame: () => ({}), shown: 1, flightSerial: 1 });
+    app.act('editDraft', 'again');
+    app.act('post');
+    app.pass(10);
+    await app.save();
+    expect(on.drafts.get('!a')).toBe('again');
+    if (phase !== 1) app.act('handOffSend');
+    app.set({ flightPhase: phase });
+    app.act('editDraft', app.composer().text + next);
+    app.answer('sent', { ok: true, room: '!a', id: 'first' });
+    if (phase === 1) app.act('handOffSend');
+    app.pass(1100);
+    await app.save();
+    const reopened = await launch(on);
+    expect([app.composer().text, reopened.composer().text]).toEqual([next, next]);
+  });
+}

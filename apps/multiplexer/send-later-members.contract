@@ -31,7 +31,7 @@ members Multiplexer
   // one-shot "Send via" for merged chats: independent of Send Later (works on encrypted chats and
   // attachments), and never offered while editing or replying so edits/replies stay on their room.
   derive canSendVia = (composerReady and editing == "" and composer.replyTo == ""
-    and not holdingSentDraft and (composer.attachments.length > 0 or composer.text.trim() != "")
+    and (composer.attachments.length > 0 or composer.text.trim() != "")
     and sendViaChoices.length > 0)
   derive canHoldSend = canLater or canSendVia
   derive scheduledShown = scheduledList.owner == session.userId ? scheduledList.messages : []

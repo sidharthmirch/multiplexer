@@ -1172,7 +1172,9 @@ component Multiplexer
       else
         if sendViaVisit != "" and v != composer.text
           sendViaVisit = ""
-        composers = withComposer(composers, Composer(composer, text=v))
+        // The first native change can precede the field's clear. Keep an equal new draft intact.
+        let staleAppend = showingSentText and v != flightDraft and v.startsWith(flightDraft)
+        composers = withComposer(composers, Composer(composer, text=(staleAppend ? v.slice(flightDraft.length) : v)))
         unsaved = openRoom
   action desktopDrop(event: DragEvent)
     if composerSurface.desktop and composerReady and recording == "idle" and event.files.length > 0
@@ -1240,7 +1242,7 @@ component Multiplexer
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, true)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           tooLarge = ""
-      else if composer.text.trim() != "" and not pending(sent) and not holdingSentDraft
+      else if composer.text.trim() != "" and not pending(sent)
         let sendId = `send-${shown}-${flightSerial + 1}`
         sendingText = composer
         unsentChanged = true
@@ -1248,11 +1250,7 @@ component Multiplexer
         beginSendFlight(sendId, false)
         observe("message.text.requested")
         send sent = sendMessage(openRoom, composer.text.trim(), composer.replyTo, sendId, session.userId, shown, true)
-        // from higher up, the chat scrolls once the sent row is in it, and the flight waits for the
-        // end (send-members.contract's flightHold); at the end, it moves with the flight.
-        let flies = not (viewport.prefersReducedMotion or frame("conversation").unavailable or frame("composer-glass").unavailable)
-        if not flies
-          composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : "")))
+        composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : "")))
       // Send keeps a keyboard that is up (its button retains the composer's focus), and raises none
       // the person put away (a drag down).
       if composerFocus
@@ -1311,20 +1309,16 @@ component Multiplexer
   action clearSendViaToast
     sendViaToast = ""
   action handOffSend
-    let draft = composerOf(composers, flightRoom, savedDraft)
     if flightVoice and recordingRoom == flightRoom and recording == "draft" and draftRecording == sentRecording
       releaseVoiceDraft()
-    else if not flightVoice and draft.text == flightDraft and draft.replyTo == flightReply
-      composers = withComposer(composers, Composer(draft, text="", replyTo=(replying and flightRoom == openRoom ? flightReply : "")))
   // the queue has it: the chat's kept draft is only what was typed since.
-  action clearQueuedDraft(room: string, held: bool)
+  action clearQueuedDraft(room: string)
     let current = composerOf(composers, room, savedDraft)
-    send keptDraft = saveDraft(room, held ? "" : current.text, held or current.text == "" ? "" : current.replyTo)
+    send keptDraft = saveDraft(room, current.text, current.text == "" ? "" : current.replyTo)
     unsentChanged = true
   action textQueued
     if sendingText.room != ""
-      let current = composerOf(composers, sendingText.room, savedDraft)
-      clearQueuedDraft(sendingText.room, flightPhase == 1 and not flightVoice and current.text == sendingText.text and current.replyTo == sendingText.replyTo)
+      clearQueuedDraft(sendingText.room)
       sendingText = emptyComposer("")
     sentText()
   // A voice send can already own the animation. Restore from the text request itself.
@@ -1337,15 +1331,13 @@ component Multiplexer
     let draft = composerOf(composers, d.room, savedDraft)
     // A focused reply keeps its target when Send clears the field.
     let fits = draft.text == "" and draft.attachments.length == 0 and (draft.replyTo == "" or draft.replyTo == d.replyTo)
-    // the field may hold the text still, as its flight had not begun.
-    let waits = not fits and (d.attachments.length > 0 or draft.text != d.text)
     unsentChanged = true
     if fits
       putBack(d)
-    else if waits
+    else
       send keptDraft = saveDraft(d.room, draft.text, draft.replyTo)
       unsent = unsent.concat([d])
-    if tell or waits
+    if tell or not fits
       sendViaProblem = fits ? "What didn’t go is back in the message field. Check it before trying again." : "What didn’t go comes back to the message field once your new draft is sent or cleared."
       haptic("error")
       showModal("send-via-refused")
@@ -1522,7 +1514,7 @@ component Multiplexer
   action cancelReply
     replyVisit = ""
     if composerReady
-      composers = withComposer(composers, Composer(composer, text=(holdingSentDraft ? "" : composer.text), replyTo=""))
+      composers = withComposer(composers, Composer(composer, replyTo=""))
       unsaved = openRoom
   // a long press lifts the bubble where it is, with reactions above it and actions under it.
   action hold(id: string, own: bool, tail: bool)
@@ -1824,7 +1816,7 @@ component Multiplexer
     if match sentMedia { case some(r) => r.ok, case none => false }
       observe("message.media.queued")
       if sendingMedia.room != ""
-        clearQueuedDraft(sendingMedia.room, false)
+        clearQueuedDraft(sendingMedia.room)
         sendingMedia = emptyComposer("")
     if mediaVisit != "" and mediaVisit == roomVisit
       toEnd()
@@ -2984,7 +2976,7 @@ component Multiplexer
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),
                             priorTicks=priorTicks, landing=(m.presentationId == flightId and landing),
                             spacing=receiptSpacing, reduced=viewport.prefersReducedMotion)
-              else if composer.replyTo != "" and not holdingSentDraft
+              else if composer.replyTo != ""
                 ComposerNote(title=(thread.group ? `Replying to ${composer.replyName}` : "Replying"), body=composer.replyBody, cancel=cancelReply, cancelLabel="Cancel Reply",
                   locked=(not composerReady), identifier="reply-bar", cancelIdentifier="cancel-reply")
               if replyRoom != "" and replyVia == none and editing == "" and composer.replyTo == "" and sendViaList.room == openRoom
@@ -3047,14 +3039,17 @@ component Multiplexer
                     if sendNetwork != "matrix" and not viewport.accessibilityTextSize and recording == "idle" and voiceOffered
                       view flex-shrink=0 -exact-exit-animation="logoOut 150ms ease-in both"
                         ComposerNetwork(network=sendNetwork)
+                    if showingSentText
+                      text flightDraft aria-hidden=true pointer-events="none" white-space="pre-wrap" overflow-wrap="break-word"
+                        width="100%" margin-right="-100%" padding="13px 0" line-height=1.25 max-height=(viewport.accessibilityTextSize ? 240 : 140) overflow="hidden"
                     if composerSurface.desktop
                       textarea id="composer" key=composeKey paste=composerPaste appearance="none" outline="none" disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
-                        placeholder=composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize)
+                        placeholder=(showingSentText ? "" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
                         aria-label=replyPlaceholder(sendNetwork) testId="composer" flex=1 min-width=0 padding="13px 0"
                         border="none" background-color="transparent" line-height=1.25
                     else
                       textarea id="composer" key=composeKey paste=composerPaste disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
-                        placeholder=(replying and composer.attachments.length == 0 ? "Reply" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
+                        placeholder=(showingSentText ? "" : replying and composer.attachments.length == 0 ? "Reply" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
                         aria-label=(replying ? (thread.group ? `Replying to ${composer.replyName}` : "Reply") : replyPlaceholder(sendNetwork)) testId="composer" flex=1 min-width=0 padding="13px 0"
                         border="none" background-color="transparent" line-height=1.25
                   // Send (or an edit's checkmark): the accent's liquid glass (a tinted glass view), 32
@@ -3062,7 +3057,7 @@ component Multiplexer
                   // beside the text in the row, the text's own height was measured at the row's whole width
                   // and cut its first line. A long press offers Send Later's times (send-later-members.contract)
                   // where the chat can have it; it is on a view around Send, as a native button takes no long press.
-                  if recording == "idle" and not voiceOffered and (not flightHoldsField or composer.text != "")
+                  if recording == "idle" and not voiceOffered and (not flightHoldsField or showingSentText or composer.text != "")
                     view position="absolute" right=8 bottom=8 contextmenu=holdSend contextPopover=(canHoldSend ? "send-later-menu" : "")
                       testId="send-hold"
                       animation=(viewport.prefersReducedMotion ? "none" : "sendIn 280ms 60ms cubic-bezier(.32,.72,0,1) both")
@@ -3072,7 +3067,7 @@ component Multiplexer
                       button appearance="none" press=post backgroundMaterial="glass" -exact-tint-color=appearance.tint
                         border-radius=16 -exact-press-opacity=1 width=32 height=32 retainFocus=true testId="send"
                         display="flex" align-items="center" justify-content="center"
-                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or holdingSentDraft or pending(sentMedia))))
+                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or pending(sentMedia))))
                         aria-label=(editing != "" ? "Save Edit" : "Send")
                         image (editing != "" ? "symbol:checkmark" : "symbol:send") font-size="min(-exact-body, 16px)" color=appearance.onTint
                 // the voice slot: the voice button, Stop while recording, the draft's Send; each liquid glass.

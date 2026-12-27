@@ -13,7 +13,6 @@ members Multiplexer
   state expandAtEnd = false
   state targetAt = 0
   state flightDraft = ""
-  state flightReply = ""
   state flightSerial = 0
   state flightAt = 0
   state squashAt = 0
@@ -38,7 +37,7 @@ members Multiplexer
   derive flightMessage = first(flightRows)
   derive flying = flightPhase > 0 and sameFlight
   derive expandingReply = flying and expandAtEnd
-  derive holdingSentDraft = not flightVoice and flying and flightPhase == 1 and composer.text == flightDraft and composer.replyTo == flightReply
+  derive showingSentText = flightPhase == 1 and not flightVoice and flying and editing == "" and composer.text == ""
   // keep the field wide while the message rises. show pending status only on slow sends.
   derive flightHoldsField = not flightVoice and flying and flightPhase < 4
   state slowSend = false
@@ -73,7 +72,6 @@ members Multiplexer
     expandAtEnd = replying and atEnd
     targetAt = 0
     flightDraft = composer.text
-    flightReply = composer.replyTo
     flightSerial = flightSerial + 1
     flightId = id
     flightVoice = voice

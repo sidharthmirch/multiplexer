@@ -280,3 +280,23 @@ test('a voice flight in another chat cannot take a refused text with it', () => 
   app.set({ openRoom: '!a' });
   expect(app.composer().text).toBe('First');
 });
+
+test('a stale native append during the scroll hold contributes only the new text', () => {
+  const app = sentText('Going');
+  app.set({ flying: true, flightPhase: 1, flightHold: true });
+  expect(app.composer().text).toBe('');
+  app.act('editDraft', 'Goingnext');
+  expect(app.composer().text).toBe('next');
+  app.act('editDraft', 'Goingnext time');
+  expect(app.composer().text).toBe('Goingnext time');
+});
+
+test('a refused text waits under an identical new draft', () => {
+  const app = sentText('Going');
+  app.set({ flying: true, flightPhase: 1 });
+  app.act('editDraft', 'Going');
+  app.fail('sent');
+  app.pass(10);
+  expect(app.composer().text).toBe('Going');
+  expect(app.disk()).toEqual([{ ...blank('!a'), text: 'Going' }]);
+});
