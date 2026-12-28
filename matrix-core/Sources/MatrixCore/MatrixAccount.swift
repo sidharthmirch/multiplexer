@@ -41,6 +41,8 @@ public final class MatrixAccount: @unchecked Sendable {
     private var isForeground = false
     private var bridgeHealthNetworks: Set<String> = []
     private var bridgeHealthPoller: Task<Void, Never>?
+    /// Whether the health poll is running, for the tests.
+    var hasBridgeHealthPoller: Bool { lock.withLock { bridgeHealthPoller != nil } }
     /// This account's messages that a bridge reported as delivered (Deliveries.swift).
     let deliveries: Deliveries
     let accountDataWatch = AccountDataWatch()
@@ -362,8 +364,7 @@ public final class MatrixAccount: @unchecked Sendable {
         let multipleNumbers = await fillNumbers(&rooms)
         await fillCustomNames(&rooms)
         lock.withLock {
-            bridgeHealthNetworks = Set(rooms.map(\.network)).subtracting([RoomNetwork.matrix])
-            updateBridgeHealthPoller()
+            watchBridgeHealth(Set(rooms.map(\.network)))
             if multipleNumbers { _ = refreshWhoami(.names) }
         }
         let reconcile = await fillChatStates(&rooms)
@@ -386,9 +387,15 @@ public final class MatrixAccount: @unchecked Sendable {
         }
     }
 
+    /// Polls the bridges behind these chats' networks. Called with the account lock held.
+    func watchBridgeHealth(_ networks: Set<String>) {
+        bridgeHealthNetworks = networks.subtracting([RoomNetwork.matrix])
+        updateBridgeHealthPoller()
+    }
+
     /// Called with the account lock held.
     private func updateBridgeHealthPoller() {
-        guard !signingOut, isForeground, !bridgeHealthNetworks.isEmpty else {
+        guard !signingOut, !loginEnded, isForeground, !bridgeHealthNetworks.isEmpty else {
             bridgeHealthPoller?.cancel()
             bridgeHealthPoller = nil
             whoamiPoller.cancelRefresh()
@@ -417,7 +424,9 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// Called with the account lock held.
     private func refreshWhoami(_ demand: WhoamiPoller.Demand) -> Task<Void, Never>? {
-        whoamiPoller.refresh(demand, chatNetworks: bridgeHealthNetworks, fetch: { [weak self] in
+        // an ended login's token is dead.
+        guard !loginEnded else { return nil }
+        return whoamiPoller.refresh(demand, chatNetworks: bridgeHealthNetworks, fetch: { [weak self] in
             guard let session = try? self?.savedSession() else { return nil }
             return await ConversationHTTP(saved: session).connections()
         }, done: { [weak self] in self?.notify(.rooms) })
@@ -854,6 +863,7 @@ public final class MatrixAccount: @unchecked Sendable {
     func stopSync() async {
         let sync = lock.withLock {
             loginEnded = true
+            updateBridgeHealthPoller()
             return self.sync
         }
         sync?.connection.cancel()

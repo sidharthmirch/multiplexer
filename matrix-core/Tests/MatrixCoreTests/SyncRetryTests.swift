@@ -243,6 +243,21 @@ final class SyncRetryTests: XCTestCase {
         try await resumed.signOut()
     }
 
+    // an ended login's token is dead: the bridges are not polled with it, now or on a later return to the front.
+    func testAnEndedLoginStopsTheBridgeHealthPoll() async throws {
+        let (account, _) = try made([])
+        account.setForeground(true)
+        account.watchBridgeHealth(["whatsapp"])
+        XCTAssertTrue(account.hasBridgeHealthPoller)
+        await account.stopSync()
+        XCTAssertFalse(account.hasBridgeHealthPoller, "still polling after the login ended")
+        account.setForeground(false)
+        account.setForeground(true)
+        account.watchBridgeHealth(["signal"])
+        XCTAssertFalse(account.hasBridgeHealthPoller, "the poll started again")
+        try await account.signOut()
+    }
+
     // the login ends while the sync service is still being built: it is never started.
     func testALoginThatEndsWhileTheSyncIsBuiltNeverStartsIt() async throws {
         let unbuilt = FakeSyncService(.ready)
