@@ -1,8 +1,6 @@
 import { expect, mock, test } from 'bun:test';
-import { contract, js } from './contract-harness.ts';
+import { attr, content, contract, draw, paths, view } from './contract-harness.ts';
 import { onDevice } from './native-stand-in.ts';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
@@ -12,9 +10,6 @@ mock.module('@exact/notifications', () => ({
 
 const app = await import('./app');
 const answer = onDevice(app.answer);
-
-const appSource = readFileSync(join(import.meta.dir, 'app.contract'), 'utf8');
-const detailsSource = readFileSync(join(import.meta.dir, 'details.contract'), 'utf8');
 
 const page = (thread: object, state = {}) => contract({
   thread, liveChat: true, roomVisit: 'v1/!room', openRoom: '!room', placeUnread: false, replying: false,
@@ -26,8 +21,23 @@ test('both live and detached pages can load history until the start', () => {
     expect(page({ atStart: false, atEnd, settling: false }).read('canLoadOlder')).toBe(true);
     expect(page({ atStart: true, atEnd, settling: false }).read('canLoadOlder')).toBe(false);
   }
-  expect(detailsSource).not.toContain('Older messages hidden');
-  expect(appSource).toContain('away or not thread.atEnd');
+});
+
+test('the line above the loaded messages counts no hidden ones, and a detached page offers the way to the end', () => {
+  const line = paths(view('details.contract', 'component OlderLine'), code => code === 'view')[0]!.at(-1)!;
+  const app = contract();
+  const texts = (atStart: boolean, failed: boolean) => draw(line, app.eval, { atStart, failed })
+    .filter(d => d.node.code.startsWith('text ')).map(d => app.eval(content(d.node)));
+  expect(texts(true, false)).toEqual(['Start of the chat']);
+  expect(texts(false, true)).toEqual(['Couldn’t load older messages.', 'Retry']);
+  // loading: the start line only holds the spinner's height, unseen.
+  expect(texts(false, false)).toEqual(['Start of the chat']);
+
+  const jump = view('app.contract', 'if (away or not thread.atEnd)');
+  expect(paths(jump, code => code.startsWith('JumpButton(')).map(p => attr(p.at(-1)!, 'press'))).toEqual(['jumpToEnd']);
+  const offered = (away: boolean, atEnd: boolean) => app.eval(jump.code.slice(3),
+    { away, thread: { atEnd, messages: [{}] }, replying: false, flying: false });
+  expect([offered(false, true), offered(true, true), offered(false, false)]).toEqual([false, true, true]);
 });
 
 function rows(count: number) {
@@ -86,7 +96,10 @@ test('newer rows load only in a chat anchored in history', () => {
   for (const blocked of [{ thread: { ...thread, atEnd: true } }, { thread: { ...thread, settling: true } },
     { olderFirst: 'm-0' }, { latestVisit: 'v1/!room' }, { placing: true }, { jumpEvent: '$ev', jumpRoom: '!room' },
   ]) expect(page(thread, blocked).read('canLoadNewer')).toBe(false);
-  expect(appSource).toContain('reachend=loadNewer');
+  // reaching the list's end is what asks.
+  const reached = page(thread);
+  reached.act(attr(view('app.contract', 'list id="transcript"'), 'reachend')!);
+  expect(reached.sends.map(s => s.source)).toEqual(['loadNewerMessages']);
   expect(page(thread).read('reading')).toBe(false);
   expect(page({ ...thread, atEnd: true }).read('reading')).toBe(true);
   expect(page({ ...thread, atEnd: true }, { replying: true }).read('reading')).toBe(false);
@@ -94,8 +107,10 @@ test('newer rows load only in a chat anchored in history', () => {
 });
 
 test('the transcript does not follow its end while it pages toward the newest', () => {
-  const expression = /scrollFollowEnd=\((.*?)\) scroll-behavior=/.exec(appSource)![1];
-  const follows = new Function('catchingUp', 'roomVisit', 'olderLanding', 'return ' + js(expression));
+  const expression = attr(view('app.contract', 'list id="transcript"'), 'scrollFollowEnd')!;
+  const app = contract();
+  const follows = (catchingUp: string, roomVisit: string, olderLanding: boolean) =>
+    app.eval(expression, { catchingUp, roomVisit, olderLanding });
   expect(follows('', 'v1/!room', false)).toBe(true);
   expect(follows('v1/!room', 'v1/!room', false)).toBe(false);
   expect(follows('v1/!other', 'v1/!room', false)).toBe(true);

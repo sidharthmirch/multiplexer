@@ -1,27 +1,7 @@
 import { expect, test } from 'bun:test';
 import { contract } from './contract-harness.ts';
 
-const source = (await Promise.all(['app', 'merge-members', 'new-conversation-members', 'details-members',
-  'search-members', 'bookmarks-members', 'send-later-members'].map(name =>
-  Bun.file(new URL(`./${name}.contract`, import.meta.url)).text()))).join('\n');
-
-function action(name: string) {
-  const body = source.match(new RegExp(`^  action ${name}\\b[^\\n]*\\n((?:    .*\\n)+)`, 'm'))?.[1];
-  if (!body) throw new Error(`Missing action ${name}`);
-  return body.replace(/^ +\/\/.*\n/gm, '').trim();
-}
-
-test('every room replacement prepares navigation before changing the route', () => {
-  for (const name of ['follow', 'openChat', 'didStartConversation', 'markUnreadOpen']) {
-    expect(action(name)).toMatch(/prepareNavigation\(\)[\s\S]*nav = /);
-  }
-  expect(action('back')).toContain('if top(nav).name == "room"\n      prepareNavigation()\n    else');
-  for (const name of ['openFoundMessage', 'openBookmark']) {
-    expect(action(name)).toMatch(/follow\(path\("room", room\)\)\s+jumpRoom = room\s+jumpEvent = event/);
-  }
-});
-
-function depart(text: string, attachments: string[], editing: string) {
+function leaving(text: string, attachments: string[], editing: string) {
   const composer = { room: 'A', text, attachments, replyTo: 'event-A' };
   const other = { room: 'B', text: 'second', attachments: ['b.jpg'], replyTo: 'event-B' };
   const state = {
@@ -33,6 +13,11 @@ function depart(text: string, attachments: string[], editing: string) {
     jumpRoom: 'a', jumpEvent: 'a', jumpedTo: 'a', jumpMissed: 'a', laterText: 'a', mediaVisit: 'a',
     peeking: true, aimed: 'A', menuOpen: true, keepEditNow: () => {}, // kept-edit.test.ts
   };
+  return { state, other };
+}
+
+function depart(text: string, attachments: string[], editing: string) {
+  const { state, other } = leaving(text, attachments, editing);
   const c = contract(state);
   c.act('switchMerged', 'A');
   expect(c.sends).toEqual([]);
@@ -43,6 +28,27 @@ function depart(text: string, attachments: string[], editing: string) {
   expect(state.composers.find(d => d.room === 'B')).toBe(other);
   return { ...state, draft: state.composers.find(d => d.room === 'A')! };
 }
+
+test.each(['follow', 'openChat', 'didStartConversation', 'markUnreadOpen', 'back', 'openFoundMessage', 'openBookmark'])(
+  'leaving a chat by %s keeps its draft and ends what was open over it', way => {
+    const { state } = leaving('first', ['a.jpg'], 'edit-A');
+    const app = contract(Object.assign(state, {
+      roomList: { rooms: [] }, waitingRows: [], session: { userId: '@me' }, openChatId: 'A', reading: false,
+      conversationStarted: { owner: '@me', visit: '2', room: 'B' }, conversationVisit: '2', rememberSearch: () => {},
+      nav: [{ id: 1, name: 'home', params: [] }, { id: 2, name: 'room', params: ['A'] }],
+    }));
+    const given: Record<string, unknown[]> = {
+      follow: [{ name: 'room', params: ['B'] }], openChat: ['B'], openFoundMessage: ['B', '$e'], openBookmark: ['B', '$e'],
+    };
+    app.act(way, ...given[way] ?? []);
+    expect(app.sends.filter(s => s.mutation === 'keptDraft').map(s => s.args)).toEqual([['A', 'first', 'event-A']]);
+    expect(state).toMatchObject({ unsaved: '', editing: '', held: '', panel: false });
+    const route = (app.read('nav') as { name: string; params: string[] }[]).at(-1)!;
+    if (way === 'back' || way === 'markUnreadOpen') expect(route.name).toBe('home');
+    else expect(route).toMatchObject({ name: 'room', params: ['B'] });
+    // a found or saved message is where the new chat goes, set after the old chat's state is dropped.
+    if (way === 'openFoundMessage' || way === 'openBookmark') expect([app.read('jumpRoom'), app.read('jumpEvent')]).toEqual(['B', '$e']);
+  });
 
 test('a tab switch flushes A before B can type, ends editing and keeps both drafts and the preview', () => {
   const state = depart('first', ['a.jpg'], 'edit-A');
@@ -62,7 +68,33 @@ test('only an empty focused reply is discarded on departure', () => {
 });
 
 test('late completions cannot use a cleared visit to scroll or clear the next draft', () => {
-  expect(action('mediaQueued')).toMatch(/if mediaVisit != "" and mediaVisit == roomVisit\s+toEnd\(\)/);
-  expect(action('laterDone')).toMatch(/laterText != "" and composer.text.trim\(\) == laterText\s+clearComposer\(\)/);
-  expect(action('afterJump')).toMatch(/if jumpRoom == openRoom and jumpEvent != ""\s+finishJump\(\)/);
+  const nav = [{ id: 1, name: 'home', params: [] }, { id: 2, name: 'room', params: ['A'] }];
+  const queued = (mediaVisit: string) => {
+    const app = contract({ nav, openRoom: 'A', mediaVisit, sentMedia: undefined, toEnd: () => app.calls.push(['toEnd']) });
+    app.act('mediaQueued');
+    return app.calls;
+  };
+  expect(queued('2/A')).toEqual([['toEnd']]);
+  expect(queued('')).toEqual([]);
+  expect(queued('1/A')).toEqual([]);
+
+  const later = (laterText: string, text: string) => {
+    let cleared = 0;
+    const app = contract({ nav, laterFor: '', laterText, composer: { text }, clearComposer: () => cleared++ });
+    app.act('laterDone', '');
+    return cleared;
+  };
+  expect(later('See you', ' See you ')).toBe(1);
+  // the visit's text was forgotten, or the field has moved on.
+  expect(later('', '')).toBe(0);
+  expect(later('See you', 'Another')).toBe(0);
+
+  const jumped = (jumpRoom: string, jumpEvent: string) => {
+    let finished = 0;
+    const app = contract({ openRoom: 'A', jumpRoom, jumpEvent, finishJump: () => finished++ });
+    app.act('afterJump');
+    return finished;
+  };
+  expect(jumped('A', '$e')).toBe(1);
+  expect([jumped('', ''), jumped('B', '$e'), jumped('A', '')]).toEqual([0, 0, 0]);
 });
