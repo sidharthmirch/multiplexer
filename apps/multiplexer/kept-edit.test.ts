@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-import { contract } from './contract-harness.ts';
+import { contract, memoryFs } from './contract-harness.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
@@ -20,16 +20,7 @@ const thread = (messages: Row[], more: object = {}) => ({ messages, refusedEdit:
 
 // the app's folder.
 function disk() {
-  const files = new Map<string, Uint8Array>();
-  const missing = () => Object.assign(new Error('missing'), { code: 'ENOENT' });
-  const fs = {
-    mkdir: async () => {},
-    readFile: async (p: string) => { if (!files.has(p)) throw missing(); return files.get(p); },
-    readdir: async (d: string) => [...files.keys()].filter(p => p.startsWith(`${d}/`)).map(p => p.slice(d.length + 1)),
-    copyFile: async (from: string, to: string) => { if (!files.has(from)) throw missing(); files.set(to, files.get(from)!); },
-    atomicWriteFile: async (p: string, bytes: Uint8Array) => { files.set(p, bytes); },
-    rm: async (p: string) => { files.delete(p); },
-  };
+  const { files, fs } = memoryFs<Uint8Array>();
   const ask = (source: string, ...args: unknown[]) => answer(source as never, args as never, {} as never, { fs } as never, { later: async () => ({}) } as never) as Promise<any>;
   return { files, ask };
 }

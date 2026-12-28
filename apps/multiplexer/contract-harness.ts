@@ -120,6 +120,21 @@ for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => 
   }
 }
 
+// The app's folder in memory, for app.ts's sources: `files` by path.
+export function memoryFs<T>() {
+  const files = new Map<string, T>();
+  const missing = () => Object.assign(new Error('missing'), { code: 'ENOENT' });
+  const fs = {
+    mkdir: async () => {},
+    readFile: async (p: string) => { if (!files.has(p)) throw missing(); return files.get(p)!; },
+    readdir: async (d: string) => [...files.keys()].filter(p => p.startsWith(`${d}/`)).map(p => p.slice(d.length + 1)),
+    copyFile: async (from: string, to: string) => { if (!files.has(from)) throw missing(); files.set(to, files.get(from)!); },
+    atomicWriteFile: async (p: string, bytes: T) => { files.set(p, bytes); },
+    rm: async (p: string) => { files.delete(p); },
+  };
+  return { files, fs };
+}
+
 // A view as its indented lines: enough to say where a control sits and what a state would draw.
 export type Node = { code: string; children: Node[] };
 // the node whose line starts with `head` (with its attributes' lines), and what is under it.

@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-import { contract } from './contract-harness.ts';
+import { contract, memoryFs } from './contract-harness.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
@@ -16,20 +16,18 @@ const [a, b] = [photo('1-1'), photo('1-2')];
 
 // the phone: the app's folder, and the SDK's store with each chat's draft.
 function phone() {
-  const files = new Map<string, unknown>(), drafts = new Map<string, string>();
+  const { files, fs: folder } = memoryFs<unknown>(), drafts = new Map<string, string>();
   let copies = 0, full = false;
-  const missing = () => Object.assign(new Error('missing'), { code: 'ENOENT' });
+  const room = () => { if (full) throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
   const fs = {
-    mkdir: async () => {},
-    readFile: async (p: string) => { if (!files.has(p)) throw missing(); return files.get(p); },
-    readdir: async (d: string) => [...files.keys()].filter(p => p.startsWith(`${d}/`)).map(p => p.slice(d.length + 1)),
+    ...folder,
+    // a missing file is told as missing, also on a full disk.
     copyFile: async (from: string, to: string) => {
-      if (!files.has(from)) throw missing();
-      if (full) throw Object.assign(new Error('full'), { code: 'ENOSPC' });
-      copies++; files.set(to, files.get(from));
+      if (files.has(from)) room();
+      await folder.copyFile(from, to);
+      copies++;
     },
-    atomicWriteFile: async (p: string, bytes: unknown) => { if (full) throw Object.assign(new Error('full'), { code: 'ENOSPC' }); files.set(p, bytes); },
-    rm: async (p: string) => { files.delete(p); },
+    atomicWriteFile: async (p: string, bytes: unknown) => { room(); await folder.atomicWriteFile(p, bytes); },
   };
   const replies = new Map<string, string>();
   const native = { available: true, later: async ({ op, roomId, text, replyTo }: { replyTo: string; op: string; roomId: string; text: string }) => {
