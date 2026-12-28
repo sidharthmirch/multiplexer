@@ -323,6 +323,9 @@ public final class MatrixAccount: @unchecked Sendable {
         items.deliveries = deliveries
         items.serviceMembers = Set((try? await target.roomInfo())?.serviceMembers ?? [])
         items.since = await chatMarks().cleared[roomId] ?? 0
+        items.onRefused = { [weak timeline] item, change in
+            Task { _ = try? await timeline?.abortSend(itemId: item, target: change) }
+        }
         let handle = await timeline.addListener(listener: items)
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
         // a bridge's delivery reports come as room events of their own, while the chat is open.
@@ -857,7 +860,10 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var deliveries: Deliveries?
     /// The room's bridge service members, which never count as readers; set once, as the chat opens.
     var serviceMembers: Set<String> = []
+    /// Withdraws a change the server refused for good (`refusedChanges`); set once, as the chat opens.
+    var onRefused: (@Sendable (EventOrTransactionId, SendTarget) -> Void)?
     private let lock = NSLock()
+    private var refused: [(EventOrTransactionId, SendTarget)] = []
     private var items: [TimelineItem] = []
     /// The time of the chat's newest message when it was deleted (`ChatMarks.cleared`): messages
     /// up to it do not show. 0 for none.
@@ -908,12 +914,14 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     func onUpdate(diff: [TimelineDiff]) {
-        let changed = lock.withLock {
+        let (changed, refused) = lock.withLock {
             for d in diff { apply(d) }
             lastUpdate = ContinuousClock.now
-            return self.changed
+            defer { self.refused = [] }
+            return (self.changed, self.refused)
         }
         changed?()
+        for (item, change) in refused { onRefused?(item, change) }
     }
 
     private func apply(_ d: TimelineDiff) {
@@ -1048,6 +1056,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
 
     private func remember(_ item: TimelineItem) {
         guard let event = item.asEvent() else { return }
+        refused += event.refusedChanges.map { (event.eventOrTransactionId, $0) }
         let id = item.uniqueId().id
         if case .eventId(let eventId) = event.eventOrTransactionId {
             eventIds[id] = eventId
@@ -1086,6 +1095,19 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             }
             return nil
         }
+    }
+}
+
+extension EventTimelineItem {
+    /// The edit, deletion and reactions of this message that the server refused for good. Each stays in the
+    /// chat's send queue and holds every later message until withdrawn.
+    var refusedChanges: [SendTarget] {
+        func refused(_ state: EventSendState?) -> Bool {
+            if case .sendingFailed(_, isRecoverable: false)? = state { return true }
+            return false
+        }
+        return (refused(editSendState) ? [.edit] : []) + (refused(redactionSendState) ? [.redaction] : [])
+            + reactions.filter { $0.senders.contains { refused($0.sendState) } }.map { .reaction(key: $0.key) }
     }
 }
 
