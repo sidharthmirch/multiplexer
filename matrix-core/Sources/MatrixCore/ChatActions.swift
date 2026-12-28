@@ -279,7 +279,7 @@ extension MatrixAccount {
 
     /// Changes the marks one at a time from the server's, dropping those of chats that came back.
     /// A failed save retries from fresh marks until `patience`; a late landing is repaired (`watchLateSaves`).
-    private func changeMarks(patience: TimeInterval = ChatStates.savePatience,
+    func changeMarks(patience: TimeInterval = ChatStates.savePatience,
                              _ change: @escaping @Sendable (inout ChatMarks) -> Void) async throws {
         try await chats.serially(\.savingMarks) {
             let deadline = Date().addingTimeInterval(self.chats.gaveUpJustNow ? 0 : patience)
