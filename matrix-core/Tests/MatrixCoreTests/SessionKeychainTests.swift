@@ -1,8 +1,9 @@
 @testable import MatrixCore
+import Security
 import XCTest
 
-/// Changes of the kept session from two threads at once (`SessionKeychain.update`). The test process
-/// has no Keychain entitlement, so the item is kept in memory.
+/// Changes of the kept session (`SessionKeychain.update`). The Simulator's test process has no Keychain
+/// entitlement, so the two-thread tests keep the item in memory; the Mac's uses the real Keychain.
 final class SessionKeychainTests: XCTestCase {
     private final class Item: @unchecked Sendable {
         private let lock = NSLock()
@@ -13,7 +14,7 @@ final class SessionKeychainTests: XCTestCase {
         func read() -> StoredSession? { lock.withLock { stored } }
         func write(_ value: StoredSession) { lock.withLock { stored = value } }
         func update(_ change: (inout StoredSession) -> Bool) throws -> Bool {
-            try SessionKeychain.update(read: read, write: write, change)
+            try SessionKeychain.update(read: read, write: { write($0); return true }, change)
         }
     }
 
@@ -50,4 +51,34 @@ final class SessionKeychainTests: XCTestCase {
         })
         XCTAssertEqual(item.read(), before)
     }
+
+    #if os(macOS)
+    /// Another process (the app, under its notification extension) signs out: before an update, or
+    /// between its read and its write. Neither may bring the item back.
+    func testAnUpdateAfterADeleteDoesNotRecreateTheItem() throws {
+        let service = "mux.test.session.\(UUID().uuidString)"
+        let keychain = SessionKeychain(service: service)
+        defer { try? keychain.delete() }
+        let stored = StoredSession(
+            session: SavedSession(userId: "@test:example.invalid", deviceId: "test-device", homeserverUrl: "https://example.invalid",
+                                  accessToken: "access", refreshToken: nil, oauthData: nil, nativeSlidingSync: true),
+            store: "store")
+        try keychain.write(stored)
+        XCTAssertTrue(try keychain.update { $0.pushkey = "key"; return true })
+        XCTAssertEqual(try keychain.read()?.pushkey, "key")
+
+        try keychain.delete()
+        XCTAssertFalse(try keychain.update { _ in true })
+        XCTAssertNil(try keychain.read())
+
+        try keychain.write(stored)
+        XCTAssertFalse(try keychain.update { _ in
+            // not `keychain.delete()`, which waits for this update: another process holds no lock of ours.
+            XCTAssertEqual(SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary),
+                           errSecSuccess)
+            return true
+        })
+        XCTAssertNil(try keychain.read(), "the update brought a signed-out session back")
+    }
+    #endif
 }
