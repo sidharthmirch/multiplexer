@@ -171,6 +171,39 @@ final class PreviewKindTests: XCTestCase {
         XCTAssertEqual(row.lastTimestamp, 12)
     }
 
+    // the edit's time was listed and its lookup never answered: the open chat knows when it was sent.
+    func testALiveDeletionCorrectsARawEditTime() {
+        let latest = LatestMessages(file: nil)
+        var edited = room()
+        edited.fillLast(timestamp: 14, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(image))
+        latest.fill(&edited)
+        var before = room()
+        before.fillLast(timestamp: 5, sender: "@b:s", isOwn: false, profile: ready("Bo", "mxc://s/bo"), content: message(video))
+        var row = before
+        latest.fill(&row)
+        XCTAssertEqual(row.lastTimestamp, 14)
+        // a deleted message older than the sdk's latest event is not the one the row names.
+        var older = deleted(sender: "@a:s", name: "Ann")
+        older.timestamp = 3
+        XCTAssertFalse(row.fillDeleted(older, after: 5))
+        XCTAssertTrue(row.fillDeleted(deleted(sender: "@a:s", name: "Ann"), after: 5))
+        XCTAssertEqual(row.lastTimestamp, 12)
+        latest.correct("r", time: 12)
+        // and the list keeps it once the chat is closed.
+        var closed = before
+        latest.fill(&closed)
+        XCTAssertEqual(closed.lastMessage, "Message deleted")
+        XCTAssertEqual(closed.lastTimestamp, 12)
+    }
+
+    // a room whose only message was deleted has no latest event at all.
+    func testADeletionInAnOtherwiseEmptyRoomShowsItsTime() {
+        var row = room()
+        XCTAssertTrue(row.fillDeleted(deleted(sender: "@a:s", name: "Ann"), after: 0))
+        XCTAssertEqual(row.lastMessage, "Message deleted")
+        XCTAssertEqual(row.lastTimestamp, 12)
+    }
+
     // an edit moves the sdk's raw time: the time resolved for it is the message's.
     func testADeletedEditedMessageShowsWhenItWasSent() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("newest-\(UUID().uuidString).json")

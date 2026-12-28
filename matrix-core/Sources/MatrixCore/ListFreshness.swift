@@ -47,6 +47,15 @@ final class LatestMessages: @unchecked Sendable {
         }
     }
 
+    /// The open chat knows when a deleted message was sent: the time listed for it may be an edit's.
+    func correct(_ roomId: String, time: UInt64) {
+        lock.withLock {
+            guard let known = shown[roomId], known.timestamp > time else { return }
+            shown[roomId]?.timestamp = time
+            changed = true
+        }
+    }
+
     /// Writes them, if one changed since the last write.
     func save() {
         let data: Data? = lock.withLock {

@@ -286,8 +286,11 @@ public final class MatrixAccount: @unchecked Sendable {
             }
             summary.name = RoomName.display(room.displayName(), roomId: summary.id, oneToOne: summary.isOneToOne,
                                             counterpart: summary.counterpart, canonicalAlias: info?.canonicalAlias)
+            // the sdk's latest event on the server, before a deletion or a lookup changes the row's time.
+            var latestRaw = UInt64.max
             switch await room.latestEvent() {
             case .remote(let timestamp, let sender, let isOwn, let profile, let content):
+                latestRaw = timestamp
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: isOwn, profile: profile, content: content)
                 // the latest event may have no profile even though the room member has a name.
                 if !isOwn, summary.channelSenders.contains(sender) {
@@ -335,7 +338,7 @@ public final class MatrixAccount: @unchecked Sendable {
                 break
             }
             if let live = readyTimeline(summary.id), let newest = live.items.newestForPreview() {
-                summary.fillDeleted(newest)
+                if summary.fillDeleted(newest, after: latestRaw) { latest.correct(summary.id, time: newest.timestamp) }
                 // a delivery is known only for a chat that is open, whose newest message is at hand.
                 if summary.lastStatus == "sent", newest.isDelivered,
                    newest.timestamp == summary.lastTimestamp { summary.lastStatus = "delivered" }

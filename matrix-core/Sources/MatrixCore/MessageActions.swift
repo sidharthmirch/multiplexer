@@ -231,11 +231,16 @@ extension MatrixAccount {
 extension RoomSummary {
     /// A deleted message newer than the sdk's latest event, which leaves deleted messages out: the
     /// preview says so, as the chat does. Only an open chat's timeline knows it. The row keeps the
-    /// deleted message's time, so the deletion alone does not move the chat.
-    mutating func fillDeleted(_ newest: Message) {
-        guard newest.isDeleted, newest.timestamp >= lastTimestamp else { return }
+    /// deleted message's time, so the deletion alone does not move the chat. A row the list already calls
+    /// deleted may have an edit's time: the open chat's deleted message, newer than the sdk's latest event
+    /// (`raw`), has the time it was sent. True when the row took it.
+    @discardableResult
+    mutating func fillDeleted(_ newest: Message, after raw: UInt64 = .max) -> Bool {
+        guard newest.isDeleted,
+              newest.timestamp >= lastTimestamp || (lastMessage == "Message deleted" && newest.timestamp > raw) else { return false }
         showDeleted(senderName: !newest.isOwn && channelSenders.contains(newest.sender) ? "" : newest.senderName, isOwn: newest.isOwn)
         lastTimestamp = newest.timestamp
+        return true
     }
 }
 
