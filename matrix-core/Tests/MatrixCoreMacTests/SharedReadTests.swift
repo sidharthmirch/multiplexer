@@ -1,0 +1,1 @@
+../MatrixCoreTests/SharedReadTests.swift
