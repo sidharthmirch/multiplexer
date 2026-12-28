@@ -768,7 +768,9 @@ const sources: Sources = {
       // its "New" line is the live answer's to say; its start is the copy's (it shows the same first
       // message), so a chat that shows all of itself opens on "Start of the chat", not a spinner.
       const thread = threadOf({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true);
-      // its links' kept previews, read at once, so the copy shows its cards too.
+      // its links' kept previews, read at once, so the copy shows its cards too (the long-press
+      // preview draws none).
+      if (screen === 'peek') return thread;
       const unknown = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== '' && !cards.has(u)))];
       if (unknown.length === 0) return thread;
       const kept = native.call({ op: 'keptLinkPreviews', known: unknown }) as { items: Card[] };
@@ -802,6 +804,8 @@ const sources: Sources = {
     const thread = threadOf(shown, roomId, isDirect, roomName, utcOffset, network, false, opening);
     // the chat's links' kept previews join their messages (cards); the module says when a fetch
     // adds one (topic links). Fetching is links-members.contract's, for the rows on screen.
+    // The long-press preview draws no cards, and a screen that closed meanwhile needs none.
+    if (screen === 'peek' || showingLive.get(screen) !== roomId) return thread;
     const links = [...new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''))];
     if (links.length === 0) return thread;
     native.watch('links');
