@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { contract as harness } from './contract-harness.ts';
 import { onDevice } from './native-stand-in.ts';
 import { readFileSync } from 'node:fs';
 
@@ -67,14 +68,13 @@ test('only another person in a group shows a sender picture, 16 points round', (
   expect(guard).toContain('not r.lastIsOwn');
   expect(guard).not.toContain('lastSenderAvatar');
   expect(line).toContain('Face(picture=r.lastSenderAvatar, initials=r.lastSender.slice(0, 1).toUpperCase(), size=16)');
-  // the sender's name stays in the text.
-  expect(contract).toContain('`${r.lastSender.replaceAll(":", ":\\u200B")');
 });
 
 test('the kind icon is a symbol the app already declares, hidden from readers and tinted', () => {
-  const body = contract.match(/^fn previewSymbol\(.*$/m)![0];
-  const symbols = [...body.matchAll(/symbol:(icon\.[a-z-]+)/g)].map(m => m[1]);
-  expect(symbols.sort()).toEqual(['icon.folder', 'icon.photos', 'icon.video', 'icon.waveform']);
+  const icon = harness().read('previewSymbol') as (kind: string) => string;
+  const symbols = ['icon.photos', 'icon.photos', 'icon.video', 'icon.waveform', 'icon.waveform', 'icon.folder'];
+  expect(['photo', 'sticker', 'video', 'voice', 'audio', 'file'].map(icon)).toEqual(symbols.map(s => 'symbol:' + s));
+  expect(icon('')).toBe('');
   for (const name of symbols) expect(tamber).toMatch(new RegExp(`^ *${name.replace('.', '\\.')} = icon\\(`, 'm'));
   const image = line.match(/image previewSymbol\(r\.lastKind\) .*\n.*/)![0];
   expect(image).toContain('aria-hidden=true');

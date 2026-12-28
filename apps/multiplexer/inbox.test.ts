@@ -598,8 +598,7 @@ test('notification choices use the mute field for every scope', async () => {
   const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };
   const sheet = await Bun.file(new URL('./sheet.contract', import.meta.url)).text();
   const info = await Bun.file(new URL('./info.contract', import.meta.url)).text();
-  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
-  expect(app).toContain('setScope(kind, id, field, value)');
+  const menu = contract();
   const scopeChoices = sheet.split('component ScopeChoices')[1];
   expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)');
   expect(scopeChoices).toContain('role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)');
@@ -615,6 +614,8 @@ test('notification choices use the mute field for every scope', async () => {
     if (kind !== 'number') expect(sheet).toContain('ScopeChoices(kind="' + kind + '"');
     for (const value of ['inherit', 'muted', 'unmuted']) {
       expect(sheet).toContain('"' + value + '"');
+      menu.act('changeScope', kind, 'id', 'mute', value);
+      expect(menu.sends.pop()).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: [kind, 'id', 'mute', value] });
       await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);
       expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
     }
@@ -622,9 +623,8 @@ test('notification choices use the mute field for every scope', async () => {
 });
 
 test('channel posts omit the byline without hiding group members or changing sender identity', async () => {
-  const contract = await Bun.file(import.meta.dir + '/app.contract').text();
-  const expression = contract.match(/^fn preview\(r: Room\): string = (.+)$/m)![1];
-  const preview = new Function('r', 'return ' + expression.replaceAll(' or ', ' || '));
+  const preview = contract().read('preview') as (room: object) => string;
+  expect(preview({ lastSender: 'A:B', lastMessage: 'Post' })).toBe('A:\u200BB: Post');
   expect(preview({ lastSender: '', name: 'News', lastMessage: 'Post' })).toBe('Post');
   expect(preview({ lastSender: 'Sam', name: 'News', lastMessage: 'Post' })).toBe('Sam: Post');
 
@@ -645,9 +645,13 @@ test('group mute reset requires confirmation and foreground retry skips hidden o
   const bridge = await Bun.file(import.meta.dir + '/modules/apple/Matrix.swift').text();
   expect(settings).toContain('press=askResetGroupMutes destructive=true');
   expect(settings).toContain('text "Reset Group Mutes"');
-  expect(app).toContain('showModal("reset-group-mutes")');
+  const menu = contract();
+  menu.act('askResetGroupMutes');
+  expect(menu.calls).toContainEqual(['showModal', 'reset-group-mutes']);
+  expect(menu.sends).toEqual([]);
   expect(app).toContain('press=confirmResetGroupMutes destructive=true commandfor="reset-group-mutes"');
-  expect(app).toContain('send mutesReset = resetGroupMutes()');
+  menu.act('confirmResetGroupMutes');
+  expect(menu.sends).toEqual([{ mutation: 'mutesReset', source: 'resetGroupMutes', args: [] }]);
   expect(bridge.split('case "resetGroupMutes":')[1].split('case "scope":')[0])
     .toMatch(/guard try sendsReadReceipts\(account\)[\s\S]*try await account.clearGroupMutes\(\)/);
   const calls: unknown[] = [];
