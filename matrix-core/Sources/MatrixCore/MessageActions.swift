@@ -14,8 +14,10 @@ extension MatrixAccount {
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
         }
-        try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
-                                     newContent: .roomMessage(content: messageEventContentFromMarkdown(md: text)))
+        try await changing(event.eventOrTransactionId, in: roomId, timeout: timeout) {
+            try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
+                                         newContent: .roomMessage(content: messageEventContentFromMarkdown(md: text)))
+        }
     }
 
     /// Deletes a message for everyone in the chat (a redaction): it then shows as deleted
@@ -24,7 +26,27 @@ extension MatrixAccount {
     public func delete(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { return }
-        try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        try await changing(itemId, in: roomId, timeout: timeout) {
+            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        }
+    }
+
+    /// Changes a message, then starts the chat's queue. A message still waiting is changed while the
+    /// queue is held, so it cannot go as it was; a refused change leaves the queue stopped. A sent one
+    /// is not in the queue: what waits there goes, whether the server takes the change or not.
+    private func changing(_ itemId: EventOrTransactionId, in roomId: String, timeout: TimeInterval,
+                          _ change: () async throws -> Void) async throws {
+        if case .transactionId = itemId {
+            try await holdingSendQueue(roomId, change)
+        } else {
+            do {
+                try await change()
+            } catch {
+                await resumeSendQueue(roomId, timeout: timeout)
+                throw error
+            }
+        }
+        await resumeSendQueue(roomId, timeout: timeout)
     }
 
     /// Sends a copy of a message to another chat, through that chat's send queue: its text, or its
@@ -37,7 +59,7 @@ extension MatrixAccount {
             throw MatrixCoreError.notForwardable(messageId)
         }
         let content = try contentWithoutRelationFromMessage(message: message)
-        let target = try await liveTimeline(targetRoomId, limit: 20, timeout: timeout)
+        let target = try await sendingTimeline(targetRoomId, timeout: timeout)
         _ = try await target.timeline.send(msg: content)
     }
 

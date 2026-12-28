@@ -52,8 +52,10 @@ public final class MatrixAccount: @unchecked Sendable {
     private var timelines: [String: Task<LiveTimeline, Error>] = [:]
     /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
     private var readyTimelines: [String: LiveTimeline] = [:]
+    /// One gate for each chat around starting its send queue (`holdingSendQueue`).
+    private var sendQueueGates: [String: SendGate] = [:]
 
-    private init(client: Client, storeDirectory: URL) {
+    init(client: Client, storeDirectory: URL) {
         self.client = client
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
@@ -300,6 +302,11 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The chats whose timeline is open (or opening).
     func openRoomIds() -> [String] { lock.withLock { Array(timelines.keys) } }
 
+    /// Puts an already open timeline in place, so that a test needs no server to open a chat.
+    func setTimelineForTesting(_ timeline: LiveTimeline, roomId: String) {
+        lock.withLock { timelines[roomId] = Task { timeline } }
+    }
+
     /// The chat's live timeline, opened the first time with its last `limit` messages.
     func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
         let opening: Task<LiveTimeline, Error> = lock.withLock {
@@ -314,6 +321,43 @@ public final class MatrixAccount: @unchecked Sendable {
             lock.withLock { timelines[roomId] = nil }
             throw error
         }
+    }
+
+    /// The chat's live timeline to send in. A send that failed for now (no network, a busy server) stops
+    /// the room's send queue, and nothing more goes until it starts again.
+    func sendingTimeline(_ roomId: String, timeout: TimeInterval) async throws -> LiveTimeline {
+        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        try await holdingSendQueue(roomId) { try await startSendQueue(roomId, timeout: timeout) }
+        return live
+    }
+
+    /// Starts the queue after a change that already held, so a failed lookup here is not that change's failure:
+    /// the next send starts it.
+    func resumeSendQueue(_ roomId: String, timeout: TimeInterval) async {
+        try? await holdingSendQueue(roomId) { try await startSendQueue(roomId, timeout: timeout) }
+    }
+
+    /// Runs `work` while nothing else starts the chat's send queue: a change to a waiting message holds
+    /// it, so that a send meanwhile does not send the message as it was. Not reentrant.
+    func holdingSendQueue(_ roomId: String, _ work: () async throws -> Void) async throws {
+        let gate = lock.withLock {
+            let gate = sendQueueGates[roomId] ?? SendGate()
+            sendQueueGates[roomId] = gate
+            return gate
+        }
+        await gate.acquire()
+        do {
+            try await work()
+        } catch {
+            await gate.release()
+            throw error
+        }
+        await gate.release()
+    }
+
+    /// Starts the chat's send queue. Called while holding it (`holdingSendQueue`).
+    private func startSendQueue(_ roomId: String, timeout: TimeInterval) async throws {
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
     }
 
     private func openTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
@@ -377,7 +421,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// returns its local echo id, or nil if the timeline has not reported it within a second.
     @discardableResult
     public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "", timeout: TimeInterval = 30) async throws -> String? {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         let id = try await live.items.enqueue(.text, presentationId: presentationId) {
             let content = messageEventContentFromMarkdown(md: text)
             if let eventId = live.items.replyEventId(replyTo) {
@@ -393,7 +437,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Adds this account's reaction `key` (an emoji) to a message, or takes it back when it
     /// is there. An added one counts among the frequent emojis (`frequentEmojis`).
     public func toggleReaction(roomId: String, messageId: String, key: String, timeout: TimeInterval = 30) async throws {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         guard let event = live.items.event(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
         // the sdk adds or takes back from its own state at the call, and says which (true: added).
         if try await live.timeline.toggleReaction(itemId: event.eventOrTransactionId, key: key) {
@@ -416,11 +460,14 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// Sends a failed message again. A failure the sdk can recover from (no network) stops
     /// the room's send queue, so it starts the queue again; a message the server refused
-    /// waits until it is retried.
+    /// waits until it is retried. A sent message is left alone, and so is the queue; a message
+    /// the chat does not hold throws `noMessage`.
     public func retry(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
-        if let itemId = live.items.eventOrTransactionId(of: messageId) {
+        try await holdingSendQueue(roomId) {
+            guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
+            guard case .transactionId = itemId else { return }
+            try await startSendQueue(roomId, timeout: timeout)
             _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
         }
     }
@@ -491,11 +538,17 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     /// Removes a message that the server does not have (it failed, or still waits in the
-    /// queue). A sent message is left alone.
+    /// queue). A sent message is left alone. A message the chat does not hold throws `noMessage`:
+    /// it may still wait in the queue, so a silent success would let it be sent.
     public func discard(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        guard let itemId = live.items.eventOrTransactionId(of: messageId), case .transactionId = itemId else { return }
-        try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        try await holdingSendQueue(roomId) {
+            guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
+            guard case .transactionId = itemId else { return }
+            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+            // the failed send stopped the queue: what waits behind it goes now.
+            try? await startSendQueue(roomId, timeout: timeout)
+        }
     }
 
     /// Creates a private room and returns its id.
