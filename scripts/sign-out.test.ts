@@ -37,7 +37,8 @@ final class SessionKeychain {
 final class UNUserNotificationCenter {
     static let shared = UNUserNotificationCenter()
     static func current() -> UNUserNotificationCenter { shared }
-    var delivered = ["Maya: a private line"], badge = 3
+    var delivered = ["Maya: a private line"], badge = 3, pending = ["reminder: Maya"]
+    func removeAllPendingNotificationRequests() { pending = [] }
     func removeAllDeliveredNotifications() { delivered = [] }
     func setBadgeCount(_ count: Int) { badge = count }
 }
@@ -66,6 +67,7 @@ final class Downloads { var resets = 0; func reset() { resets += 1 } }
         keychain.value = StoredSession(name: "first")
         UNUserNotificationCenter.shared.delivered = ["Maya: a private line"]
         UNUserNotificationCenter.shared.badge = 3
+        UNUserNotificationCenter.shared.pending = ["reminder: Maya"]
     }
     func stored() throws -> (session: StoredSession, directory: URL)? { available ? keychain.value.map { ($0, directory) } : nil }
     func signedIn() async throws -> MatrixAccount { MatrixAccount(online) }
@@ -90,13 +92,14 @@ ${member('Matrix.swift', '    @MainActor private func signOut()').replace('priva
             precondition(matrix.downloads.resets == 1, "a signed-out account's media went on downloading")
             precondition(center.delivered.isEmpty, "a signed-out account's notifications stayed")
             precondition(center.badge == 0, "a signed-out account's unread count stayed on the icon")
+            precondition(center.pending.isEmpty, "a signed-out account's waiting notifications stayed")
             for folder in [matrix.directory, matrix.media, matrix.files] { precondition(!FileManager.default.fileExists(atPath: folder.path)) }
             precondition(matrix.keychain.value == nil && matrix.pending.value == (online ? nil : StoredSession(name: "first")))
         }
         let refused = try Matrix(online: true, root: root)
         refused.available = false
         do { try await refused.signOut(); fatalError("signed out without the store") } catch is ExactNativeRefusal {}
-        precondition(center.badge == 3 && !center.delivered.isEmpty, "a refused sign-out cleared the account's notifications")
+        precondition(center.badge == 3 && !center.delivered.isEmpty && !center.pending.isEmpty, "a refused sign-out cleared the account's notifications")
     }
 }
 `.replaceAll('#if os(iOS)', '#if true'));
