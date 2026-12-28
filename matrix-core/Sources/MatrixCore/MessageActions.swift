@@ -8,9 +8,18 @@ import MatrixRustSDK
 extension MatrixAccount {
     /// Read a kept edit without paging or repositioning the open chat. A focused timeline
     /// applies the SDK's decryption, edits and redactions just like the live one.
-    public func editTarget(roomId: String, eventId: String, timeout: TimeInterval = 15) async throws -> ChatOpening {
-        // A local send may have been kept before it acquired an event id.
-        if eventId.isEmpty { return ChatOpening(messages: [], firstUnread: nil, atStart: false, settling: false) }
+    public func editTarget(roomId: String, eventId: String, transaction: String = "", timeout: TimeInterval = 15) async throws -> ChatOpening {
+        // A local send may have been kept before it acquired an event id: its transaction names it among all the
+        // live chat's rows, the shown ones or not. An open chat has its send queue's echoes, so none there is
+        // gone; a chat that cannot open yet throws, and is looked in again.
+        if eventId.isEmpty {
+            var found: [Message] = []
+            if !transaction.isEmpty {
+                let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+                found = Array(live.items.messages().filter { $0.transactionId == transaction || $0.presentationId == transaction }.prefix(1))
+            }
+            return ChatOpening(messages: found, firstUnread: nil, atStart: false, settling: false, limits: roomKinds.limits(roomId))
+        }
         let message: Message?
         if let loaded = readyTimeline(roomId)?.items.rows().all.first(where: { $0.eventId == eventId }) {
             message = loaded.message

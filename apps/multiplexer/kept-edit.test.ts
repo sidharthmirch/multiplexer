@@ -136,6 +136,7 @@ test('a message deleted meanwhile gives the text back to the field and says so',
       expect(composerText(next)).toBe(draft || 'Changed');
       if (draft) { next.act('editDraft', ''); next.pass(2000); expect(composerText(next)).toBe('Changed'); }
       await next.save();
+      await confirm(next);
       expect(await next.store.ask('loadUnsent', me)).toMatchObject({ edits: [], items: [] });
     }
   }
@@ -165,7 +166,7 @@ test('an older message is loaded first; one that cannot be found gives the text 
     app.pass(700);
     await app.save();
     const next = await launch(app.store, { messages: [row(9, 'Newest')] });
-    expect(next.sends.filter(s => s.source === 'findMessage').map(s => s.args)).toEqual([['!a', '$1', 'matrix']]);
+    expect(next.sends.filter(s => s.source === 'findMessage').map(s => s.args)).toEqual([['!a', '$1', 'matrix', '']]);
     expect(next.field()[0]).toBe('');
     next.answer('editFound', { room: '!a', messages: id ? [row(1, 'Original')] : [] });
     next.pass(2000);
@@ -572,6 +573,7 @@ test('an unsent message that is gone after a restart is told truthfully, and not
       next.act('editDraft', '');
       next.pass(2000);
     } else expect([composerText(next), told.includes('comes back'), told.includes('is in the message field')]).toEqual(['alpha DRAFTA', false, true]);
+    await confirm(next);
     expect([composerText(next), edited(next), next.sends.filter(s => s.mutation === 'sent'), keptTexts(next)]).toEqual(['alpha DRAFTA', [], [], []]);
   }
 });
@@ -581,4 +583,105 @@ test('an unsent message\'s edit kept before transactions were kept still loads',
   store.files.set('app:/data/unsent/list.json', new TextEncoder().encode(JSON.stringify({ owner: me, items: [], edits: [{ room: '!a', message: '$1', local: 'row1', old: 'Original', text: 'Changed' }] })));
   expect((await store.ask('loadUnsent', me)).edits[0].transaction).toBe('');
   expect((await launch(store)).field()).toEqual(['$1', 'Original', 'Changed']);
+});
+
+// the native lookup, as MatrixCore answers it: by event, else by transaction among all the live chat's rows.
+async function looked(app: App, live: Row[]) {
+  const request = app.sends.filter(s => s.mutation === 'editFound').at(-1)!;
+  const native = { later: async ({ eventId, transaction }: { eventId: string; transaction?: string }) => thread(live
+    .filter(m => eventId ? m.event === eventId : !!transaction && (m as { transaction?: string }).transaction === transaction)
+    .map(m => ({ ...m, body: m.editText, senderName: 'Me', isOwn: true, time: 1, readers: [], file: {}, audio: {}, video: {}, reply: {}, reactions: [] }))) };
+  app.answer('editFound', await answer(request.source as never, request.args as never, {} as never, {} as never, native as never));
+  app.pass(2000);
+}
+const lookups = (app: App) => app.sends.filter(s => s.mutation === 'editFound').length;
+const confirm = async (app: App) => { app.answer('handedDraft', { ok: true }); app.pass(20); await app.save(); };
+
+test('the oldest of more than twenty queued messages gets its edit back, and two missing edits are each told in the same visit', async () => {
+  const queued = Array.from({ length: 25 }, (_, i) => relaunched(100 + i, `queued ${i}`, `txn-${i}`));
+  const app = await launch(undefined, { messages: [unsent(1, 'queued 0', 'send-1-1', 'txn-0')] });
+  app.type('send-1-1', 'oldest, changed');
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store, { messages: queued.slice(-20) });
+  await looked(next, queued);
+  expect([next.field(), next.alerts()]).toEqual([['txn-0', 'queued 0', 'oldest, changed'], []]);
+  next.act('post');
+  expect(edited(next)).toEqual([['!a', 'txn-0', 'oldest, changed']]);
+
+  const store = disk();
+  store.files.set('app:/data/unsent/list.json', new TextEncoder().encode(JSON.stringify({ owner: me, items: [], edits: [
+    { room: '!a', message: '', local: 'send-1-1', transaction: 'gone-1', old: 'one', text: 'first lost' },
+    { room: '!a', message: '', local: 'send-1-2', transaction: 'gone-2', old: 'two', text: 'second lost' },
+  ] })));
+  const gone = await launch(store, { messages: queued.slice(-20) });
+  await looked(gone, queued);
+  expect(lookups(gone)).toBe(2);
+  await looked(gone, queued);
+  expect(gone.alerts()).toEqual(['edit-overtaken', 'edit-overtaken']);
+  expect([composerText(gone), edited(gone), lookups(gone)]).toEqual(['first lost', [], 2]);
+  // the second waits for the field.
+  await confirm(gone);
+  gone.act('editDraft', '');
+  gone.pass(2000);
+  expect(composerText(gone)).toBe('second lost');
+  await confirm(gone);
+  expect((await store.ask('loadUnsent', me)).edits).toEqual([]);
+});
+
+test('an edit kept without a transaction never takes a newer message that reuses its send id', async () => {
+  const store = disk();
+  store.files.set('app:/data/unsent/list.json', new TextEncoder().encode(JSON.stringify({ owner: me, items: [], edits: [
+    { room: '!a', message: '', local: 'send-1-1', old: 'alpha', text: 'alpha DRAFTA' }] })));
+  const newer = [unsent(7, 'alpha', 'send-1-1', 'txn-c')];
+  const next = await launch(store, { messages: newer });
+  next.pass(2000);
+  expect([next.field()[0], lookups(next)]).toEqual(['', 1]);
+  // editing the newer message leaves the old record alone.
+  next.type('send-1-1', 'newer, changed');
+  next.pass(700);
+  expect(keptTexts(next).sort()).toEqual(['alpha DRAFTA', 'newer, changed']);
+  next.act('dropEdit');
+  next.set({ roomVisit: 'again' });
+  next.pass(20);
+  await looked(next, newer);
+  expect([next.alerts(), composerText(next), edited(next)]).toEqual([['edit-overtaken'], 'alpha DRAFTA', []]);
+});
+
+test('a recovered text stays kept until the chat\'s draft has it', async () => {
+  for (const draft of ['', 'A draft']) {
+    const app = await editedUnsent();
+    const next = await launch(app.store, { messages: [row(9, 'Newest')], draft });
+    await looked(next, []);
+    await next.save();
+    const kept = async () => (await next.store.ask('loadUnsent', me)).edits.map((e: { text: string }) => e.text);
+    expect(await kept()).toEqual(['alpha DRAFTA']);
+    if (draft) { next.act('editDraft', ''); next.pass(2000); await next.save(); expect(await kept()).toEqual(['alpha DRAFTA']); }
+    expect(composerText(next)).toBe('alpha DRAFTA');
+    // the draft is refused, and the app ends: the text is offered again.
+    next.fail('handedDraft');
+    next.pass(20);
+    await next.save();
+    const again = await launch(app.store, { messages: [row(9, 'Newest')] });
+    await looked(again, []);
+    expect([composerText(again), again.alerts(), edited(again)]).toEqual(['alpha DRAFTA', ['edit-overtaken'], []]);
+    await confirm(again);
+    expect((await again.store.ask('loadUnsent', me)).edits).toEqual([]);
+  }
+});
+
+test('a recovered text survives a draft save that is refused or never answers', async () => {
+  for (const end of ['refused', 'interrupted']) {
+    const app = await editedUnsent();
+    // the recovery alert has run, and the list reached the disk before the chat's draft did.
+    const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+    await looked(next, []);
+    await next.save();
+    if (end === 'refused') { if (next.sends.some(s => s.mutation === 'handedDraft')) next.fail('handedDraft'); next.fail('keptDraft'); next.pass(2000); await next.save(); }
+    // the next launch has an empty draft.
+    const again = await launch(app.store, { messages: [row(9, 'Newest')] });
+    if (again.sends.some(s => s.mutation === 'editFound')) await looked(again, []);
+    again.pass(2000);
+    expect([end, composerText(again)]).toEqual([end, 'alpha DRAFTA']);
+  }
 });

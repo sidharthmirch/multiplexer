@@ -964,8 +964,8 @@ const sources: Sources = {
     }
   },
   // Keep the edit's row separate from the screen and its cached page.
-  findMessage: async ([roomId, eventId, network], _store, _storage, native): Promise<Result<'findMessage'>> => {
-    const target = await native!.later({ op: 'editTarget', roomId, eventId }) as MessagesAnswer;
+  findMessage: async ([roomId, eventId, network, transaction], _store, _storage, native): Promise<Result<'findMessage'>> => {
+    const target = await native!.later({ op: 'editTarget', roomId, eventId, transaction }) as MessagesAnswer;
     return threadOf(target, roomId, true, '', 0, network, false);
   },
   // the messages of a day go together in the reader's zone (utcOffset, in minutes); the chat's

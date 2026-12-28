@@ -411,8 +411,9 @@ fn replyNameEnd(m: Message): number = m.replyRoot != "" and m.replyEvent != "" a
 // when touched: isMessage finds its row by it, and rowId is that row's id now (the same id when no row has it).
 fn isMessage(m: Message, id: string): bool = id != "" and (m.id == id or m.presentationId == id)
 // the message of an edit with no event: by the sdk's transaction when it is known, never by a row id then,
-// which the next launch gives to another send.
-fn isEditRow(m: Message, local: string, transaction: string): bool = transaction != "" ? (m.transaction == transaction or m.presentationId == transaction) : isMessage(m, local)
+// which the next launch gives to another send. An edit kept without one never takes a `send-` id, nor a row
+// of another transaction.
+fn isEditRow(m: Message, local: string, transaction: string): bool = transaction != "" ? (m.transaction == transaction or m.presentationId == transaction) : not local.startsWith("send-") and isMessage(m, local) and (m.transaction == "" or m.transaction == local)
 fn rowId(messages: Message[], id: string): string = match first(messages.filter(m => isMessage(m, id))) { case some(m) => m.id, case none => id }
 fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo" : (m.isVideo ? "Video" : (m.isSticker ? "Sticker" : (m.isFile ? m.fileName : (m.isAudio ? "Voice message" : "")))))
 fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${state == "failed" ? ", not delivered" : (state == "sending" ? ", sending" : "")}`
@@ -475,6 +476,13 @@ component Multiplexer
   state edits: KeptEdit[] = []
   // the kept edit whose message was looked for further back, in this visit.
   state editSought = ""
+  // the transaction of the message being edited, as its row or its kept edit had it.
+  state editingTransaction = ""
+  // edits whose message is gone, told in this launch. Each stays on disk until its chat's draft has the text:
+  // those waiting for a free field, and the one whose draft is being saved.
+  state lost: KeptEdit[] = []
+  state waiting: KeptEdit[] = []
+  state handing: option<KeptEdit> = none
   state refusedEditText = ""
   state tellingRefusedEdit = false
   // the edit in the send queue that the alert tells ("" for one the queue never took), and the visit to its chat.
@@ -682,8 +690,11 @@ component Multiplexer
   resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
   mutation savedUnsent as shape SavedUnsent then keepDraftNow
   mutation editFound as shape Thread then editLooked
+  mutation handedDraft as shape Reply then draftHanded
   derive returnedNow = returned.map(r => heldBy(r, composerOf(composers, r.room, r))).filter(r => r.attachments.length > 0)
   derive unsentHere = unsent.filter(d => d.room == openRoom)
+  derive fieldFree = composerReady and recording == "idle" and not flying and not pending(sent) and not pending(handedDraft) and sendingMedia.room != openRoom and composer.text == "" and composer.attachments.length == 0 and composer.replyTo == "" and unsentHere.length == 0
+  derive waitingHere = first(waiting.filter(e => e.room == openRoom))
   derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and sendingMedia.room != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
   derive replying = not composerSurface.desktop and threadShown and editing == "" and composer.replyTo != "" and replyVisit == `${top(nav).id}/${openRoom}`
   derive replyTarget = replying ? first(thread.messages.filter(m => isMessage(m, composer.replyTo))) : none
@@ -727,12 +738,15 @@ component Multiplexer
   derive editTarget = editedEvent != "" ? editedEvent : editing
   // tells one unsent message's edit from another's: both have no event.
   derive editLocal = match editedMessage { case some(m) => m.presentationId, case none => editing }
-  derive editTransaction = match editedMessage { case some(m) => m.transaction, case none => (match first(edits.filter(e => e.room == openRoom and e.local == editLocal)) { case some(e) => e.transaction, case none => "" }) }
-  derive otherEdits = edits.filter(e => e.room != openRoom or not ((editedEvent != "" and e.message == editedEvent) or (editTransaction != "" and e.transaction == editTransaction) or ((editTransaction == "" or e.transaction == "") and editLocal != "" and e.local == editLocal)))
-  derive keptEdit = first(edits.filter(e => e.room == openRoom))
+  derive editTransaction = match editedMessage { case some(m) => (m.transaction != "" ? m.transaction : editingTransaction), case none => editingTransaction }
+  derive otherEdits = edits.filter(e => e.room != openRoom or not ((editedEvent != "" and e.message == editedEvent) or (editTransaction != "" and e.transaction == editTransaction) or (e.transaction == "" and editLocal != "" and e.local == editLocal and (editTransaction == "" or editTransaction == editLocal))))
+  derive keptEdit = first(edits.filter(e => e.room == openRoom and lost.filter(x => x == e).length == 0))
   derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
   derive keptLocal = match keptEdit { case some(e) => e.local, case none => "" }
   derive keptTransaction = match keptEdit { case some(e) => e.transaction, case none => "" }
+  derive keptOld = match keptEdit { case some(e) => e.old, case none => "" }
+  // what the lookup of an unsent message goes by: an edit kept without a transaction may hold it as its row id.
+  derive lookupTransaction = keptEvent != "" ? "" : (keptTransaction != "" ? keptTransaction : (keptLocal.startsWith("send-") ? "" : keptLocal))
   derive keptEditMessage = first(editRows.filter(m => keptEvent != "" ? m.event == keptEvent : isEditRow(m, keptLocal, keptTransaction)))
   // a refused edit is told first: its alert's answer frees the field.
   derive editReturns = keptEdit != none and editing == "" and liveChat and composerReady and recording == "idle" and savingEdit == none and thread.refusedEdit.message == "" and not tellingRefusedEdit and not pending(withdrawnEdit)
@@ -865,6 +879,8 @@ component Multiplexer
     after(1, returnEditNow)
   task findEdit when editReturns and keptEditMessage == none and not thread.settling and not pending(thread) and editSought != roomVisit
     after(1, findEditNow)
+  task handLost when waitingHere != none and editing == "" and fieldFree
+    after(1000, handLostNow)
   task stopFindingEdit when pending(editFound) key=editSought
     after(15000, forgetLookup)
   task tellOvertaken when editOvertaken
@@ -1131,6 +1147,9 @@ component Multiplexer
     cancelEdit()
     editFound = none
     edits = []
+    lost = []
+    waiting = []
+    handing = none
     returned = []
     unsentChanged = false
     sendViaEdited = false
@@ -1661,6 +1680,7 @@ component Multiplexer
       editing = match heldMessage { case some(m) => m.id, case none => "" }
       editText = heldEditText
       editOld = heldEditText
+      editingTransaction = match heldMessage { case some(m) => m.transaction, case none => "" }
       revealing = held
       held = ""
       panel = false
@@ -1683,6 +1703,7 @@ component Multiplexer
         tellingRefusedEdit = true
         if openRoom == s.kept.room and editing == "" and composer.text == s.draft
           editing = s.message
+          editingTransaction = s.kept.transaction
           editOld = s.kept.old
           editText = s.kept.text
         haptic("error")
@@ -1696,6 +1717,7 @@ component Multiplexer
     // a kept edit is newer than the refused text, and comes back once the alert is answered.
     if editing == "" and composer.text == "" and composer.attachments.length == 0 and recording == "idle" and keptEdit == none
       editing = thread.refusedEdit.message
+      editingTransaction = ""
       editOld = ""
       editText = thread.refusedEdit.text
     // the refused text leaves the message when the alert is answered: that is no one's change.
@@ -1722,6 +1744,7 @@ component Multiplexer
       withdrawnEdit = none
   action cancelEdit
     editing = ""
+    editingTransaction = ""
     editText = ""
   action keepEditNow
     if editing != ""
@@ -1749,6 +1772,7 @@ component Multiplexer
               unsentChanged = true
             else
               editing = e.message != "" ? e.message : m.id
+              editingTransaction = e.transaction != "" ? e.transaction : m.transaction
               editOld = e.old != "" ? e.old : m.editText
               editText = e.text
           case none
@@ -1759,19 +1783,21 @@ component Multiplexer
     editFound = none
   action findEditNow
     editSought = roomVisit
-    send editFound = findMessage(openRoom, keptEvent, openNetwork)
+    send editFound = findMessage(openRoom, keptEvent, openNetwork, lookupTransaction)
   action editLooked
     // the chat was left, or the app hid, as it was looked for: it is looked for again.
     if editSought == roomVisit and not editReturns
       editSought = ""
     else if editSought == roomVisit and keptEditMessage == none and (match editFound { case some(r) => r.messages.length == 0, case none => false })
       returnEditText(keptEvent == "" ? "Mux couldn’t find the message you were editing. It may still be waiting to send, or be sent already." : "Mux couldn’t find the message you were editing.")
+      // the next edit kept for this chat is looked for too.
+      editSought = ""
   action tellOvertakenEdit
     match editedMessage
       case some(m)
         if m.isDeleted
           returnEditText("The message you were editing was deleted.")
-          dropEdit()
+          cancelEdit()
         else
           if editText == editOld
             editText = m.editText
@@ -1784,19 +1810,44 @@ component Multiplexer
   // an edit with no message left goes to the field as a new text, or waits for it as what did not go does.
   action returnEditText(why: string)
     let text = editing != "" ? editText : (match keptEdit { case some(e) => e.text, case none => "" })
+    let others = editing != "" ? otherEdits : edits.filter(e => e.room != openRoom or e.message != keptEvent or (keptEvent == "" and (e.local != keptLocal or e.transaction != keptTransaction)))
     if editing == "" or editText != editOld
+      // kept until the chat's draft has the text (draftHanded): the app may end, or the save fail, first.
+      let record = KeptEdit(room=openRoom, message=editing != "" ? editedEvent : keptEvent, local=editing != "" ? editLocal : keptLocal, transaction=editing != "" ? editTransaction : keptTransaction, old=editing != "" ? editOld : keptOld, text=text)
+      edits = others.concat([record])
+      lost = lost.concat([record])
       // into a free field at once, so the alert says where the text is.
-      let free = composerReady and recording == "idle" and not flying and not pending(sent) and sendingMedia.room != openRoom and composer.text == "" and composer.attachments.length == 0 and composer.replyTo == "" and unsentHere.length == 0
-      if free
-        putBack(Composer(emptyComposer(openRoom), text=text))
+      if fieldFree
+        handOver(record)
         sendViaProblem = `${why} Your text is in the message field. Sending it posts a new message.`
       else
-        unsent = unsent.concat([Composer(emptyComposer(openRoom), text=text)])
+        waiting = waiting.concat([record])
         sendViaProblem = `${why} Your text comes back to the message field once your draft is sent or cleared. Sending it then posts a new message.`
       haptic("error")
       showModal("edit-overtaken")
-    edits = editing != "" ? otherEdits : edits.filter(e => e.room != openRoom or e.message != keptEvent or (keptEvent == "" and (e.local != keptLocal or e.transaction != keptTransaction)))
+    else
+      edits = others
     unsentChanged = true
+  action handOver(e: KeptEdit)
+    composers = withComposer(composers, Composer(emptyComposer(openRoom), text=e.text))
+    handing = some(e)
+    send handedDraft = saveDraft(openRoom, e.text, "")
+  action handLostNow
+    match waitingHere
+      case some(e)
+        handOver(e)
+        waiting = waiting.filter(x => x != e)
+      case none
+        waiting = waiting
+  // the draft has the text: the edit's record can go.
+  action draftHanded
+    match handing
+      case some(h)
+        edits = edits.filter(e => e != h)
+        unsentChanged = true
+      case none
+        handing = none
+    handing = none
   // Delete asks first: it deletes the message for everyone.
   action askDeleteMessage
     deleting = held

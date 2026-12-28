@@ -432,6 +432,23 @@ final class TimelineRowsTests: XCTestCase {
         XCTAssertNil(items.refusedEdit, "an edit taken back is told again")
     }
 
+    // A kept edit of an unsent message is found by its transaction, however far back in the chat it is.
+    func testAnUnsentEditTargetIsFoundBehindTheShownMessages() async throws {
+        let client = FakeClient(), room = FakeRoom("!a"), timeline = FakeTimeline()
+        timeline.opening = [.reset(values: (0..<25).map { n in
+            Item("\(n)", event(.transactionId(transactionId: "t\(n)"), sender: me, isOwn: true, isRemote: false, isEditable: true,
+                               content: like(.message(content: content(text("queued \(n)"), body: "queued \(n)"))),
+                               timestamp: UInt64(n + 1), localSendState: .notSentYet(progress: nil)))
+        })]
+        room.timelineFake = timeline
+        client.knownRooms = [room]
+        let account = try fakeAccount(client, in: self)
+        let found = try await account.editTarget(roomId: "!a", eventId: "", transaction: "t0", timeout: 1)
+        XCTAssertEqual(found.messages.map(\.body), ["queued 0"])
+        let gone = try await account.editTarget(roomId: "!a", eventId: "", transaction: "gone", timeout: 1)
+        XCTAssertEqual(gone.messages, [])
+    }
+
     // Delay the forward's echo until the next send is waiting for its own.
     private func forwardedEcho(_ type: MessageType, kind: SendEchoes.Kind) async throws {
         let message = content(type, body: "copy")

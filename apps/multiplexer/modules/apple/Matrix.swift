@@ -408,7 +408,8 @@ final class Matrix: ExactModule {
                 case "editTarget":
                     let account = try await signedIn()
                     let room = request["roomId"] as? String ?? ""
-                    let target = try await account.editTarget(roomId: room, eventId: request["eventId"] as? String ?? "")
+                    let target = try await account.editTarget(roomId: room, eventId: request["eventId"] as? String ?? "",
+                                                              transaction: request["transaction"] as? String ?? "")
                     reply.send(threadRecord(account, roomId: room, target))
                 case "showMessage":
                     // a found message's chat pages back to it; its id there, or "" when it is further back.
