@@ -1,5 +1,4 @@
 import { expect, mock, test } from 'bun:test';
-import { isDeepStrictEqual } from 'node:util';
 import { attr, content, contract, draw, paths, view } from './contract-harness.ts';
 import { sendViaChoices, type SendViaTab } from './send-via.ts';
 
@@ -11,7 +10,6 @@ mock.module('@exact/notifications', () => ({
 const { answer } = await import('./app.ts');
 
 const appContract = await Bun.file(new URL('./app.contract', import.meta.url)).text();
-const sendLaterMembers = await Bun.file(new URL('./send-later-members.contract', import.meta.url)).text();
 
 const wa = { id: '!wa', network: 'whatsapp', numberLabel: '' };
 const sig = { id: '!sig', network: 'signal', numberLabel: '' };
@@ -29,117 +27,6 @@ function menuItems(app: ReturnType<typeof contract>) {
   for (const { node, locals } of nodes) if (node.code.startsWith('button press=sendVia('))
     app.eval(attr(node, 'press')!, { ...locals, sendVia: (...args: unknown[]) => sent.push(args) });
   return { items, sent };
-}
-
-function actionBody(source: string, name: string): string {
-  const body = source.match(new RegExp(`^  action ${name}\\b[^\\n]*\\n((?:    .*\\n)+)`, 'm'))?.[1];
-  if (!body) throw new Error(`Missing action ${name}`);
-  return body.replace(/^ +\/\/.*\n/gm, '').trim();
-}
-
-function deriveExpr(source: string, name: string): string {
-  const lines = source.split('\n');
-  const start = lines.findIndex((line) => line.startsWith(`  derive ${name} =`));
-  if (start === -1) throw new Error(`Missing derive ${name}`);
-  let expr = lines[start]!.slice(`  derive ${name} =`.length).trim();
-  for (let i = start + 1; i < lines.length && /^ {4,}\S/.test(lines[i]!); i++) {
-    expr += ` ${lines[i]!.trim()}`;
-  }
-  return expr;
-}
-
-function toJsExpr(expr: string): string {
-  return expr
-    .replace(/match (\w+) \{ case some\(r\) => r\.ok, case none => false \}/g, '($1?.ok ?? false)')
-    .replace(/match (\w+) \{ case some\(r\) => r\.failed, case none => \[\] \}/g, '($1?.failed ?? [])')
-    .replace(/match (first\(.*?\)) \{ case some\(m\) => m\.network, case none => r\.network \}/g, '($1?.network ?? r.network)')
-    .replace(/match (\w+) \{ case some\(r\) => r\.queued, case none => 0 \}/g, '($1?.queued ?? 0)')
-    .replace('composer.attachments == sendViaAttachments', 'isDeepStrictEqual(composer.attachments, sendViaAttachments)')
-    .replace(/\bnot\b/g, '!')
-    .replace(/\band\b/g, '&&')
-    .replace(/\bor\b/g, '||')
-    .replace(/==/g, '===')
-    .replace(/!=/g, '!==');
-}
-
-function evalDerives(overrides: Partial<{
-  openRoom: string;
-  openMerge: { mergeRooms: SendViaTab[] } | null;
-  laterInfo: { room: string; can: boolean };
-  composerReady: boolean;
-  editing: string;
-  holdingSentDraft: boolean;
-  composer: { text: string; replyTo: string; attachments: unknown[] };
-}>) {
-  const openRoom = overrides.openRoom ?? '!wa';
-  const openMerge = overrides.openMerge === undefined
-    ? { mergeRooms: [{ id: '!wa', network: 'whatsapp', numberLabel: '' }, { id: '!sig', network: 'signal', numberLabel: '' }] }
-    : overrides.openMerge;
-  const mergeTabs = openMerge ? openMerge.mergeRooms : [];
-  const sendViaList = { room: openRoom, choices: sendViaChoices(mergeTabs, openRoom) };
-  const scope: Record<string, unknown> = {
-    openRoom,
-    openMerge: openMerge ?? undefined,
-    none: undefined,
-    mergeTabs,
-    sendViaList,
-    laterInfo: overrides.laterInfo ?? { room: openRoom, can: false },
-    composerReady: overrides.composerReady ?? true,
-    editing: overrides.editing ?? '',
-    holdingSentDraft: overrides.holdingSentDraft ?? false,
-    composer: overrides.composer ?? { text: 'Hello', replyTo: '', attachments: [] },
-  };
-  for (const name of ['sendViaChoices', 'sendViaTargetIds', 'canLater', 'canSendVia', 'canHoldSend']) {
-    const code = toJsExpr(deriveExpr(sendLaterMembers, name));
-    scope[name] = new Function('s', `with (s) { return (${code}); }`)(scope);
-  }
-  return scope as {
-    sendViaChoices: { id: string; network: string; label: string }[];
-    sendViaTargetIds: string[];
-    canLater: boolean;
-    canSendVia: boolean;
-    canHoldSend: boolean;
-  };
-}
-
-function compileAction(source: string, name: string, scope: Record<string, unknown>): (...args: unknown[]) => unknown {
-  const raw = actionBody(source, name);
-  const sig = source.match(new RegExp(`^  action ${name}\\(([^)]*)\\)`, 'm'))?.[1] ?? '';
-  const params = sig.split(',').map((p) => p.split(':')[0]!.trim()).filter(Boolean);
-  const lines = raw.split('\n');
-  const out: string[] = [];
-  const indents: number[] = [];
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const indent = line.search(/\S/);
-    while (indents.length > 0 && indent <= indents.at(-1)!) {
-      indents.pop();
-      out.push('}');
-    }
-    const stmt = toJsExpr(trimmed
-      .replace(/^send \w+ = /, '')
-      .replace(/^let /, 'const ')
-      .replace(/Composer\((composer|source|left), (.*)\)(, true\)|\)|\]\))$/, (_, draft: string, fields: string, end: string) =>
-        `Composer(${draft}, { ${fields.replace(/(text|replyTo|replyName|replyBody|attachments)=/g, '$1: ')} })${end}`));
-    if (stmt.startsWith('if ')) {
-      out.push(`if (${stmt.slice(3)}) {`);
-      indents.push(indent);
-    } else if (stmt.startsWith('else if ')) {
-      out.push(`else if (${stmt.slice(8)}) {`);
-      indents.push(indent);
-    } else if (stmt === 'else') {
-      out.push('else {');
-      indents.push(indent);
-    } else {
-      out.push(`${stmt};`);
-    }
-  }
-  while (indents.length > 0) {
-    indents.pop();
-    out.push('}');
-  }
-  return new Function('s', ...params, `with (s) { ${out.join('\n')} }`).bind(null, scope);
 }
 
 test('sendViaChoices excludes active openRoom, prefers numberLabel over networkName, and preserves order', () => {
@@ -276,88 +163,39 @@ type Draft = { room: string; text: string; replyTo: string; attachments: unknown
 const blank = (room: string): Draft => ({ room, text: '', replyTo: '', attachments: [] });
 
 function sendFixture(attachments: unknown[] = []) {
-  const sentMessages: unknown[][] = [];
-  const sentMediaCalls: unknown[][] = [];
-  const edits: unknown[][] = [];
-  const modals: string[] = [];
   const draft: Draft = { room: '!wa', text: '  Draft text  ', replyTo: '', attachments };
   const otherDraft: Draft = { ...draft, room: '!sig', text: 'Other tab', attachments: [] };
+  // what the test decides; the contract's actions read and write it, and derive the rest.
   const scope = {
-    openRoom: '!wa',
-    nav: 'room:!wa',
-    roomVisit: 'visit-1',
-    mediaVisit: '',
-    composers: [draft, otherDraft],
-    composer: draft,
-    composerReady: true,
-    composerFocus: false,
-    replying: false,
-    editing: '',
-    editText: '',
-    editOld: '',
-    edited: 'edited', withdrawnEdit: 'withdrawnEdit', savingEdit: undefined, none: undefined, some: (x: unknown) => x, SavingEdit: (parts: object) => parts,
-    edits: [] as unknown[], otherEdits: [] as unknown[], editedEvent: '', KeptEdit: (parts: object) => parts, cancelEdit: () => {}, dropEdit: () => {},
-    unsaved: '', keepDraftNow: () => {},
-    saveDraft: (_room: string, _text: string, _reply: string) => {},
-    tooLarge: '',
-    showingSentText: false,
-    flightSerial: 4,
-    shown: 1000,
+    openRoom: '!wa', openMerge: { mergeRooms: [wa, sig] },
+    get sendViaList() { return { room: this.openRoom, choices: sendViaChoices([wa, sig], this.openRoom) }; },
+    laterInfo: { room: '!wa', can: false },
+    nav: 'room:!wa', roomVisit: 'visit-1', mediaVisit: '',
+    composers: [draft, otherDraft], composer: draft, composerReady: true, composerFocus: false,
+    replying: false, replyRoom: '', replyVia: undefined as { id?: string; label: string } | undefined,
+    editing: '', editText: '', editOld: '', editedEvent: '', edits: [] as unknown[], otherEdits: [] as unknown[],
+    editRows: [] as unknown[], savingEdit: undefined,
+    unsaved: '', tooLarge: '', showingSentText: false, flightSerial: 4, shown: 1000,
     session: { userId: '@me:example.org' },
-    get editTarget() { return this.editing; },
-    isMessage: (m: { id: string }, id: string) => m.id === id,
-    get canSendVia() { return evalDerives(this).canSendVia; },
-    get sendViaTargetIds() { return evalDerives(this).sendViaTargetIds; },
-    sendingText: blank(''), sendingMedia: blank(''), emptyComposer: blank,
-    giveBack: (_d: Draft, _tell: boolean) => {}, putBack: (_d: Draft) => {},
+    sendingText: blank(''), sendingMedia: blank(''),
     unsent: [] as unknown[], returned: [] as Draft[], unsentChanged: false,
-    sendViaVisit: '',
-    sendViaRoom: '',
-    sendViaText: '',
-    sendViaAttachments: [] as unknown[],
-    sendViaLabel: '',
-    sendViaToast: '',
-    sendViaToastSerial: 0,
-    sendViaProblem: '',
-    sendViaBusy: false,
-    replyRoom: '',
-    replyVia: undefined as { label: string } | undefined,
-    none: undefined,
-    get replyLabel() { return this.replyVia?.label ?? ''; },
-    sendVia: (_room: string, _label: string) => {},
-    viewport: { prefersReducedMotion: true },
-    frame: () => ({ unavailable: true }),
-    pending: () => false,
-    failed: () => false,
-    within: (until: number, now: number) => until === 0 || now < until,
-    editRows: [] as unknown[],
-    observe: () => {},
-    focus: () => {},
-    beginSendFlight: () => { throw new Error('sendVia must not start openRoom flight'); },
-    Composer: (c: Draft, changes: Partial<Draft>) => ({ ...c, ...changes }),
-    composerOf: (cs: Draft[], room: string, saved: Draft) => cs.find(c => c.room === room) ?? saved,
+    sendViaVisit: '', sendViaRoom: '', sendViaText: '', sendViaAttachments: [] as unknown[], sendViaLabel: '',
+    sendViaToast: '', sendViaToastSerial: 0, sendViaProblem: '', sendViaBusy: false,
     savedDraft: { room: '', text: '', replyTo: '', attachments: [] } as Draft,
-    withComposer: (cs: Draft[], next: Draft) => cs.filter(c => c.room !== next.room).concat(next),
-    isDeepStrictEqual,
-    sendMessage: (...args: unknown[]) => sentMessages.push(args),
-    sendMedia: (...args: unknown[]) => sentMediaCalls.push(args),
-    editMessage: (...args: unknown[]) => edits.push(args),
-    sent: 'sent',
-    sentMedia: 'sentMedia',
     sentVia: undefined as { ok: boolean } | undefined,
     sentViaMedia: undefined as { ok: boolean; queued?: number } | undefined,
-    haptic: () => {},
-    showModal: (id: string) => modals.push(id),
-    finishSendVia: (_ok: boolean, _queued: number) => {},
+    sentMedia: undefined as { ok: boolean; queued?: number } | undefined,
+    viewport: { prefersReducedMotion: true },
+    keepDraftNow: () => {},
+    beginSendFlight: (): void => { throw new Error('sendVia must not start openRoom flight'); },
   };
-  const action = (name: string) => compileAction(appContract, name, scope);
-  scope.sendVia = action('sendVia') as typeof scope.sendVia;
-  scope.finishSendVia = action('finishSendVia') as typeof scope.finishSendVia;
-  scope.giveBack = action('giveBack') as typeof scope.giveBack;
-  scope.putBack = action('putBack') as typeof scope.putBack;
-  scope.cancelEdit = action('cancelEdit') as typeof scope.cancelEdit;
-  scope.dropEdit = action('dropEdit') as typeof scope.dropEdit;
-  return { scope, action, draft, otherDraft, sentMessages, sentMediaCalls, edits, modals };
+  const app = contract(scope);
+  const action = (name: string) => (...args: unknown[]) => app.act(name, ...args);
+  const sends = (source: string) => app.sends.filter(s => s.source === source).map(s => s.args);
+  const modals = () => app.calls.filter(c => c[0] === 'showModal').map(c => c[1]);
+  return { app, scope, action, draft, otherDraft, modals,
+    get sentMessages() { return sends('sendMessage'); }, get sentMediaCalls() { return sends('sendMedia'); },
+    get edits() { return sends('editMessage'); } };
 }
 
 const file = { file: { path: 'app:/tmp/picked/photo.jpg', name: 'photo.jpg', type: 'image/jpeg', size: 10, width: 0, height: 0 }, photo: false };
@@ -365,7 +203,8 @@ const file = { file: { path: 'app:/tmp/picked/photo.jpg', name: 'photo.jpg', typ
 test.each(['refuses', 'throws'] as const)('Send Via retries only unsent attachments when native %s', async (failure) => {
   const unsent = { ...file, file: { ...file.file, path: 'app:/tmp/picked/second.jpg' } };
   const last = { ...file, file: { ...file.file, path: 'app:/tmp/picked/last.jpg' } };
-  const { scope, action, draft, otherDraft, sentMediaCalls } = sendFixture([file, unsent, last]);
+  const fixture = sendFixture([file, unsent, last]);
+  const { scope, action, draft, otherDraft } = fixture;
   const nativeCalls: { path: string; caption: string }[] = [];
   const native = { later: async (request: { path: string; caption: string }) => {
     nativeCalls.push(request);
@@ -375,7 +214,7 @@ test.each(['refuses', 'throws'] as const)('Send Via retries only unsent attachme
     }
     return { ok: true };
   } } as never;
-  const send = (index: number) => answer('sendMedia', sentMediaCalls[index] as never, {} as never, {} as never, native);
+  const send = (index: number) => answer('sendMedia', fixture.sentMediaCalls[index] as never, {} as never, {} as never, native);
 
   action('sendVia')('!sig', 'Private');
   scope.sentViaMedia = await send(0) as { ok: boolean; queued: number };
@@ -414,10 +253,11 @@ test('partial Send Via preserves edited drafts and unsent occurrences of the sam
 test.each(['text', 'media'] as const)('successful Send Via clears its source and confirms the chosen label for %s', (kind) => {
   const media = kind === 'media';
   const attachments = media ? [file] : [];
-  const { scope, action, draft, otherDraft, sentMessages, sentMediaCalls } = sendFixture(attachments);
+  const fixture = sendFixture(attachments);
+  const { scope, action, draft, otherDraft } = fixture;
   action('sendVia')('!sig', 'Private');
-  expect(sentMessages).toEqual(media ? [] : [['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
-  expect(sentMediaCalls).toEqual(media ? [['!sig', attachments, 'Draft text', '', true]] : []);
+  expect(fixture.sentMessages).toEqual(media ? [] : [['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
+  expect(fixture.sentMediaCalls).toEqual(media ? [['!sig', attachments, 'Draft text', '', true]] : []);
   expect(scope.composers).toEqual([draft, otherDraft]);
   expect(scope.sendViaToast).toBe('');
 
@@ -484,7 +324,8 @@ test('Send Via leaves a draft edited back to its original text intact', () => {
 });
 
 test.each(['afterSendViaText', 'afterSendViaMedia', 'failSendVia'])('a refusal through %s keeps draft and shows the error', (result) => {
-  const { scope, action, draft, otherDraft, modals } = sendFixture(result === 'afterSendViaText' ? [] : [file]);
+  const fixture = sendFixture(result === 'afterSendViaText' ? [] : [file]);
+  const { scope, action, draft, otherDraft } = fixture;
   action('sendVia')('!sig', 'Private');
   scope.sentVia = scope.sentViaMedia = { ok: false };
   action(result)();
@@ -492,7 +333,7 @@ test.each(['afterSendViaText', 'afterSendViaMedia', 'failSendVia'])('a refusal t
   expect(scope.unsaved).toBe('');
   expect(scope.sendViaToast).toBe('');
   expect(scope.sendViaProblem).toContain('Couldn’t send via Private.');
-  expect(modals).toEqual(['send-via-refused']);
+  expect(fixture.modals()).toEqual(['send-via-refused']);
 });
 
 test.each([['sentVia', []], ['sentViaMedia', [{ path: 'a.jpg' }]]] as const)('a rejected %s request reports the refusal by itself', (mutation, attachments) => {
@@ -507,7 +348,8 @@ test.each([['sentVia', []], ['sentViaMedia', [{ path: 'a.jpg' }]]] as const)('a 
 });
 
 test('Send Via rejects stale targets, replies, edits and another in-flight Send Via; default Send uses the visible tab', () => {
-  const { scope, action, draft, sentMessages, sentMediaCalls, edits } = sendFixture();
+  const fixture = sendFixture();
+  const { scope, action, draft } = fixture;
   const sendVia = action('sendVia');
   sendVia('!wa', 'WhatsApp');
   sendVia('!other', 'Other');
@@ -519,25 +361,25 @@ test('Send Via rejects stale targets, replies, edits and another in-flight Send 
   scope.editing = '';
   scope.sendViaBusy = true;
   sendVia('!sig', 'Private');
-  expect(sentMessages).toEqual([]);
-  expect(sentMediaCalls).toEqual([]);
+  expect(fixture.sentMessages).toEqual([]);
+  expect(fixture.sentMediaCalls).toEqual([]);
 
   scope.editing = 'msg-1';
   scope.editText = 'Updated';
   scope.editOld = 'Original';
   const post = action('post');
   post();
-  expect(edits).toEqual([['!wa', 'msg-1', 'Updated']]);
+  expect(fixture.edits).toEqual([['!wa', 'msg-1', 'Updated']]);
 
   scope.composer = { ...draft, replyTo: '$evt-wa' };
   scope.replying = true;
   scope.beginSendFlight = () => {};
   post();
-  expect(sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-5', '@me:example.org', 1000, true]]);
+  expect(fixture.sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-5', '@me:example.org', 1000, true]]);
 
   scope.composer = { ...draft, attachments: [file] };
   post();
-  expect(sentMediaCalls).toEqual([['!wa', [file], 'Draft text', '', true]]);
+  expect(fixture.sentMediaCalls).toEqual([['!wa', [file], 'Draft text', '', true]]);
 });
 
 test('send sources carry the destination draft flag into native calls and report media refusal', async () => {
@@ -562,40 +404,42 @@ test('Always Reply blocks fallback while loading and warns only for a missing lo
   expect(replyRoom({ mergeAlways: true, mergeDefault: '!sig' })).toBe('!sig');
   for (const none of [{ mergeAlways: false, mergeDefault: '!sig' }, { mergeAlways: true, mergeDefault: '!wa' },
     { mergeAlways: true, mergeDefault: '' }, undefined]) expect(replyRoom(none)).toBe('');
-  const guard = appContract.match(/if ([^\n]+)\n +text "Default network unavailable[^\n]*\n +[^\n]*role="status" testId="always-reply-unavailable"/)![1]!;
-  const visible = new Function('s', 'sendViaList', `with (s) { return (${toJsExpr(guard)}); }`);
-  const { scope, action, draft, otherDraft, sentMessages, sentMediaCalls } = sendFixture();
+  const warning = view('app.contract', 'if replyRoom != "" and replyVia == none');
+  expect(attr(warning.children[0]!, 'testId')).toBe('"always-reply-unavailable"');
+  const fixture = sendFixture();
+  const { scope, action, draft, otherDraft } = fixture;
+  const visible = (changes: Record<string, unknown>, sendViaList: object) =>
+    fixture.app.eval(warning.code.slice(3), { ...changes, sendViaList });
   const loaded = { room: scope.openRoom };
-  expect(visible(scope, loaded)).toBe(false);
+  expect(visible({}, loaded)).toBe(false);
   scope.replyRoom = '!sig';
   const post = action('post');
   for (const room of ['!previous', scope.openRoom]) {
-    expect(visible(scope, { room })).toBe(room === scope.openRoom);
+    expect(visible({}, { room })).toBe(room === scope.openRoom);
     post();
-    expect(sentMessages).toEqual([]);
-    expect(sentMediaCalls).toEqual([]);
+    expect(fixture.sentMessages).toEqual([]);
+    expect(fixture.sentMediaCalls).toEqual([]);
     expect(scope.composers).toEqual([draft, otherDraft]);
   }
-  expect(visible({ ...scope, editing: 'msg' }, loaded)).toBe(false);
-  expect(visible({ ...scope, composer: { ...draft, replyTo: 'msg' } }, loaded)).toBe(false);
+  expect(visible({ editing: 'msg' }, loaded)).toBe(false);
+  expect(visible({ composer: { ...draft, replyTo: 'msg' } }, loaded)).toBe(false);
   scope.replyVia = { label: 'Signal' };
-  expect(visible(scope, loaded)).toBe(false);
+  expect(visible({}, loaded)).toBe(false);
   scope.sendViaBusy = true;
   post();
-  expect(sentMessages).toEqual([]);
+  expect(fixture.sentMessages).toEqual([]);
   scope.sendViaBusy = false;
   post();
-  expect(sentMessages).toEqual([['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
+  expect(fixture.sentMessages).toEqual([['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
   scope.sentVia = { ok: true };
   action('afterSendViaText')();
   expect(scope.composers).toEqual([otherDraft, { ...draft, text: '' }]);
 });
 
 test('a toggle-only merge edit leaves the stored default alone until a tab is chosen', async () => {
-  const members = await Bun.file(new URL('./merge-members.contract', import.meta.url)).text();
-  const sheet = await Bun.file(new URL('./merge.contract', import.meta.url)).text();
-  const cannotSave = new Function('defaultChanged', 'defaultRoom', 'chats', 'saving', 'always', 'alwaysInitial',
-    `return (${toJsExpr(deriveExpr(sheet, 'cannotSave'))});`);
+  const derived = view('merge.contract', 'derive cannotSave').code.replace('derive cannotSave = ', '');
+  const cannotSave = (defaultChanged: boolean, defaultRoom: string, chats: object[], saving: boolean, always: boolean, alwaysInitial: boolean) =>
+    contract().eval(derived, { defaultChanged, defaultRoom, chats, saving, always, alwaysInitial });
   const chats = [{ id: '!open' }];
   expect(cannotSave(false, '!open', chats, false, false, false)).toBe(true);
   expect(cannotSave(false, '!open', chats, false, true, true)).toBe(true);
@@ -606,24 +450,23 @@ test('a toggle-only merge edit leaves the stored default alone until a tab is ch
   expect(cannotSave(false, '', chats, true, true, false)).toBe(true);
   const calls: unknown[] = [];
   const native = { later: async (request: unknown) => { calls.push(request); return { ok: true, id: 'm' }; } } as never;
-  const scope = {
-    mergeEditing: 'm', mergeDefault: '!open', mergeDefaultInitial: '!open', mergeDefaultChanged: false, mergeAlways: false,
-    observe: () => {},
-    editMerge: (...args: [string, string, boolean]) => answer('editMerge', args, {} as never, {} as never, native),
+  const scope = { mergeEditing: 'm', mergeDefault: '!open', mergeDefaultInitial: '!open', mergeDefaultChanged: false, mergeAlways: false };
+  const app = contract(scope);
+  const save = async () => {
+    app.act('saveMergeEdit');
+    await answer('editMerge', app.sends.at(-1)!.args as never, {} as never, {} as never, native);
   };
-  const save = compileAction(members, 'saveMergeEdit', scope);
-  compileAction(members, 'toggleMergeAlways', scope)(true);
-  save();
-  const chooseDefault = compileAction(members, 'chooseMergeDefault', scope);
-  chooseDefault('!sig');
-  save();
-  chooseDefault('!open');
+  app.act('toggleMergeAlways', true);
+  await save();
+  app.act('chooseMergeDefault', '!sig');
+  await save();
+  app.act('chooseMergeDefault', '!open');
   expect(scope.mergeDefaultChanged).toBe(false);
   // A departed default leaves the open tab displayed as a fallback.
   scope.mergeDefaultInitial = '';
-  chooseDefault('!open');
+  app.act('chooseMergeDefault', '!open');
   expect(scope.mergeDefaultChanged).toBe(true);
-  save();
+  await save();
   expect(calls).toEqual([
     { op: 'editMerge', id: 'm', defaultRoom: null, always: true },
     { op: 'editMerge', id: 'm', defaultRoom: '!sig', always: true },
@@ -643,25 +486,21 @@ test('a forward to a merged chat goes to the room its own Send uses, shown by th
   const forwardChats = contract({ roomList: { rooms } }).read('forwardChats') as { room: string; network: string }[];
   expect(forwardChats.map(c => [c.room, c.network])).toEqual([['!sig', 'signal'], ['!wa', 'whatsapp'], ['!plain', 'telegram']]);
 
-  const calls: unknown[][] = [];
-  compileAction(appContract, 'sendForward', {
-    forwardChats, forwardTo: ['merge:ana', '!plain'], openRoom: '!open', sheetMessage: 'm1', nav: [], back: () => [],
-    observe: () => {}, haptic: () => {}, forwardMessage: (...args: unknown[]) => calls.push(args),
-  })();
-  expect(calls).toEqual([['!open', 'm1', ['!sig', '!plain']]]);
+  const app = contract({ forwardChats, forwardTo: ['merge:ana', '!plain'], openRoom: '!open', sheetMessage: 'm1', nav: [] });
+  app.act('sendForward');
+  expect(app.sends.map(s => [s.source, s.args])).toEqual([['forwardMessage', ['!open', 'm1', ['!sig', '!plain']]]]);
 });
 
 test('a forward that some chats refused names them', async () => {
   const native = { later: async () => ({ ok: false, failed: ['!sig'] }) } as never;
   const forwarded = await answer('forwardMessage', ['!open', 'm1', ['!sig', '!plain']] as never, {} as never, {} as never, native);
-  const modals: string[] = [];
-  const scope = {
-    forwarded, failed: () => false, sendViaProblem: '', haptic: () => {}, showModal: (id: string) => modals.push(id),
+  const app = contract({
+    forwarded, sendViaProblem: '',
     forwardChats: [{ id: 'merge:ana', room: '!sig', name: 'Ana' }, { id: '!plain', room: '!plain', name: 'Ben' }],
-  };
-  compileAction(appContract, 'forwardRefused', scope)();
-  expect(scope.sendViaProblem).toBe('Couldn’t forward to Ana.');
-  expect(modals).toEqual(['send-via-refused']);
+  });
+  app.act('forwardRefused');
+  expect(app.read('sendViaProblem')).toBe('Couldn’t forward to Ana.');
+  expect(app.calls.filter(c => c[0] === 'showModal')).toEqual([['showModal', 'send-via-refused']]);
 });
 
 test('an edit finished after its network\'s limit is not sent, and its text stays', () => {
@@ -670,7 +509,7 @@ test('an edit finished after its network\'s limit is not sent, and its text stay
   late.action('post')();
   expect(late.edits).toEqual([]);
   expect(late.scope).toMatchObject({ editing: 'm1', editText: 'Fixed' });
-  expect(late.modals).toEqual(['send-via-refused']);
+  expect(late.modals()).toEqual(['send-via-refused']);
 
   const inTime = sendFixture();
   Object.assign(inTime.scope, { editing: 'm1', editText: 'Fixed', editOld: 'Fxied', editRows: [{ id: 'm1', editUntil: 1001 }] });
@@ -682,7 +521,8 @@ test('an edit finished after its network\'s limit is not sent, and its text stay
 test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments that did not go come back with their caption when native %s at %i', async (failure, at) => {
   const photo = (name: string) => ({ ...file, file: { ...file.file, path: `app:/tmp/picked/${name}.jpg` } });
   const picked = [photo('a'), photo('b'), photo('c')];
-  const { scope, action, sentMediaCalls, modals } = sendFixture(picked);
+  const fixture = sendFixture(picked);
+  const { scope, action } = fixture;
   scope.composer.replyTo = '$event';
   action('post')();
   expect(scope.composers.find(c => c.room === '!wa')).toMatchObject({ text: '', attachments: [] });
@@ -692,7 +532,7 @@ test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments 
     if (calls++ === at) { if (failure === 'throws') throw new Error('no file'); return { ok: false }; }
     return { ok: true };
   } } as never;
-  const sentMedia = await answer('sendMedia', sentMediaCalls[0] as never, {} as never, {} as never, native).catch(() => undefined);
+  const sentMedia = await answer('sendMedia', fixture.sentMediaCalls[0] as never, {} as never, {} as never, native).catch(() => undefined);
   // On a rejected request the previous answer is still held.
   Object.assign(scope, { sentMedia: sentMedia ?? { ok: true, queued: 3 }, failed: () => !sentMedia, openRoom: '!sig' });
   action('mediaRefused')();
@@ -700,7 +540,7 @@ test.each([['throws', 0], ['throws', 1], ['refuses', 1]] as const)('attachments 
   expect(scope.composers.find(c => c.room === '!wa')).toEqual(
     { room: '!wa', text: '  Draft text  ', replyTo: at === 0 ? '$event' : '', attachments: picked.slice(at), ...(at > 0 && { replyName: '', replyBody: '' }) });
   expect(scope.unsaved).toBe('');
-  expect(modals).toEqual(['send-via-refused']);
+  expect(fixture.modals()).toEqual(['send-via-refused']);
 });
 
 test('the field names the network that Send uses, with Always Reply on Default Network too', () => {
@@ -708,10 +548,7 @@ test('the field names the network that Send uses, with Always Reply on Default N
   const shown = field.match(/ComposerNetwork\(network=(\w+)\)/)![1]!;
   const named = [...field.matchAll(/omposerPlaceholder\((\w+),|replyPlaceholder\((\w+)\)/g)].map(m => m[1] ?? m[2]);
   const network = (state: Record<string, unknown>, name: string) => {
-    const scope = { openNetwork: 'whatsapp', none: undefined, replyVia: undefined, editing: '', composer: { replyTo: '' }, ...state };
-    const expr = name === 'openNetwork' ? name : toJsExpr(deriveExpr(sendLaterMembers, name))
-      .replace(/match (\w+) \{ case some\(c\) => \(?c\.network\)?, case none => openNetwork \}/g, '($1?.network ?? openNetwork)');
-    return new Function('s', `with (s) { return (${expr}); }`)(scope);
+    return contract({ openNetwork: 'whatsapp', replyVia: undefined, editing: '', composer: { replyTo: '' }, ...state }).read(name);
   };
   const signal = { replyVia: { id: '!sig', network: 'signal', label: 'Signal' } };
   expect(named.length).toBe(4);
@@ -724,19 +561,20 @@ test('the field names the network that Send uses, with Always Reply on Default N
 });
 
 test('signing out drops an attachment send\'s saved draft, so a late refusal brings nothing back', async () => {
-  const { scope, action, sentMediaCalls, modals } = sendFixture([file]);
+  const fixture = sendFixture([file]);
+  const { scope, action } = fixture;
   scope.composer.replyTo = '$event';
   action('post')();
-  Object.assign(scope, { signOut: () => {}, go: () => [], path: () => '', nav: [] });
-  compileAction(appContract, 'signOut', scope)();
+  Object.assign(scope, { nav: [] });
+  action('signOut')();
   expect(scope).toMatchObject({ sendingText: blank(''), sendingMedia: blank('') });
 
   // the upload under way fails once the account is gone.
   const native = { later: async () => ({ ok: false }) } as never;
-  Object.assign(scope, { sentMedia: await answer('sendMedia', sentMediaCalls[0] as never, {} as never, {} as never, native) });
+  Object.assign(scope, { sentMedia: await answer('sendMedia', fixture.sentMediaCalls[0] as never, {} as never, {} as never, native) });
   action('mediaRefused')();
   expect(scope.composers).toEqual([]);
-  expect(modals).toEqual([]);
+  expect(fixture.modals()).toEqual([]);
 });
 
 test('a second refused forward raises its own alert, though the first refusal is still held', () => {
@@ -756,7 +594,8 @@ test('a second refused forward raises its own alert, though the first refusal is
 
 test('a failed upload leaves a new caption, attachment or reply untouched, and keeps what did not go', () => {
   for (const change of [{ text: 'More' }, { attachments: [file] }, { replyTo: '$new' }]) {
-    const { scope, action, modals } = sendFixture([file]);
+    const fixture = sendFixture([file]);
+    const { scope, action } = fixture;
     action('post')();
     const newer = { room: '!wa', text: '', attachments: [], replyTo: '', ...change };
     Object.assign(scope, { composers: [newer], sentMedia: { ok: false, queued: 0 } });
@@ -764,6 +603,6 @@ test('a failed upload leaves a new caption, attachment or reply untouched, and k
     expect(scope.composers).toEqual([newer]);
     expect(scope.unsent).toMatchObject([{ room: '!wa', text: '  Draft text  ', attachments: [file] }]);
     expect(scope.sendViaProblem).toContain('comes back to the message field once');
-    expect(modals).toEqual(['send-via-refused']);
+    expect(fixture.modals()).toEqual(['send-via-refused']);
   }
 });

@@ -61,7 +61,8 @@ export function js(src: string): string {
     } else if (/^[=!]=/.test(src.slice(i))) { out += src[i] + '=='; i += 2; }
     else out += src[i++];
   }
-  return out;
+  // a contract compares lists by value.
+  return out.replace(/\b([\w.]+\.attachments) === (\w+)/g, 'Bun.deepEquals($1, $2)');
 }
 // named arguments go last, as one record.
 function args(src: string, names = false): string {
@@ -189,7 +190,7 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
   const open = (nav: Entry[], to: Omit<Entry, 'id'>) => [...nav, { id: entry++, ...to }];
   values.nav = [{ id: entry++, name: 'home', params: [] }, { id: entry++, name: 'room', params: ['!a'] }];
   const known: Record<string, unknown> = {
-    undefined, Math, none: undefined, some: (x: unknown) => x, first: (l: unknown[]) => l[0], ...Object.fromEntries(['floor', 'round', 'max', 'min'].map(n => [n, Math[n as 'max']])),
+    undefined, Math, Bun, none: undefined, some: (x: unknown) => x, first: (l: unknown[]) => l[0], ...Object.fromEntries(['floor', 'round', 'max', 'min'].map(n => [n, Math[n as 'max']])),
     top: (nav: Entry[]) => nav.at(-1), stack: (nav: Entry[]) => nav, path: (name: string, ...params: string[]) => ({ name, params }),
     push: open, go: open, replace: (nav: Entry[], to: Omit<Entry, 'id'>) => open(nav.slice(0, -1), to),
     failed: (n: string) => slots[n]?.failed === true, pending: (n: string) => slots[n]?.pending === true,
