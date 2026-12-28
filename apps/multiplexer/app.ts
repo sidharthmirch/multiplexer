@@ -408,11 +408,10 @@ function rememberThread(roomId: string, answer: MessagesAnswer) {
 
 // the chat's kept copy: this session's, else the one on disk.
 async function keptThread(native: Native, store: string, roomId: string): Promise<MessagesAnswer | undefined> {
-  if (!threadCopies.has(roomId) && store) {
-    const saved = await readSnapshot<MessagesAnswer>(native, store, roomId);
-    if (saved && Array.isArray(saved.messages) && saved.messages.length && !threadCopies.has(roomId)) {
-      rememberThread(roomId, saved);
-    }
+  if (!store) return undefined;
+  const saved = await readSnapshot<MessagesAnswer>(native, store, roomId);
+  if (saved && Array.isArray(saved.messages) && saved.messages.length && !threadCopies.has(roomId)) {
+    rememberThread(roomId, saved);
   }
   return threadCopies.get(roomId);
 }
@@ -561,6 +560,25 @@ async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: b
   return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached,
     refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages };
+}
+
+// A cached opening reads only kept cards. Live loads also check for newly completed previews.
+async function withLinkPreviews(thread: Result<'loadMessages'>, native: Native, store: string) {
+  const links = new Set(thread.messages.map(m => m.previewUrl).filter(Boolean));
+  if (!links.size) return thread;
+  const known = [...links].filter(url => thread.cached ? !cards.has(url) : cards.get(url)?.state !== 'ready');
+  if (known.length) {
+    const previews = (thread.cached ? native.call({ op: 'keptLinkPreviews', known })
+      : await native.later({ op: 'linkPreviews', known, fetch: [] })) as { items: Card[] };
+    sameStore(native, store);
+    for (const c of previews.items) cards.set(c.url, c);
+    if (!thread.cached) {
+      await breathe();
+      sameStore(native, store);
+    }
+  }
+  // A preview may have arrived while the rows were yielding.
+  return { ...thread, messages: thread.messages.map(m => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
 }
 
 // the web has no Matrix SDK: it shows the sign-in screen and refuses to sign in.
@@ -964,19 +982,7 @@ const sources: Sources = {
       // its "New" line is the live answer's to say; its start is the copy's (it shows the same first
       // message), so a chat that shows all of itself opens on "Start of the chat", not a spinner.
       const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store);
-      // its links' kept previews, read at once, so the copy shows its cards too (the long-press
-      // preview draws none).
-      if (screen === 'peek') return thread;
-      const links = new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''));
-      if (links.size === 0) return thread;
-      const unknown = [...links].filter((u) => !cards.has(u));
-      if (unknown.length) {
-        const kept = native.call({ op: 'keptLinkPreviews', known: unknown }) as { items: Card[] };
-        sameStore(native, store);
-        for (const c of kept.items) cards.set(c.url, c);
-      }
-      // A preview may have arrived while earlier rows were yielding.
-      return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
+      return screen === 'peek' ? thread : withLinkPreviews(thread, native, store);
     }
     const { load, latest } = native.call({ op: 'threadLoad', screen, roomId, visit }) as { load: number; latest: boolean };
     const now = () => native.call({ op: 'threadTurn', screen, roomId, visit, load }) as { shown: boolean; newest: boolean };
@@ -1000,22 +1006,7 @@ const sources: Sources = {
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
     const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, native, store);
-    // the chat's links' kept previews join their messages (cards). Fetching and updates are
-    // links-members.contract's, so a completed preview updates cards without reloading the chat.
-    // The long-press preview draws no cards, and a screen that closed meanwhile needs none.
-    if (screen === 'peek' || !now().shown) return thread;
-    const links = new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''));
-    if (links.size === 0) return thread;
-    const unknown = [...links].filter((u) => cards.get(u)?.state !== 'ready');
-    if (unknown.length) {
-      const previews = (await native.later({ op: 'linkPreviews', known: unknown, fetch: [] })) as { items: Card[] };
-      sameStore(native, store);
-      for (const c of previews.items) cards.set(c.url, c);
-      await breathe();
-      sameStore(native, store);
-    }
-    // A preview may have arrived while the rows were yielding.
-    return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
+    return screen === 'peek' || !now().shown ? thread : withLinkPreviews(thread, native, store);
   },
   // the chats at the top of the list get their first screen before they are opened, one at a time,
   // so a first open shows its messages at once, as a later one does. It marks nothing read. Swift
