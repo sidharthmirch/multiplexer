@@ -184,8 +184,8 @@ enum GroupMute {
         case delete(String)
     }
 
-    // A merge once shared one member's mute with every room in it. A background pass may lift what
-    // is left of that: the chat shows as unmuted, and a mute still wanted comes back by itself.
+    // Kept for devices still holding the mute a merge once shared with all its rooms (fixed 2026-12-25).
+    // Lifting it in the background is safe: a mute still wanted comes back by itself.
     static func mergedMuteIDs(_ rooms: [RoomSummary]) -> Set<String> {
         Set(rooms.filter { $0.foldedInto != nil }.flatMap { room in
             [prefix + "mention.", prefix + "room."].map { $0 + component(room.id) }
@@ -246,95 +246,55 @@ enum GroupMute {
         guard grouped else { return ops }
         ensure(top, after: list.last { !$0.owned || $0.id.hasPrefix(unmutePrefix) }?.id)
         ensure(net, after: anchor)
-        // Repeated inserts after the same parent reverse insertion order.
-        // Independent pairs can stay in any order, even after room recency changes.
-        func tier(_ rules: [Rule], _ parent: String, _ boundary: String?) {
-            var sibling: String?
-            for rule in rules.reversed() {
-                let mention = rule.id.hasPrefix(prefix + "mention.") || rule.id.hasPrefix(prefix + "net.mention.")
-                ensure(rule, after: parent, before: mention ? sibling : boundary)
-                sibling = rule.id
+        for rules in desired.notifications { ordered(rules, after: anchor, before: netAnchor) }
+        // A pair's writes name only its own rules and the net anchor, so pairs can be written at once.
+        let tierTop = list.firstIndex { $0.id == anchor } ?? 0
+        let tierEnd = list.firstIndex { $0.id == netAnchor } ?? list.count
+        let at = Dictionary(list.indices.map { (list[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        func pair(_ mention: Rule, _ mute: Rule) -> [Operation] {
+            func kept(_ rule: Rule) -> Int? {
+                at[rule.id].flatMap { $0 > tierTop && $0 < tierEnd && list[$0].body == rule.body ? $0 : nil }
+            }
+            func enable(_ rule: Rule) -> [Operation] {
+                (at[rule.id].map { list[$0].enabled } ?? true) == rule.enabled ? [] : [.enable(rule.id, rule.enabled)]
+            }
+            let muteAt = kept(mute)
+            let mentionAt = kept(mention).flatMap { $0 < muteAt ?? tierEnd ? $0 : nil }
+            switch (mentionAt, muteAt) {
+            case (.some, .some): return enable(mention) + enable(mute)
+            case (nil, .some): return [.put(mention, .before(mute.id))] + enable(mention) + enable(mute)
+            case (.some, nil): return enable(mention) + [.put(mute, .after(mention.id))] + enable(mute)
+            case (nil, nil):
+                // A mute already above the net anchor moves down first, so its mention rule never drops below it.
+                if let old = at[mute.id], old < tierEnd {
+                    return [.put(mute, .before(netAnchor)), .put(mention, .before(mute.id))] + enable(mention) + enable(mute)
+                }
+                return [.put(mention, .before(netAnchor))] + enable(mention)
+                    + [.put(mute, .after(mention.id))] + enable(mute)
             }
         }
-        for rules in desired.notifications { ordered(rules, after: anchor, before: netAnchor) }
-        let placed = list
-        let serial = ops.count
-        tier(desired.rooms, anchor, netAnchor)
-        ops.replaceSubrange(serial..., with: spread(ops[serial...], from: placed, to: list))
-        tier(desired.networks, netAnchor, nil)
+        for i in stride(from: 0, to: desired.rooms.count - 1, by: 2) { ops += pair(desired.rooms[i], desired.rooms[i + 1]) }
+        // Repeated inserts after one parent reverse their order; each mention stays above its own mute.
+        var sibling: String?
+        for rule in desired.networks.reversed() {
+            ensure(rule, after: netAnchor, before: rule.id.hasPrefix(prefix + "net.mention.") ? sibling : nil)
+            sibling = rule.id
+        }
         return ops
     }
 
-    // Write the run's middle pair first, then bisect the gaps, so most writes need not wait for each other.
-    // The final list is the same: one run right after the anchor.
-    private static func spread(_ ops: ArraySlice<Operation>, from old: [Rule], to new: [Rule]) -> [Operation] {
-        let written = Set(ops.compactMap { if case .put(let rule, _) = $0 { return rule.id } else { return nil } })
-        guard let top = new.firstIndex(where: { $0.id == anchor }) else { return Array(ops) }
-        let run = new[(top + 1)...].prefix { written.contains($0.id) }
-        guard run.count == written.count, run.endIndex < new.endIndex else { return Array(ops) }
-
-        var units: [[Rule]] = []
-        for rule in run {
-            if let mention = units.last?.last, mention.id.hasPrefix(prefix + "mention."),
-               rule.id == prefix + "room." + mention.id.dropFirst((prefix + "mention.").count) {
-                units[units.count - 1].append(rule)
-            } else { units.append([rule]) }
+    // The room pair a placement or enable belongs to. Only different pairs are written at once.
+    static func pairKey(_ operation: Operation) -> String? {
+        let id: String
+        switch operation {
+        case .put(let rule, _): id = rule.id
+        case .enable(let rule, _): id = rule
+        case .delete: return nil
         }
-        let below = new[run.endIndex].id
-        let above = Set(old.prefix { $0.id != below }.map(\.id))
-        var result: [Operation] = []
-        var gaps = [(units.indices, below)]
-        var next = 0
-        while next < gaps.count {
-            let (gap, end) = gaps[next]
-            next += 1
-            guard !gap.isEmpty else { continue }
-            let middle = gap.lowerBound + gap.count / 2
-            let unit = units[middle]
-            if unit.count == 2, above.contains(unit[1].id) {
-                // An active mute above the run moves down first, or its mention rule would pass it.
-                result += [.put(unit[1], .before(end)), .put(unit[0], .before(unit[1].id))]
-            } else {
-                // Otherwise the mention rule goes first, so its mute is never active alone.
-                result.append(.put(unit[0], .before(end)))
-                if unit.count == 2 { result.append(.put(unit[1], .after(unit[0].id))) }
-            }
-            gaps.append((gap.lowerBound..<middle, unit[0].id))
-            gaps.append(((middle + 1)..<gap.upperBound, end))
+        for kind in [prefix + "mention.", prefix + "room."] where id.hasPrefix(kind) {
+            return String(id.dropFirst(kind.count))
         }
-        // Rare: another client disabled one of our rules. Mention rules come back first, mutes last.
-        let enables = ops.filter { if case .enable = $0 { return true } else { return false } }
-        func isMention(_ op: Operation) -> Bool {
-            if case .enable(let id, _) = op { return id.hasPrefix(prefix + "mention.") }
-            return false
-        }
-        return enables.filter(isMention) + result + enables.filter { !isMention($0) }
-    }
-
-    // Only a room pair's placement may overlap other writes.
-    static func canOverlap(_ operation: Operation) -> Bool {
-        guard case .put(let rule, let position) = operation, position != .top else { return false }
-        return rule.id.hasPrefix(prefix + "mention.") || rule.id.hasPrefix(prefix + "room.")
-    }
-
-    // For each write, the earlier writes that must finish first. Two relative inserts give the same
-    // list in either order unless one places the other's reference, or both use the same side of one rule.
-    static func prerequisites(_ operations: [Operation]) -> [Set<Int>] {
-        var placed: [String: Int] = [:]
-        var used: [Position: Int] = [:]
-        return operations.enumerated().map { index, operation in
-            guard case .put(let rule, let position) = operation else { return Set(0..<index) }
-            var reference: String?
-            switch position {
-            case .top: return Set(0..<index)
-            case .after(let id), .before(let id): reference = id
-            }
-            let waits = [placed[rule.id], reference.flatMap { placed[$0] }, used[position],
-                         used[.after(rule.id)], used[.before(rule.id)]].compactMap { $0 }
-            placed[rule.id] = index
-            used[position] = index
-            return Set(waits)
-        }
+        return nil
     }
 }
 
@@ -360,11 +320,8 @@ final class GroupMuteSync: @unchecked Sendable {
 
     init(storeDirectory: URL? = nil) {
         marker = storeDirectory?.appendingPathComponent("group-mute-pending.json")
-        if let marker, let data = try? Data(contentsOf: marker) {
-            // Older versions stored a bare `true` for a pending reset.
-            if data == Data("true".utf8) { pending = Pending(pendingReset: true, pendingRetry: true) }
-            else if let saved = try? JSONDecoder().decode(Pending.self, from: data) { pending = saved }
-        }
+        if let marker, let data = try? Data(contentsOf: marker),
+           let saved = try? JSONDecoder().decode(Pending.self, from: data) { pending = saved }
     }
 
     var needsReset: Bool { lock.withLock { pending.pendingReset } }
@@ -454,51 +411,56 @@ final class GroupMuteSync: @unchecked Sendable {
             })
             if !$0.pendingDeleteIDs.isEmpty { $0.pendingRetry = true }
         }
+        // One write for all deletes. A crash or a failed delete leaves the unfinished IDs saved.
+        var deleted = Set<String>()
+        defer { try? updatePending { $0.pendingDeleteIDs.subtract(deleted) } }
+        // Deletes, exceptions, anchors and notifications in order, then room pairs at once, then networks.
         var rest = operations[...]
         while let operation = rest.first {
-            let batch = Array(rest.prefix(while: GroupMute.canOverlap))
-            if !batch.isEmpty {
-                try await Self.overlapping(batch, perform)
-                rest = rest.dropFirst(batch.count)
-                continue
-            }
-            rest = rest.dropFirst()
-            try await perform(operation)
-            if case .delete(let id) = operation {
-                try updatePending { $0.pendingDeleteIDs.remove(id) }
+            let run = rest.prefix { GroupMute.pairKey($0) != nil }
+            if run.isEmpty {
+                try await perform(operation)
+                if case .delete(let id) = operation { deleted.insert(id) }
+                rest = rest.dropFirst()
+            } else {
+                try await Self.overlapping(run, perform)
+                rest = rest.dropFirst(run.count)
             }
         }
     }
 
     static let maximumOverlap = 8
 
-    // Start each write once those it depends on have succeeded. After the first failure or a
-    // cancellation, start nothing more, let the running writes finish, then throw.
-    private static func overlapping(_ operations: [GroupMute.Operation],
+    // Each pair's writes stay in order. After a failure or a cancellation, start nothing more,
+    // let the running writes finish, then throw.
+    private static func overlapping(_ operations: ArraySlice<GroupMute.Operation>,
                                     _ perform: @escaping @Sendable (GroupMute.Operation) async throws -> Void) async throws {
-        let prerequisites = GroupMute.prerequisites(operations)
-        let failure = await withTaskGroup(of: (Int, Error?).self) { group -> Error? in
-            var waiting = Array(operations.indices)
-            var done = Set<Int>()
+        var pairs: [ArraySlice<GroupMute.Operation>] = []
+        var start = operations.startIndex
+        for index in operations.indices {
+            let next = index + 1
+            if next == operations.endIndex || GroupMute.pairKey(operations[next]) != GroupMute.pairKey(operations[index]) {
+                pairs.append(operations[start..<next])
+                start = next
+            }
+        }
+        let failure = await withTaskGroup(of: (ArraySlice<GroupMute.Operation>, Error?).self) { group -> Error? in
+            var waiting = pairs[...]
             var running = 0
             var failure: Error?
             while true {
                 if failure == nil, !waiting.isEmpty, Task.isCancelled { failure = CancellationError() }
-                if failure == nil {
-                    waiting.removeAll { index in
-                        guard running < maximumOverlap, prerequisites[index].isSubset(of: done) else { return false }
-                        running += 1
-                        let operation = operations[index]
-                        group.addTask {
-                            do { try await perform(operation); return (index, nil) }
-                            catch { return (index, error) }
-                        }
-                        return true
+                while failure == nil, running < maximumOverlap, let pair = waiting.popFirst() {
+                    running += 1
+                    group.addTask {
+                        do { try await perform(pair[pair.startIndex]); return (pair.dropFirst(), nil) }
+                        catch { return (pair, error) }
                     }
                 }
-                guard let (index, error) = await group.next() else { break }
+                guard let (left, error) = await group.next() else { break }
                 running -= 1
-                if let error { failure = failure ?? error } else { done.insert(index) }
+                if let error { failure = failure ?? error }
+                else if !left.isEmpty { waiting.insert(left, at: waiting.startIndex) }
             }
             return failure
         }
