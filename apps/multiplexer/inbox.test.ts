@@ -194,3 +194,20 @@ test('the filter sheet footer keeps Settings and New Space outside the scroll', 
   expect(scroll).not.toContain('inboxes-new-space');
   expect(app).toContain('openSettings=showSettings');
 });
+
+test('only the inbox and requests watch room pictures', async () => {
+  const watches: string[] = [];
+  const native = {
+    available: true, watch: (topic: string) => watches.push(topic),
+    later: async () => ({ rooms: [], pinned: [], networks: [], communities: [], unread: 0, requests: [], labels: [] }),
+  } as never;
+  const args = [{} as never, {} as never, native] as const;
+  await answer('loadRoomsByRecency', ['owner', 'all', '', '', ''], ...args);
+  expect(watches.splice(0)).toEqual(['rooms', 'rooms/pictures']);
+  await answer('loadRequests', ['owner'], ...args);
+  expect(watches.splice(0)).toEqual(['rooms', 'rooms/pictures']);
+  await answer('loadLabels', ['owner'], ...args);
+  expect(watches.splice(0)).toEqual(['rooms']);
+  await answer('updateDesktop', ['owner', true, 'granted', true, '', 'visible'], ...args);
+  expect(watches).toEqual(['rooms', 'desktop']);
+});
