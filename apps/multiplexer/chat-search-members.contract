@@ -49,10 +49,7 @@ members Multiplexer
     haptic("selection")
   // the page closes to the chat under it, which pages back to the message (jumpWhenOpen).
   action openChatFound(room: string, event: string)
-    jumpRoom = room
-    jumpEvent = event
-    jumpedTo = ""
-    jumpMissed = ""
+    jumpTo(room, event)
     chatSearching = false
     chatSearchFocused = false
     blur()
