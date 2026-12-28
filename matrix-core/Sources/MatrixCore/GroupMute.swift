@@ -253,32 +253,35 @@ enum GroupMute {
         let tierTop = list.firstIndex { $0.id == anchor } ?? 0
         let tierEnd = list.firstIndex { $0.id == netAnchor } ?? list.count
         let at = Dictionary(list.indices.map { (list[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
-        func pair(_ mention: Rule, _ mute: Rule) -> [Operation] {
+        func pair(_ mention: Rule, _ mute: Rule, short: Bool) -> [Operation] {
             let mentionOld = at[mention.id], muteOld = at[mute.id]
             var mentionOn = mentionOld.map { list[$0].enabled } ?? true
-            var muteOn = muteOld.map { list[$0].enabled } ?? true
+            let muteOn = muteOld.map { list[$0].enabled } ?? true
             func inTier(_ index: Int) -> Bool { index > tierTop && index < tierEnd }
             let muteKept = muteOld.map { inTier($0) && list[$0].body == mute.body } ?? false
             var mentionKept = mentionOld.map {
                 inTier($0) && list[$0].body == mention.body && $0 < (muteKept ? muteOld! : tierEnd)
             } ?? false
             var ops: [Operation] = []
-            // A mute that is on needs its mention rule on, current and above it. Where it has none, the first
-            // write sees to that: enable the rule, put it above the mute, or else turn the mute off for now.
-            if let muteOld, muteOn {
-                if let mentionOld, mentionOld < muteOld, list[mentionOld].body == mention.body {
+            // A mute that is on needs its mention rule on, current and above it, and is never turned off.
+            // Guard it first, unless the placement below does that without rewriting the mention rule.
+            if !mentionKept, muteOn, let muteOld {
+                let above = mentionOld.map { $0 < muteOld && list[$0].body == mention.body } ?? false
+                // A short pass spends no write on a mute that already runs without its mention rule.
+                let alreadyLoose = list[muteOld].body == mute.body && !(above && mentionOn)
+                if !(short && alreadyLoose) {
+                    if !above {
+                        // Below the net anchor, the mention rule can go straight to its own place.
+                        ops.append(.put(mention, .before(muteOld > tierEnd ? netAnchor : mute.id)))
+                        mentionKept = inTier(muteOld) || muteOld > tierEnd
+                    }
                     if !mentionOn { ops.append(.enable(mention.id, true)); mentionOn = true }
-                } else if mentionOn {
-                    ops.append(.put(mention, .before(mute.id)))
-                    mentionKept = inTier(muteOld)
-                } else {
-                    ops.append(.enable(mute.id, false))
-                    muteOn = false
                 }
             }
             if !mentionKept, !muteKept, muteOn, let muteOld, muteOld < tierEnd {
                 // An active mute above the net anchor moves down first, so its mention rule never drops below it.
                 ops += [.put(mute, .before(netAnchor)), .put(mention, .before(mute.id))]
+                if !mentionOn { ops.append(.enable(mention.id, true)) }
             } else {
                 if !mentionKept { ops.append(.put(mention, .before(muteKept ? mute.id : netAnchor))) }
                 if !mentionOn { ops.append(.enable(mention.id, true)) }
@@ -287,13 +290,23 @@ enum GroupMute {
             if !muteOn { ops.append(.enable(mute.id, true)) }
             return ops
         }
-        for i in stride(from: 0, to: desired.rooms.count - 1, by: 2) { ops += pair(desired.rooms[i], desired.rooms[i + 1]) }
+        func pairs(short: Bool) -> [Operation] {
+            stride(from: 0, to: desired.rooms.count - 1, by: 2).flatMap {
+                pair(desired.rooms[$0], desired.rooms[$0 + 1], short: short)
+            }
+        }
+        // Both read the list as it is now, before the network rules below change it.
+        let guarded = pairs(short: false), shortest = pairs(short: true)
+        let pairsStart = ops.count
         // Repeated inserts after one parent reverse their order; each mention stays above its own mute.
         var sibling: String?
         for rule in desired.networks.reversed() {
             ensure(rule, after: netAnchor, before: rule.id.hasPrefix(prefix + "net.mention.") ? sibling : nil)
             sibling = rule.id
         }
+        // The extra guard writes must not get a batch refused that would fit without them.
+        ops.insert(contentsOf: ops.count + guarded.count > GroupMuteBatchLimit.maximumWrites ? shortest : guarded,
+                   at: pairsStart)
         return ops
     }
 

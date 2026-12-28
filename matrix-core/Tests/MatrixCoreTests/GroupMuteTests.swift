@@ -778,8 +778,10 @@ extension GroupMuteTests {
     }
 
     /// Every start of one room pair: each rule missing, or with its contents current or stale and on or
-    /// off, placed above, between or below the anchors, in either order. After every write of the pass,
-    /// and of a pass resumed from there, a mute that is on has its mention rule on, current and above it.
+    /// off, placed above, between or below the anchors, in either order. No pass turns off a mute that is
+    /// on. After every write of the pass, and of a pass resumed from there, a mute that is on has its mention
+    /// rule on, current and above it, except where no single write can get there: the mention rule is off
+    /// and also stale or below the mute, and a replaced rule keeps its off flag.
     func testEveryPairStartKeepsAnActiveMuteUnderItsMention() throws {
         let target = try muted(0..<1)
         let mention = target.rooms[0], mute = target.rooms[1]
@@ -800,6 +802,11 @@ extension GroupMuteTests {
             guard let muteAt = rules.firstIndex(where: { $0.id == mute.id }), rules[muteAt].enabled else { return false }
             return !rules[..<muteAt].contains { $0 == mention }
         }
+        func stuck(_ rules: [G.Rule]) -> Bool {
+            guard unguarded(rules), let muteAt = rules.firstIndex(where: { $0.id == mute.id }),
+                  let mentionAt = rules.firstIndex(where: { $0.id == mention.id }), !rules[mentionAt].enabled else { return false }
+            return rules[mentionAt].body != mention.body || mentionAt > muteAt
+        }
         // The narrower harm: the mute this pass wants starts suppressing with no mention rule above it.
         func suppressing(_ rules: [G.Rule]) -> Bool { rules.contains(mute) && unguarded(rules) }
         var starts: [[G.Rule]] = []
@@ -819,12 +826,15 @@ extension GroupMuteTests {
         }
         XCTAssertEqual(starts.count, 217)
 
-        var unsafe = 0, unsafeStarts = 0, introduced = 0, unfinished = 0
-        var unsafeCases = Set<Int>(), activatedCases = Set<Int>(), number = 0
+        var unsafe = 0, unsafeStarts = 0, introduced = 0, unfinished = 0, turnedOff = 0, longest = 0
+        var stuckCases = Set<Int>(), unsafeCases = Set<Int>(), activatedCases = Set<Int>(), number = 0
         func check(_ start: [G.Rule]) throws -> [[G.Rule]] {
             var rules = start
             var passed: [[G.Rule]] = []
-            for operation in G.plan(target, current: start) {
+            let plan = G.plan(target, current: start)
+            longest = max(longest, plan.count)
+            for operation in plan {
+                if operation == .enable(mute.id, false), rules.contains(where: { $0.id == mute.id && $0.enabled }) { turnedOff += 1 }
                 rules = try applying([operation], to: rules)
                 passed.append(rules)
                 if unguarded(rules) {
@@ -843,13 +853,49 @@ extension GroupMuteTests {
         for (index, start) in starts.enumerated() {
             number = index
             if unguarded(start) { unsafeStarts += 1 }
+            if stuck(start) { stuckCases.insert(index) }
             for partial in try check(start) { _ = try check(partial) }
         }
-        print("pair starts \(starts.count), already unguarded \(unsafeStarts), unguarded states \(unsafe), introduced \(introduced), starts with an unguarded state \(unsafeCases.count), "
+        print("pair starts \(starts.count), already unguarded \(unsafeStarts), unguarded states \(unsafe), introduced \(introduced), mutes turned off \(turnedOff), longest pass \(longest), starts with an unguarded state \(unsafeCases.count), "
               + "starts that begin suppressing unguarded \(activatedCases.count), unfinished \(unfinished)")
-        XCTAssertEqual(unsafe, 0)
+        // One state for each stuck start, after its first write, and none when a pass resumes.
+        XCTAssertEqual(stuckCases.count, 36)
+        XCTAssertEqual(unsafeCases, stuckCases)
+        XCTAssertEqual(unsafe, stuckCases.count)
+        XCTAssertEqual(introduced, 0)
+        XCTAssertEqual(turnedOff, 0)
+        XCTAssertEqual(longest, 4)
         XCTAssertTrue(activatedCases.isEmpty)
         XCTAssertEqual(unfinished, 0)
+    }
+
+    /// The guard writes give way in a batch they would push over the limit.
+    func testGuardWritesNeverPushABatchOverTheLimit() throws {
+        let target = try muted(0..<100)
+        let done = try applying(G.plan(target, current: defaults), to: defaults)
+        let top = try XCTUnwrap(done.first { $0.id == G.anchor })
+        let net = try XCTUnwrap(done.first { $0.id == G.netAnchor })
+        func mute(_ index: Int) -> G.Rule { target.rooms[index * 2 + 1] }
+        let offMentions = (0..<2).map { G.Rule(target.rooms[$0 * 2].id, [G.impossible], [], enabled: false) }
+        let below = [defaults[0]] + offMentions + [top, net] + (0..<2).map(mute) + [defaults[1]]
+        let above = [defaults[0]] + (0..<5).map(mute) + [top, net, defaults[1]]
+        for (start, writes) in [(below, 202), (above, 200)] {
+            let plan = G.plan(target, current: start)
+            XCTAssertEqual(plan.count, writes)
+            XCTAssertFalse(plan.contains { if case .enable(_, false) = $0 { return true } else { return false } })
+            let rules = try applying(plan, to: start)
+            try assertTiers(rules, pairs: 0..<100)
+            XCTAssertTrue(G.plan(target, current: rules).isEmpty)
+        }
+        // A batch with room to spare guards all five first, one write more for each.
+        let small = try muted(0..<5)
+        let start = [defaults[0]] + (0..<5).map(mute) + [top, net, defaults[1]]
+        var rules = start
+        XCTAssertEqual(G.plan(small, current: start).count, 15)
+        for (index, operation) in G.plan(small, current: start).enumerated() {
+            rules = try applying([operation], to: rules)
+            if index % 3 == 0 { XCTAssertEqual(operation, .put(small.rooms[index / 3 * 2], .before(mute(index / 3).id))) }
+        }
     }
 
     func testInterleavedPairsKeepAllowBlocksAndAnchors() async throws {
