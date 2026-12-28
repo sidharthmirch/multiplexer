@@ -14,8 +14,16 @@ extension MatrixAccount {
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
         }
-        try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
-                                     newContent: .roomMessage(content: messageEventContentFromMarkdown(md: text)))
+        do {
+            try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
+                                         newContent: .roomMessage(content: messageEventContentFromMarkdown(md: text)))
+        } catch {
+            // a sent message is not in the queue, so what waits there goes. one still waiting would be sent unedited.
+            if case .eventId = event.eventOrTransactionId { await resumeSendQueue(roomId, timeout: timeout) }
+            throw error
+        }
+        // only now: a queue started before would send a waiting message unedited.
+        await resumeSendQueue(roomId, timeout: timeout)
     }
 
     /// Deletes a message for everyone in the chat (a redaction): it then shows as deleted
@@ -24,7 +32,15 @@ extension MatrixAccount {
     public func delete(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { return }
-        try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        do {
+            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        } catch {
+            // a sent message is not in the queue, so what waits there goes. one still waiting would be sent.
+            if case .eventId = itemId { await resumeSendQueue(roomId, timeout: timeout) }
+            throw error
+        }
+        // only now: a queue started before would send the message being deleted.
+        await resumeSendQueue(roomId, timeout: timeout)
     }
 
     /// Sends a copy of a message to another chat, through that chat's send queue: its text, or its
@@ -37,7 +53,7 @@ extension MatrixAccount {
             throw MatrixCoreError.notForwardable(messageId)
         }
         let content = try contentWithoutRelationFromMessage(message: message)
-        let target = try await liveTimeline(targetRoomId, limit: 20, timeout: timeout)
+        let target = try await sendingTimeline(targetRoomId, timeout: timeout)
         _ = try await target.timeline.send(msg: content)
     }
 
