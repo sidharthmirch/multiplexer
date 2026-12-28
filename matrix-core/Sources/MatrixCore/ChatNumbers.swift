@@ -48,13 +48,15 @@ enum ChatNumbers {
 }
 
 extension MatrixAccount {
-    func fillNumbers(_ rooms: inout [RoomSummary]) async {
+    /// Returns whether multiple WhatsApp numbers need profile names.
+    func fillNumbers(_ rooms: inout [RoomSummary]) async -> Bool {
         for i in rooms.indices where rooms[i].network == "whatsapp" && rooms[i].isOneToOne {
             rooms[i].receiver = roomKinds.receiver(rooms[i].id) ?? ""
         }
-        guard Set(rooms.map(\.receiver).filter { !$0.isEmpty }).count > 1 else { return }
+        guard Set(rooms.map(\.receiver).filter { !$0.isEmpty }).count > 1 else { return false }
         let stored = CustomNames.names(json: try? await client.accountData(eventType: ChatNumbers.type))
-        ChatNumbers.fill(&rooms, names: numberStates.names(stored: stored), whoamiNames: whoamiNames.snapshot())
+        ChatNumbers.fill(&rooms, names: numberStates.names(stored: stored), whoamiNames: whoamiPoller.names.snapshot())
+        return true
     }
 
     public func nameNumber(roomId: String, name: String) async throws {

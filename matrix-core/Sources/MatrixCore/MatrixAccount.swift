@@ -37,10 +37,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let newestMessages: NewestMessages
     /// What each bridged chat the member count leaves open is, from its bridge (RoomKinds.swift).
     let roomKinds: RoomKinds
-    /// Cached WhatsApp `whoami` push names for multi-number labels (Conversations.swift).
-    let whoamiNames: WhoamiNames
-    /// Fills `whoamiNames` and the connection issues from the bridges (BridgeConnections.swift).
-    private let whoamiPoller: WhoamiPoller
+    let whoamiPoller: WhoamiPoller
     private var isForeground = false
     private var bridgeHealthNetworks: Set<String> = []
     private var bridgeHealthPoller: Task<Void, Never>?
@@ -94,8 +91,7 @@ public final class MatrixAccount: @unchecked Sendable {
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
         roomKinds = RoomKinds.stored(in: storeDirectory)
         groupMuteSync = GroupMuteSync(storeDirectory: storeDirectory)
-        whoamiNames = WhoamiNames.stored(in: storeDirectory)
-        whoamiPoller = WhoamiPoller(names: whoamiNames)
+        whoamiPoller = WhoamiPoller(names: WhoamiNames.stored(in: storeDirectory))
         deliveries = Deliveries(file: storeDirectory.appendingPathComponent("delivered-messages.json"))
         // a photo or file on its way tells how much of it is uploaded (`Message.uploadProgress`).
         client.enableSendQueueUploadProgress(enable: true)
@@ -359,14 +355,12 @@ public final class MatrixAccount: @unchecked Sendable {
                       done: { [weak self] in self?.notify(.rooms) })
         receipts.remember(rooms)
         await fillPinOrders(&rooms)
-        await fillNumbers(&rooms)
+        let multipleNumbers = await fillNumbers(&rooms)
         await fillCustomNames(&rooms)
         lock.withLock {
             bridgeHealthNetworks = Set(rooms.map(\.network)).subtracting([RoomNetwork.matrix])
             updateBridgeHealthPoller()
-        }
-        if Set(rooms.filter { $0.network == "whatsapp" && $0.isOneToOne }.map(\.receiver).filter { !$0.isEmpty }).count > 1 {
-            _ = lock.withLock { refreshWhoami(.names) }
+            if multipleNumbers { _ = refreshWhoami(.names) }
         }
         let reconcile = await fillChatStates(&rooms)
         await fillInboxHidden(&rooms)
