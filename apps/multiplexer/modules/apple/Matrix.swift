@@ -718,7 +718,9 @@ final class Matrix: ExactModule {
     private var sessionStorage: SessionStorage {
         let keychain = self.keychain
         return SessionStorage(load: { try? keychain.read()?.session }, save: { session in
-            guard var stored = try? keychain.read() else { return }
+            // the sdk of an account signed out since can save late: only the kept account's device is replaced.
+            guard var stored = try? keychain.read(), stored.session.userId == session.userId,
+                  stored.session.deviceId == session.deviceId else { return }
             stored.session = session
             try? keychain.write(stored)
         })
@@ -1057,6 +1059,9 @@ final class Matrix: ExactModule {
         try? FileManager.default.removeItem(at: media)
         try? FileManager.default.removeItem(at: files)
         shownThumbnails = [:]
+        #if os(iOS)
+        ChatNotifications.clearAll()
+        #endif
         if !forgotten { signOutPending() }
     }
 }

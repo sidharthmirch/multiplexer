@@ -49,6 +49,14 @@ struct ChatNotifications: Equatable {
         if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         return ids.count
     }
+
+    /// at sign-out: what was delivered names the account's chats, and the badge counts them.
+    @MainActor static func clearAll() {
+        let center = UNUserNotificationCenter.current()
+        ForegroundChat.show(nil, in: center)
+        center.removeAllDeliveredNotifications()
+        center.setBadgeCount(0)
+    }
 }
 
 // the host presents even a push that finishes after the chat was cleared.
