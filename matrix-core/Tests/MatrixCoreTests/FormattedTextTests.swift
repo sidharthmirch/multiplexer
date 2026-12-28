@@ -43,4 +43,10 @@ final class FormattedTextTests: XCTestCase {
         XCTAssertEqual(FormattedText.caption("a photo", html: nil), "a photo")
         XCTAssertEqual(FormattedText.caption(nil, html: nil), "")
     }
+    // an edit starts from this text: a list's own numbers must not become dots.
+    func testANumberedListKeepsItsNumbers() {
+        XCTAssertEqual(FormattedText.plain(html: "<ol>\n<li>a</li>\n<li>b</li>\n</ol>\n<p>and</p>\n"), "1. a\n2. b\n\nand")
+        XCTAssertEqual(FormattedText.plain(html: "<ol start=\"2024\"><li>was great</li></ol>"), "2024. was great")
+        XCTAssertEqual(FormattedText.plain(html: "<ol><li>a<ul><li>x</li></ul></li><li>b</li></ol><ul><li>y</li></ul>"), "1. a\n• x\n\n2. b\n\n• y")
+    }
 }

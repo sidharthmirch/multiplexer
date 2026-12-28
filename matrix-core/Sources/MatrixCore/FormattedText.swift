@@ -52,7 +52,20 @@ enum FormattedText {
             return "\(text) (\(href))"
         }
         s = replace(s, #"(?i)<br\s*/?>"#) { _ in "\n" }
-        s = replace(s, #"(?i)<li[^>]*>"#) { _ in "• " }
+        // an item's mark: a dot, or its number in the numbered list it is in (the last open one).
+        var numbers: [Int?] = []
+        s = replace(s, #"(?i)<(/?[ou]l|li)\b(?:[^>]*\sstart\s*=\s*["']?([0-9]+))?[^>]*>"#) { m in
+            switch m[1].lowercased() {
+            case "ol": numbers.append(Int(m[2]) ?? 1)
+            case "ul": numbers.append(nil)
+            case "li":
+                guard let last = numbers.indices.last, let number = numbers[last] else { return "• " }
+                numbers[last] = number &+ 1
+                return "\(number). "
+            default: _ = numbers.popLast()
+            }
+            return m[0]
+        }
         // a paragraph or a block starts and ends its own line.
         s = replace(s, #"(?i)<(p|div|blockquote|h[1-6]|tr|ul|ol)(\s[^>]*)?>"#) { _ in "\n" }
         s = replace(s, #"(?i)</(p|div|li|blockquote|h[1-6]|tr)>"#) { _ in "\n" }
