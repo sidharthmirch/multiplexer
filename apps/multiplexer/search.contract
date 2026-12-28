@@ -131,30 +131,46 @@ component SearchBar
     // the reader chose one of the accessibility text sizes; asked for less motion.
     largeText: bool
     reduced: bool
+    // Reduce Transparency and dark mode: the edge under the bar, as the composer's.
+    solid: bool
+    dark: bool
   view
-    row position=(desktop ? "relative" : "absolute") order=(desktop ? -1 : 0) z-index=1 flex-shrink=0 left=0 right=0 bottom=0 padding=(desktop ? "8px 12px" : "0 16px") align-items="center" gap=12 glassGroup=12
-      translate=(focused and not desktop ? "0px -10px" : "0px 0px") transition=(reduced ? "none" : "translate -exact-spring(400, 36, 1)")
-      pointer-events="none" testId="search-bar"
-      // the field's own fill and border give way to the glass; a chat search takes the plain
-      // keyboard with Search, not the web's address keyboard.
-      row flex=1 min-width=0 min-height=48 border-radius=24 backgroundMaterial="glass" align-items="center" gap=8 padding="0 12px 0 16px"
-        pointer-events="auto" sharedElement="search" -exact-layout-transition=(reduced ? "none" : "340ms cubic-bezier(.32,.72,0,1)")
-        // the symbols and the query grow with the text, to the bar's cap: at the largest sizes the query
-        // stays readable beside the results, and the capsule grows to hold it.
-        image "symbol:search" font-size="min(-exact-body, 26px)" color="-exact-secondary-label" aria-hidden=true
-        input type="search" inputmode="text" id="search-field" value=query input=type submit=submit focus=focus blur=blur autofocus=true
-          enterkeyhint="search"
-          placeholder=searchPlaceholder(kind, scope) aria-label=searchPlaceholder(kind, scope) font-size="min(-exact-body, 28px)"
-          border="none" background-color="transparent" flex=1 min-width=0 min-height=44 testId="search-field"
-      if desktop
-        button press=close width=32 height=32 pointer-events="auto" aria-label="Close Search" testId="close-search"
-          image "symbol:close" color="-exact-label"
-      else
-        view backgroundMaterial="glass" width=48 height=48 border-radius=24 pointer-events="auto"
-          animation=(reduced ? "none" : "appear 200ms ease 120ms both")
-          button appearance="none" press=close width=48 height=48 border-radius=24 aria-label="Close Search" testId="close-search"
-            display="flex" align-items="center" justify-content="center"
-            image "symbol:close" font-size="min(-exact-title3, 24px)" color="-exact-label"
+    view position=(desktop ? "relative" : "absolute") order=(desktop ? -1 : 0) z-index=1 flex-shrink=0 left=0 right=0 bottom=0 pointer-events="none"
+      // the composer's soft edge (app.contract), outside the bar's glass group so its glass stays its
+      // own. It stays at the bottom while the bar lifts on focus, so it starts 10 points higher. No
+      // animated opacity on it (B-04).
+      if not desktop
+        if solid
+          view position="absolute" left=0 right=0 top=-34 bottom=-40 pointer-events="none" aria-hidden=true
+            background-image="linear-gradient(to top, -exact-background 0%, transparent 100%)"
+        else
+          view position="absolute" left=0 right=0 top=-34 bottom=-40 pointer-events="none" aria-hidden=true
+            backgroundMaterial=(dark ? "dark" : "ultra-thin") mask-image="linear-gradient(to top, black 0%, transparent 100%)"
+          view position="absolute" left=0 right=0 top=-34 bottom=-40 pointer-events="none" aria-hidden=true
+            background-image="linear-gradient(to top, chat.edge-bottom 0%, transparent 100%)"
+      row position="relative" padding=(desktop ? "8px 12px" : "0 16px") align-items="center" gap=12 glassGroup=12
+        translate=(focused and not desktop ? "0px -10px" : "0px 0px") transition=(reduced ? "none" : "translate -exact-spring(400, 36, 1)")
+        pointer-events="none" testId="search-bar"
+        // the field's own fill and border give way to the glass; a chat search takes the plain
+        // keyboard with Search, not the web's address keyboard.
+        row flex=1 min-width=0 min-height=48 border-radius=24 backgroundMaterial="glass" align-items="center" gap=8 padding="0 12px 0 16px"
+          pointer-events="auto" sharedElement="search" -exact-layout-transition=(reduced ? "none" : "340ms cubic-bezier(.32,.72,0,1)")
+          // the symbols and the query grow with the text, to the bar's cap: at the largest sizes the query
+          // stays readable beside the results, and the capsule grows to hold it.
+          image "symbol:search" font-size="min(-exact-body, 26px)" color="-exact-secondary-label" aria-hidden=true
+          input type="search" inputmode="text" id="search-field" value=query input=type submit=submit focus=focus blur=blur autofocus=true
+            enterkeyhint="search"
+            placeholder=searchPlaceholder(kind, scope) aria-label=searchPlaceholder(kind, scope) font-size="min(-exact-body, 28px)"
+            border="none" background-color="transparent" flex=1 min-width=0 min-height=44 testId="search-field"
+        if desktop
+          button press=close width=32 height=32 pointer-events="auto" aria-label="Close Search" testId="close-search"
+            image "symbol:close" color="-exact-label"
+        else
+          view backgroundMaterial="glass" width=48 height=48 border-radius=24 pointer-events="auto"
+            animation=(reduced ? "none" : "appear 200ms ease 120ms both")
+            button appearance="none" press=close width=48 height=48 border-radius=24 aria-label="Close Search" testId="close-search"
+              display="flex" align-items="center" justify-content="center"
+              image "symbol:close" font-size="min(-exact-title3, 24px)" color="-exact-label"
 
 // a kind above the results: a round button with its symbol and its name under it, filled with
 // the accent while it is chosen (a second press clears it).
@@ -362,10 +378,10 @@ component SearchResults
     // over the inbox's list, which stays where it was under it; its ground reaches past the
     // screen's top and bottom edges, under the status bar and the home indicator, where the list
     // would show.
-    column position="absolute" left=0 right=0 top=(desktop ? 0 : -120) bottom=(desktop ? 0 : -60) padding=(desktop ? "66px 0 0" : "120px 0 60px") box-sizing="border-box" display="flex"
+    column position="absolute" left=0 right=0 top=(desktop ? 0 : -120) bottom=(desktop ? 0 : -60) padding=(desktop ? "66px 0 0" : "120px 0 26px") box-sizing="border-box" display="flex"
       flex-direction="column" background-color="-exact-background" animation=(reduced ? "none" : "appear 220ms ease both") testId="search-screen"
       // up and down only, as the chat list (R01).
-      list id="search-results" appearance="auto" listStyle="plain" keyboardDismissMode="on-drag" flex=1 min-height=0 padding-bottom=(desktop ? 8 : 72)
+      list id="search-results" appearance="auto" listStyle="plain" keyboardDismissMode="on-drag" flex=1 min-height=0 padding-bottom=(desktop ? 8 : 106)
         overflow-x="hidden"
         testId="search-results"
         section

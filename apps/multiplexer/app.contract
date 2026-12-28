@@ -2269,7 +2269,7 @@ component Multiplexer
                   openPerson=openFoundPerson, useSearch=useSearch, clearSearches=clearSearches)
                 SearchBar(desktop=composerSurface.desktop, query=searchQuery, kind=searchKind, scope="", type=typeSearch, submit=submitSearch, close=closeSearch,
                   focused=searchFocused, focus=searchFocus, blur=searchBlur, largeText=viewport.accessibilityTextSize,
-                  reduced=viewport.prefersReducedMotion)
+                  reduced=viewport.prefersReducedMotion, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark")
               else if roomsLoaded and selecting
                 SelectBar(compact=compactHeight, count=chosenIds.length, archived=chosenArchived, lowPriority=chosenLowPriority, unread=chosenUnread, muted=chosenMuted, pinned=chosenPinned,
                   change=changeChosen, delete=askDeleteChosen, labelChats=labelSelected, canMerge=(chosenRooms.filter(r => r.merge == "").length >= 2),
@@ -2587,7 +2587,7 @@ component Multiplexer
               chooseKind=chooseChatKind, openMessage=openChatFound, openLink=openChatLink)
             SearchBar(desktop=composerSurface.desktop, query=chatQuery, kind=chatKind, scope=infoShown.name, type=typeChatSearch, submit=submitChatSearch,
               close=closeChatSearch, focused=chatSearchFocused, focus=chatSearchFocus, blur=chatSearchBlur,
-              largeText=viewport.accessibilityTextSize, reduced=viewport.prefersReducedMotion)
+              largeText=viewport.accessibilityTextSize, reduced=viewport.prefersReducedMotion, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark")
         if e.name == "editInfo"
           EditGroupSheet(appearance=appearance, route=`${e.id}`, info=infoShown, draft=infoDraft, picked=(match first(infoPicked) { case some(f) => f.path, case none => "" }),
             saving=infoSaving, refused=groupRefused, type=typeInfoName, choose=choosePicture, pick=picturePicked, close=back, save=saveGroup)
