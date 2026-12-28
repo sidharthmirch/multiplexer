@@ -1071,10 +1071,7 @@ component Multiplexer
       openQuoted(event)
   action openQuoted(event: string)
     if event != ""
-      jumpRoom = openRoom
-      jumpEvent = event
-      jumpedTo = ""
-      jumpMissed = ""
+      jumpTo(openRoom, event)
   // Send Later's text now waits on the server: the composer empties, its reply too. A root action,
   // as a members file cannot name Composer (send-later-members.contract calls it).
   action clearComposer
@@ -2385,7 +2382,7 @@ component Multiplexer
               AddPanel(photos=choosePhotos, camera=openCamera, cameraOffered=cameraOffered, files=chooseFiles, gifs=openGifs,
                 reduced=viewport.prefersReducedMotion)
             if jumpMissed != "" and jumpMissed == openRoom
-              JumpNote(largeText=viewport.accessibilityTextSize)
+              JumpNote(failed=(match jumped { case some(j) => j.failed, case none => false }), largeText=viewport.accessibilityTextSize)
             ChatBar(desktop=composerSurface.desktop, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=back, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
