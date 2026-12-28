@@ -336,6 +336,12 @@ test.each(['afterSendViaText', 'afterSendViaMedia', 'failSendVia'])('a refusal t
   expect(fixture.modals()).toEqual(['send-via-refused']);
 });
 
+test('an outcome with no Send Via in flight changes nothing', () => {
+  const { scope, action, draft, otherDraft, modals } = sendFixture([file]);
+  action('failSendVia')();
+  expect([scope.composers, scope.sendViaProblem, modals()]).toEqual([[draft, otherDraft], '', []]);
+});
+
 test.each([['sentVia', []], ['sentViaMedia', [{ path: 'a.jpg' }]]] as const)('a rejected %s request reports the refusal by itself', (mutation, attachments) => {
   const app = contract({
     sendViaLabel: 'Private', sendViaRoom: '!wa', sendViaBusy: false, sendViaAttachments: [...attachments], sendViaProblem: '',
