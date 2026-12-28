@@ -743,7 +743,12 @@ final class Matrix: ExactModule {
         case "edit": try await account.edit(roomId: roomId, messageId: messageId, text: request["text"] as? String ?? "")
         case "deleteMessage": try await account.delete(roomId: roomId, messageId: messageId)
         case "forward":
-            for target in request["to"] as? [String] ?? [] { try await account.forward(roomId: roomId, messageId: messageId, to: target) }
+            // one chat refusing does not stop the rest; the failure names only those it did not reach.
+            var failed: [String] = []
+            for target in request["to"] as? [String] ?? [] {
+                do { try await account.forward(roomId: roomId, messageId: messageId, to: target) } catch { failed.append("\(target): \(error)") }
+            }
+            if !failed.isEmpty { throw ExactNativeRefusal("not forwarded to \(failed.joined(separator: "; "))") }
         default: try await account.resetFrequentEmojis()
         }
     }
