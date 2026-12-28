@@ -40,6 +40,8 @@ public final class MatrixAccount: @unchecked Sendable {
     let receipts = PreviewReceipts()
     let receiptWatch = PreviewReceiptWatch()
     private var syncService: SyncService?
+    /// A started sync whose first answer has not come yet: a start after a timeout waits on it again.
+    private var firstSync: (SyncService, RoomListState, TaskHandle)?
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
     private var syncStart: Task<Void, Error>?
@@ -542,7 +544,7 @@ public final class MatrixAccount: @unchecked Sendable {
             return syncService
         }
         await service?.stop()
-        lock.withLock { syncService = nil }
+        lock.withLock { (syncService, firstSync) = (nil, nil) }
         try await client.logout()
     }
 
@@ -563,12 +565,16 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     private func openSync(timeout: TimeInterval) async throws {
-        if lock.withLock({ syncService != nil }) { return }
-        let service = try await client.syncService().finish()
-        lock.withLock { syncService = service }
-        let state = RoomListState()
-        let handle = service.roomListService().state(listener: state)
-        defer { handle.cancel() }
+        let service: SyncService, state: RoomListState, handle: TaskHandle
+        if let started = lock.withLock({ firstSync }) {
+            (service, state, handle) = started
+        } else {
+            service = try await client.syncService().finish()
+            state = RoomListState()
+            handle = service.roomListService().state(listener: state)
+            lock.withLock { (syncService, firstSync) = (service, (service, state, handle)) }
+        }
+        // a running service ignores it; one that ended with an error starts again.
         await service.start()
         try await poll(timeout: timeout, what: "the first sync") { state.current == .running }
         let order = RoomEntries { [weak self] in self?.notify(.rooms) }
@@ -578,7 +584,9 @@ public final class MatrixAccount: @unchecked Sendable {
         lock.withLock {
             roomEntries = entries
             roomOrder = order
+            firstSync = nil
         }
+        handle.cancel()
         startSearchBackfill()
         // another device's archive, delete, name, reminder or bookmark changes no room: the list
         // and the bookmarks hear of it here.
