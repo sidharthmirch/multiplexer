@@ -29,13 +29,14 @@ final class LatestMessages: @unchecked Sendable {
     }
 
     /// Fills a summary whose newest message is on the server: "Message deleted" when the newest
-    /// message shown before is newer than it, else that message is the one shown. The time stays
-    /// the latest event's, as for a delete seen in an open chat (`fillDeleted`).
+    /// message shown before is newer than it, else that message is the one shown. A deleted one keeps
+    /// its own time, as for a delete seen in an open chat (`fillDeleted`).
     func fill(_ summary: inout RoomSummary) {
         lock.withLock {
             guard summary.lastTimestamp > 0, !summary.lastMessage.isEmpty else { return }
             if let before = shown[summary.id], summary.lastTimestamp < before.timestamp {
                 summary.showDeleted(senderName: before.senderName, isOwn: before.isOwn)
+                summary.lastTimestamp = before.timestamp
                 return
             }
             let now = Shown(timestamp: summary.lastTimestamp, senderName: summary.lastSenderName, isOwn: summary.lastIsOwn)
@@ -43,6 +44,15 @@ final class LatestMessages: @unchecked Sendable {
                 shown[summary.id] = now
                 changed = true
             }
+        }
+    }
+
+    /// The open chat knows when a deleted message was sent: the time listed for it may be an edit's.
+    func correct(_ roomId: String, time: UInt64) {
+        lock.withLock {
+            guard let known = shown[roomId], known.timestamp > time else { return }
+            shown[roomId]?.timestamp = time
+            changed = true
         }
     }
 

@@ -36,6 +36,9 @@ struct SendEchoes {
     private var transactions: [String: String] = [:]
     private var items: [String: String] = [:]
     private var events: [String: String] = [:]
+    // the sdk's own transaction of each item seen unsent, and of its event once it has one.
+    private var itemTransactions: [String: String] = [:]
+    private var eventTransactions: [String: String] = [:]
 
     mutating func reserve(_ kind: Kind, body: String, presentationId: String) -> Reservation {
         let reservation = Reservation(kind, body: body, presentationId: presentationId)
@@ -63,13 +66,19 @@ struct SendEchoes {
             transactions[transaction] = id
         }
         items[item] = transactions[transaction]
+        itemTransactions[item] = transaction
     }
 
     mutating func recordEvent(item: String, event: String) {
         if let id = items[item] { events[event] = id }
+        if let transaction = itemTransactions[item] { eventTransactions[event] = transaction }
     }
 
     func presentationId(item: String, event: String) -> String {
         items[item] ?? events[event] ?? ""
+    }
+
+    func transactionId(item: String, event: String) -> String {
+        itemTransactions[item] ?? eventTransactions[event] ?? ""
     }
 }

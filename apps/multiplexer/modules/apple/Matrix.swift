@@ -408,7 +408,8 @@ final class Matrix: ExactModule {
                 case "editTarget":
                     let account = try await signedIn()
                     let room = request["roomId"] as? String ?? ""
-                    let target = try await account.editTarget(roomId: room, eventId: request["eventId"] as? String ?? "")
+                    let target = try await account.editTarget(roomId: room, eventId: request["eventId"] as? String ?? "",
+                                                              transaction: request["transaction"] as? String ?? "")
                     reply.send(threadRecord(account, roomId: room, target))
                 case "showMessage":
                     // a found message's chat pages back to it; its id there, or "" when it is further back.
@@ -690,6 +691,7 @@ final class Matrix: ExactModule {
              "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
              "waitingForKey": $0.waitingForKey, "isEdited": $0.isEdited,
              "isDeleted": $0.isDeleted, "isEditable": $0.isEditable, "editText": $0.editText, "editLosesFormatting": $0.editLosesFormatting, "isDelivered": $0.isDelivered,
+             "transaction": $0.transactionId,
              "isImage": $0.image != nil, "image": thumbnail(account, roomId: roomId, message: $0),
              "imageWidth": $0.image?.width ?? 0, "imageHeight": $0.image?.height ?? 0,
              "senderPicture": senderPicture(account, roomId: roomId, message: $0),

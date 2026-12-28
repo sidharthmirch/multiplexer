@@ -8,9 +8,18 @@ import MatrixRustSDK
 extension MatrixAccount {
     /// Read a kept edit without paging or repositioning the open chat. A focused timeline
     /// applies the SDK's decryption, edits and redactions just like the live one.
-    public func editTarget(roomId: String, eventId: String, timeout: TimeInterval = 15) async throws -> ChatOpening {
-        // A local send may have been kept before it acquired an event id.
-        if eventId.isEmpty { return ChatOpening(messages: [], firstUnread: nil, atStart: false, settling: false) }
+    public func editTarget(roomId: String, eventId: String, transaction: String = "", timeout: TimeInterval = 15) async throws -> ChatOpening {
+        // A local send may have been kept before it acquired an event id: its transaction names it among all the
+        // live chat's rows, the shown ones or not. An open chat has its send queue's echoes, so none there is
+        // gone; a chat that cannot open yet throws, and is looked in again.
+        if eventId.isEmpty {
+            var found: [Message] = []
+            if !transaction.isEmpty {
+                let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+                found = Array(live.items.messages().filter { $0.transactionId == transaction || $0.presentationId == transaction }.prefix(1))
+            }
+            return ChatOpening(messages: found, firstUnread: nil, atStart: false, settling: false, limits: roomKinds.limits(roomId))
+        }
         let message: Message?
         if let loaded = readyTimeline(roomId)?.items.rows().all.first(where: { $0.eventId == eventId }) {
             message = loaded.message
@@ -230,11 +239,17 @@ extension MatrixAccount {
 
 extension RoomSummary {
     /// A deleted message newer than the sdk's latest event, which leaves deleted messages out: the
-    /// preview says so, as the chat does. Only an open chat's timeline knows it. Keep the row's
-    /// resolved time so the deletion alone does not move the chat.
-    mutating func fillDeleted(_ newest: Message) {
-        guard newest.isDeleted, newest.timestamp >= lastTimestamp else { return }
+    /// preview says so, as the chat does. Only an open chat's timeline knows it. The row keeps the
+    /// deleted message's time, so the deletion alone does not move the chat. A row the list already calls
+    /// deleted may have an edit's time: the open chat's deleted message, newer than the sdk's latest event
+    /// (`raw`), has the time it was sent. True when the row took it.
+    @discardableResult
+    mutating func fillDeleted(_ newest: Message, after raw: UInt64 = .max) -> Bool {
+        guard newest.isDeleted,
+              newest.timestamp >= lastTimestamp || (lastMessage == "Message deleted" && newest.timestamp > raw) else { return false }
         showDeleted(senderName: !newest.isOwn && channelSenders.contains(newest.sender) ? "" : newest.senderName, isOwn: newest.isOwn)
+        lastTimestamp = newest.timestamp
+        return true
     }
 }
 

@@ -182,6 +182,8 @@ that does not make the full iOS network/media suite portable to Mac.
   and deleted events. Messages retain their current preview, state changes take the full
   result, and calls retain their own time. Empty SDK rows reuse a cached message or
   request one with raw time zero.
+- A deleted newest message still shows as "Message deleted", at its own time, so the chat
+  keeps its place (upstream shows the time of the message before it).
 - `RoomSummary.unreadCount` is the sdk's `numUnreadMessages`; `markRead(roomId:)` sends a
   read receipt for the room's newest message.
 - Spaces are not chats: `rooms()` leaves them out (`isSpace()`). The list service watches
