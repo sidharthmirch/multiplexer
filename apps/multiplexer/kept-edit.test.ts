@@ -248,7 +248,7 @@ test('an edit is kept for its message also once the chat no longer shows it', as
   app.act('editDraft', 'Changed more');
   app.pass(700);
   await app.save();
-  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', old: 'Original', text: 'Changed more' }]);
+  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', local: '$1', old: 'Original', text: 'Changed more' }]);
 });
 
 test('a message still being sent gets its edit back by the event it gets meanwhile', async () => {
@@ -457,4 +457,31 @@ test('an edit begun before its message was sent saves to the event it has by the
     app.act('post');
     expect(app.sends.filter(s => s.mutation === 'edited').map(s => s.args)).toEqual([['!a', target, 'Changed']]);
   }
+});
+
+test('editing a second unsent message keeps the first one\'s unfinished edit', async () => {
+  const pending = () => [row(1, 'One', { event: '' }), row(2, 'Two', { event: '' }), row(3, 'Three')];
+  const kept = (app: App) => (app.read('edits') as { local: string; text: string }[]).map(e => [e.local, e.text]);
+  const app = await launch(undefined, { messages: pending() });
+  app.type('row1', 'One, changed');
+  app.pass(700);
+  app.type('row2', 'Two, changed');
+  app.pass(700);
+  app.type('$3', 'Three, changed');
+  app.pass(700);
+  expect(kept(app)).toEqual([['row1', 'One, changed'], ['row2', 'Two, changed'], ['row3', 'Three, changed']]);
+  // cancelling one, or typing it back as it was, takes only that one.
+  app.act('dropEdit');
+  app.type('row2', 'Two');
+  app.pass(700);
+  expect(kept(app)).toEqual([['row1', 'One, changed']]);
+  app.act('dropEdit');
+  // the first comes back on its own message, also once that has its event, and leaves one entry.
+  app.pass(10);
+  expect(app.field()).toEqual(['row1', 'One', 'One, changed']);
+  app.set({ thread: thread([row(1, 'One'), ...pending().slice(1)]) });
+  app.act('editDraft', 'One, changed more');
+  app.pass(700);
+  await app.save();
+  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', local: 'row1', old: 'One', text: 'One, changed more' }]);
 });

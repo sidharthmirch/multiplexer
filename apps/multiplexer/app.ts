@@ -74,7 +74,7 @@ async function readUnsent(owner: string, storage: Storage): Promise<SavedList | 
   const present = (drafts: UnsentDrafts['items']) => drafts.map((d) => ({ ...d, attachments: d.attachments.filter((a) => files.includes(a.file.path)) }));
   // a list from an earlier version has only the items.
   return { owner, pending: present(saved.pending ?? []), items: present(saved.items).filter((d) => d.text.trim() !== '' || d.attachments.length > 0),
-    edits: saved.edits ?? [], returned: present(saved.returned ?? []).filter((d) => d.attachments.length > 0) };
+    edits: (saved.edits ?? []).map((e) => ({ ...e, local: e.local ?? '' })), returned: present(saved.returned ?? []).filter((d) => d.attachments.length > 0) };
 }
 
 async function clearUnsent(storage: Storage) {
