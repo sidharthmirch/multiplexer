@@ -179,7 +179,7 @@ function sendFixture(attachments: unknown[] = []) {
     session: { userId: '@me:example.org' },
     sendingText: blank(''), sendingMedia: blank(''),
     unsent: [] as unknown[], returned: [] as Draft[], unsentChanged: false,
-    sendViaVisit: '', sendViaRoom: '', sendViaText: '', sendViaAttachments: [] as unknown[], sendViaLabel: '',
+    sendViaEdited: false, sendViaRoom: '', sendViaText: '', sendViaAttachments: [] as unknown[], sendViaLabel: '',
     sendViaToast: '', sendViaToastSerial: 0, sendViaProblem: '', sendViaBusy: false,
     savedDraft: { room: '', text: '', replyTo: '', attachments: [] } as Draft,
     sentVia: undefined as { ok: boolean } | undefined,
@@ -244,7 +244,6 @@ test('partial Send Via preserves edited drafts and unsent occurrences of the sam
   scope.composers = [edited, otherDraft];
   scope.openRoom = '!sig';
   scope.composer = otherDraft;
-  scope.sendViaVisit = '';
   scope.sentViaMedia = { ok: false, queued: 2 };
   action('afterSendViaMedia')();
   expect(scope.composers).toEqual([otherDraft, { ...edited, attachments: [file, added] }]);
@@ -290,24 +289,45 @@ test('the Send Via confirmation shows in the chat bar and clears itself after 2 
   expect(attr(paths(toast, code => code.startsWith('row '))[0]!.at(-1)!, 'top')).toBe('"100%"');
 });
 
-test.each(['text', 'attachments', 'reply', 'tab'] as const)('successful Send Via preserves the composer after a change to %s', (changed) => {
+test.each(['text', 'attachments', 'reply'] as const)('successful Send Via preserves the composer after a change to %s', (changed) => {
   const { scope, action, draft, otherDraft } = sendFixture([file]);
   action('sendVia')('!sig', 'Signal');
   const next = { ...draft };
   if (changed === 'text') next.text = 'New caption';
   if (changed === 'attachments') next.attachments = [{ ...file, file: { ...file.file, path: 'replacement.jpg' } }];
   if (changed === 'reply') next.replyTo = '$reply';
-  if (changed === 'tab') {
-    scope.openRoom = '!sig';
-    scope.roomVisit = 'visit-2';
-  }
   scope.composers = [next, otherDraft];
-  scope.composer = changed === 'tab' ? otherDraft : next;
+  scope.composer = next;
   scope.sentViaMedia = { ok: true };
   action('afterSendViaMedia')();
   expect(scope.composers).toEqual([next, otherDraft]);
   expect(scope.unsaved).toBe('');
   expect(scope.sendViaToast).toBe('Sent via Signal');
+});
+
+test.each(['text', 'media'] as const)('successful Send Via clears the sent %s after a tab switch', (kind) => {
+  const fixture = sendFixture(kind === 'media' ? [file] : []);
+  const { scope, action, draft, otherDraft } = fixture;
+  action('sendVia')('!sig', 'Signal');
+  Object.assign(scope, { openRoom: '!sig', roomVisit: 'visit-2', composer: otherDraft });
+  action('editDraft')('Typed on the other tab');
+  scope.sentVia = scope.sentViaMedia = { ok: true };
+  action(kind === 'media' ? 'afterSendViaMedia' : 'afterSendViaText')();
+  expect(scope.composers).toContainEqual({ ...draft, text: '', attachments: [] });
+  expect(scope.composers).toContainEqual({ ...otherDraft, text: 'Typed on the other tab' });
+  expect(fixture.app.sends.filter(s => s.source === 'saveDraft').map(s => s.args)).toEqual([['!wa', '', '']]);
+});
+
+test('Send Via clears a kept draft that was never edited, after a tab switch', () => {
+  const { scope, action, draft, otherDraft } = sendFixture();
+  // only the store holds it: the composer shows what loadDraft answered.
+  scope.composers = [otherDraft];
+  scope.savedDraft = draft;
+  action('sendVia')('!sig', 'Signal');
+  Object.assign(scope, { openRoom: '!sig', composer: otherDraft, savedDraft: otherDraft });
+  scope.sentVia = { ok: true };
+  action('afterSendViaText')();
+  expect(scope.composers).toContainEqual({ ...draft, text: '' });
 });
 
 test('Send Via leaves a draft edited back to its original text intact', () => {

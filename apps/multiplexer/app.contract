@@ -433,7 +433,7 @@ component Multiplexer
   state composers: Composer[] = []
   // the chat whose draft changed since it was last kept in the account's store ("" for none).
   state unsaved = ""
-  state sendViaVisit = ""
+  state sendViaEdited = false
   state sendViaRoom = ""
   state sendViaText = ""
   state sendViaAttachments: Attachment[] = []
@@ -964,7 +964,6 @@ component Multiplexer
     placing = false
     laterText = ""
     mediaVisit = ""
-    sendViaVisit = ""
     // a chat opens at its newest message.
     away = false
     atTranscriptEnd = true
@@ -1118,7 +1117,7 @@ component Multiplexer
     edits = []
     returned = []
     unsentChanged = false
-    sendViaVisit = ""
+    sendViaEdited = false
     sendViaRoom = ""
     sendViaText = ""
     sendViaLabel = ""
@@ -1166,8 +1165,8 @@ component Multiplexer
       if editing != ""
         editText = v
       else
-        if sendViaVisit != "" and v != composer.text
-          sendViaVisit = ""
+        if openRoom == sendViaRoom and v != composer.text
+          sendViaEdited = true
         composers = withComposer(composers, Composer(composer, text=v))
         unsaved = openRoom
   action desktopDrop(event: DragEvent)
@@ -1252,7 +1251,10 @@ component Multiplexer
   // Keep the source draft until the destination accepts the send into its queue.
   action sendVia(targetRoom: string, label: string)
     if canSendVia and not sendViaBusy and sendViaTargetIds.includes(targetRoom)
-      sendViaVisit = roomVisit
+      // a draft only the store holds must still be here to clear after a tab switch.
+      if not composers.map(c => c.room).includes(openRoom)
+        composers = withComposer(composers, composer)
+      sendViaEdited = false
       sendViaRoom = openRoom
       sendViaText = composer.text
       sendViaAttachments = composer.attachments
@@ -1276,9 +1278,15 @@ component Multiplexer
   action finishSendVia(ok: bool, queued: number)
     if sendViaLabel != ""
       if ok
-        if sendViaVisit != "" and sendViaVisit == roomVisit and composerReady and composer.replyTo == "" and composer.text == sendViaText and composer.attachments == sendViaAttachments
-          composers = withComposer(composers, Composer(composer, text="", attachments=[]))
-          unsaved = openRoom
+        // what went is cleared wherever the reader is now, unless the draft has changed since.
+        let origin = composerOf(composers, sendViaRoom, savedDraft)
+        if not sendViaEdited and origin.replyTo == "" and origin.text == sendViaText and origin.attachments == sendViaAttachments
+          composers = withComposer(composers, Composer(origin, text="", attachments=[]))
+          if sendViaRoom == openRoom
+            unsaved = openRoom
+          else
+            send keptDraft = saveDraft(sendViaRoom, "", "")
+            unsentChanged = true
         sendViaToast = `Sent via ${sendViaLabel}`
         sendViaToastSerial = sendViaToastSerial + 1
       else
@@ -1296,7 +1304,6 @@ component Multiplexer
         haptic("error")
         showModal("send-via-refused")
       sendViaLabel = ""
-      sendViaVisit = ""
       sendViaRoom = ""
       sendViaText = ""
       sendViaAttachments = []
