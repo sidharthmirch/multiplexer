@@ -246,32 +246,46 @@ enum GroupMute {
         guard grouped else { return ops }
         ensure(top, after: list.last { !$0.owned || $0.id.hasPrefix(unmutePrefix) }?.id)
         ensure(net, after: anchor)
+        // A rule missing from a block goes in under the anchor, which can part the block around other rooms'
+        // rules. That is harmless: each rule matches one room, and the block keeps its own order.
         for rules in desired.notifications { ordered(rules, after: anchor, before: netAnchor) }
         // A pair's writes name only its own rules and the net anchor, so pairs can be written at once.
         let tierTop = list.firstIndex { $0.id == anchor } ?? 0
         let tierEnd = list.firstIndex { $0.id == netAnchor } ?? list.count
         let at = Dictionary(list.indices.map { (list[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
         func pair(_ mention: Rule, _ mute: Rule) -> [Operation] {
-            func kept(_ rule: Rule) -> Int? {
-                at[rule.id].flatMap { $0 > tierTop && $0 < tierEnd && list[$0].body == rule.body ? $0 : nil }
-            }
-            func enable(_ rule: Rule) -> [Operation] {
-                (at[rule.id].map { list[$0].enabled } ?? true) == rule.enabled ? [] : [.enable(rule.id, rule.enabled)]
-            }
-            let muteAt = kept(mute)
-            let mentionAt = kept(mention).flatMap { $0 < muteAt ?? tierEnd ? $0 : nil }
-            switch (mentionAt, muteAt) {
-            case (.some, .some): return enable(mention) + enable(mute)
-            case (nil, .some): return [.put(mention, .before(mute.id))] + enable(mention) + enable(mute)
-            case (.some, nil): return enable(mention) + [.put(mute, .after(mention.id))] + enable(mute)
-            case (nil, nil):
-                // A mute already above the net anchor moves down first, so its mention rule never drops below it.
-                if let old = at[mute.id], old < tierEnd {
-                    return [.put(mute, .before(netAnchor)), .put(mention, .before(mute.id))] + enable(mention) + enable(mute)
+            let mentionOld = at[mention.id], muteOld = at[mute.id]
+            var mentionOn = mentionOld.map { list[$0].enabled } ?? true
+            var muteOn = muteOld.map { list[$0].enabled } ?? true
+            func inTier(_ index: Int) -> Bool { index > tierTop && index < tierEnd }
+            let muteKept = muteOld.map { inTier($0) && list[$0].body == mute.body } ?? false
+            var mentionKept = mentionOld.map {
+                inTier($0) && list[$0].body == mention.body && $0 < (muteKept ? muteOld! : tierEnd)
+            } ?? false
+            var ops: [Operation] = []
+            // A mute that is on needs its mention rule on, current and above it. Where it has none, the first
+            // write sees to that: enable the rule, put it above the mute, or else turn the mute off for now.
+            if let muteOld, muteOn {
+                if let mentionOld, mentionOld < muteOld, list[mentionOld].body == mention.body {
+                    if !mentionOn { ops.append(.enable(mention.id, true)); mentionOn = true }
+                } else if mentionOn {
+                    ops.append(.put(mention, .before(mute.id)))
+                    mentionKept = inTier(muteOld)
+                } else {
+                    ops.append(.enable(mute.id, false))
+                    muteOn = false
                 }
-                return [.put(mention, .before(netAnchor))] + enable(mention)
-                    + [.put(mute, .after(mention.id))] + enable(mute)
             }
+            if !mentionKept, !muteKept, muteOn, let muteOld, muteOld < tierEnd {
+                // An active mute above the net anchor moves down first, so its mention rule never drops below it.
+                ops += [.put(mute, .before(netAnchor)), .put(mention, .before(mute.id))]
+            } else {
+                if !mentionKept { ops.append(.put(mention, .before(muteKept ? mute.id : netAnchor))) }
+                if !mentionOn { ops.append(.enable(mention.id, true)) }
+                if !muteKept { ops.append(.put(mute, .after(mention.id))) }
+            }
+            if !muteOn { ops.append(.enable(mute.id, true)) }
+            return ops
         }
         for i in stride(from: 0, to: desired.rooms.count - 1, by: 2) { ops += pair(desired.rooms[i], desired.rooms[i + 1]) }
         // Repeated inserts after one parent reverse their order; each mention stays above its own mute.
@@ -320,8 +334,11 @@ final class GroupMuteSync: @unchecked Sendable {
 
     init(storeDirectory: URL? = nil) {
         marker = storeDirectory?.appendingPathComponent("group-mute-pending.json")
-        if let marker, let data = try? Data(contentsOf: marker),
-           let saved = try? JSONDecoder().decode(Pending.self, from: data) { pending = saved }
+        if let marker, let data = try? Data(contentsOf: marker) {
+            // Older versions stored a bare `true` for a pending reset.
+            if data == Data("true".utf8) { pending = Pending(pendingReset: true, pendingRetry: true) }
+            else if let saved = try? JSONDecoder().decode(Pending.self, from: data) { pending = saved }
+        }
     }
 
     var needsReset: Bool { lock.withLock { pending.pendingReset } }
@@ -465,6 +482,8 @@ final class GroupMuteSync: @unchecked Sendable {
             return failure
         }
         if let failure { throw failure }
+        // A cancellation during the last writes left nothing to start, but the pass must still stop here.
+        try Task.checkCancellation()
     }
 
     private func updatePending(_ change: (inout Pending) -> Void) throws {
