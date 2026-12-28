@@ -68,6 +68,78 @@ final class MergeNameTests: XCTestCase {
         XCTAssertEqual(kept, "")
     }
 
+    private func chat(_ id: String, _ name: String, at time: UInt64, fromContacts: Bool) -> RoomSummary {
+        var room = RoomSummary(id: id, name: name, isDirect: true, lastMessage: "hi", lastSenderName: "", lastIsOwn: false, lastTimestamp: time)
+        room.roomName = fromContacts ? "Room " + id : name
+        room.nameBeforeContacts = fromContacts ? room.roomName : nil
+        return room
+    }
+
+    // the sheet saves no name for one it filled in itself. what the account's data then holds, and shows.
+    func testAnUnnamedMergeKeepsItsDefaultChatsNameAsOthersGetNewer() throws {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["a", "b", "c"], defaultRoom: "b")
+        let read = try XCTUnwrap(MergeStore.merges(json: MergeStore.json([merge])).first)
+        XCTAssertEqual(read.name, "")
+        for newest: UInt64 in [1, 30] {
+            let rows = [chat("a", "Ana", at: newest, fromContacts: false), chat("b", "Bea Contact", at: 10, fromContacts: true),
+                        chat("c", "Cleo", at: 5, fromContacts: false)]
+            let row = try XCTUnwrap(MergeStore.fold(rows, [read]).first { $0.id == read.chatId })
+            XCTAssertEqual(row.name, "Bea Contact", "the name moved with activity at \(newest)")
+            XCTAssertEqual(row.roomName, "Bea Contact")
+            XCTAssertEqual(row.nameBeforeContacts, "Room b", "the contact's name must be kept off the disk")
+        }
+    }
+
+    func testAnUnnamedMergeKeepsNoContactMarkerFromAnotherChat() throws {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["a", "b"], defaultRoom: "b")
+        let rows = [chat("a", "Ana Contact", at: 30, fromContacts: true), chat("b", "Bea", at: 10, fromContacts: false)]
+        let row = try XCTUnwrap(MergeStore.fold(rows, [merge]).first { $0.id == merge.chatId })
+        XCTAssertEqual(row.name, "Bea")
+        XCTAssertNil(row.nameBeforeContacts)
+    }
+
+    func testAnUnnamedMergeWithoutItsDefaultChatTakesTheNewestActiveOnes() throws {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["a", "b", "gone"], defaultRoom: "gone")
+        var deleted = chat("a", "Ana", at: 40, fromContacts: false)
+        deleted.isHidden = true
+        let rows = [deleted, chat("b", "Bea Contact", at: 10, fromContacts: true), chat("c", "Cleo", at: 50, fromContacts: false)]
+        for absent in [merge, ChatMerge(id: "m", name: "", rooms: ["a", "b"], defaultRoom: "a")] {
+            let row = try XCTUnwrap(MergeStore.fold(rows, [absent]).first { $0.id == absent.chatId })
+            XCTAssertEqual(row.name, "Bea Contact", "default \(absent.defaultRoom) is missing or deleted")
+            XCTAssertEqual(row.nameBeforeContacts, "Room b")
+        }
+    }
+
+    // the sheet can hold a name from before the address book changed or was turned off.
+    func testAContactNameShownBeforeTheAddressBookChangedIsNotStored() async throws {
+        _ = try await account.rooms()
+        account.contactBook.set([BookContact(id: "1", name: "Ana Renamed", phones: ["+14155550101"])])
+        _ = try await account.rooms()
+        for name in ["Ana Secret", "Bea Secret", "Ana Renamed"] {
+            let kept = try await stored(name)
+            XCTAssertEqual(kept, "", "\(name) reached account data")
+        }
+        account.contactBook.set(nil)
+        _ = try await account.rooms()
+        let kept = try await stored("Ana Secret")
+        XCTAssertEqual(kept, "")
+    }
+
+    func testAContactNameShownForAChatThatIsGoneIsNotStored() async throws {
+        _ = try await account.rooms()
+        client.knownRooms.removeLast()
+        _ = try await account.rooms()
+        let kept = try await stored("Cleo Secret")
+        XCTAssertEqual(kept, "")
+    }
+
+    // the same name spelled with other code points, padded in the address book or in the field.
+    func testAContactNameInAnotherUnicodeFormIsNotStored() async throws {
+        account.contactBook.set([BookContact(id: "1", name: " Zo\u{00EB} Secret ", phones: ["+14155550101"])])
+        let kept = try await stored("\tZOE\u{0308} SECRET\u{00A0}")
+        XCTAssertEqual(kept, "")
+    }
+
     func testATypedNameIsStored() async throws {
         for name in ["Family", "Ana", "Ana Secret and Bea", "Room A"] {
             let kept = try await stored("  " + name + " ")

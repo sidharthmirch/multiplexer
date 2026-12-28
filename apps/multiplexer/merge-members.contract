@@ -5,6 +5,9 @@ use MergeReply, MergeCandidate, MergeSuggestionList, suggestionTaken from "./mer
 members Multiplexer
   state mergePicked: string[] = []
   state mergeName = ""
+  // the name the sheet last filled in by itself. it may be a contact's, which the account's data must
+  // not hold, so a name still equal to it is saved as none.
+  state mergeAutoName = ""
   state mergeDefault = ""
   state mergeDefaultChanged = false
   state mergeQuery = ""
@@ -31,6 +34,7 @@ members Multiplexer
   action openMergeSheet
     mergePicked = []
     mergeName = ""
+    mergeAutoName = ""
     mergeDefault = ""
     mergeQuery = ""
     merged = none
@@ -40,7 +44,9 @@ members Multiplexer
   action mergeChosen
     let picks = chosenRooms.filter(r => r.merge == "")
     mergePicked = picks.map(r => r.id)
-    mergeName = match first(picks) { case some(r) => r.name, case none => "" }
+    let filled = match first(picks) { case some(r) => r.name, case none => "" }
+    mergeName = filled
+    mergeAutoName = filled
     mergeDefault = match first(picks) { case some(r) => r.id, case none => "" }
     mergeQuery = ""
     selecting = false
@@ -52,7 +58,7 @@ members Multiplexer
   action pickMergeSuggestion(id: string)
     match first(mergeSuggestionsShown.filter(s => s.defaultRoom == id))
       case some(s)
-        let typed = mergeName.trim() != "" and mergeSuggestionsShown.filter(o => o.name == mergeName).length == 0
+        let typed = mergeName.trim() != "" and mergeName.trim() != mergeAutoName.trim()
         if suggestionTaken(s, mergePicked)
           mergePicked = []
           mergeDefault = ""
@@ -63,6 +69,7 @@ members Multiplexer
           mergeDefault = s.defaultRoom
           if not typed
             mergeName = s.name
+            mergeAutoName = s.name
       case none
         haptic("error")
   action typeMergeName(v: string)
@@ -76,7 +83,10 @@ members Multiplexer
     // a pick names the merge; an unpick leaves the naming to the first chat still picked.
     if mergeName.trim() == ""
       let namingChat = next.includes(id) ? id : (match first(next) { case some(f) => f, case none => "" })
-      mergeName = match first(roomList.rooms.filter(r => r.id == namingChat)) { case some(r) => r.name, case none => "" }
+      let filled = match first(roomList.rooms.filter(r => r.id == namingChat)) { case some(r) => r.name, case none => "" }
+      mergeName = filled
+      // no chat left to name it is not a filling: the last one stands.
+      mergeAutoName = filled != "" ? filled : mergeAutoName
     if not next.includes(mergeDefault)
       mergeDefault = match first(next) { case some(f) => f, case none => "" }
   action chooseMergeDefault(id: string)
@@ -86,7 +96,8 @@ members Multiplexer
     nav = back(nav)
   action saveMerge
     observe("conversation.merge_change.requested")
-    send merged = mergeChats(mergeName.trim(), mergePicked, mergeDefault)
+    // none saved: the merged chat takes its default chat's name on each device.
+    send merged = mergeChats(mergeName.trim() == mergeAutoName.trim() ? "" : mergeName.trim(), mergePicked, mergeDefault)
   action afterMerge
     match merged
       case some(r)
