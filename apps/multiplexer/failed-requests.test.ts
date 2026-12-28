@@ -339,37 +339,22 @@ test('a photo from an earlier camera screen does not answer a new one', () => {
   expect(attached(app)).toBe(0);
 });
 
-test('Add to Space that could not load offers Retry instead of spinning', () => {
-  const app = contract();
-  app.act('openAddToSpace', '!a');
-  app.resource('spaceChoices', { pending: true });
-  expect(app.read('spaceChoicesFailed')).toBe(false);
-  app.resource('spaceChoices', { failed: true });
-  expect(app.read('spaceChoicesFailed')).toBe(true);
-  app.act('retrySpaceChoices');
-  expect(app.refreshed).toEqual(['spaceChoices']);
-  app.resource('spaceChoices', { failed: true, pending: true });
-  expect(app.read('spaceChoicesFailed')).toBe(false);
-});
-
-test('Requests that could not load offer Retry instead of spinning', () => {
-  const app = contract({ session: { userId: '@test1:example.org' } });
-  app.resource('requestList', { failed: true });
-  expect(app.read('requestsLoadFailed')).toBe(true);
-  app.act('retryRequests');
-  expect(app.refreshed).toEqual(['requestList']);
-  app.resource('requestList', { failed: true, pending: true });
-  expect(app.read('requestsLoadFailed')).toBe(false);
-});
-
-test('Send Later that could not load offers Retry instead of spinning', () => {
-  const app = contract({ session: { userId: '@test1:example.org' } });
-  app.resource('scheduledList', { failed: true });
-  expect(app.read('scheduledLoadFailed')).toBe(true);
-  app.act('retryScheduled');
-  expect(app.refreshed).toEqual(['scheduledList']);
-  app.resource('scheduledList', { failed: true, pending: true });
-  expect(app.read('scheduledLoadFailed')).toBe(false);
+const signedIn = { session: { userId: '@test1:example.org' } };
+test.each([
+  ['Add to Space', {}, ['openAddToSpace', '!a'], 'spaceChoices', 'spaceChoicesFailed', 'retrySpaceChoices'],
+  ['Requests', signedIn, undefined, 'requestList', 'requestsLoadFailed', 'retryRequests'],
+  ['Send Later', signedIn, undefined, 'scheduledList', 'scheduledLoadFailed', 'retryScheduled'],
+] as const)('%s that could not load offers Retry instead of spinning', (_, world, opened, resource, failed, retry) => {
+  const app = contract({ ...world });
+  if (opened) app.act(...opened);
+  app.resource(resource, { pending: true });
+  expect(app.read(failed)).toBe(false);
+  app.resource(resource, { failed: true });
+  expect(app.read(failed)).toBe(true);
+  app.act(retry);
+  expect(app.refreshed).toEqual([resource]);
+  app.resource(resource, { failed: true, pending: true });
+  expect(app.read(failed)).toBe(false);
 });
 
 test('GIFs that could not be read or reached offer Retry instead of spinning', () => {
