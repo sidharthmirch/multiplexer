@@ -267,7 +267,8 @@ enum GroupMute {
             // A mute that is on needs its mention rule on, current and above it, and is never turned off.
             // Guard it first, unless the placement below does that without rewriting the mention rule.
             if !mentionKept, muteOn, let muteOld {
-                let above = mentionOld.map { $0 < muteOld && list[$0].body == mention.body } ?? false
+                // On and above the anchor, the mention rule guards the mute as soon as the mute moves under it.
+                let above = mentionOld.map { ($0 < muteOld || mentionOn && $0 < tierTop) && list[$0].body == mention.body } ?? false
                 // Above the anchor, a guard the mention rule is not already in place for costs a write of
                 // its own. A short pass leaves that mute as it is until the mention rule is in its place.
                 if !(short && !above && muteOld < tierTop) {

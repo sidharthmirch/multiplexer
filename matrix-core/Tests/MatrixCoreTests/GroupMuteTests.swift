@@ -929,7 +929,15 @@ extension GroupMuteTests {
             number = index
             var full = start
             full.insert(contentsOf: others, at: 1)
+            let before = unsafe
             for partial in try check(full) { _ = try check(partial) }
+            // The mute sits above its enabled mention, both above the anchor: moving the mute first guards it at once.
+            if index == 17 {
+                XCTAssertEqual(Array(start[1...2]), [mute, mention])
+                XCTAssertEqual(G.plan(target, current: full).filter { G.pairKey($0) == key },
+                               [.put(mute, .before(G.netAnchor)), .put(mention, .before(mute.id))])
+                XCTAssertEqual(unsafe, before)
+            }
         }
         print("batch pair starts \(starts.count), unguarded states \(unsafe), introduced \(introduced), mutes turned off \(turnedOff), longest pair \(longest), "
               + "starts with an unguarded state \(unsafeCases.count), starts that begin suppressing unguarded \(activatedCases.count), unfinished \(unfinished)")
