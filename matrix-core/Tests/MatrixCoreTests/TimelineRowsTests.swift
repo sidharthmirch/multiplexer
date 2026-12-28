@@ -119,6 +119,7 @@ private struct Reference {
                 if !message.isOwn, channel.contains(event.sender) { message.senderName = ""; message.senderPicture = "" }
                 message.isDelivered = message.isOwn && !message.eventId.isEmpty && deliveries.contains(message.eventId)
                 message.presentationId = transactions[item.name] ?? ""
+                message.transactionId = transactions[item.name] ?? ""
                 messages.append(message)
                 ids.append(item.name)
                 receipts.append(event.readReceipts.filter { $0.key != me && $0.key != event.sender && isReading($0.key, $0.value) })

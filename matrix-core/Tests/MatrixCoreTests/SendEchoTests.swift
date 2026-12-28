@@ -57,4 +57,16 @@ final class SendEchoTests: XCTestCase {
         echoes.recordLocal(.text, body: "yes", item: "2", transaction: "b")
         XCTAssertEqual(reply.itemId, "2")
     }
+
+    func testTheTransactionNamesAnItemSeenUnsentAlsoOnceItIsSent() {
+        var echoes = SendEchoes()
+        _ = echoes.reserve(.text, body: "same", presentationId: "send-1")
+        echoes.recordLocal(.text, body: "same", item: "1", transaction: "a")
+        echoes.recordLocal(.text, body: "same", item: "2", transaction: "b")
+        XCTAssertEqual(echoes.transactionId(item: "1", event: ""), "a")
+        XCTAssertEqual(echoes.transactionId(item: "2", event: ""), "b")
+        echoes.recordEvent(item: "1", event: "$a")
+        XCTAssertEqual(echoes.transactionId(item: "3", event: "$a"), "a")
+        XCTAssertEqual(echoes.transactionId(item: "4", event: "$other"), "")
+    }
 }

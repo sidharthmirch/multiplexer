@@ -191,6 +191,8 @@ type MessagesAnswer = {
     isEdited: boolean; senderPicture: string;
     // deleted for everyone (body ""); your own text message, which an edit can change.
     isDeleted: boolean; isEditable: boolean;
+    // the sdk's transaction of a message seen unsent; absent in an older kept copy.
+    transaction?: string;
     // what an edit starts from (a formatted message's Markdown), and whether that leaves formatting out.
     editText?: string; editLosesFormatting?: boolean;
     // empty when the message answers none.
@@ -524,7 +526,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
     ...link, card: cards.get(link.previewUrl) ?? noCard,
     waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
-    isDeleted: m.isDeleted, isEditable: m.isEditable, editText: m.editText ?? m.body, editLosesFormatting: m.editLosesFormatting ?? false,
+    isDeleted: m.isDeleted, isEditable: m.isEditable, transaction: m.transaction ?? '', editText: m.editText ?? m.body, editLosesFormatting: m.editLosesFormatting ?? false,
     editUntil: editUntil(network, m.time, limits?.edit), deleteUntil: deleteUntil(network, m.time, limits?.delete),
     replyOwn: m.reply.isOwn ?? false,
     hasReply: (m.reply.body ?? '') !== '',
@@ -1069,6 +1071,8 @@ const sources: Sources = {
     const saved = owner === '' ? undefined : await readUnsent(owner, storage);
     if (!saved) return { owner, items: [], edits: [], returned: [] };
     const { pending, ...kept } = saved;
+    // an edit kept before transactions were.
+    kept.edits = kept.edits.map((e) => ({ ...e, transaction: e.transaction ?? '' }));
     // The app ended during Send. If the SDK still has that draft, give it only its files.
     // Otherwise the text waits behind the newer draft, like a refused send.
     for (const d of pending) {

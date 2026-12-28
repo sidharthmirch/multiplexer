@@ -12,7 +12,7 @@ const me = '@me:example.org';
 type Row = { id: string; event: string; editText: string; isDeleted?: boolean };
 const row = (n: number, editText: string, more: { event?: string } & Record<string, unknown> = {}): Row => {
   const event = more.event ?? `$${n}`;
-  return { id: event || `row${n}`, presentationId: `row${n}`, event, editText, isDeleted: false, editUntil: 0, state: 'sent', ...more } as Row;
+  return { id: event || `row${n}`, presentationId: `row${n}`, event, editText, isDeleted: false, editUntil: 0, state: 'sent', transaction: '', ...more } as Row;
 };
 const noEdit = { message: '', text: '' };
 const blank = (room: string, text = '') => ({ room, text, replyTo: '', replyName: '', replyBody: '', attachments: [] as unknown[] });
@@ -248,7 +248,7 @@ test('an edit is kept for its message also once the chat no longer shows it', as
   app.act('editDraft', 'Changed more');
   app.pass(700);
   await app.save();
-  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', local: '$1', old: 'Original', text: 'Changed more' }]);
+  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', local: '$1', transaction: '', old: 'Original', text: 'Changed more' }]);
 });
 
 test('a message still being sent gets its edit back by the event it gets meanwhile', async () => {
@@ -483,5 +483,102 @@ test('editing a second unsent message keeps the first one\'s unfinished edit', a
   app.act('editDraft', 'One, changed more');
   app.pass(700);
   await app.save();
-  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', local: 'row1', old: 'One', text: 'One, changed more' }]);
+  expect((await app.store.ask('loadUnsent', me)).edits).toEqual([{ room: '!a', message: '$1', local: 'row1', transaction: '', old: 'One', text: 'One, changed more' }]);
+});
+
+// an unsent message: `send-…` in the launch that sent it, and the sdk's transaction after a restart.
+const unsent = (n: number, text: string, id: string, transaction: string, more: Record<string, unknown> = {}) =>
+  row(n, text, { event: '', id, presentationId: id, transaction, state: 'sending', ...more });
+const relaunched = (n: number, text: string, transaction: string) => unsent(n, text, transaction, transaction);
+const keptTexts = (app: App) => (app.read('edits') as { text: string }[]).map(e => e.text);
+const edited = (app: App) => app.sends.filter(s => s.mutation === 'edited').map(s => s.args);
+async function editedUnsent(messages = [unsent(1, 'alpha', 'send-1-1', 'txn-a')], id = 'send-1-1') {
+  const app = await launch(undefined, { messages });
+  app.type(id, 'alpha DRAFTA');
+  app.pass(700);
+  await app.save();
+  return app;
+}
+// the chat has no such message, so its event-less lookup answers nothing.
+const missing = (app: App) => { app.answer('editFound', { room: '!a', messages: [] }); app.pass(2000); };
+
+test('an unsent message\'s edit comes back on it after a restart, offline too, and saves to it', async () => {
+  const next = await launch((await editedUnsent()).store, { messages: [relaunched(5, 'alpha', 'txn-a')] });
+  next.pass(2000);
+  expect(next.sends.some(s => s.mutation === 'editFound')).toBe(false);
+  expect([next.field(), next.alerts(), composerText(next)]).toEqual([['txn-a', 'alpha', 'alpha DRAFTA'], [], '']);
+  next.act('editDraft', 'alpha DRAFTA more');
+  next.pass(700);
+  expect(keptTexts(next)).toEqual(['alpha DRAFTA more']);
+  next.act('post');
+  expect(edited(next)).toEqual([['!a', 'txn-a', 'alpha DRAFTA more']]);
+});
+
+test('of two identical unsent texts only the edited one gets the edit back, also when its send id is used again', async () => {
+  const app = await editedUnsent([unsent(1, 'alpha', 'send-1-1', 'txn-a'), unsent(2, 'alpha', 'send-1-2', 'txn-b')], 'send-1-2');
+  // a send in the same minute of the next launch takes the same send id.
+  const next = await launch(app.store, { messages: [relaunched(5, 'alpha', 'txn-a'), relaunched(6, 'alpha', 'txn-b'), unsent(7, 'alpha', 'send-1-2', 'txn-c')] });
+  next.pass(2000);
+  expect(next.field()).toEqual(['txn-b', 'alpha', 'alpha DRAFTA']);
+
+  const gone = await launch(app.store, { messages: [relaunched(5, 'alpha', 'txn-a'), unsent(7, 'alpha', 'send-1-2', 'txn-c')] });
+  gone.pass(20);
+  missing(gone);
+  expect([gone.field()[0], edited(gone)]).toEqual(['', []]);
+  expect(gone.alerts()).toEqual(['edit-overtaken']);
+});
+
+test('an unsent message sent before the restart, or during it, keeps its edit on its event', async () => {
+  // it got its event while the edit was open.
+  const app = await editedUnsent();
+  app.set({ thread: thread([row(1, 'alpha', { presentationId: 'send-1-1', transaction: 'txn-a' })]) });
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store, { messages: [row(5, 'alpha', { event: '$1', id: '$1' })] });
+  next.pass(2000);
+  expect(next.field()).toEqual(['$1', 'alpha', 'alpha DRAFTA']);
+
+  // it was sent after the restart, before the edit came back: the chat still names it by its transaction.
+  const sent = await launch((await editedUnsent()).store, { messages: [row(5, 'alpha', { event: '$1', id: '$1', presentationId: 'txn-a', transaction: 'txn-a' })] });
+  sent.pass(2000);
+  expect(sent.field()).toEqual(['$1', 'alpha', 'alpha DRAFTA']);
+  sent.pass(700);
+  expect(keptTexts(sent)).toEqual(['alpha DRAFTA']);
+});
+
+test('a draft beside a restored unsent edit stays, and cancelling the edit leaves only it', async () => {
+  const app = await editedUnsent();
+  const next = await launch(app.store, { messages: [relaunched(5, 'alpha', 'txn-a')], draft: 'A draft' });
+  next.pass(2000);
+  expect(next.field()).toEqual(['txn-a', 'alpha', 'alpha DRAFTA']);
+  next.act('dropEdit');
+  next.pass(2000);
+  expect([next.field()[0], composerText(next), keptTexts(next), edited(next), next.alerts()]).toEqual(['', 'A draft', [], [], []]);
+  await next.save();
+  expect((await launch(app.store, { messages: [relaunched(5, 'alpha', 'txn-a')] })).field()).toEqual(['', '', '']);
+});
+
+test('an unsent message that is gone after a restart is told truthfully, and nothing is sent', async () => {
+  for (const draft of ['', 'A draft']) {
+    const app = await editedUnsent();
+    const next = await launch(app.store, { messages: [row(9, 'Newest')], draft });
+    missing(next);
+    const told = next.read('sendViaProblem') as string;
+    expect(next.alerts()).toEqual(['edit-overtaken']);
+    expect(told).toContain('new message');
+    // what the alert says is where the text is.
+    if (draft) {
+      expect([composerText(next), told.includes('comes back'), told.includes('is in the message field')]).toEqual([draft, true, false]);
+      next.act('editDraft', '');
+      next.pass(2000);
+    } else expect([composerText(next), told.includes('comes back'), told.includes('is in the message field')]).toEqual(['alpha DRAFTA', false, true]);
+    expect([composerText(next), edited(next), next.sends.filter(s => s.mutation === 'sent'), keptTexts(next)]).toEqual(['alpha DRAFTA', [], [], []]);
+  }
+});
+
+test('an unsent message\'s edit kept before transactions were kept still loads', async () => {
+  const store = disk();
+  store.files.set('app:/data/unsent/list.json', new TextEncoder().encode(JSON.stringify({ owner: me, items: [], edits: [{ room: '!a', message: '$1', local: 'row1', old: 'Original', text: 'Changed' }] })));
+  expect((await store.ask('loadUnsent', me)).edits[0].transaction).toBe('');
+  expect((await launch(store)).field()).toEqual(['$1', 'Original', 'Changed']);
 });
