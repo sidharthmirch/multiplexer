@@ -18,6 +18,12 @@ test('com.beeper.room_features parsing, stale cache re-ask, and messages limits 
 ${source('RoomKinds').split('extension MatrixAccount')[0]}
 public struct RoomSummary {}
 
+// the filtered read answers nothing here, so an opening falls back to the whole state.
+struct BridgeInfoServer {
+    init(session: Void) {}
+    func chats(_ roomIds: [String]) async -> [String: BridgedChat]? { nil }
+}
+
 struct Room {
     let activeMembersCount: UInt64
     let serviceMembers: [String]
@@ -27,6 +33,7 @@ struct Room {
 struct MatrixAccount {
     let roomKinds: RoomKinds
     let client: Room
+    func savedSession() throws {}
     func bridgedChat(roomId: String) async -> BridgedChat? { BridgedChat(kind: .direct) }
     func openingFeatures${source('RoomKinds').split('func openingFeatures')[1].split('    func bridgedChat(')[0]}
 }

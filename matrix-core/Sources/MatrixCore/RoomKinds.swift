@@ -285,6 +285,11 @@ extension MatrixAccount {
             guard let room = try? client.getRoom(roomId: roomId), let info = try? await room.roomInfo(),
                   !info.serviceMembers.isEmpty || info.activeMembersCount <= 2 else { return nil }
         }
+        // a large group's whole state holds every member: ask for the bridge's alone, as the inbox does,
+        // and read it all only for a room that answer leaves out.
+        if let session = try? savedSession(), let chat = await BridgeInfoServer(session: session).chats([roomId])?[roomId] {
+            return chat
+        }
         return await bridgedChat(roomId: roomId)
     }
 

@@ -245,7 +245,7 @@ service members.
   `pos`, Synapse replaces the connection each time and keeps one. A room the answer leaves out, and
   every room left after an error or a timeout, is asked alone with `GET /rooms/{id}/state`. The
   answers are kept in the store folder (`room-kinds.json`), so the next launch and the notification
-  extension have them.
+  extension have them. A chat's opening reads its one room the same way, with the same fallback.
 - Measured on a local Synapse (2026-12-25): 330 bridged rooms with 4 requests and 436 KB, against
   330 requests and 2.0 MB; the same kind, receiver and limits for every room.
 - Measured on a real account (2026-11-07, read only): 349 rooms, 340 bridged. Every bridged chat
