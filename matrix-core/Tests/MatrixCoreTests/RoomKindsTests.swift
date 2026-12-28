@@ -123,6 +123,44 @@ final class RoomKindsTests: XCTestCase {
         await reloaded.stop()
     }
 
+    func testOpeningReadsAKeptAnswerAgainOncePerSession() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("room-kinds-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try JSONEncoder().encode([
+            "early": BridgedChat(kind: .unknown, limits: RoomLimits()),
+            "stale": BridgedChat(kind: .group, limits: RoomLimits(edit: 60, delete: 60)),
+        ]).write(to: file)
+        let now = BridgedChat(kind: .group, limits: RoomLimits(edit: 900))
+        let kinds = RoomKinds(file: file)
+        for room in ["early", "stale"] {
+            let read = expectation(description: "\(room) read on open")
+            kinds.ask([room], limits: [room], refresh: true, fetch: { _ in now }, done: { read.fulfill() })
+            await fulfillment(of: [read], timeout: 2)
+            XCTAssertEqual(kinds.kind(room), .group)
+            XCTAssertEqual(kinds.limits(room), now.limits)
+            kinds.ask([room], limits: [room], refresh: true, fetch: { _ in XCTFail("read twice in one session"); return nil }, done: {})
+        }
+        await kinds.stop()
+        XCTAssertEqual(RoomKinds(file: file).limits("stale"), now.limits)
+    }
+
+    func testAFailedOpeningReadRestsBeforeTheNext() async {
+        let clock = ReceiverRetryClock()
+        let kinds = RoomKinds(file: nil, uptime: { clock.now })
+        kinds.remember("room", BridgedChat(kind: .unknown, limits: RoomLimits()))
+        let failed = expectation(description: "read failed")
+        kinds.ask(["room"], limits: ["room"], refresh: true, fetch: { _ in failed.fulfill(); return nil }, done: {})
+        await fulfillment(of: [failed], timeout: 2)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        kinds.ask(["room"], limits: ["room"], refresh: true, fetch: { _ in XCTFail("asked again at once"); return nil }, done: {})
+        clock.advance(by: 60)
+        let read = expectation(description: "read after the rest")
+        kinds.ask(["room"], limits: ["room"], refresh: true, fetch: { _ in BridgedChat(kind: .group) }, done: { read.fulfill() })
+        await fulfillment(of: [read], timeout: 2)
+        XCTAssertEqual(kinds.kind("room"), .group)
+        await kinds.stop()
+    }
+
     func testStopRacingAnAskWaitsForEveryFetch() async {
         let observation = RoomKindStopObservation()
         for _ in 0..<1000 {

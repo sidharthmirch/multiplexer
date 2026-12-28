@@ -951,9 +951,10 @@ const sources: Sources = {
   // a found message's chat pages back to it: its id there, or "" when it is further back or offline.
   showMessage: async ([roomId, eventId], _store, _storage, native): Promise<Result<'showMessage'>> => {
     try {
-      return (await native!.later({ op: 'showMessage', roomId, eventId })) as { id: string };
+      const { id } = (await native!.later({ op: 'showMessage', roomId, eventId })) as { id: string };
+      return { id, failed: false };
     } catch {
-      return { id: '' };
+      return { id: '', failed: true };
     }
   },
   // Keep the edit's row separate from the screen and its cached page.
