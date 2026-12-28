@@ -10,6 +10,7 @@ public struct ChatOpening: Sendable {
     public var firstUnread: String?
     public var atStart: Bool
     public var settling: Bool
+    public var refusedEdit: RefusedEdit? = nil
 }
 
 extension MatrixAccount {
@@ -28,12 +29,14 @@ extension MatrixAccount {
         if live.isFilling {
             let firstUnread = try? await firstUnread(roomId: roomId, pageBack: false, timeout: timeout)
             let messages = try await messagesNow(roomId: roomId, limit: limit, timeout: timeout)
-            return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: false, settling: true)
+            return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: false, settling: true,
+                               refusedEdit: live.items.refusedEdit)
         }
         // first, as it may page the chat back to it: the messages then hold it.
         let firstUnread = try? await firstUnread(roomId: roomId, timeout: timeout)
         let messages = try await messages(roomId: roomId, limit: limit, timeout: timeout)
         let atStart = try await isAtStart(roomId: roomId, timeout: timeout)
-        return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: atStart, settling: false)
+        return ChatOpening(messages: messages, firstUnread: firstUnread ?? nil, atStart: atStart, settling: false,
+                           refusedEdit: live.items.refusedEdit)
     }
 }

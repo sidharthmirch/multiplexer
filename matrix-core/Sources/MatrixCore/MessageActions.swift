@@ -11,11 +11,22 @@ extension MatrixAccount {
     public func edit(roomId: String, messageId: String, text: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let event = live.items.event(of: messageId), case .msgLike(let like) = event.content,
-              case .message(let message) = like.kind, Message.isEditable(event, message) else {
+              case .message(let message) = like.kind, Message.isEditable(event, message),
+              // a refused edit stays in the send queue ahead of this one. withdrawn last, so a message that
+              // cannot be edited keeps its refused text.
+              case () = try await withdrawRefusedEdit(roomId: roomId, messageId: messageId, timeout: timeout) else {
             throw MatrixCoreError.notEditable(messageId)
         }
         try await live.timeline.edit(eventOrTransactionId: event.eventOrTransactionId,
                                      newContent: .roomMessage(content: messageEventContentFromMarkdown(md: text)))
+    }
+
+    /// Withdraws an edit the server refused (`ChatOpening.refusedEdit`), once the person discards it or edits the message
+    /// again. An edit that is no longer refused is left alone.
+    public func withdrawRefusedEdit(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
+        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        guard let event = live.items.event(of: messageId) else { return }
+        try await live.timeline.abortRefusedEdit(of: event)
     }
 
     /// Deletes a message for everyone in the chat (a redaction): it then shows as deleted
@@ -121,6 +132,14 @@ extension MatrixAccount {
                 throw error
             }
         }
+    }
+}
+
+extension Timeline {
+    /// Takes a message's refused edit out of the send queue; does nothing for one not refused.
+    func abortRefusedEdit(of event: EventTimelineItem) async throws {
+        guard event.refusedChanges.contains(.edit) else { return }
+        _ = try await abortSend(itemId: event.eventOrTransactionId, target: .edit)
     }
 }
 

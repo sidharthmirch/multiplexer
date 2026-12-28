@@ -129,6 +129,8 @@ type MessagesAnswer = {
   settling: boolean;
   // the first message after this account's read receipt, or "".
   firstUnread: string;
+  // an edit the server refused, with its text; "" for none.
+  refusedEdit?: { message: string; text: string };
   messages: {
     // event: its event id once the server has it, else "".
     id: string; presentationId?: string; event: string; sender: string; senderName: string; body: string; time: number; isOwn: boolean; state: string;
@@ -383,6 +385,8 @@ function focusReceipts(rows: Result<'loadMessages'>['messages'], group: boolean)
   return rows;
 }
 
+const noEdit = { message: '', text: '' };
+
 /** The chat's screen from the native side's answer (or its copy). */
 function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
   cached: boolean, opening = false): Result<'loadMessages'> {
@@ -436,7 +440,8 @@ function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roo
     });
     const withCards = messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard }));
     return { room: roomId, atStart: answer.atStart, group, firstUnread: answer.firstUnread,
-      openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, messages: focusReceipts(withReplyThreads(withCards), group) };
+      openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached,
+      refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages: focusReceipts(withReplyThreads(withCards), group) };
 }
 
 // the web has no Matrix SDK: it shows the sign-in screen and refuses to sign in.
@@ -749,7 +754,7 @@ const sources: Sources = {
   loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen], _store, _storage, native) => {
     if (roomId === '' || !native?.available) {
       showingLive.delete(screen);
-      return { room: roomId, atStart: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, messages: [] };
+      return { room: roomId, atStart: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: noEdit, messages: [] };
     }
     native.watch(`thread:${roomId}`);
     const store = snapshotStore;
@@ -936,6 +941,10 @@ const sources: Sources = {
   // chats when their timelines do.
   editMessage: async ([roomId, messageId, text], _store, _storage, native): Promise<Result<'editMessage'>> => {
     await native!.later({ op: 'edit', roomId, messageId, text });
+    return { ok: true };
+  },
+  withdrawRefusedEdit: async ([roomId, messageId], _store, _storage, native): Promise<Result<'withdrawRefusedEdit'>> => {
+    await native!.later({ op: 'withdrawEdit', roomId, messageId });
     return { ok: true };
   },
   deleteMessage: async ([roomId, messageId], _store, _storage, native): Promise<Result<'deleteMessage'>> => {
