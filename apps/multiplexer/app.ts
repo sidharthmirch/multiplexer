@@ -117,19 +117,31 @@ type ReminderChat = { id: string; open: string; name: string; reminder: number; 
 let syncing: Promise<void> = Promise.resolve();
 let roomRequest = 0;
 let latestRoomSnapshot = 0;
-// `live` says the session that asked is still signed in: a post that lands after its sign-out is
-// taken back at once, whether or not the file can be written.
-const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage, now = 0, live = () => true) => {
-  const sync = () => syncNow(wanted, storage, now, live);
-  return (syncing = syncing.then(sync, sync));
+// no answer waits on the native side without end: the inbox and sign-out go on past a reminder call
+// that hangs, and the next sync starts past it sooner still, while its own answer can still post.
+const REMINDER_WAIT = 2000, REMINDER_TURN = 500;
+const within = (ms: number, work: Promise<unknown>) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 };
-async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, now: number, live: () => boolean) {
+// `live` says the session that asked is still signed in: a post that lands after its sign-out is
+// taken back at once, whether or not the file can be written. `store` is that session's: a write
+// that lands late, after another realm signed out, names a store no later session matches.
+const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage, now = 0, live = () => true, store = '') => {
+  const sync = () => syncNow(wanted, storage, now, live, store);
+  const run = within(REMINDER_TURN, syncing).then(sync);
+  syncing = run.catch(() => {});
+  return within(REMINDER_WAIT, run);
+};
+async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, now: number, live: () => boolean, store: string) {
   // a file that cannot be read still names what is scheduled: it is not written over.
   const bytes = await storage.fs.readFile(SCHEDULED).catch((e: { code?: string }) => {
     if (e?.code === 'ENOENT') return undefined;
     throw e;
   });
-  let scheduled: Record<string, number | { at: number; open: string }> = {};
+  // a bare time, or an entry with no store, is from an older build and counts for any session.
+  let scheduled: Record<string, number | { at: number; open: string; store?: string }> = {};
   // a corrupt one names nothing, and the next write replaces it.
   try { if (bytes) scheduled = JSON.parse(new TextDecoder().decode(bytes)) ?? {}; } catch { /* corrupt */ }
   let changed = false;
@@ -141,6 +153,7 @@ async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, now:
   }
   const missing = [...wanted.values()].filter((r) => {
     const saved = scheduled[r.id];
+    if (typeof saved === 'object' && saved.store !== undefined && saved.store !== store) return true;
     const open = typeof saved === 'number' ? undefined : saved?.open;
     if ((typeof saved === 'number' ? saved : saved?.at) !== r.reminder) return true;
     // Older schedules stored only the time. A merge needs its target recorded once.
@@ -154,12 +167,13 @@ async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, now:
       if (!live()) return;
       await showNotification(reminderNotice(r));
       if (!live()) return closeNotification({ tag: reminderTag(r.id) });
-      scheduled[r.id] = r.merge === '' ? r.reminder : { at: r.reminder, open: r.open };
+      scheduled[r.id] = { at: r.reminder, open: r.open, store };
       changed = true;
     }
   }
-  if (!changed || !live()) return;
+  if (!changed) return;
   await storage.fs.mkdir(REMINDERS).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
+  if (!live()) return;
   await storage.fs.atomicWriteFile(SCHEDULED, new TextEncoder().encode(JSON.stringify(scheduled)));
 }
 const reminderNotice = (r: ReminderChat) => ({
@@ -750,7 +764,7 @@ const sources: Sources = {
     }
     // awaited, as Exact refuses native calls once their answer is in. A call refused anyway counts as signed out.
     const live = () => { try { return !!store && storeNow(native) === store; } catch { return false; } };
-    if (newest) await syncReminders(wanted, storage, answer.now, live).catch((e) => console.log(`reminders: ${e}`));
+    if (newest) await syncReminders(wanted, storage, answer.now, live, store).catch((e) => console.log(`reminders: ${e}`));
     return result;
   },
   loadLabels: async ([userId], _store, _storage, native): Promise<Result<'loadLabels'>> => {

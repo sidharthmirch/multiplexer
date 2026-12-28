@@ -124,3 +124,47 @@ test('a reminder file that cannot be read is left as it is', async () => {
   expect(files.get('app:/data/reminders/scheduled.json')).toBe(kept);
   expect([...scheduled.keys()]).toEqual([]);
 });
+
+test('an index write that lands after another realm\'s sign-out does not stop the next session scheduling', async () => {
+  // a second copy of the module, with a queue of its own.
+  const other = (await import('./app?other-realm' as './app')).answer;
+  let store = 'first', release!: () => void, began!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const writing = new Promise<void>((resolve) => { began = resolve; });
+  let hold = true;
+  const slow = { fs: { ...(storage as { fs: object }).fs,
+    atomicWriteFile: async (path: string, bytes: Uint8Array) => {
+      if (hold) { hold = false; began(); await held; }
+      files.set(path, bytes);
+    } } } as never;
+  const inner = native() as unknown as { later: (request: { op: string }) => Promise<unknown> };
+  const device = { available: true, watch: () => {}, call: () => ({ userId: '@test1:example.org', store }),
+    later: async (request: { op: string }) => {
+      if (request.op !== 'signOut') return inner.later(request);
+      store = '';
+      scheduled.clear();
+      return { ok: true };
+    } } as never;
+  const load = () => answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, slow, device);
+  const loading = load();
+  await writing;
+  await other('signOut', [], {} as never, slow, device);
+  release();
+  await loading;
+  store = 'second';
+  await load();
+  expect([...scheduled.keys()]).toEqual(['reminder-!chat:example.org']);
+});
+
+test('a reminder call that hangs holds back neither the inbox nor sign-out', async () => {
+  posting = () => new Promise<void>(() => {});
+  signIn();
+  const inbox = await load() as { rooms: { id: string }[] };
+  expect(inbox.rooms.map((room) => room.id)).toEqual(['!chat:example.org']);
+  expect(await signOut()).toEqual({ ok: true });
+  // the next session's sync starts past the hung one.
+  posting = async () => {};
+  signIn();
+  await load();
+  expect([...scheduled.keys()]).toEqual(['reminder-!chat:example.org']);
+}, 10_000);
