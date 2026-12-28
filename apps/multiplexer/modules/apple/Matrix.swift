@@ -60,7 +60,7 @@ final class Matrix: ExactModule {
     /// The chat list's receipt watch reads only while the list is on screen and the app in front.
     private var listShown = true, inFront = true
     private var lifecycle: [NSObjectProtocol] = []
-    @MainActor private weak var bridgeHealthAccount: MatrixAccount?
+    @MainActor private weak var lifecycleAccount: MatrixAccount?
     @MainActor private func applyReceiptWatch() {
         let on = listShown && inFront
         Task { @MainActor in (try? await self.signedIn())?.watchPreviewReceipts(on) }
@@ -77,7 +77,7 @@ final class Matrix: ExactModule {
             guard let self else { return }
             self.inFront = NSApp.occlusionState.contains(.visible)
             self.applyReceiptWatch()
-            self.bridgeHealthAccount?.setBridgeHealthForeground(NSApp.isActive)
+            self.lifecycleAccount?.setForeground(NSApp.isActive)
             self.context.changed("desktop")
         }
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
@@ -89,7 +89,7 @@ final class Matrix: ExactModule {
         #else
         // the observer's block is @Sendable and Matrix is not: it holds this main-actor closure instead.
         let activated: @MainActor @Sendable () -> Void = { [weak self] in
-            self?.bridgeHealthAccount?.setBridgeHealthForeground(true)
+            self?.lifecycleAccount?.setForeground(true)
             self?.context.changed("chat-notifications")
         }
         lifecycle.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
@@ -99,7 +99,7 @@ final class Matrix: ExactModule {
         let changed: @MainActor @Sendable (Bool) -> Void = { [weak self] front in
             if front { self?.phoneContacts.invalidate() }
             self?.inFront = front
-            self?.bridgeHealthAccount?.setBridgeHealthForeground(front)
+            self?.lifecycleAccount?.setForeground(front)
             self?.applyReceiptWatch()
         }
         for (name, front) in [(UIApplication.didEnterBackgroundNotification, false), (UIApplication.willEnterForegroundNotification, true)] {
@@ -1268,11 +1268,11 @@ final class Matrix: ExactModule {
     /// `rooms`, and `thread:<room id>` for an open chat.
     @MainActor private func tellChanges(_ account: MatrixAccount) {
         observeLifecycle()
-        bridgeHealthAccount = account
+        lifecycleAccount = account
         #if os(macOS)
-        account.setBridgeHealthForeground(NSApp.isActive)
+        account.setForeground(NSApp.isActive)
         #else
-        account.setBridgeHealthForeground(UIApplication.shared.applicationState != .background)
+        account.setForeground(UIApplication.shared.applicationState != .background)
         #endif
         account.onChange { [weak self] change in
             Task { @MainActor in self?.changed(change) }
