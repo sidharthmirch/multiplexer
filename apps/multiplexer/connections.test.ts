@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { connectionNotice } from './connections.ts';
+import { attr, content, contract, draw, paths, view } from './contract-harness.ts';
 
 test('connection notices identify affected accounts and handle unknown network keys', () => {
   const work = { network: 'whatsapp', label: 'Work', status: 'disconnected' };
@@ -12,17 +13,31 @@ test('connection notices identify affected accounts and handle unknown network k
   expect(connectionNotice([work, signal])).toBe('2 accounts are disconnected: WhatsApp (Work), Signal.');
 });
 
-test('each inbox header receives the notice and only network rows show the accessible red mark', async () => {
-  const contract = (name: string) => Bun.file(import.meta.dir + '/' + name + '.contract').text();
-  const app = await contract('app');
-  const sheet = await contract('sheet');
-  const inbox = await contract('inbox');
-  expect(app.match(/\bInboxHeader\(notice=roomList.connectionNotice/g)).toHaveLength(3);
-  expect(inbox).toContain('if not selecting and notice != ""');
-  expect(inbox).toContain('text notice role="status" font="-exact-footnote" color="-exact-system-red"');
-  expect(inbox).toContain('testId="connection-notice"');
-  expect(sheet).toContain('alert=n.disconnected');
-  expect(sheet).not.toMatch(/SheetRow\((?!alert=(false|n\.disconnected))/);
-  expect(sheet).toContain(', disconnected`');
-  expect(sheet.match(/if alert\s+view width=8 height=8 border-radius=4 background-color="-exact-system-red" aria-hidden=true/g)).toHaveLength(2);
+test('each inbox header receives the notice and only network rows show the accessible red mark', () => {
+  const app = contract();
+  const headers = paths(view('app.contract', 'main '), code => code.startsWith('InboxHeader(')).map(p => p.at(-1)!);
+  expect(headers.map(h => attr(h, 'notice'))).toEqual(Array(3).fill('roomList.connectionNotice'));
+
+  const header = paths(view('inbox.contract', 'component InboxHeader'), code => code === 'view')[0]!.at(-1)!;
+  const notice = paths(header, code => code.startsWith('if not selecting and notice'))[0]!.at(-1)!;
+  const shown = (selecting: boolean, text: string) => app.eval(notice.code.slice(3), { selecting, notice: text })
+    ? draw(notice, app.eval, { notice: text }).filter(d => d.node.code.startsWith('text '))
+      .map(d => [app.eval(content(d.node), { notice: text }), attr(d.node, 'role'), attr(d.node, 'color'), attr(d.node, 'testId')]) : [];
+  expect(shown(false, 'Signal is disconnected.'))
+    .toEqual([['Signal is disconnected.', '"status"', '"-exact-system-red"', '"connection-notice"']]);
+  expect(shown(true, 'Signal is disconnected.')).toEqual([]);
+  expect(shown(false, '')).toEqual([]);
+
+  const sheet = view('sheet.contract', 'component InboxSheet');
+  const alerts = paths(sheet, code => code.startsWith('SheetRow(')).map(p => attr(p.at(-1)!, 'alert'));
+  expect(alerts.filter(a => a !== 'false')).toEqual(['n.disconnected']);
+  const row = paths(view('sheet.contract', 'component SheetRow'), code => code === 'view')[0]!.at(-1)!;
+  for (const largeText of [false, true]) for (const alert of [false, true]) {
+    const props = { alert, largeText, logo: true, rounded: false, unread: 0, description: 'Signal' };
+    const drawn = draw(row, app.eval, props);
+    const button = drawn.find(d => d.node.code.startsWith('button '))!.node;
+    expect(app.eval(attr(button, 'aria-label')!, props)).toBe(alert ? 'Signal, disconnected' : 'Signal');
+    const dots = drawn.filter(d => attr(d.node, 'background-color') === '"-exact-system-red"');
+    expect(dots.map(d => attr(d.node, 'aria-hidden'))).toEqual(alert ? ['true'] : []);
+  }
 });

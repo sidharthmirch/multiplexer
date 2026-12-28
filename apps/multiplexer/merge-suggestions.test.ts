@@ -1,4 +1,4 @@
-import { contract as harness } from './contract-harness.ts';
+import { attr, content, contract as harness, draw, paths, view } from './contract-harness.ts';
 import { expect, mock, test } from 'bun:test';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -39,20 +39,7 @@ test('a failing request is no suggestion', async () => {
 });
 
 test('the sheet lists suggestions at the top and tapping one only fills it in', async () => {
-  const [sheet, members, app] = await Promise.all([contract('merge'), contract('merge-members'), contract('app')]);
-  expect(sheet).toContain('shape MergeSuggestion\n  name: string\n  defaultRoom: string\n  rooms: string[]');
-  // the section comes before the default-network and chat sections and hides while searching.
-  const suggested = sheet.indexOf('if suggestions.length > 0 and query.trim() == ""');
-  expect(suggested).toBeGreaterThan(sheet.indexOf('testId="merge-name"'));
-  expect(suggested).toBeLessThan(sheet.indexOf('aria-label="Default Network"'));
-  expect(sheet).toContain('text "Suggested"');
-  const row = sheet.slice(sheet.indexOf('for s in suggestions'), sheet.indexOf('text "Chats that share'));
-  expect(row).toContain('role="checkbox" aria-checked=(suggestionTaken(s, picked)) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`');
-  expect(row).not.toContain('aria-selected');
-  expect(row).toMatch(/aria-label=`\$\{s\.name\}, \$\{suggestionNetworks\(s, chats\)\}`/);
-  expect(row).toMatch(/view display="flex" min-width=0\n\s+text suggestionNetworks\(s, chats\)/);
-  expect(row).toMatch(/if suggestionTaken\(s, picked\)\n\s+image "symbol:checkmark" .*aria-hidden=true/);
-
+  const section = view('merge.contract', 'if suggestions.length > 0');
   const suggestion = { name: 'Ana', defaultRoom: '!b', rooms: ['!a', '!b'] };
   const form = harness({ mergeSuggestionsShown: [suggestion] });
   for (const name of ['', 'My title']) {
@@ -67,9 +54,41 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
     expect(form.read('mergeName')).toBe(name);
   }
   expect(form.sends).toEqual([]);
+
+  // what the section draws, and what a tap on its row sends the form.
+  const chats = [{ id: '!a', network: 'whatsapp' }, { id: '!b', network: 'signal' }];
+  const locals = () => ({ suggestions: [suggestion], query: '', chats, picked: form.read('mergePicked'),
+    pickSuggestion: (room: string) => form.act('pickMergeSuggestion', room) });
+  const offered = (query: string) => form.eval(section.code.slice(3), { ...locals(), query });
+  expect([offered(''), offered('  '), offered('ana')]).toEqual([true, true, false]);
+  const row = () => {
+    const drawn = draw(section, form.eval, locals());
+    const button = drawn.find(d => d.node.code.startsWith('button '))!;
+    const value = (name: string) => form.eval(attr(button.node, name)!, button.locals);
+    return {
+      press: () => form.press(attr(button.node, 'press')!, button.locals), role: value('role'), checked: value('aria-checked'), label: value('aria-label'),
+      selected: attr(button.node, 'aria-selected'), networks: drawn.filter(d => d.node.code.startsWith('text suggestionNetworks('))
+        .map(d => form.eval(content(d.node), d.locals)),
+      marks: drawn.filter(d => d.node.code.startsWith('image "symbol:checkmark"')).map(d => attr(d.node, 'aria-hidden')),
+    };
+  };
+  expect(row()).toMatchObject({ role: 'checkbox', checked: false, label: 'Ana, WhatsApp, Signal', selected: undefined,
+    networks: ['WhatsApp, Signal'], marks: [] });
+  row().press();
+  expect(row()).toMatchObject({ checked: true, marks: ['true'] });
+  row().press();
+  expect(row()).toMatchObject({ checked: false, marks: [] });
+
+  // the section comes before the default-network and chat sections.
+  const list = paths(view('merge.contract', 'component MergeSheet'), code => code.startsWith('if suggestions.length > 0'))[0]!.at(-2)!.children;
+  const at = (match: string) => list.findIndex(n => paths(n, code => code.includes(match)).length > 0);
+  expect(at('testId="merge-name"')).toBeLessThan(at('text "Suggested"'));
+  expect(at('text "Suggested"')).toBeLessThan(at('aria-label="Default Network"'));
+  // wiring the harness cannot run: the read's arguments, and the sheet's props.
+  const members = await contract('merge-members');
   expect(members).toContain('resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge")');
-  expect(app).toContain('suggestions=mergeSuggestionsShown');
-  expect(app).toContain('pickSuggestion=pickMergeSuggestion');
+  const call = view('app.contract', 'MergeSheet(');
+  expect([attr(call, 'suggestions'), attr(call, 'pickSuggestion')]).toEqual(['mergeSuggestionsShown', 'pickMergeSuggestion']);
 });
 
 test('merge candidate badges have room outside the clipped avatar', async () => {

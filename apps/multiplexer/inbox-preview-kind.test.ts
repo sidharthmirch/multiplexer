@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-import { contract as harness } from './contract-harness.ts';
+import { attr, contract as harness, view } from './contract-harness.ts';
 import { onDevice } from './native-stand-in.ts';
 import { readFileSync } from 'node:fs';
 
@@ -11,7 +11,6 @@ mock.module('@exact/notifications', () => ({
 const answer = onDevice((await import('./app')).answer);
 const { sampleInbox } = await import('./sample');
 
-const contract = readFileSync(new URL('./app.contract', import.meta.url), 'utf8');
 const shape = readFileSync(new URL('./inbox.contract', import.meta.url), 'utf8');
 const tamber = readFileSync(new URL('./app.tamber', import.meta.url), 'utf8');
 
@@ -58,27 +57,31 @@ test('the Room shape carries both fields as strings', () => {
   expect(shape).toMatch(/^ {2}lastSenderAvatar: string$/m);
 });
 
-// the row's preview line, from its receipt to its text.
-const line = contract.slice(contract.indexOf('a group\'s other sender\'s picture, then the media kind\'s icon'),
-  contract.indexOf('testId=`room-preview-${r.id}`'));
+const sender = view('app.contract', 'if not r.isDirect and not r.lastIsOwn');
+const kind = view('app.contract', 'if previewSymbol(r.lastKind) != ""');
 
 test('only another person in a group shows a sender picture, 16 points round', () => {
-  const guard = line.match(/^ *if (.*r\.lastSender .*)$/m)![1];
-  expect(guard).toContain('not r.isDirect');
-  expect(guard).toContain('not r.lastIsOwn');
-  expect(guard).not.toContain('lastSenderAvatar');
-  expect(line).toContain('Face(picture=r.lastSenderAvatar, initials=r.lastSender.slice(0, 1).toUpperCase(), size=16)');
+  const app = harness();
+  const room = { isDirect: false, lastIsOwn: false, lastSender: 'sam', lastMessage: 'Photo', lastSenderAvatar: '' };
+  const shown = (more: object) => app.eval(sender.code.slice(3), { r: { ...room, ...more } });
+  // with no picture too: the initial stands in.
+  expect(shown({})).toBe(true);
+  for (const none of [{ isDirect: true }, { lastIsOwn: true }, { lastSender: '' }, { lastMessage: '' }]) expect(shown(none)).toBe(false);
+  const face = sender.children[0]!.children[0]!;
+  expect(face.code.startsWith('Face(')).toBe(true);
+  expect(app.eval(attr(face, 'initials')!, { r: room })).toBe('S');
+  expect([attr(face, 'picture'), attr(face, 'size')]).toEqual(['r.lastSenderAvatar', '16']);
 });
 
 test('the kind icon is a symbol the app already declares, hidden from readers and tinted', () => {
-  const icon = harness().read('previewSymbol') as (kind: string) => string;
+  const app = harness();
+  const icon = app.read('previewSymbol') as (kind: string) => string;
   const symbols = ['icon.photos', 'icon.photos', 'icon.video', 'icon.waveform', 'icon.waveform', 'icon.folder'];
   expect(['photo', 'sticker', 'video', 'voice', 'audio', 'file'].map(icon)).toEqual(symbols.map(s => 'symbol:' + s));
   expect(icon('')).toBe('');
   for (const name of symbols) expect(tamber).toMatch(new RegExp(`^ *${name.replace('.', '\\.')} = icon\\(`, 'm'));
-  const image = line.match(/image previewSymbol\(r\.lastKind\) .*\n.*/)![0];
-  expect(image).toContain('aria-hidden=true');
-  expect(image).toContain('flex-shrink=0');
-  expect(image).toContain('color="-exact-secondary-label"');
-  expect(line).toContain('if previewSymbol(r.lastKind) != ""');
+  const shown = (lastKind: string, lastMessage: string) => app.eval(kind.code.slice(3), { r: { lastKind, lastMessage } });
+  expect([shown('photo', 'Photo'), shown('', 'Hi'), shown('photo', '')]).toEqual([true, false, false]);
+  const image = kind.children[0]!;
+  expect([attr(image, 'aria-hidden'), attr(image, 'flex-shrink'), attr(image, 'color')]).toEqual(['true', '0', '"-exact-secondary-label"']);
 });

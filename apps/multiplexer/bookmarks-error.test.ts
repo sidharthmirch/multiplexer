@@ -1,41 +1,39 @@
 import { expect, test } from 'bun:test';
+import { attr, contract, draw, paths, view } from './contract-harness.ts';
 
-const read = (name: string) => Bun.file(new URL(`./${name}.contract`, import.meta.url)).text();
-const [app, members, screen] = await Promise.all([read('app'), read('bookmarks-members'), read('bookmarks')]);
+const screen = paths(view('bookmarks.contract', 'component BookmarksScreen'), code => code === 'view')[0]!.at(-1)!;
+const testId = (code: string) => /testId="(bookmarks-[\w-]+)"/.exec(code)?.[1];
 
 test('both Bookmarks routes retry the same failed read', () => {
-  expect(app.match(/BookmarksScreen\([^\n]+loaded=bookmarksReady, loadFailed=bookmarksLoadFailed,[^\n]+\n\s+retry=retryBookmarks,/g)).toHaveLength(2);
-  expect(screen).toMatch(/button press=retry .*testId="bookmarks-retry"\r?\n\s+text "Retry"/);
-  expect(members).toMatch(/^  action retryBookmarks\r?\n    refresh bookmarkList$/m);
+  const routes = paths(view('app.contract', 'main '), code => code.startsWith('BookmarksScreen(')).map(p => p.at(-1)!);
+  expect(routes).toHaveLength(2);
+  for (const route of routes) {
+    const app = contract();
+    expect(attr(route, 'loaded')).toBe('bookmarksReady');
+    expect(attr(route, 'loadFailed')).toBe('bookmarksLoadFailed');
+    const button = paths(screen, code => code.includes('testId="bookmarks-retry"'))[0]!.at(-1)!;
+    app.press(attr(button, 'press')!, { retry: () => app.act(attr(route, 'retry')!) });
+    expect(app.refreshed).toEqual(['bookmarkList']);
+  }
 });
 
 test('offline failure replaces the spinner, retry restores it, and loaded rows stay visible', () => {
-  const derive = (name: string) => members.match(new RegExp(`^  derive ${name} = (.+)$`, 'm'))![1]
-    .replace(/\band\b/g, '&&').replace(/\bnot\b/g, '!');
-  // Read the view gates from the contract so the cases check the actual branch order.
-  const [, error, empty, loaded, list] = screen.match(
-    /\n      if (.+)\r?\n        column .+\r?\n          text .+testId="bookmarks-error"[\s\S]*?\n      else if (.+)\r?\n        if (.+)\r?\n          EmptyBookmarks[\s\S]*?testId="bookmarks-loading"\r?\n      if (.+)\r?\n        list .+testId="bookmarks-list"/,
-  )!;
-  const visible = new Function('isPending', 'hasFailed', 'bookmarksLoaded', 'items', `
-    const bookmarkList = {};
-    const pending = () => isPending;
-    const failed = () => hasFailed;
-    const loaded = ${derive('bookmarksReady')};
-    const loadFailed = ${derive('bookmarksLoadFailed')};
-    const result = [];
-    if (${error}) result.push('retry');
-    else if (${empty}) result.push(${loaded} ? 'empty' : 'loading');
-    if (${list}) result.push('list');
-    return result;
-  `);
-
-  expect(visible(true, false, false, [])).toEqual(['loading']);
-  expect(visible(false, true, false, [])).toEqual(['retry']);
-  expect(visible(true, true, false, [])).toEqual(['loading']);
-  expect(visible(false, false, true, [])).toEqual(['empty']);
-  expect(visible(true, false, true, [])).toEqual(['loading']);
-  expect(visible(false, true, true, [])).toEqual(['retry']);
-  expect(visible(false, false, true, [{}])).toEqual(['list']);
-  expect(visible(false, true, true, [{}])).toEqual(['retry', 'list']);
-  expect(visible(true, true, true, [{}])).toEqual(['list']);
+  const visible = (pending: boolean, failed: boolean, loaded: boolean, count: number) => {
+    const bookmarks = Array.from({ length: count }, (_, i) => ({ event: String(i), room: '!a' }));
+    const app = contract({ session: { userId: 'me' }, openRoom: '!a' },
+      { bookmarkList: { value: { owner: loaded ? 'me' : '', bookmarks }, pending, failed } });
+    const props = { items: app.read('bookmarksShown'), loaded: app.read('bookmarksReady'), loadFailed: app.read('bookmarksLoadFailed'), inChat: false };
+    // EmptyBookmarks is its own component, with no testId of the screen's.
+    return draw(screen, app.eval, props).map(d => d.node.code.startsWith('EmptyBookmarks(') ? 'bookmarks-empty' : testId(d.node.code))
+      .filter(id => id && !['bookmarks-screen', 'bookmarks-back'].includes(id));
+  };
+  expect(visible(true, false, false, 0)).toEqual(['bookmarks-loading']);
+  expect(visible(false, true, false, 0)).toEqual(['bookmarks-error', 'bookmarks-retry']);
+  expect(visible(true, true, false, 0)).toEqual(['bookmarks-loading']);
+  expect(visible(false, false, true, 0)).toEqual(['bookmarks-empty']);
+  expect(visible(true, false, true, 0)).toEqual(['bookmarks-loading']);
+  expect(visible(false, true, true, 0)).toEqual(['bookmarks-error', 'bookmarks-retry']);
+  expect(visible(false, false, true, 1)).toEqual(['bookmarks-list']);
+  expect(visible(false, true, true, 1)).toEqual(['bookmarks-error', 'bookmarks-retry', 'bookmarks-list']);
+  expect(visible(true, true, true, 1)).toEqual(['bookmarks-list']);
 });
