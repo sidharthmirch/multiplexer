@@ -50,6 +50,21 @@ test.each(['follow', 'openChat', 'didStartConversation', 'markUnreadOpen', 'back
     if (way === 'openFoundMessage' || way === 'openBookmark') expect([app.read('jumpRoom'), app.read('jumpEvent')]).toEqual(['B', '$e']);
   });
 
+// the member page's direct chat replaces the chat under it, and prepares the navigation itself.
+test('a chat started from a member page keeps the draft of the chat it replaces', () => {
+  const { state } = leaving('first', ['a.jpg'], 'edit-A');
+  const app = contract(Object.assign(state, {
+    session: { userId: '@me' }, reading: false, depth: (nav: unknown[]) => nav.length,
+    conversationStarted: { owner: '@me', visit: '3', room: 'B' }, conversationVisit: '3',
+    nav: [{ id: 1, name: 'home', params: [] }, { id: 2, name: 'room', params: ['A'] }, { id: 3, name: 'member', params: ['A', '@sam'] }],
+  }));
+  app.act('didStartConversation');
+  expect(app.sends.filter(s => s.mutation === 'keptDraft').map(s => s.args)).toEqual([['A', 'first', 'event-A']]);
+  expect(state).toMatchObject({ unsaved: '', editing: '', held: '', panel: false });
+  expect(app.read('nav')).toMatchObject([{ name: 'home' }, { name: 'room', params: ['B'] }]);
+  expect(app.read('nav')).toHaveLength(2);
+});
+
 test('a tab switch flushes A before B can type, ends editing and keeps both drafts and the preview', () => {
   const state = depart('first', ['a.jpg'], 'edit-A');
   expect(state.draft).toEqual({ room: 'A', text: 'first', attachments: ['a.jpg'], replyTo: 'event-A' });

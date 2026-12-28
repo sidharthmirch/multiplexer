@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { attr, contract as harness, view } from './contract-harness.ts';
+import { attr, contract as harness, paths, view } from './contract-harness.ts';
 
 const detailsSource = readFileSync(join(import.meta.dir, 'details-members.contract'), 'utf8');
 const appSource = readFileSync(join(import.meta.dir, 'app.contract'), 'utf8');
@@ -472,8 +472,10 @@ function history() {
     openRoom: '!a',
   };
   const app = harness(world, { thread: { value: loaded(360, 364) } });
-  // the retry button is wired to the action the line's `retry` prop names.
+  // the line's button calls its `retry` prop, which the app wires to an action.
   const retry = attr(view('app.contract', 'OlderLine('), 'retry')!;
+  const [button] = paths(view('details.contract', 'component OlderLine'), code => code.includes('testId="retry-older"'))
+    .map(path => path.at(-1)!);
   const offersRetry = () => app.eval(attr(view('app.contract', 'OlderLine('), 'failed')!, {}) as boolean;
   const scrolls = () => app.calls.filter(c => c[0] === 'scrollIntoView');
   const hold = () => [app.read('olderAsked'), app.read('olderFirst'), app.read('olderLanding')];
@@ -481,7 +483,7 @@ function history() {
   app.pass(250);
   expect(app.sends).toEqual([{ mutation: 'older', source: 'loadOlderMessages', args: ['!a'] }]);
   expect(hold()).toEqual([app.read('roomVisit'), 'm360', false]);
-  return { app, world, retry: () => app.act(retry), offersRetry, scrolls, hold };
+  return { app, world, retry: () => app.press(attr(button!, 'press')!, { retry: () => app.act(retry) }), offersRetry, scrolls, hold };
 }
 const released = ['', '', false];
 
