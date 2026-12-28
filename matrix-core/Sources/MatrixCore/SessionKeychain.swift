@@ -68,10 +68,11 @@ public struct SessionKeychain: Sendable {
     }
 
     /// Read, change and write with no other change by this process between (token refresh, pusher record).
-    /// Not across processes. `change` returns false to skip the write and must not use the Keychain itself.
+    /// Not across processes, but it never adds the item: one another process deleted since the read stays gone.
+    /// `change` returns false to skip the write and must not use the Keychain itself.
     @discardableResult
     public func update(_ change: (inout StoredSession) throws -> Bool) throws -> Bool {
-        try Self.update(read: read, write: put, change)
+        try Self.update(read: read, write: replace, change)
     }
 
     /// Keeps a token the sdk refreshed, over the kept session of its own account and device only: the sdk
@@ -88,25 +89,33 @@ public struct SessionKeychain: Sendable {
     /// Held for each change of an item.
     private static let changes = NSLock()
 
-    /// `update` on any storage, so that a test needs no Keychain.
-    static func update(read: () throws -> StoredSession?, write: (StoredSession) throws -> Void,
+    /// `update` on any storage, so that a test needs no Keychain. `write` returns false when nothing was there to replace.
+    static func update(read: () throws -> StoredSession?, write: (StoredSession) throws -> Bool,
                        _ change: (inout StoredSession) throws -> Bool) throws -> Bool {
         try changes.withLock {
             guard var stored = try read(), try change(&stored) else { return false }
-            try write(stored)
-            return true
+            return try write(stored)
         }
     }
 
-    private func put(_ stored: StoredSession) throws {
-        let values: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(stored),
-                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+    private func values(_ stored: StoredSession) throws -> [String: Any] {
+        [kSecValueData as String: try JSONEncoder().encode(stored),
+         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+    }
+
+    /// Changes the item in place, never adds it: false when there is none.
+    private func replace(_ stored: StoredSession) throws -> Bool {
         // update in place: a failed write must leave the old session recoverable after a move.
-        let updated = SecItemUpdate(item as CFDictionary, values as CFDictionary)
-        if updated == errSecSuccess { return }
-        guard updated == errSecItemNotFound else { throw MatrixCoreError.keychain(updated) }
+        let status = SecItemUpdate(item as CFDictionary, try values(stored) as CFDictionary)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw MatrixCoreError.keychain(status) }
+        return true
+    }
+
+    private func put(_ stored: StoredSession) throws {
+        if try replace(stored) { return }
         var add = item
-        add.merge(values) { _, new in new }
+        add.merge(try values(stored)) { _, new in new }
         let status = SecItemAdd(add as CFDictionary, nil)
         guard status == errSecSuccess else { throw MatrixCoreError.keychain(status) }
     }
