@@ -37,7 +37,15 @@ ${block('MessageActions', 'final class EmojiUseStates:')}
 struct NotificationSettings: Sendable {
     enum Mode { case allMessages, mute }
     func getDefaultRoomNotificationMode(isEncrypted: Bool, isOneToOne: Bool) async -> Mode { .allMessages }
-    func setRoomNotificationMode(roomId: String, mode: Mode) async throws {}
+    enum Kind { case override }
+    enum Tweak { case highlight(value: Bool) }
+    enum Action { case setTweak(value: Tweak) }
+    enum Value { case string(value: String) }
+    enum Condition { case eventMatch(key: String, pattern: String), eventPropertyContains(key: String, value: Value) }
+    func setCustomPushRule(ruleId: String, ruleKind: Kind, actions: [Action], conditions: [Condition]) async throws {}
+    func setRoomNotificationMode(roomId: String, mode: Mode) async throws {
+        if mode == .mute { Server.shared.muted.append(roomId) }
+    }
     func restoreDefaultRoomNotificationMode(roomId: String) async throws {}
 }
 struct Room {
@@ -53,6 +61,7 @@ enum MatrixChange { case rooms, bookmarks, info(String) }
 final class Server: @unchecked Sendable {
     static let shared = Server()
     var events: [String: String] = [:]
+    var muted: [String] = [], deleted: [String] = []
     var down = false
     /// The access token it takes, and how many reads it answered.
     var token = "t"
@@ -72,6 +81,7 @@ final class FakeHomeserver: URLProtocol {
             while case let n = stream.read(&bytes, maxLength: bytes.count), n > 0 { body.append(contentsOf: bytes[..<n]) }
             server.events[type] = String(decoding: body, as: UTF8.self)
         }
+        if request.httpMethod == "DELETE" { server.deleted.append(type) }
         let content = server.events[type]
         server.reads += 1
         let known = request.value(forHTTPHeaderField: "Authorization") == "Bearer " + server.token
@@ -85,6 +95,7 @@ final class FakeHomeserver: URLProtocol {
 }
 /// The sdk's client: its store is what the last sync brought, its writes go to the server.
 final class Client: @unchecked Sendable {
+    func userId() throws -> String { "@a:home.test" }
     var store: [String: String] = [:]
     var token = "t"
     /// A request of the sdk's own refreshes an expired token.
@@ -98,7 +109,7 @@ final class Client: @unchecked Sendable {
     }
 }
 final class MatrixAccount: @unchecked Sendable {
-    let client = Client()
+    let client = Client(), groupMuteSync = GroupMuteSync()
     let serverAccountData = ServerAccountData()
     let bookmarkStates = BookmarkStates(), chats = ChatStates(), infoStates = ChatInfoStates(), numberStates = ChatInfoStates()
     let reminderStates = ReminderStates(), mergeStates = MergeStates(), emojiUses = EmojiUseStates(), scopeStates = ScopeStates()
@@ -128,7 +139,10 @@ ${block('Bookmarks', 'private func changeBookmarks(')}
 ${block('ChatActions', 'private func changeMarks(')}
 ${block('ChatActions', 'private func watchLateSaves()')}
 ${block('ChatActions', 'func chatMarks()')}
+${block('ChatActions', 'public func mute(')}
+${block('ChatActions', 'private func mayHaveUnmuteException(')}
 ${block('ChatActions', 'public func unmute(')}
+    static func mentionRule(_ id: String) -> String { id }
 ${block('ChatActions', 'private func expecting(')}
 ${block('ScopeSettings', 'public func scopeSettings()')}
 ${block('ChatInfo', 'func writeName(')}
@@ -203,6 +217,26 @@ let values: [String: Value] = [
             if !gone.isEmpty { lost.append(what + " lost " + gone.sorted().joined(separator: ",")) }
         }
         switch CommandLine.arguments[1] {
+        case "mute":
+            server.down = true
+            try await account.mute(roomId: "!a")
+            if server.reads != 0 || server.muted != ["!a"] { lost.append("ordinary mute needed push rules or skipped the SDK") }
+        case "mute-active", "mute-reset", "mute-leftover":
+            let id = GroupMute.unmutePrefix + "!a"
+            let rules = ["!a", "!b"].map { room in
+                ["rule_id": GroupMute.unmutePrefix + room, "enabled": true, "actions": [],
+                 "conditions": [GroupMute.roomMatch(room)]] as [String: Any]
+            }
+            let data = try JSONSerialization.data(withJSONObject: ["global": ["override": rules, "room": []]])
+            server.events["pushrules"] = String(decoding: data, as: UTF8.self)
+            server.events[id] = "{}"
+            switch CommandLine.arguments[1] {
+            case "mute-active": account.client.store[ScopeSettings.type] = scopes(["net"], "mute", "muted")
+            case "mute-reset": try? await account.groupMuteSync.reconcile(reset: true) { throw URLError(.timedOut) }
+            default: account.client.store["m.push_rules"] = server.events["pushrules"]
+            }
+            try await account.mute(roomId: "!a")
+            if server.deleted != [id] || server.muted != ["!a"] { lost.append("mute failed to remove just its own exception") }
         case "removed-elsewhere":
             // the list still shows a bookmark another device removed: removing it updates the list.
             account.client.store[Bookmarks.type] = values["bookmarks"]!.json(["old"])
@@ -390,7 +424,7 @@ test('a change of account data keeps what other devices saved since the last syn
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
       'expired-token', 'foreign-answers', 'newer-version',
-      'done-elsewhere', 'busy-list', 'unmute', 'space-saved', 'together']
+      'done-elsewhere', 'busy-list', 'mute-active', 'mute-reset', 'mute-leftover', 'mute', 'unmute', 'space-saved', 'together']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];

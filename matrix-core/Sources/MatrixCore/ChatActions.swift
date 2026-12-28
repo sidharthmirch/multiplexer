@@ -23,9 +23,11 @@ extension MatrixAccount {
         try await chats.serially {
             try await self.expecting(.muted, roomId, true) {
                 let settings = await self.notificationSettings()
-                let server = PushRulesServer(session: try self.savedSession())
-                let rules = try await server.snapshot().overrides
-                try await server.apply(rules.filter { $0.exceptionRoom == roomId }.map { .delete($0.id) })
+                if try await self.mayHaveUnmuteException(roomId) {
+                    let server = PushRulesServer(session: try self.savedSession())
+                    let rules = try await server.snapshot().overrides
+                    try await server.apply(rules.filter { $0.exceptionRoom == roomId }.map { .delete($0.id) })
+                }
                 // the mute first: setting it removes the room's other rules, and a mention rule alone
                 // would already read as muted.
                 try await settings.setRoomNotificationMode(roomId: roomId, mode: .mute)
@@ -37,6 +39,15 @@ extension MatrixAccount {
                                  .eventPropertyContains(key: "content.m\\.mentions.user_ids", value: .string(value: me))])
             }
         }
+    }
+
+    private func mayHaveUnmuteException(_ roomId: String) async throws -> Bool {
+        if try await scopeSettings().hasMutes || groupMuteSync.needsReset || groupMuteSync.deletesOwed ||
+            !groupMuteSync.pendingDeleteIDs.isEmpty { return true }
+        // A reset on another device can sync the scopes before it removes the exceptions.
+        guard let rules = try await client.accountData(eventType: "m.push_rules"),
+              rules.contains(GroupMute.unmutePrefix) else { return false }
+        return try GroupMute.Snapshot(data: Data(rules.utf8)).overrides.contains { $0.exceptionRoom == roomId }
     }
 
     /// Unmutes a chat, muted here or elsewhere (a bridge mutes a chat muted on its network with a
