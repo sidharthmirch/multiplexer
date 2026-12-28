@@ -371,6 +371,45 @@ func fakeAccount(_ client: FakeClient, in test: XCTestCase) throws -> MatrixAcco
     return MatrixAccount(client: client, storeDirectory: directory)
 }
 
+/// A timeline row with one text message from someone else, or of this account (`own`). No `eventId`
+/// is a message still waiting to be sent, named by `id`.
+final class FakeItem: TimelineItem, @unchecked Sendable {
+    let id: String
+    private let event: EventTimelineItem
+    @FakeLocked var reads = 0
+    init(_ id: String, eventId: String? = nil, own: Bool = false, timestamp: UInt64 = 1) {
+        self.id = id
+        event = EventTimelineItem(
+            isRemote: eventId != nil, eventOrTransactionId: eventId.map { .eventId(eventId: $0) } ?? .transactionId(transactionId: id),
+            sender: own ? "@a:home.test" : "@b:x", senderProfile: .pending, forwarder: nil, forwarderProfile: nil, isOwn: own,
+            isEditable: false, content: textContent("hi"),
+            reactions: [], eventTypeRaw: nil, timestamp: timestamp, localSendState: nil, editSendState: nil, redactionSendState: nil,
+            localCreatedAt: nil, readReceipts: [:], origin: nil, canBeRepliedTo: true,
+            lazyProvider: LazyTimelineItemProvider(noHandle: .init()))
+        super.init(noHandle: .init())
+    }
+    required init(unsafeFromHandle handle: UInt64) { fatalError() }
+    override func uniqueId() -> TimelineUniqueId { .init(id: id) }
+    override func asEvent() -> EventTimelineItem? { reads += 1; return event }
+}
+
+/// An open chat's timeline: its listener hears `opening` as it is added, and there is nothing older.
+class FakeChatTimeline: Timeline, @unchecked Sendable {
+    @FakeLocked var opening: [TimelineItem] = []
+    init(_ opening: [TimelineItem] = []) {
+        super.init(noHandle: .init())
+        self.opening = opening
+    }
+    required init(unsafeFromHandle handle: UInt64) { fatalError() }
+    override func addListener(listener: TimelineListener) async -> TaskHandle {
+        listener.onUpdate(diff: [.append(values: opening)])
+        return FakeTaskHandle()
+    }
+    override func fetchDetailsForEvent(eventId: String) async throws {}
+    override func fetchMembers() async {}
+    override func paginateBackwards(numEvents: UInt16) async throws -> Bool { true }
+}
+
 /// Waits up to `timeout` seconds for `done`.
 func waitFor(_ timeout: TimeInterval, _ what: String, file: StaticString = #filePath, line: UInt = #line,
              _ done: () -> Bool) async throws {
