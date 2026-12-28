@@ -114,6 +114,7 @@ final class MatrixAccount: @unchecked Sendable {
     let bookmarkStates = BookmarkStates(), chats = ChatStates(), infoStates = ChatInfoStates(), numberStates = ChatInfoStates()
     let reminderStates = ReminderStates(), mergeStates = MergeStates(), emojiUses = EmojiUseStates(), scopeStates = ScopeStates()
     var meanwhile: () -> Void = {}
+    var syncHasAnswered = true
     func savedSession() throws -> SavedSession {
         SavedSession(userId: "@a:home.test", deviceId: "D", homeserverUrl: "https://home.test", accessToken: client.token,
                      refreshToken: nil, oauthData: nil, nativeSlidingSync: true)
@@ -218,10 +219,14 @@ let values: [String: Value] = [
         }
         switch CommandLine.arguments[1] {
         case "mute":
+            // synced rules with only another chat's exception: the server's rules are not asked for.
+            account.client.store["m.push_rules"] = String(decoding: try JSONSerialization.data(withJSONObject: ["global": ["override": [
+                ["rule_id": GroupMute.unmutePrefix + "!b", "enabled": true, "actions": [], "conditions": [GroupMute.roomMatch("!b")]] as [String: Any],
+            ], "room": []]]), as: UTF8.self)
             server.down = true
             try await account.mute(roomId: "!a")
             if server.reads != 0 || server.muted != ["!a"] { lost.append("ordinary mute needed push rules or skipped the SDK") }
-        case "mute-active", "mute-reset", "mute-leftover":
+        case "mute-active", "mute-reset", "mute-leftover", "mute-unstored", "mute-unanswered":
             let id = GroupMute.unmutePrefix + "!a"
             let rules = ["!a", "!b"].map { room in
                 ["rule_id": GroupMute.unmutePrefix + room, "enabled": true, "actions": [],
@@ -233,7 +238,13 @@ let values: [String: Value] = [
             switch CommandLine.arguments[1] {
             case "mute-active": account.client.store[ScopeSettings.type] = scopes(["net"], "mute", "muted")
             case "mute-reset": try? await account.groupMuteSync.reconcile(reset: true) { throw URLError(.timedOut) }
-            default: account.client.store["m.push_rules"] = server.events["pushrules"]
+            case "mute-leftover": account.client.store["m.push_rules"] = server.events["pushrules"]
+            // no rules stored yet: only the server knows of the exception.
+            case "mute-unstored": break
+            // the stored rules are an earlier launch's, from before the exception.
+            default:
+                account.client.store["m.push_rules"] = #"{"global": {"override": [], "room": []}}"#
+                account.syncHasAnswered = false
             }
             try await account.mute(roomId: "!a")
             if server.deleted != [id] || server.muted != ["!a"] { lost.append("mute failed to remove just its own exception") }
@@ -424,7 +435,7 @@ test('a change of account data keeps what other devices saved since the last syn
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
     const failures = ['bookmarks', 'marks', 'names', 'numbers', 'reminders', 'merges', 'emojis', 'scopes', 'clear-mutes', 'removed-elsewhere', 'slow-mute', 'slow-rooms',
       'expired-token', 'foreign-answers', 'newer-version',
-      'done-elsewhere', 'busy-list', 'mute-active', 'mute-reset', 'mute-leftover', 'mute', 'unmute', 'space-saved', 'together']
+      'done-elsewhere', 'busy-list', 'mute-active', 'mute-reset', 'mute-leftover', 'mute-unstored', 'mute-unanswered', 'mute', 'unmute', 'space-saved', 'together']
       .flatMap(name => {
         const run = Bun.spawnSync([binary, name], { timeout: 20_000 });
         return run.exitCode === 0 ? [] : [`${name}: ${run.stderr.toString() || 'exit ' + run.exitCode}`];

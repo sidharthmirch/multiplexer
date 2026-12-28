@@ -107,7 +107,7 @@ component MergeSheet
                 if c.id == defaultRoom
                   image "symbol:checkmark" color="AccentColor" aria-hidden=true
             footer
-              text "A new message goes here, unless the other person wrote last in another chat."
+              text "This network opens by default unless the other person wrote last on another network."
         section
           header
             text "Chats"
@@ -170,7 +170,7 @@ component EditMergeSheet
               if c.id == defaultRoom
                 image "symbol:checkmark" color="AccentColor" aria-hidden=true
           footer
-            text (refused ? "Couldn’t save the merge. Check the connection and try again." : "A new message goes here, unless the other person wrote last in another chat.")
+            text (refused ? "Couldn’t save the merge. Check the connection and try again." : "This network opens by default unless the other person wrote last on another network.")
               color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="edit-merge-note"
         section
           row

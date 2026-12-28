@@ -254,6 +254,39 @@ test('a short press settles, a late menu restores the preview and opening the ch
   expect(p.read('peekRoom')).toBe('!roomA');
 });
 
+test('aiming at a second chat before the preview settles restarts its timer', () => {
+  const p = preview();
+  p.act('aim', '!roomA');
+  p.pass(1000);
+  p.act('aim', '!roomB');
+  p.pass(1499);
+  expect(p.read('peekRoom')).toBe('!roomB');
+  p.pass(1);
+  expect(p.read('peekRoom')).toBe('');
+});
+
+test('a second cached preview refreshes even when the first never stopped showing', () => {
+  // the kept copy answers along with the room change, so peekShown stays true from one room to the next.
+  const world = {
+    roomList: { rooms: [] }, composerReady: false, replying: false,
+    get peek(): { room: unknown; cached: boolean } { return { room: p.read('peekRoom'), cached: true }; },
+  };
+  const p = contract(world, {}, ['peek', 'menuOpen']);
+  p.act('aim', '!roomA');
+  p.pass(1);
+  expect(p.refreshed).toEqual(['peek']);
+  p.act('aim', '!roomB');
+  p.pass(1);
+  expect(p.refreshed).toEqual(['peek', 'peek']);
+});
+
+test('nothing is shown when nothing is aimed, though the empty answer matches the empty room', () => {
+  const p = preview();
+  p.resource('peek', { value: { room: '', cached: false } });
+  expect(p.read('peekRoom')).toBe('');
+  expect(p.read('peekShown')).toBe(false);
+});
+
 test('a long press while choosing chats loads no preview', () => {
   const p = preview();
   p.set({ selecting: true });

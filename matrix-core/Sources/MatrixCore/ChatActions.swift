@@ -44,9 +44,10 @@ extension MatrixAccount {
     private func mayHaveUnmuteException(_ roomId: String) async throws -> Bool {
         if try await scopeSettings().hasMutes || groupMuteSync.needsReset || groupMuteSync.deletesOwed ||
             !groupMuteSync.pendingDeleteIDs.isEmpty { return true }
+        // Before the sync answers, or with no rules stored, only the server knows of an exception.
+        guard syncHasAnswered, let rules = try await client.accountData(eventType: "m.push_rules") else { return true }
         // A reset on another device can sync the scopes before it removes the exceptions.
-        guard let rules = try await client.accountData(eventType: "m.push_rules"),
-              rules.contains(GroupMute.unmutePrefix) else { return false }
+        guard rules.contains(GroupMute.unmutePrefix) else { return false }
         return try GroupMute.Snapshot(data: Data(rules.utf8)).overrides.contains { $0.exceptionRoom == roomId }
     }
 

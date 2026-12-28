@@ -51,6 +51,8 @@ public final class MatrixAccount: @unchecked Sendable {
     /// From before the sync's first start until it fails or the account signs out. A slow first sync stays here
     /// for the next try. `connection` listens for the server's return.
     private var sync: (service: SyncService, keeper: SyncKeeper, state: RoomListState, connection: TaskHandle)?
+    /// False until the sync's first answer of this launch, and again after a sync error.
+    var syncHasAnswered: Bool { lock.withLock { sync?.state.hasAnswered == true } }
     /// Listens for the server ending this login.
     private var loginWatch: TaskHandle?
     private var sendQueueWatch: TaskHandle?

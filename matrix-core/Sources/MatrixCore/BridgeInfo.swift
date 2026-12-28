@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reads many rooms' bridge state by its own sliding sync request: the sdk's syncs cannot ask for it.
-/// Its own connection id and no extensions leave the sdk's positions and receipts alone (`NOTES.md`).
+/// Its own connection id and no extensions leave sdk positions, to-device messages and receipts alone (`NOTES.md`).
 struct BridgeInfoServer {
     let session: SavedSession
     var timeout: TimeInterval = 15
