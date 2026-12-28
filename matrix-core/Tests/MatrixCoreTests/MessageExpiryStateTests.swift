@@ -44,6 +44,19 @@ final class MessageExpiryStateTests: XCTestCase {
         XCTAssertNil(MessageExpiry.offeredChoices(in: []))
     }
 
+    // a timer is a menu row's key and what is sent back: whole milliseconds above zero, each once.
+    func testOnlyUniquePositiveWholeMillisecondsAreTimers() throws {
+        XCTAssertEqual(MessageExpiry.choices(from: ["disappearing_timer": ["types": ["after_send"], "timers": [true, 1.7, 1]]]), [1])
+
+        let state = Data("""
+        [{"type":"com.beeper.room_features","state_key":"","content":{"disappearing_timer":{"types":["after_send"],
+          "timers":[true,false,1.7,1,1,"2",null,0,-5,1e30,86400000.0,86400000]}}}]
+        """.utf8)
+
+        XCTAssertEqual(try MessageExpiry.offeredChoices(in: events(state)), [1, 86_400_000])
+        XCTAssertNil(MessageExpiry.choices(from: ["disappearing_timer": ["types": ["after_send"], "timers": [Double.nan, Double.infinity]]]))
+    }
+
     private func events(_ state: Data) throws -> [[String: Any]] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: state) as? [[String: Any]])
     }

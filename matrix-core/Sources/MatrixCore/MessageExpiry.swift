@@ -38,8 +38,16 @@ public struct MessageExpiry: Equatable, Sendable {
     static func choices(from content: [String: Any]) -> [Int]? {
         guard let offered = content["disappearing_timer"] as? [String: Any],
               (offered["types"] as? [String] ?? []).contains("after_send") else { return nil }
-        let choices = (offered["timers"] as? [NSNumber] ?? []).map(\.intValue).filter { $0 > 0 }.sorted()
+        let choices = Set((offered["timers"] as? [Any] ?? []).compactMap(milliseconds)).sorted()
         return choices.isEmpty ? nil : choices
+    }
+
+    /// A timer as sent: a whole number of milliseconds above zero, or nil. NSNumber alone would
+    /// read `true` as 1 and cut 1.7 to 1.
+    static func milliseconds(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let timer = Int(exactly: number.doubleValue), timer > 0 else { return nil }
+        return timer
     }
 }
 
@@ -62,7 +70,7 @@ extension MatrixAccount {
         guard let events = events?[roomId] else { throw URLError(.badServerResponse) }
         guard let choices = MessageExpiry.offeredChoices(in: events) else { return nil }
         let current = events.first { $0["type"] as? String == Self.expiryTimer && $0["state_key"] as? String == "" }?["content"] as? [String: Any]
-        let timer = current?["type"] as? String == "after_send" ? ((current?["timer"] as? NSNumber)?.intValue ?? 0) : 0
+        let timer = current?["type"] as? String == "after_send" ? (MessageExpiry.milliseconds(current?["timer"]) ?? 0) : 0
         return MessageExpiry(timer: timer, choices: choices)
     }
 
