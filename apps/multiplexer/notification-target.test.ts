@@ -35,7 +35,7 @@ test('a merged chat\'s reminder opens its room without the inbox', async () => {
     later: async ({ op }: { op: string }) => op === 'rooms'
       ? { rooms: [merged], pinned: [], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 1 }
       : { text: '' } } as unknown as Parameters<Answer>[4];
-  const storage = { fs: { readFile: async () => { throw new Error('ENOENT'); }, mkdir: async () => {}, atomicWriteFile: async () => {} } } as unknown as Parameters<Answer>[3];
+  const storage = { fs: { readFile: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); }, mkdir: async () => {}, atomicWriteFile: async () => {} } } as unknown as Parameters<Answer>[3];
   await answer('loadRoomsByRecency', [owner, 'all'], {} as Parameters<Answer>[2], storage, native);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const { tag, data } = shown[0];

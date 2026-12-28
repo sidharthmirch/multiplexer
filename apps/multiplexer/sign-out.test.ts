@@ -1,18 +1,19 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 
 const scheduled = new Map<string, Record<string, unknown>>();
+let posting = async () => {};
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, setAppBadge: async () => {},
   notificationStatus: async () => ({ state: 'granted' }),
-  showNotification: async (notice: { tag: string }) => { scheduled.set(notice.tag, notice); },
+  showNotification: async (notice: { tag: string }) => { await posting(); scheduled.set(notice.tag, notice); },
   closeNotification: async ({ tag }: { tag: string }) => { scheduled.delete(tag); },
 }));
 const { answer } = await import('./app');
 
 const files = new Map<string, Uint8Array>();
 const storage = { fs: {
-  readFile: async (path: string) => files.get(path) ?? Promise.reject(new Error('ENOENT')),
+  readFile: async (path: string) => files.get(path) ?? Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
   mkdir: async () => {},
   atomicWriteFile: async (path: string, bytes: Uint8Array) => { files.set(path, bytes); },
 } } as never;
@@ -27,7 +28,7 @@ const load = () => answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {
 const signOut = () => answer('signOut', [], {} as never, storage, native());
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-beforeEach(async () => { await signOut(); scheduled.clear(); files.clear(); });
+beforeEach(async () => { posting = async () => {}; await signOut(); scheduled.clear(); files.clear(); });
 afterEach(signOut);
 
 test('signing out takes the account\'s reminders off the phone', async () => {
@@ -84,5 +85,42 @@ test('a merged reminder saved as a bare time is not shown again once it is due',
   files.set('app:/data/reminders/scheduled.json', new TextEncoder().encode(JSON.stringify({ 'merge:pair': merged.reminder })));
   await answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, storage, native([merged]));
   await settled();
+  expect([...scheduled.keys()]).toEqual([]);
+});
+
+test('a reminder that posts after sign-out cleared the phone is taken back, with no file to name it', async () => {
+  let store = 'first', release!: () => void, began!: () => void, cleared!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { began = resolve; });
+  const signedOut = new Promise<void>((resolve) => { cleared = resolve; });
+  posting = () => { began(); return held; };
+  const full = { fs: { ...(storage as { fs: object }).fs,
+    atomicWriteFile: async () => { throw new Error('disk full'); } } } as never;
+  const inner = native() as unknown as { later: (request: { op: string }) => Promise<unknown> };
+  const device = { available: true, watch: () => {}, call: () => ({ userId: '@test1:example.org', store }),
+    later: async (request: { op: string }) => {
+      if (request.op !== 'signOut') return inner.later(request);
+      // as Swift does: the session goes, then ChatNotifications.clearAll().
+      store = '';
+      scheduled.clear();
+      cleared();
+      return { ok: true };
+    } } as never;
+  const loading = answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, full, device);
+  await started;
+  const leaving = answer('signOut', [], {} as never, full, device);
+  await signedOut;
+  release();
+  await Promise.all([loading, leaving]);
+  expect([...scheduled.keys()]).toEqual([]);
+});
+
+test('a reminder file that cannot be read is left as it is', async () => {
+  signIn();
+  const kept = new TextEncoder().encode(JSON.stringify({ '!other:example.org': 9000 }));
+  files.set('app:/data/reminders/scheduled.json', kept);
+  const locked = { fs: { ...(storage as { fs: object }).fs, readFile: async () => { throw new Error('locked'); } } } as never;
+  await answer('loadRoomsByRecency', ['@test1:example.org', 'all'], {} as never, locked, native());
+  expect(files.get('app:/data/reminders/scheduled.json')).toBe(kept);
   expect([...scheduled.keys()]).toEqual([]);
 });

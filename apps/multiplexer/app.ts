@@ -117,10 +117,21 @@ type ReminderChat = { id: string; open: string; name: string; reminder: number; 
 let syncing: Promise<void> = Promise.resolve();
 let roomRequest = 0;
 let latestRoomSnapshot = 0;
-const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage, now = 0) => (syncing = syncing.then(() => syncNow(wanted, storage, now), () => syncNow(wanted, storage, now)));
-async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, now: number) {
+// `live` says the session that asked is still signed in: a post that lands after its sign-out is
+// taken back at once, whether or not the file can be written.
+const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage, now = 0, live = () => true) => {
+  const sync = () => syncNow(wanted, storage, now, live);
+  return (syncing = syncing.then(sync, sync));
+};
+async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, now: number, live: () => boolean) {
+  // a file that cannot be read still names what is scheduled: it is not written over.
+  const bytes = await storage.fs.readFile(SCHEDULED).catch((e: { code?: string }) => {
+    if (e?.code === 'ENOENT') return undefined;
+    throw e;
+  });
   let scheduled: Record<string, number | { at: number; open: string }> = {};
-  try { scheduled = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(SCHEDULED))); } catch { /* none yet */ }
+  // a corrupt one names nothing, and the next write replaces it.
+  try { if (bytes) scheduled = JSON.parse(new TextDecoder().decode(bytes)) ?? {}; } catch { /* corrupt */ }
   let changed = false;
   for (const id of Object.keys(scheduled)) {
     if (wanted.has(id)) continue;
@@ -140,12 +151,14 @@ async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, now:
   // first reminder's press asks for it (app.contract's afterRemind).
   if (missing.length && (await notificationStatus({})).state === 'granted') {
     for (const r of missing) {
+      if (!live()) return;
       await showNotification(reminderNotice(r));
+      if (!live()) return closeNotification({ tag: reminderTag(r.id) });
       scheduled[r.id] = r.merge === '' ? r.reminder : { at: r.reminder, open: r.open };
       changed = true;
     }
   }
-  if (!changed) return;
+  if (!changed || !live()) return;
   await storage.fs.mkdir(REMINDERS).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
   await storage.fs.atomicWriteFile(SCHEDULED, new TextEncoder().encode(JSON.stringify(scheduled)));
 }
@@ -710,7 +723,6 @@ const sources: Sources = {
     }
     // a newer native answer may finish its batches first.
     const newest = snapshot === latestRoomSnapshot && store === storeNow(native);
-    if (newest) syncReminders(wanted, storage, answer.now).catch((e) => console.log(`reminders: ${e}`));
     const result = {
       cached: false, owner: userId, filter, inboxOverrides: answer.inboxOverrides ?? [],
       connectionNotice: answer.loginEnded ? 'Your server signed you out. Sign out in Settings, then sign in again.'
@@ -736,6 +748,9 @@ const sources: Sources = {
       saveSnapshot(native, store, '', { ...safe, connectionNotice: '',
         networks: safe.networks.map(n => ({ ...n, disconnected: false })) });
     }
+    // awaited, as Exact refuses native calls once their answer is in. A call refused anyway counts as signed out.
+    const live = () => { try { return !!store && storeNow(native) === store; } catch { return false; } };
+    if (newest) await syncReminders(wanted, storage, answer.now, live).catch((e) => console.log(`reminders: ${e}`));
     return result;
   },
   loadLabels: async ([userId], _store, _storage, native): Promise<Result<'loadLabels'>> => {
