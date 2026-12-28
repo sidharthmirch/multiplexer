@@ -17,20 +17,19 @@ final class SyncRetryTests: XCTestCase {
         return (try fakeAccount(client, in: self), client)
     }
 
-    private func isStarting(_ account: MatrixAccount) -> Bool { account.syncStart != nil }
-
     private func assertClean(_ account: MatrixAccount, _ client: FakeClient, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertNil(account.syncStart, file: file, line: line)
+        XCTAssertFalse(account.hasSyncStart, file: file, line: line)
         XCTAssertNil(account.roomEntries, file: file, line: line)
         XCTAssertNil(account.roomOrder, file: file, line: line)
         XCTAssertEqual(client.backfills, 0, file: file, line: line)
-        XCTAssertNil(account.accountDataWatch.task, file: file, line: line)
-        XCTAssertNil(account.receiptWatch.task, file: file, line: line)
+        XCTAssertEqual(account.accountDataWatch.starts, 0, file: file, line: line)
+        XCTAssertEqual(account.receiptWatch.starts, 0, file: file, line: line)
     }
 
     private func assertLive(_ account: MatrixAccount, _ client: FakeClient, _ service: FakeSyncService, backfills: Bool = true,
                             file: StaticString = #filePath, line: UInt = #line) async throws {
-        XCTAssertNotNil(account.roomEntries, file: file, line: line)
+        XCTAssertNotNil(service.roomEntries, file: file, line: line)
+        XCTAssertIdentical(account.roomEntries, service.roomEntries, file: file, line: line)
         XCTAssertNotNil(account.roomOrder, file: file, line: line)
         XCTAssertEqual(service.starts, 1, file: file, line: line)
         XCTAssertEqual(service.stops, 0, file: file, line: line)
@@ -41,8 +40,8 @@ final class SyncRetryTests: XCTestCase {
             try await Task.sleep(nanoseconds: 300_000_000)
             XCTAssertEqual(client.backfills, 0, "the search backfill began with the newest chats only", file: file, line: line)
         }
-        XCTAssertNotNil(account.accountDataWatch.task, file: file, line: line)
-        XCTAssertNotNil(account.receiptWatch.task, file: file, line: line)
+        XCTAssertEqual(account.accountDataWatch.starts, 1, file: file, line: line)
+        XCTAssertEqual(account.receiptWatch.starts, 1, file: file, line: line)
         // the room list, another device's account data and another member's receipt each tell the list once.
         let changes = Counter()
         account.onChange { _ in changes.add() }
@@ -109,7 +108,7 @@ final class SyncRetryTests: XCTestCase {
                 catch MatrixCoreError.timedOut("the first sync") {}
             }
             let again = Task { try await account.startSync(timeout: 5) }
-            while !isStarting(account) { await Task.yield() }
+            try await waitFor(2, "the second start") { account.hasSyncStart }
             XCTAssert(slow.stateListeners == 1 && slow.stops == 0 && slow.watched)
             if revoked {
                 await account.stopSync()
@@ -199,7 +198,7 @@ final class SyncRetryTests: XCTestCase {
                         let changes = Counter()
                         revoked.onChange { _ in changes.add() }
                         let start = Task { try await revoked.startSync(timeout: 3) }
-                        for await _ in service.started.stream { break }
+                        try await waitFor(2, "the sync's start") { service.starts >= 1 }
                         if outcome == .ready { try await start.value }
                         if errorFirst { service.fail() }
                         let told = changes.value
@@ -270,8 +269,8 @@ final class SyncRetryTests: XCTestCase {
         let pending = FakeSyncService(.timeout)
         let (account, client) = try made([pending])
         let start = Task { try await account.startSync(timeout: 5) }
-        for await _ in pending.started.stream { break }
-        XCTAssert(account.syncStart != nil && account.roomEntries == nil)
+        try await waitFor(2, "the sync's start") { pending.starts >= 1 }
+        XCTAssert(account.hasSyncStart && account.roomEntries == nil)
         try await account.signOut()
         do { try await start.value; XCTFail() } catch is CancellationError {}
         do { try await account.startSync(timeout: 1); XCTFail() } catch is CancellationError {}

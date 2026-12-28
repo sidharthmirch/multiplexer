@@ -249,6 +249,15 @@ final class AccountDataChangeTests: XCTestCase {
         check("a mute", type, Self.scopeIds, ["old", "other", "mine"])
     }
 
+    // or while it lists the rooms, which follows its read of the event.
+    func testAMuteKeepsAScopeSavedWhileTheRoomsAreRead() async throws {
+        let type = ScopeSettings.type
+        server.events[type] = Self.scopes(["old"], "mute", "muted")
+        client.listingRooms = { [server] in server.events[type] = Self.scopes(["old", "other"], "mute", "muted") }
+        try await account.setScope(kind: "network", id: "mine", field: "mute", value: "muted")
+        check("a mute", type, Self.scopeIds, ["old", "other", "mine"])
+    }
+
     // another device archives while the marks' change reads the rooms.
     func testAnArchiveKeepsOneMadeWhileTheRoomsAreRead() async throws {
         let value = Self.values["marks"]!

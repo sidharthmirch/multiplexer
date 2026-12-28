@@ -65,7 +65,9 @@ public final class MatrixAccount: @unchecked Sendable {
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
-    private(set) var syncStart: Task<Void, Error>?
+    private var syncStart: Task<Void, Error>?
+    /// Whether a start is pending or done, for the tests.
+    var hasSyncStart: Bool { lock.withLock { syncStart != nil } }
     private var waitsForMoreChats = false
     private let lock = NSLock()
     private var changeHandler: (@Sendable (MatrixChange) -> Void)?

@@ -4,6 +4,23 @@ import XCTest
 
 /// Fakes of the SDK's objects, made with its own `init(noHandle:)`: only what the tests reach is overridden.
 /// A call to any other method would crash on the missing handle, so a new call shows at once.
+/// A value that concurrent callbacks share. A change in place (`+=`, `append`, a key) holds the lock throughout.
+@propertyWrapper
+final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(wrappedValue: Value) { value = wrappedValue }
+    var wrappedValue: Value {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+        _modify {
+            lock.lock()
+            defer { lock.unlock() }
+            yield &value
+        }
+    }
+}
+
 final class FakeTaskHandle: TaskHandle, @unchecked Sendable {
     private let end: @Sendable () -> Void
     private let lock = NSLock()
@@ -30,8 +47,9 @@ final class FakeRoomList: RoomList, @unchecked Sendable {
     }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
     override func entriesWithDynamicAdapters(pageSize: UInt32, listener: RoomListEntriesListener) -> RoomListEntriesWithDynamicAdaptersResult {
-        service.subscribed(listener)
-        return FakeRoomEntries()
+        let result = FakeRoomEntries()
+        service.subscribed(listener, result)
+        return result
     }
     override func loadingState(listener: RoomListLoadingStateListener) throws -> RoomListLoadingStateResult {
         RoomListLoadingStateResult(state: .loaded(maximumNumberOfRooms: 330), stateStream: FakeTaskHandle())
@@ -72,6 +90,7 @@ final class FakeSyncService: SyncService, @unchecked Sendable {
     private var stateListener: RoomListServiceStateListener?
     private var observer: SyncServiceStateObserver?
     private weak var entries: AnyObject?
+    private var _roomEntries: FakeRoomEntries?
     let started = AsyncStream<Void>.makeStream()
 
     init(_ outcome: FakeSyncOutcome) {
@@ -90,6 +109,8 @@ final class FakeSyncService: SyncService, @unchecked Sendable {
     var stateListeners: Int { lock.withLock { _stateListeners } }
     var listening: Bool { lock.withLock { stateListener != nil } }
     var watched: Bool { lock.withLock { observer != nil } }
+    /// What the last subscription handed out.
+    var roomEntries: FakeRoomEntries? { lock.withLock { _roomEntries } }
     var listener: RoomListEntriesListener? { lock.withLock { entries as? RoomListEntriesListener } }
 
     override func roomListService() -> RoomListService { FakeRoomListService(self) }
@@ -124,10 +145,11 @@ final class FakeSyncService: SyncService, @unchecked Sendable {
         if outcome == .listFailure { throw FakeListFailed() }
         return FakeRoomList(self)
     }
-    func subscribed(_ listener: RoomListEntriesListener) {
+    func subscribed(_ listener: RoomListEntriesListener, _ result: FakeRoomEntries) {
         lock.withLock {
             _subscriptions += 1
             entries = listener
+            _roomEntries = result
         }
         // the list service tells the order, of no rooms too.
         if outcome != .unordered { listener.onUpdate(roomEntriesUpdate: []) }
@@ -152,19 +174,30 @@ final class FakeSyncServiceBuilder: SyncServiceBuilder, @unchecked Sendable {
     override func finish() async throws -> SyncService { try await client.buildSyncService() }
 }
 
+extension Locked where Value == Int {
+    /// The value, then counted up, as one step.
+    func next() -> Int {
+        var taken = 0
+        func take(_ value: inout Int) { taken = value; value += 1 }
+        take(&wrappedValue)
+        return taken
+    }
+}
+
 /// The server's account data, and what another device or a failure does to it.
 final class FakeHomeserverState: @unchecked Sendable {
     static let shared = FakeHomeserverState()
-    var events: [String: String] = [:]
-    var muted: [String] = [], deleted: [String] = []
-    var down = false
+    @Locked var events: [String: String] = [:]
+    @Locked var muted: [String] = []
+    @Locked var deleted: [String] = []
+    @Locked var down = false
     /// The access token it takes, and how many reads it answered.
-    var token = "t"
-    var reads = 0
+    @Locked var token = "t"
+    @Locked var reads = 0
     /// What a proxy or a login page in front of the server answers instead of it.
-    var foreign: (status: Int, body: String)?
+    @Locked var foreign: (status: Int, body: String)?
     /// Run when the push rules are read.
-    var readingPushRules: () -> Void = {}
+    @Locked var readingPushRules: () -> Void = {}
 
     func reset() {
         (events, muted, deleted, down, token, reads, foreign, readingPushRules) = ([:], [], [], false, "t", 0, nil, {})
@@ -230,8 +263,8 @@ func fakeRoomInfo(_ id: String, heroes: [String] = []) -> RoomInfo {
 /// A joined one-to-one room with a text as its newest event.
 class FakeRoom: Room, @unchecked Sendable {
     let roomId: String
-    var heroes: [String] = []
-    var timelineFake: Timeline?
+    @Locked var heroes: [String] = []
+    @Locked var timelineFake: Timeline?
     init(_ roomId: String) {
         self.roomId = roomId
         super.init(noHandle: .init())
@@ -275,26 +308,20 @@ func textContent(_ text: String) -> TimelineItemContent {
 
 /// The sdk's client: its store is what the last sync brought, its writes go to the server.
 final class FakeClient: Client, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _store: [String: String] = [:]
-    var store: [String: String] {
-        get { lock.withLock { _store } }
-        set { lock.withLock { _store = newValue } }
-    }
-    var token = "t"
+    @Locked var store: [String: String] = [:]
+    @Locked var token = "t"
     /// How long a write waits, as the sdk does when the server limits its rate.
-    var writeDelay: UInt64 = 0
-    var services: [FakeSyncService] = []
-    var attempts = 0
-    var whileBuilding: (() async -> Void)?
-    var knownRooms: [FakeRoom] = []
-    var listingRooms: () -> Void = {}
-    private var sendQueueStarts = 0, _backfills = 0
+    @Locked var writeDelay: UInt64 = 0
+    @Locked var services: [FakeSyncService] = []
+    @Locked var attempts = 0
+    @Locked var whileBuilding: (() async -> Void)?
+    @Locked var knownRooms: [FakeRoom] = []
+    @Locked var listingRooms: () -> Void = {}
+    @Locked private var sendQueueStarts = 0
+    @Locked private(set) var backfills = 0
 
     init() { super.init(noHandle: .init()) }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
-
-    var backfills: Int { lock.withLock { _backfills } }
 
     override func enableSendQueueUploadProgress(enable: Bool) {}
     override func setDelegate(delegate: ClientDelegate?) throws -> TaskHandle? { FakeTaskHandle() }
@@ -319,18 +346,19 @@ final class FakeClient: Client, @unchecked Sendable {
     override func syncService() -> SyncServiceBuilder { FakeSyncServiceBuilder(self) }
     func buildSyncService() async throws -> SyncService {
         await whileBuilding?()
-        defer { attempts += 1 }
-        return services[attempts]
+        // each caller takes its own attempt.
+        let attempt = _attempts.next()
+        return services[attempt]
     }
     override func runSearchBackfill(strategy: SearchBackfillStrategy) -> TaskHandle {
-        lock.withLock { _backfills += 1 }
+        backfills += 1
         return FakeTaskHandle()
     }
     override func subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener) async throws -> TaskHandle { FakeTaskHandle() }
-    override func enableAllSendQueues(enable: Bool) async { if enable { lock.withLock { sendQueueStarts += 1 } } }
+    override func enableAllSendQueues(enable: Bool) async { if enable { sendQueueStarts += 1 } }
     func assertSendQueueStarts(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async throws {
-        for _ in 0..<200 where lock.withLock({ sendQueueStarts }) < count { try await Task.sleep(nanoseconds: 5_000_000) }
-        XCTAssertEqual(lock.withLock { sendQueueStarts }, count, "the chats' send queues did not start again", file: file, line: line)
+        for _ in 0..<200 where sendQueueStarts < count { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(sendQueueStarts, count, "the chats' send queues did not start again", file: file, line: line)
     }
     override func logout() async throws {}
 }
