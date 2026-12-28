@@ -413,7 +413,8 @@ function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roo
       const status = m === confirmed || m === lastRead || !after ? statusOf(m, group) : { status: '', statusTime: 0, ticks: 0 };
       const focus = !group && m.isOwn && status.status === '' ? statusOf(m, false) : status;
       return {
-        id: m.id, presentationId: m.presentationId || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
+        // a copy saved by an earlier version has the timeline's row number as its id.
+        id: m.event || m.id, presentationId: m.presentationId || m.event || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
         body: m.body, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
         isImage: m.isImage && !m.isSticker, image: isVideo ? m.poster : m.image, imageWidth: width, imageHeight: height,
         isVideo, seconds: isAudio ? secondsOf(m.audio.duration ?? 0) : Math.round((m.video.duration ?? 0) / 1000),

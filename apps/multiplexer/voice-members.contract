@@ -70,11 +70,11 @@ members Multiplexer
 
   // a tap on a voice message plays it from its start, or pauses or resumes it when it is the one in the player.
   action playVoice(id: string)
-    if voicePlaying == id and voiceRoom == openRoom and voiceSrc == "" and failed(voiceFile)
+    if voiceId == id and voiceRoom == openRoom and voiceSrc == "" and failed(voiceFile)
       // its sound did not download: a tap tries again.
       voicePaused = false
       refresh voiceFile
-    else if voicePlaying == id and voiceRoom == openRoom
+    else if voiceId == id and voiceRoom == openRoom
       voicePaused = not voicePaused
     else
       voicePlaying = id
@@ -93,7 +93,7 @@ members Multiplexer
   action scrubDrag(id: string, wave: string, dx: number, dy: number)
     let w = frame(wave).width
     // it takes hold only along the waveform: up or down is the chat's scroll.
-    if scrubOn == id and w > 0 and (scrubbing or dx * dx > dy * dy)
+    if scrubId == id and w > 0 and (scrubbing or dx * dx > dy * dy)
       // one tick as the drag takes hold, as a slider's thumb gives.
       if not scrubbing
         haptic("selection")
@@ -105,15 +105,15 @@ members Multiplexer
   action scrubDrop(id: string, seconds: number, vx: number, vy: number)
     if scrubbing
       scrubLand(id, seconds)
-    else if scrubOn == id
+    else if scrubId == id
       scrubOn = ""
   action scrubLand(id: string, seconds: number)
-    if scrubOn == id
+    if scrubId == id
       // just short of the end, so a drag to the end does not end it before it is heard.
       let to = max(0, min(seconds - 0.25, scrubAt * seconds))
       scrubOn = ""
       scrubbing = false
-      if voicePlaying == id and (id == "draft" or voiceRoom == openRoom)
+      if voiceId == id and (id == "draft" or voiceRoom == openRoom)
         voiceTime = to
         if voiceSrc != ""
           fastSeek("voice-player", to)
