@@ -65,13 +65,13 @@ public final class MatrixAccount: @unchecked Sendable {
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
-    private var syncStart: Task<Void, Error>?
+    private(set) var syncStart: Task<Void, Error>?
     private var waitsForMoreChats = false
     private let lock = NSLock()
     private var changeHandler: (@Sendable (MatrixChange) -> Void)?
     /// The room list's listener, kept so that it keeps listening, and the rooms in its order.
-    private var roomEntries: RoomListEntriesWithDynamicAdaptersResult?
-    private var roomOrder: RoomEntries?
+    private(set) var roomEntries: RoomListEntriesWithDynamicAdaptersResult?
+    private(set) var roomOrder: RoomEntries?
     /// How many rooms the server's list had when this sync started.
     var listedRooms = 0
     /// Starts the search backfill once the chats after the newest are in.
@@ -87,7 +87,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private var lastRooms: [RoomSummary]?
     private var openingSearchRooms: Task<[RoomSummary], Error>?
 
-    private init(client: Client, storeDirectory: URL) {
+    init(client: Client, storeDirectory: URL) {
         self.client = client
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
@@ -1056,7 +1056,7 @@ private final class LoginEnded: ClientDelegate, Sendable {
 
 /// The room list in the room list service's order, kept current by applying its diffs.
 /// Any change (its order, a room's name or last message) is a change for the app.
-private final class RoomEntries: RoomListEntriesListener, @unchecked Sendable {
+final class RoomEntries: RoomListEntriesListener, @unchecked Sendable {
     private let changed: @Sendable () -> Void
     private let lock = NSLock()
     private var rooms: [String] = []

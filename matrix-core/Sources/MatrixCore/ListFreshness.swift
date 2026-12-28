@@ -65,7 +65,7 @@ final class LatestMessages: @unchecked Sendable {
 final class AccountDataWatch: @unchecked Sendable {
     static let types = [ChatMarks.type, CustomNames.type, ChatNumbers.type, ReminderStore.type, MergeStore.type, Bookmarks.type,
                         LabelStore.type, LabelStore.markerType, ScopeSettings.type]
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
     private let lock = NSLock()
 
     static func values(_ client: Client) async -> [String: String] {

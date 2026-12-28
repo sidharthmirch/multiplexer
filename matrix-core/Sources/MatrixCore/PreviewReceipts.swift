@@ -107,7 +107,7 @@ final class PreviewReceipts: @unchecked Sendable {
 /// It reads nothing while the app says the list is hidden or the app is in the background
 /// (`MatrixAccount.watchPreviewReceipts`).
 final class PreviewReceiptWatch: @unchecked Sendable {
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
     private let lock = NSLock()
     /// Off while the app is in the background or the list is not on screen: no reads then.
     private var active = true
