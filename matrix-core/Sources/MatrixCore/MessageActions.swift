@@ -9,7 +9,7 @@ extension MatrixAccount {
     /// Changes the text of your own text message (`Message.isEditable`). Everyone in the chat sees
     /// the new text, marked edited; a bridge passes the edit on where its network allows one.
     public func edit(roomId: String, messageId: String, text: String, timeout: TimeInterval = 30) async throws {
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        let live = try await sendingTimeline(roomId, timeout: timeout)
         guard let event = live.items.event(of: messageId), case .msgLike(let like) = event.content,
               case .message(let message) = like.kind, Message.isEditable(event, message) else {
             throw MatrixCoreError.notEditable(messageId)
@@ -24,7 +24,15 @@ extension MatrixAccount {
     public func delete(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { return }
-        try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        do {
+            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        } catch {
+            // a sent message is not in the queue, so what waits there goes. one still waiting would be sent.
+            if case .eventId = itemId { try? await room(roomId, timeout: timeout).enableSendQueue(enable: true) }
+            throw error
+        }
+        // only now: a queue started before would send the message being deleted.
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
     }
 
     /// Sends a copy of a message to another chat, through that chat's send queue: its text, or its
@@ -37,7 +45,7 @@ extension MatrixAccount {
             throw MatrixCoreError.notForwardable(messageId)
         }
         let content = try contentWithoutRelationFromMessage(message: message)
-        let target = try await liveTimeline(targetRoomId, limit: 20, timeout: timeout)
+        let target = try await sendingTimeline(targetRoomId, timeout: timeout)
         _ = try await target.timeline.send(msg: content)
     }
 
