@@ -43,4 +43,19 @@ final class FormattedTextTests: XCTestCase {
         XCTAssertEqual(FormattedText.caption("a photo", html: nil), "a photo")
         XCTAssertEqual(FormattedText.caption(nil, html: nil), "")
     }
+    // an edit starts from this text: a list's own numbers must not become dots.
+    func testANumberedListKeepsItsNumbers() {
+        XCTAssertEqual(FormattedText.plain(html: "<ol>\n<li>a</li>\n<li>b</li>\n</ol>\n<p>and</p>\n"), "1. a\n2. b\n\nand")
+        XCTAssertEqual(FormattedText.plain(html: "<ol start=\"2024\"><li>was great</li></ol>"), "2024. was great")
+        XCTAssertEqual(FormattedText.plain(html: "<ol><li>a<ul><li>x</li></ul></li><li>b</li></ol><ul><li>y</li></ul>"), "1. a\n• x\n\n2. b\n\n• y")
+    }
+    // a loose item's paragraphs: the mark stays with the first one.
+    func testAnItemsMarkStaysWithItsFirstParagraph() {
+        XCTAssertEqual(FormattedText.plain(html: "<ol>\n<li>\n<p>A</p>\n<p>B</p>\n</li>\n</ol>\n"), "1. A\n\nB")
+        XCTAssertEqual(FormattedText.plain(html: "<ul><li><p>A</p></li><li><div><p>B</p></div></li></ul>"), "• A\n\n• B")
+    }
+    // html counts on from a start below zero.
+    func testANumberedListKeepsAStartBelowZero() {
+        XCTAssertEqual(FormattedText.plain(html: "<ol start=\"-2\"><li>a</li><li>b</li><li>c</li></ol>"), "-2. a\n-1. b\n0. c")
+    }
 }
