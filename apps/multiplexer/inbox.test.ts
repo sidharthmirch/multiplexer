@@ -6,6 +6,8 @@ mock.module('@exact/notifications', () => ({
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
 const { answer } = await import('./app');
+// a phone with no files yet: sign-out reads the reminders' index.
+const noFiles = { fs: { readFile: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } } } as never;
 
 test('opening and leaving the sample inbox never touches a store or the native account', async () => {
   const unexpected = () => { throw new Error('the sample accessed an account or store'); };
@@ -27,7 +29,7 @@ test('a large inbox keeps native row and pin order across batch boundaries', asy
       rooms, pinned: ['410', 'missing', '40'], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0,
     }),
   };
-  const list = await answer('loadRoomsByRecency', ['owner', '', '', '', ''], {} as never, {} as never, native as never);
+  const list = await answer('loadRoomsByRecency', ['owner', '', '', '', ''], {} as never, noFiles, native as never);
   expect(list.rooms.map((room) => room.id)).toEqual(rooms.map((room) => room.id));
   expect(list.rooms[40].initials).toBe('FL');
   expect(list.rooms[40]).not.toHaveProperty('oneToOne');
@@ -76,7 +78,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
       return { text: '' };
     },
   };
-  const params = [{} as never, {} as never, native as never] as const;
+  const params = [{} as never, noFiles, native as never] as const;
   const inbox = (filter = 'all') => answer('loadRoomsByRecency', ['returning', filter, '', '', ''], ...params);
   const chat = () => answer('loadMessages', ['chat', true, 'First Last', 0, 'matrix', 'thread'], ...params);
   await answer('currentSession', [], ...params);
@@ -127,7 +129,7 @@ test('a late reply cannot repopulate the cache after a session change', async ()
       return {};
     },
   };
-  const params = [{} as never, {} as never, native as never] as const;
+  const params = [{} as never, noFiles, native as never] as const;
   await answer('currentSession', [], ...params);
   const result = answer('loadMessages', ['chat', true, 'Test', 0, 'matrix', 'thread'], ...params);
   await requested;
@@ -162,7 +164,7 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
       return {};
     },
   };
-  const params = [{} as never, {} as never, native as never] as const;
+  const params = [{} as never, noFiles, native as never] as const;
   await answer('currentSession', [], ...params);
   const chat = () => answer('loadMessages', ['room', true, 'First', 0, 'matrix', 'thread'], ...params);
   expect((await chat()).messages).toHaveLength(80);

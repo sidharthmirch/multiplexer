@@ -80,11 +80,20 @@ type ReminderChat = { id: string; name: string; reminder: number; lastMessage: s
 let syncing: Promise<void> = Promise.resolve();
 let roomRequest = 0;
 let latestRoomSnapshot = 0;
-const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage) => (syncing = syncing.then(() => syncNow(wanted, storage), () => syncNow(wanted, storage)));
-async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage) {
+// odd while a sign-out is under way. a sync asked for during one, or that one overtakes, keeps none of
+// the reminders it posts.
+let signOuts = 0;
+const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage) => {
+  const asked = signOuts, run = () => syncNow(wanted, storage, asked);
+  return (syncing = syncing.then(run, run));
+};
+async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, asked: number) {
   let scheduled: Record<string, number> = {};
-  try { scheduled = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(SCHEDULED))); } catch { /* none yet */ }
   let changed = false;
+  try { scheduled = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(SCHEDULED))); } catch (e) {
+    // with none wanted (sign-out), an unreadable index is written over: it names the account's chats.
+    changed = wanted.size === 0 && (e as { code?: string }).code !== 'ENOENT';
+  }
   for (const id of Object.keys(scheduled)) {
     if (wanted.has(id)) continue;
     await closeNotification({ tag: reminderTag(id) });
@@ -92,18 +101,30 @@ async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage) {
     changed = true;
   }
   const missing = [...wanted.values()].filter((r) => scheduled[r.id] !== r.reminder);
+  const posted: string[] = [], overtaken = () => asked % 2 === 1 || asked !== signOuts;
+  // a post can land after sign-out cleared the phone's notifications.
+  const takeBack = async () => { for (const tag of posted) await closeNotification({ tag }); };
   // a post asks for the permission while it is not given yet: here only when it is, as the
   // first reminder's press asks for it (app.contract's afterRemind).
   if (missing.length && (await notificationStatus({})).state === 'granted') {
     for (const r of missing) {
+      if (overtaken()) break;
       await showNotification(reminderNotice(r));
+      posted.push(reminderTag(r.id));
       scheduled[r.id] = r.reminder;
       changed = true;
     }
   }
+  if (overtaken()) return takeBack();
   if (!changed) return;
-  await storage.fs.mkdir(REMINDERS).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
-  await storage.fs.atomicWriteFile(SCHEDULED, new TextEncoder().encode(JSON.stringify(scheduled)));
+  try {
+    await storage.fs.mkdir(REMINDERS).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
+    await storage.fs.atomicWriteFile(SCHEDULED, new TextEncoder().encode(JSON.stringify(scheduled)));
+  } catch (e) {
+    // an index that was not written cannot lead a later sign-out to them.
+    if (overtaken()) await takeBack();
+    throw e;
+  }
 }
 const reminderNotice = (r: ReminderChat) => ({
   title: `Reply to ${r.name}`,
@@ -1043,9 +1064,12 @@ const sources: Sources = {
     const p = (await native.later({ op: 'profile' })) as { userId: string; name: string; avatar: string; version: string };
     return { userId: p.userId, name: p.name, avatar: p.avatar, initials: initials(p.name), version: p.version };
   },
-  signOut: async (_args, _store, _storage, native): Promise<Result<'signOut'>> => {
-    await native!.later({ op: 'signOut' });
+  signOut: async (_args, _store, storage, native): Promise<Result<'signOut'>> => {
+    signOuts++;
+    try { await native!.later({ op: 'signOut' }); } finally { signOuts++; }
     useStore('');
+    // a reminder's notification says a chat's name and last message: none may come after the account left.
+    await syncReminders(new Map(), storage).catch((e) => console.log(`reminders: ${e}`));
     return { ok: true };
   },
 };
