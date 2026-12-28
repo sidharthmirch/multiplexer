@@ -36,9 +36,8 @@ members Multiplexer
   // from older messages landing until keepPlace: the transcript doesn't follow its end then, or a chat
   // resting there shows the older messages for a moment and scrolls back down past them.
   derive olderLanding = olderFirst != "" and olderAsked == roomVisit and firstKey != olderFirst
-  // how many of them the transcript leaves out until keepPlace, which shows and places them at once: a list
-  // at its top stays there, so they would push down the messages being read until then.
-  // a jump to one of them shows them.
+  // how many of them stay hidden until keepPlace, or a jump to one, shows them: a list at its
+  // top stays there, so they would push down what is being read.
   derive olderRows = olderLanding ? max(0, thread.messages.map(m => m.presentationId).indexOf(olderFirst)) : 0
   derive olderHidden = olderInJump and thread.messages.slice(0, olderRows).map(m => m.id).includes(jumpedTo) ? 0 : olderRows
   task keepLoading when canLoadOlder and olderVisible and not olderRetry and not pending(thread) and (olderFirst == "" or olderAsked != roomVisit)

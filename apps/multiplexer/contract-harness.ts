@@ -1,7 +1,5 @@
-// Runs the contract's own states, derives, actions, `then`s and tasks for tests, by the runner's
-// rules: an action reads the state it started with and its writes land when it ends; a failed
-// request keeps the mutation's last value and runs no `then`; a new send, an answer or an assignment
-// clears the failure; a task's timer is armed by the commit that made its gate true or changed its key.
+// Runs a contract for tests: actions read the state they started with and write when they end; a failed
+// request keeps the last value and runs no `then` until a new send, answer or assignment clears it.
 import { readFileSync, readdirSync } from 'node:fs';
 
 type Action = { params: string[]; body: string[] };

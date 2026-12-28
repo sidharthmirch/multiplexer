@@ -1,9 +1,7 @@
 import Foundation
 
-/// Reads the bridge state of many rooms with one sliding sync request that asks for nothing else.
-/// The sdk's own syncs ask for a fixed list of state types without these, and it has no call that
-/// takes others, so the request goes beside it: a connection id of its own and no extensions, so
-/// the sdk's positions, to-device messages and receipts stay as they are (`matrix-core/NOTES.md`).
+/// Reads many rooms' bridge state by its own sliding sync request: the sdk's syncs cannot ask for it.
+/// Its own connection id and no extensions leave the sdk's positions and receipts alone (`NOTES.md`).
 struct BridgeInfoServer {
     let session: SavedSession
     var timeout: TimeInterval = 15

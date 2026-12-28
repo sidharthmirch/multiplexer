@@ -36,7 +36,7 @@ final class RoomNetworkTests: XCTestCase {
         // a room the bridge changes while the list is open shows its new network.
         addTeardownBlock { try? await self.bridge(roomId, network: "whatsapp", bot: "@whatsappbot:\(server)", session: session) }
         try await bridge(roomId, network: "telegram", bot: "@telegrambot:\(server)", session: session)
-        // this device is new: its next sync, which `rooms()` no longer waits for, brings the first change.
+        // this device is new: its next sync, which `rooms()` does not wait for, brings the first change.
         let changed = try await network(reader, roomId, becomes: "telegram", within: 90)
         XCTAssertEqual(changed, "telegram")
         try await bridge(roomId, network: "whatsapp", bot: "@whatsappbot:\(server)", session: session)

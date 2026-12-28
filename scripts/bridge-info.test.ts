@@ -13,9 +13,8 @@ function slice(name: string, from: string, to: string) {
   return source.slice(start, end);
 }
 
-// the inbox's own ask and its one-room read, against the server in argument 1. It prints what is
-// kept of each room of its first input line once every room is known, or, with "stop", once a second
-// line came and stop() returned.
+// the inbox's ask and one-room read against the server in argv[1]. Prints what is kept of the first input
+// line's rooms once all are known, or with "stop", after a second line arrives and stop() returns.
 const main = `
 public struct RoomSummary {}
 final class MatrixAccount: @unchecked Sendable {

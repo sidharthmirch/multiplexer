@@ -1,11 +1,7 @@
 import Foundation
 
-/// One read of something slow, shared by the callers who ask for it at about the same time.
-///
-/// A caller joins a read only while it has not begun. One that is under way may have passed what
-/// changed since, and not everything that changes says so, so its callers are only those who asked
-/// before it began: an answer always holds what was true when it was asked for. All who ask during a
-/// read share the next one, which begins when it ends: however many ask, at most one more read waits.
+/// One slow read shared by callers who ask at about the same time. They join only before it begins,
+/// so an answer is never older than its ask; all who ask during a read share the next one.
 final class SharedRead<Value: Sendable>: @unchecked Sendable {
     /// How long a read waits for others who ask at the same time (one change makes several lists ask).
     private let gather: TimeInterval

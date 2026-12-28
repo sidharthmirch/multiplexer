@@ -1,8 +1,7 @@
 import Foundation
 
-/// A bounded window over a chat's rows (Exact's `native.later` answers cap at 1 MiB, and a chat
-/// that pages back through thousands of messages crossed it). Pure: no SDK, so it runs in the
-/// offline tests.
+/// A bounded window over a chat's rows: Exact's `native.later` answers cap at 1 MiB.
+/// Pure, with no SDK, so the offline tests run it.
 public protocol WindowRow {
     var windowId: String { get }
     /// A conservative guess of what the row costs in the answer's serialized form.

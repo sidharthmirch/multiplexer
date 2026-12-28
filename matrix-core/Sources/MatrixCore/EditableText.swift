@@ -1,8 +1,7 @@
 import Foundation
 
-/// A formatted message's html as the Markdown that sends it again, for its edit. Only what Markdown says the
-/// same way: bold, italic, struck out, code, links, lists, quotes, headings and lines. Anything else (a table,
-/// a colour, a picture, marks Markdown would read differently) is nil, never a guess.
+/// A formatted message's html as Markdown for its edit: bold, italic, strike, code, links, lists, quotes,
+/// headings and lines. Anything Markdown cannot say the same way (a table, a colour) is nil, never a guess.
 enum EditableText {
     static func markdown(html: String) -> String? {
         guard var parser = Parser(FormattedText.withoutReplyFallback(html)), let nodes = parser.children(of: nil),

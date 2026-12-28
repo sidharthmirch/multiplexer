@@ -1,8 +1,7 @@
 import Foundation
 
-/// Gets the chats at the top of the list ready before their first open, one at a time. It lives here
-/// because each app.ts call may run in a fresh JS realm. Its timelines are bounded by the list: one that
-/// only warming opened closes once its chat leaves the list; one a screen or an action used stays open.
+/// Readies the list's top chats one at a time; in Swift as each app.ts call may run in a fresh JS realm.
+/// A timeline only warming opened closes when its chat leaves the list.
 @MainActor final class ThreadWarming {
     struct Source {
         /// This device keeps a copy of the chat's first screen.

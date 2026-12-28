@@ -67,11 +67,8 @@ public struct SessionKeychain: Sendable {
         try Self.changes.withLock { try put(stored) }
     }
 
-    /// Reads the item, changes it and writes it, with no other change by this process in between: the
-    /// sdk saves a refreshed token from its own thread while the app records a pusher, and one of the
-    /// two would otherwise write the other's old value back. `change` returns false to leave the item
-    /// as it is; it must not use the Keychain itself. False when nothing was written, also when there
-    /// is no item (signed out). The notification extension is another process, which this cannot hold.
+    /// Read, change and write with no other change by this process between (token refresh, pusher record).
+    /// Not across processes. `change` returns false to skip the write and must not use the Keychain itself.
     @discardableResult
     public func update(_ change: (inout StoredSession) throws -> Bool) throws -> Bool {
         try Self.update(read: read, write: put, change)

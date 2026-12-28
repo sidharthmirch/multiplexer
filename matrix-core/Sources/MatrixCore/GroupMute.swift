@@ -265,9 +265,8 @@ enum GroupMute {
         return ops
     }
 
-    // Reach the same final list, but place each pair relative to one written about half as
-    // many pairs away instead of all at the anchor, so most writes need not wait for each other.
-    // The rules written are one run right after the anchor: every insert above goes there.
+    // Write the run's middle pair first, then bisect the gaps, so most writes need not wait for each other.
+    // The final list is the same: one run right after the anchor.
     private static func spread(_ ops: ArraySlice<Operation>, from old: [Rule], to new: [Rule]) -> [Operation] {
         let written = Set(ops.compactMap { if case .put(let rule, _) = $0 { return rule.id } else { return nil } })
         guard let top = new.firstIndex(where: { $0.id == anchor }) else { return Array(ops) }
