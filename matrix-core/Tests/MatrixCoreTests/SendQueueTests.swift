@@ -12,19 +12,20 @@ final class SendQueueTests: XCTestCase {
         XCTAssertEqual(room.server, [])
         room.busy = false
         _ = try await account.send(roomId: "!a", text: "second")
-        XCTAssertEqual(room.server, ["message 1", "message 2"], "the second message waits for ever")
+        XCTAssertEqual(room.server, ["first", "second"], "the second message waits for ever")
     }
 
     func testAForwardReachesEveryOtherChatWhenOneRefusesItAndSaysWhich() async throws {
-        let client = FakeClient()
+        let client = FakeClient(), log = SendLog()
         let source = QueueRoom(), targets = ["!b", "!gone", "!c"].map { QueueRoom($0, running: true) }
         source.timelineFake = QueueTimeline(source, [FakeItem("m", eventId: "$m")])
-        for target in targets { target.timelineFake = QueueTimeline(target) }
+        for target in targets { target.timelineFake = QueueTimeline(target, log: log) }
         (targets[1].timelineFake as! QueueTimeline).refuses = true
         client.knownRooms = [source] + targets
         let account = try fakeAccount(client, in: self)
         let failed = try await account.forward(roomId: "!a", messageId: "$m", to: ["!b", "!gone", "!c"])
-        XCTAssertEqual(targets.map(\.server.count), [1, 0, 1])
+        XCTAssertEqual(log.attempts, ["!b: hi", "!gone: hi", "!c: hi"], "the chats in the order asked, each with the text")
+        XCTAssertEqual(targets.map(\.server), [["hi"], [], ["hi"]])
         XCTAssertEqual(failed, ["!gone"])
     }
 
@@ -90,7 +91,6 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var busy = false
     @FakeLocked var waiting: [String] = []
     @FakeLocked var server: [String] = []
-    @FakeLocked var puts = 0
     init(_ id: String = "!a", running: Bool = false) {
         super.init(id)
         self.running = running
@@ -98,10 +98,8 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
     override func enableSendQueue(enable: Bool) { running = enable; flush() }
     override func clearComposerDraft(threadRoot: String?) async throws {}
-    /// The content is the sdk's own object, which tells no text: the messages are numbered.
-    func put() {
-        puts += 1
-        waiting.append("message \(puts)")
+    func put(_ body: String) {
+        waiting.append(body)
         flush()
     }
     private func flush() {
@@ -118,17 +116,38 @@ private final class Sent: SendHandle, @unchecked Sendable {
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
 }
 
+/// What was asked to be sent, over all the chats that share it, in order.
+private final class SendLog: @unchecked Sendable {
+    @FakeLocked var attempts: [String] = []
+}
+
 private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
     unowned let room: QueueRoom
     @FakeLocked var refuses = false
-    init(_ room: QueueRoom, _ opening: [TimelineItem] = []) {
+    private let log: SendLog?
+    private weak var items: TimelineItems?
+    init(_ room: QueueRoom, _ opening: [TimelineItem] = [], log: SendLog? = nil) {
         self.room = room
+        self.log = log
         super.init(opening)
     }
+    override func addListener(listener: TimelineListener) async -> TaskHandle {
+        items = listener as? TimelineItems
+        return await super.addListener(listener: listener)
+    }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
+    /// The content is the sdk's own object, which tells no text: this is the text the account
+    /// reserved the send's echo with, read where the send happens.
+    private var sending: String? {
+        func child(_ value: Any, _ name: String) -> Any? { Mirror(reflecting: value).children.first { $0.label == name }?.value }
+        let pending = items.flatMap { child($0, "echoes") }.flatMap { child($0, "pending") } as? [SendEchoes.Reservation]
+        return pending?.last.flatMap { child($0, "body") } as? String
+    }
     private func put() throws -> SendHandle {
+        let body = try XCTUnwrap(sending, "no text is being sent")
+        log?.attempts.append("\(room.roomId): \(body)")
         if refuses { throw Refused() }
-        room.put()
+        room.put(body)
         return Sent()
     }
     override func send(msg: RoomMessageEventContentWithoutRelation) async throws -> SendHandle { try put() }

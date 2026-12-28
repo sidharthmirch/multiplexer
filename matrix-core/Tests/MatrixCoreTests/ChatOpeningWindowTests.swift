@@ -6,7 +6,7 @@ import XCTest
 /// pages stay where the reader is. On a fake SDK: no server.
 final class ChatOpeningWindowTests: XCTestCase {
     private let room = OpeningRoom("!room")
-    private let timeline = FakeChatTimeline()
+    private let timeline = HeldTimeline()
     private var account: MatrixAccount!
 
     override func setUpWithError() throws {
@@ -86,17 +86,15 @@ final class ChatOpeningWindowTests: XCTestCase {
         XCTAssertEqual(found, "800")
         XCTAssertEqual(jump.messages[200].id, "800")
         for _ in 0..<30 { try await live.showOlder(20) }
-        // the reader taps Latest while the page back waits for the timeline to settle.
-        let paged = Flag()
-        let paging = Task {
-            try await live.showOlder(20)
-            paged.set = true
-        }
-        try await Task.sleep(nanoseconds: 100_000_000)
-        XCTAssertFalse(paged.set, "the step was over before the tap")
-        items.onUpdate(diff: [.pushFront(value: message("earlier", at: 0))])
+        // the reader taps Latest while the page back is on its way. A reset makes the start unknown again.
+        items.onUpdate(diff: [.reset(values: messages(1801))])
+        let older = timeline.hold(self)
+        async let paging: Void = live.showOlder(20)
+        await fulfillment(of: [older.asked], timeout: 5)
+        items.onUpdate(diff: (0..<30).map { .pushFront(value: message("earlier-\($0)", at: 0)) })
         XCTAssertTrue(live.showLatest())
-        try await paging.value
+        older.answer(false)
+        try await paging
         let latest = try await opening()
         XCTAssertTrue(latest.atEnd)
         XCTAssertFalse(latest.atStart)
@@ -104,10 +102,12 @@ final class ChatOpeningWindowTests: XCTestCase {
 
         // A pending event jump must not pull the user back after tapping Latest.
         try await live.showOlder(200)
-        async let jumping = live.show(event: "target", context: 5, limit: 0)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        let further = timeline.hold(self)
+        async let jumping = live.show(event: "target", context: 5, limit: 50)
+        await fulfillment(of: [further.asked], timeout: 5)
         items.onUpdate(diff: [.pushFront(value: message("target", at: 0))])
         XCTAssertTrue(live.showLatest())
+        further.answer(false)
         let stale = try await jumping
         XCTAssertNil(stale)
         let restored = try await opening()
@@ -138,8 +138,28 @@ final class ChatOpeningWindowTests: XCTestCase {
     }
 }
 
-private final class Flag: @unchecked Sendable {
-    @FakeLocked var set = false
+/// A page back that stays on its way until the test answers it. Others find the room's first event at once.
+private final class HeldTimeline: FakeChatTimeline, @unchecked Sendable {
+    struct Page {
+        let asked: XCTestExpectation
+        let answers = AsyncStream<Bool>.makeStream()
+        /// Ends the page back; true when it reached the room's first event.
+        func answer(_ atStart: Bool) { answers.continuation.yield(atStart) }
+    }
+    @FakeLocked private var held: Page?
+    func hold(_ test: XCTestCase) -> Page {
+        let page = Page(asked: test.expectation(description: "a page back was asked for"))
+        held = page
+        return page
+    }
+    override func paginateBackwards(numEvents: UInt16) async throws -> Bool {
+        var taken: Page?
+        swap(&taken, &held)
+        guard let taken else { return true }
+        taken.asked.fulfill()
+        for await atStart in taken.answers.stream { return atStart }
+        return true
+    }
 }
 
 /// Unread and read up to `receipt` as the test says; too many members to ask a bridge about.
