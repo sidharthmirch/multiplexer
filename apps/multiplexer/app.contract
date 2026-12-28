@@ -212,7 +212,12 @@ shape Thread
   // cached: this is the chat's last answer kept in this session, and the live one is asked for.
   settling: bool
   cached: bool
+  refusedEdit: RefusedEdit
   messages: Message[]
+
+shape RefusedEdit
+  message: string
+  text: string
 
 shape Time
   epochAtZero: number
@@ -473,6 +478,7 @@ component Multiplexer
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
   mutation copiedPhoto as shape Reply
   mutation edited as shape Reply
+  mutation withdrawnEdit as shape Reply refreshes thread
   mutation deletedMessage as shape Reply
   mutation forwarded as shape Reply
   mutation fetched as shape OpenedFile then shareFetched
@@ -1167,6 +1173,11 @@ component Multiplexer
       focus("composer")
       // the caret at the text's end, ready to add to it (an offset past the end is clamped).
       setSelectionRange("composer", 1000000, 1000000)
+  // a refused edit's text is kept until Discard: the composer and its draft are left alone.
+  action copyRefusedEdit
+    copyText(thread.refusedEdit.text)
+  action discardRefusedEdit
+    send withdrawnEdit = withdrawRefusedEdit(openRoom, thread.refusedEdit.message)
   action cancelEdit
     editing = ""
     editText = ""
@@ -2175,6 +2186,15 @@ component Multiplexer
                   text "Couldn’t load your draft." font="-exact-footnote" color="-exact-secondary-label" flex=1
                   button press=retryDraft testId="retry-draft"
                     text "Retry"
+              if threadShown and thread.refusedEdit.message != ""
+                row align-items="center" gap=8 margin="6px 12px 0" testId="refused-edit"
+                  column flex=1 min-width=0
+                    text "Edit Not Saved" font="-exact-caption1" font-weight=600 color="-exact-system-red"
+                    text thread.refusedEdit.text font="-exact-footnote" color="-exact-secondary-label" line-clamp=2 overflow-wrap="break-word"
+                  button press=copyRefusedEdit min-height=44 testId="copy-refused-edit"
+                    text "Copy"
+                  button press=discardRefusedEdit min-height=44 testId="discard-refused-edit"
+                    text "Discard"
               // an edit's bar takes the reply bar's place, in its look; the reply waits with the draft.
               if editing != ""
                 ComposerNote(title="Editing", body=editOld, cancel=cancelEdit, cancelLabel="Cancel Editing", locked=false,

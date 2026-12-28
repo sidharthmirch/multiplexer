@@ -18,6 +18,13 @@ extension MatrixAccount {
                                      newContent: .roomMessage(content: messageEventContentFromMarkdown(md: text)))
     }
 
+    /// Withdraws an edit the server refused (`ChatOpening.refusedEdit`), once the person discards it. An edit that is no longer refused is left alone.
+    public func withdrawRefusedEdit(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
+        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        guard let event = live.items.event(of: messageId), event.refusedChanges.contains(.edit) else { return }
+        _ = try await live.timeline.abortSend(itemId: event.eventOrTransactionId, target: .edit)
+    }
+
     /// Deletes a message for everyone in the chat (a redaction): it then shows as deleted
     /// (`Message.isDeleted`), here, for the others and in the list's preview. A message still in
     /// the send queue is not sent.

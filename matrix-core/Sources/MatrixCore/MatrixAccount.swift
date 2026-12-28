@@ -323,6 +323,7 @@ public final class MatrixAccount: @unchecked Sendable {
         items.deliveries = deliveries
         items.serviceMembers = Set((try? await target.roomInfo())?.serviceMembers ?? [])
         items.since = await chatMarks().cleared[roomId] ?? 0
+        items.onRefused = { [weak timeline] item, change in _ = try await timeline?.abortSend(itemId: item, target: change) }
         let handle = await timeline.addListener(listener: items)
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
         // a bridge's delivery reports come as room events of their own, while the chat is open.
@@ -857,7 +858,11 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var deliveries: Deliveries?
     /// The room's bridge service members, which never count as readers; set once, as the chat opens.
     var serviceMembers: Set<String> = []
+    /// Withdraws a deletion or reaction the server refused for good; set once, as the chat opens.
+    var onRefused: (@Sendable (EventOrTransactionId, SendTarget) async throws -> Void)?
     private let lock = NSLock()
+    /// The withdrawals under way: a replay of the refusal meanwhile asks no second time.
+    private var withdrawing: Set<String> = []
     private var items: [TimelineItem] = []
     /// The time of the chat's newest message when it was deleted (`ChatMarks.cleared`): messages
     /// up to it do not show. 0 for none.
@@ -908,12 +913,46 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     func onUpdate(diff: [TimelineDiff]) {
-        let changed = lock.withLock {
+        let (changed, withdrawals) = lock.withLock {
             for d in diff { apply(d) }
             lastUpdate = ContinuousClock.now
-            return self.changed
+            return (self.changed, newWithdrawals())
         }
         changed?()
+        guard let onRefused else { return }
+        for (key, item, change) in withdrawals {
+            Task {
+                // a failed one is asked for again when the timeline next shows it.
+                try? await onRefused(item, change)
+                _ = lock.withLock { withdrawing.remove(key) }
+            }
+        }
+    }
+
+    /// What the timeline, with the whole batch applied, leaves to withdraw. An edit is not: its text is
+    /// kept until the person discards it (`MatrixAccount.withdrawRefusedEdit`). Called with the lock held.
+    private func newWithdrawals() -> [(String, EventOrTransactionId, SendTarget)] {
+        var new: [(String, EventOrTransactionId, SendTarget)] = []
+        for item in items {
+            guard let event = item.asEvent() else { continue }
+            for change in event.refusedChanges where change != .edit {
+                let key = "\(event.eventOrTransactionId) \(change)"
+                if withdrawing.insert(key).inserted { new.append((key, event.eventOrTransactionId, change)) }
+            }
+        }
+        return new
+    }
+
+    /// The newest message whose edit the server refused for good, with the text it was given.
+    var refusedEdit: RefusedEdit? {
+        lock.withLock {
+            for item in items.reversed() {
+                guard let event = item.asEvent(), event.refusedChanges.contains(.edit),
+                      case .msgLike(let like) = event.content, case .message(let message) = like.kind else { continue }
+                return RefusedEdit(messageId: item.uniqueId().id, text: message.body)
+            }
+            return nil
+        }
     }
 
     private func apply(_ d: TimelineDiff) {
@@ -1086,6 +1125,19 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             }
             return nil
         }
+    }
+}
+
+extension EventTimelineItem {
+    /// The edit, deletion and reactions of this message that the server refused for good. Each stays in the
+    /// chat's send queue until withdrawn.
+    var refusedChanges: [SendTarget] {
+        func refused(_ state: EventSendState?) -> Bool {
+            if case .sendingFailed(_, isRecoverable: false)? = state { return true }
+            return false
+        }
+        return (refused(editSendState) ? [.edit] : []) + (refused(redactionSendState) ? [.redaction] : [])
+            + reactions.filter { $0.senders.contains { refused($0.sendState) } }.map { .reaction(key: $0.key) }
     }
 }
 
