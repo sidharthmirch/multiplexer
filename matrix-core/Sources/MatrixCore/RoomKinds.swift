@@ -169,11 +169,12 @@ final class RoomKinds: @unchecked Sendable {
             guard !stopped else { return }
             let now = uptime()
             let todo = roomIds.filter { id in
+                // an opening waits out its rest even with nothing kept yet.
+                if refresh && now < (refreshAfter[id] ?? 0) { return false }
                 let chat = kinds[id]
                 let needsReceiver = receivers.contains(id) && chat?.kind != .group && chat?.receiver?.isEmpty != false
                     && now >= (receiverRetryAfter[id] ?? 0)
-                let stale = refresh && now >= (refreshAfter[id] ?? 0)
-                return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil) || stale)
+                return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil) || refresh)
                     && inFlight.insert(id).inserted
             }
             if refresh { for id in todo { refreshAfter[id] = now + 60 } }

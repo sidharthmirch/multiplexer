@@ -161,6 +161,34 @@ final class RoomKindsTests: XCTestCase {
         await kinds.stop()
     }
 
+    func testEveryFailedOpeningReadRestsAMinute() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("room-kinds-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        // "cold" has no entry, "legacy" the old bare kind, with no limits.
+        try Data(#"{"legacy":"group","populated":{"kind":"group","limits":{}}}"#.utf8).write(to: file)
+        let clock = ReceiverRetryClock()
+        let kinds = RoomKinds(file: file, uptime: { clock.now })
+        for room in ["cold", "legacy", "populated"] {
+            let reads = RoomKindReads()
+            for attempt in 1...5 {
+                if attempt == 5 {
+                    XCTAssertEqual(reads.count, 1, "\(room): four openings within a minute")
+                    clock.advance(by: 60)
+                }
+                // the new probe room makes `done` run, after this ask has finished every read.
+                let finished = expectation(description: "\(room) opening \(attempt)")
+                kinds.ask([room, "\(room)-probe-\(attempt)"], limits: [room], refresh: true, fetch: { id in
+                    guard id == room else { return BridgedChat(kind: .group) }
+                    reads.record()
+                    return nil
+                }, done: { finished.fulfill() })
+                await fulfillment(of: [finished], timeout: 2)
+            }
+            XCTAssertEqual(reads.count, 2, "\(room): one retry after a minute")
+        }
+        await kinds.stop()
+    }
+
     func testStopRacingAnAskWaitsForEveryFetch() async {
         let observation = RoomKindStopObservation()
         for _ in 0..<1000 {
@@ -213,6 +241,13 @@ private final class ReceiverRetryClock: @unchecked Sendable {
     private var time: TimeInterval = 0
     var now: TimeInterval { lock.withLock { time } }
     func advance(by interval: TimeInterval) { lock.withLock { time += interval } }
+}
+
+private final class RoomKindReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reads = 0
+    var count: Int { lock.withLock { reads } }
+    func record() { lock.withLock { reads += 1 } }
 }
 
 private final class RoomKindStopObservation: @unchecked Sendable {
