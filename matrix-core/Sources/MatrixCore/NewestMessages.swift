@@ -54,6 +54,13 @@ final class NewestMessages: @unchecked Sendable {
 
     func newest(_ roomId: String) -> Found? { lock.withLock { found[roomId] } }
 
+    /// A deleted row's time is the sdk's raw one of the message shown before, which an edit moves: the
+    /// time resolved for that raw time is the message's own.
+    func restoreDeletedTime(_ summary: inout RoomSummary) {
+        guard summary.lastMessage == "Message deleted", let found = newest(summary.id), found.seen == summary.lastTimestamp else { return }
+        summary.lastTimestamp = found.timestamp
+    }
+
     func pendingTime(_ request: Request) -> UInt64? {
         lock.withLock {
             guard !failed.contains(request), let previous = found[request.id], (previous.seen ?? 0) > 0 else { return nil }

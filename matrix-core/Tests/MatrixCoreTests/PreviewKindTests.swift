@@ -148,6 +148,52 @@ final class PreviewKindTests: XCTestCase {
         XCTAssertEqual(kept.lastSenderPicture, "mxc://s/ann")
     }
 
+    // "Message deleted" shows when that message was sent, not the message before it.
+    func testADeletedMessageKeepsItsOwnTimeOnTheServerPath() {
+        let latest = LatestMessages(file: nil)
+        var row = room()
+        row.fillLast(timestamp: 10, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(image))
+        latest.fill(&row)
+        // the next reads have the sdk's older event, again and again.
+        for _ in 0..<2 {
+            var after = room()
+            after.fillLast(timestamp: 5, sender: "@b:s", isOwn: false, profile: ready("Bo", "mxc://s/bo"), content: message(video))
+            latest.fill(&after)
+            XCTAssertEqual(after.lastMessage, "Message deleted")
+            XCTAssertEqual(after.lastTimestamp, 10)
+        }
+    }
+
+    func testADeletedMessageSeenInAnOpenChatKeepsItsOwnTime() {
+        var row = room()
+        row.fillLast(timestamp: 5, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(file))
+        row.fillDeleted(deleted(sender: "@a:s", name: "Ann"))
+        XCTAssertEqual(row.lastTimestamp, 12)
+    }
+
+    // an edit moves the sdk's raw time: the time resolved for it is the message's.
+    func testADeletedEditedMessageShowsWhenItWasSent() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("newest-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"{"r":{"eventId":"$e","timestamp":7,"sender":"@a:s","senderName":"Ann","isOwn":false,"preview":"Photo","seen":10}}"#.utf8).write(to: file)
+        let newest = NewestMessages(file: file)
+        var gone = room()
+        gone.showDeleted(senderName: "Ann", isOwn: false)
+        gone.lastTimestamp = 10
+        newest.restoreDeletedTime(&gone)
+        XCTAssertEqual(gone.lastTimestamp, 7)
+        // a time resolved for another raw time says nothing, nor does it move a message still there.
+        var other = gone
+        other.lastTimestamp = 11
+        newest.restoreDeletedTime(&other)
+        XCTAssertEqual(other.lastTimestamp, 11)
+        var kept = room()
+        kept.lastMessage = "Photo"
+        kept.lastTimestamp = 10
+        newest.restoreDeletedTime(&kept)
+        XCTAssertEqual(kept.lastTimestamp, 10)
+    }
+
     func testAFetchedNewestMessageFillsItsKindAndNoPicture() {
         let found = NewestMessages.Found(eventId: "$e", timestamp: 7, sender: "@a:s", senderName: "Ann", isOwn: false, preview: "Voice message",
                                          kind: "voice")

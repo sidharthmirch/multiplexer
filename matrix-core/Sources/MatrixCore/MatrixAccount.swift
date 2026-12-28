@@ -298,6 +298,7 @@ public final class MatrixAccount: @unchecked Sendable {
                 }
                 // Detect deletions against the raw event before resolving the message time.
                 latest.fill(&summary)
+                newestMessages.restoreDeletedTime(&summary)
                 if summary.lastMessage != "Message deleted" {
                     switch content {
                     case .callInvite, .rtcNotification:
