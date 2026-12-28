@@ -1,38 +1,69 @@
-@testable import Staged
+@testable import MatrixCore
+import MatrixRustSDK
 import XCTest
 
-/// RoomSummary.lastKind and lastSenderPicture with no server or sdk (see run.sh).
-/// The sdk types are stand-ins, so only the shape of the TimelineItemContent mapping is checked.
+/// RoomSummary.lastKind and lastSenderPicture, from sdk values built by hand: no server or account.
 final class PreviewKindTests: XCTestCase {
     private func message(_ type: MessageType, body: String = "") -> TimelineItemContent {
-        .msgLike(MsgLike(kind: .message(MessageStub(msgType: type, body: body))))
+        msgLike(.message(content: MessageContent(msgType: type, body: body, isEdited: false, mentions: nil)))
+    }
+
+    private func msgLike(_ kind: MsgLikeKind) -> TimelineItemContent {
+        .msgLike(content: MsgLikeContent(kind: kind, inReplyTo: nil, threadRoot: nil, threadSummary: nil))
+    }
+
+    private let source = try! MediaSource.fromUrl(url: "mxc://s/file")
+    private var image: MessageType {
+        .image(content: ImageMessageContent(filename: "a.jpg", caption: nil, formattedCaption: nil, source: source, info: nil))
+    }
+    private var video: MessageType {
+        .video(content: VideoMessageContent(filename: "a.mp4", caption: nil, formattedCaption: nil, source: source, info: nil))
+    }
+    private var file: MessageType {
+        .file(content: FileMessageContent(filename: "a.pdf", caption: nil, formattedCaption: nil, source: source, info: nil))
+    }
+    private func audio(voice: Bool) -> MessageType {
+        .audio(content: AudioMessageContent(filename: "a.ogg", caption: nil, formattedCaption: nil, source: source, info: nil,
+                                            audio: nil, voice: voice ? UnstableVoiceContent() : nil))
+    }
+
+    private func ready(_ name: String, _ picture: String?) -> ProfileDetails {
+        .ready(displayName: name, displayNameAmbiguous: false, avatarUrl: picture, status: nil, call: nil)
     }
 
     private func kind(_ content: TimelineItemContent) -> String { previewKind(for: content) }
 
     func testEveryMediaTypeHasItsKind() {
-        XCTAssertEqual(kind(message(.image)), "photo")
-        XCTAssertEqual(kind(message(.gallery)), "photo")
-        XCTAssertEqual(kind(message(.video)), "video")
-        XCTAssertEqual(kind(message(.audio(AudioStub(voice: 1)))), "voice")
-        XCTAssertEqual(kind(message(.audio(AudioStub(voice: nil)))), "audio")
-        XCTAssertEqual(kind(message(.file)), "file")
-        XCTAssertEqual(kind(message(.location)), "location")
-        XCTAssertEqual(kind(.msgLike(MsgLike(kind: .sticker))), "sticker")
-        XCTAssertEqual(kind(.msgLike(MsgLike(kind: .poll("Lunch?")))), "poll")
-        XCTAssertEqual(kind(.msgLike(MsgLike(kind: .liveLocation))), "location")
+        XCTAssertEqual(kind(message(image)), "photo")
+        XCTAssertEqual(kind(message(.gallery(content: GalleryMessageContent(body: "", formatted: nil, itemtypes: [])))), "photo")
+        XCTAssertEqual(kind(message(video)), "video")
+        XCTAssertEqual(kind(message(audio(voice: true))), "voice")
+        XCTAssertEqual(kind(message(audio(voice: false))), "audio")
+        XCTAssertEqual(kind(message(file)), "file")
+        XCTAssertEqual(kind(message(.location(content: LocationContent(body: "", geoUri: "geo:0,0", description: nil, zoomLevel: nil, asset: .pin)))), "location")
+        XCTAssertEqual(kind(msgLike(.sticker(body: "", info: ImageInfo(height: nil, width: nil, mimetype: nil, size: nil, thumbnailInfo: nil,
+                                                                       thumbnailSource: nil, blurhash: nil, isAnimated: nil), source: source))), "sticker")
+        XCTAssertEqual(kind(msgLike(.poll(question: "Lunch?", kind: .disclosed, maxSelections: 1, answers: [], votes: [:],
+                                          endTime: nil, hasBeenEdited: false))), "poll")
+        XCTAssertEqual(kind(msgLike(.liveLocation(content: LiveLocationContent(isLive: true, ts: 0, description: nil, timeoutMs: 0,
+                                                                              assetType: .sender, locations: [])))), "location")
     }
 
     func testTextAndEventsWithNoKindAreEmpty() {
-        for type in [MessageType.text("hi"), .notice("n"), .emote("e"), .other("m.custom", "x")] { XCTAssertEqual(kind(message(type)), "") }
-        for like in [MsgLikeKind.redacted, .unableToDecrypt, .other] { XCTAssertEqual(kind(.msgLike(MsgLike(kind: like))), "") }
-        XCTAssertEqual(kind(.roomMembership), "")
-        XCTAssertEqual(kind(.state), "")
+        let text: [MessageType] = [.text(content: TextMessageContent(body: "hi", formatted: nil)),
+                                   .notice(content: NoticeMessageContent(body: "n", formatted: nil)),
+                                   .emote(content: EmoteMessageContent(body: "e", formatted: nil)),
+                                   .other(msgtype: "m.custom", body: "x")]
+        for type in text { XCTAssertEqual(kind(message(type)), "") }
+        let others: [MsgLikeKind] = [.redacted, .unableToDecrypt(msg: .unknown), .other(eventType: .callInvite)]
+        for like in others { XCTAssertEqual(kind(msgLike(like)), "") }
+        XCTAssertEqual(kind(.roomMembership(userId: "@a:s", userDisplayName: nil, change: nil, reason: nil)), "")
+        XCTAssertEqual(kind(.failedToParseState(eventType: "m.room.name", stateKey: "", error: "")), "")
     }
 
     func testTheLabelTextStaysWhileTheKindIsAdded() {
-        let cases: [(MessageType, String, String)] = [(.image, "Photo", "photo"), (.video, "Video", "video"),
-                                                       (.audio(AudioStub(voice: 1)), "Voice message", "voice")]
+        let cases: [(MessageType, String, String)] = [(image, "Photo", "photo"), (video, "Video", "video"),
+                                                       (audio(voice: true), "Voice message", "voice")]
         for (type, label, expected) in cases {
             var row = RoomSummary(id: "r", name: "n", isDirect: false, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
             row.fillLast(timestamp: 5, sender: "@a:s", isOwn: false, profile: .pending, content: message(type))
@@ -41,13 +72,19 @@ final class PreviewKindTests: XCTestCase {
         }
     }
 
+    private func deleted(sender: String, name: String) -> Message {
+        var gone = Message(id: "$gone", sender: sender, senderName: name, body: "", timestamp: 12, isOwn: false, sendState: .sent, image: nil)
+        gone.isDeleted = true
+        return gone
+    }
+
     private func room() -> RoomSummary {
         RoomSummary(id: "r", name: "Group", isDirect: false, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
     }
 
     func testTheLatestEventsOwnProfileGivesTheSenderNameAndPicture() {
         var row = room()
-        row.fillLast(timestamp: 9, sender: "@a:s", isOwn: false, profile: .ready("Ann", false, "mxc://s/ann", nil, nil), content: message(.image))
+        row.fillLast(timestamp: 9, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(image))
         XCTAssertEqual(row.lastSenderName, "Ann")
         XCTAssertEqual(row.lastSenderPicture, "mxc://s/ann")
         XCTAssertEqual(row.lastKind, "photo")
@@ -56,22 +93,22 @@ final class PreviewKindTests: XCTestCase {
 
     func testAProfileWithNoPictureOrNotLoadedLeavesItEmptyAndReplacesAnOlderOne() {
         var row = room()
-        row.fillLast(timestamp: 1, sender: "@a:s", isOwn: false, profile: .ready("Ann", false, "mxc://s/ann", nil, nil), content: message(.text("hi"), body: "hi"))
+        row.fillLast(timestamp: 1, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(.text(content: TextMessageContent(body: "hi", formatted: nil)), body: "hi"))
         XCTAssertEqual(row.lastSenderPicture, "mxc://s/ann")
         // the next newest message is from someone with no picture: Ann's must not stay.
-        row.fillLast(timestamp: 2, sender: "@b:s", isOwn: false, profile: .ready("Bo", false, nil, nil, nil), content: message(.text("yo"), body: "yo"))
+        row.fillLast(timestamp: 2, sender: "@b:s", isOwn: false, profile: ready("Bo", nil), content: message(.text(content: TextMessageContent(body: "yo", formatted: nil)), body: "yo"))
         XCTAssertEqual(row.lastSenderPicture, "")
         XCTAssertEqual(row.lastSenderName, "Bo")
         XCTAssertEqual(row.lastKind, "")
-        row.fillLast(timestamp: 3, sender: "@c:s", isOwn: false, profile: .pending, content: message(.video))
+        row.fillLast(timestamp: 3, sender: "@c:s", isOwn: false, profile: .pending, content: message(video))
         XCTAssertEqual(row.lastSenderPicture, "")
         XCTAssertEqual(row.lastSenderName, "@c:s")
     }
 
     func testAnEventThatIsNoMessageChangesOnlyTheTime() {
         var row = room()
-        row.fillLast(timestamp: 1, sender: "@a:s", isOwn: false, profile: .ready("Ann", false, "mxc://s/ann", nil, nil), content: message(.image))
-        row.fillLast(timestamp: 2, sender: "@b:s", isOwn: false, profile: .pending, content: .roomMembership)
+        row.fillLast(timestamp: 1, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(image))
+        row.fillLast(timestamp: 2, sender: "@b:s", isOwn: false, profile: .pending, content: .roomMembership(userId: "@b:s", userDisplayName: nil, change: nil, reason: nil))
         XCTAssertEqual(row.lastTimestamp, 2)
         XCTAssertEqual(row.lastKind, "photo")
         XCTAssertEqual(row.lastSenderPicture, "mxc://s/ann")
@@ -80,13 +117,13 @@ final class PreviewKindTests: XCTestCase {
     func testADeletedMessageClearsBothFieldsOnTheServerPath() {
         let latest = LatestMessages(file: nil)
         var row = room()
-        row.fillLast(timestamp: 10, sender: "@a:s", isOwn: false, profile: .ready("Ann", false, "mxc://s/ann", nil, nil), content: message(.image))
+        row.fillLast(timestamp: 10, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(image))
         latest.fill(&row)
         XCTAssertEqual(row.lastMessage, "Photo")
         XCTAssertEqual(row.lastKind, "photo", "showing the message must keep its kind")
         // the sdk now reports an older event: the shown message was deleted.
         var after = room()
-        after.fillLast(timestamp: 5, sender: "@b:s", isOwn: false, profile: .ready("Bo", false, "mxc://s/bo", nil, nil), content: message(.video))
+        after.fillLast(timestamp: 5, sender: "@b:s", isOwn: false, profile: ready("Bo", "mxc://s/bo"), content: message(video))
         latest.fill(&after)
         XCTAssertEqual(after.lastMessage, "Message deleted")
         XCTAssertEqual(after.lastKind, "")
@@ -96,15 +133,15 @@ final class PreviewKindTests: XCTestCase {
 
     func testADeletedMessageSeenInAnOpenChatClearsBothFields() {
         var row = room()
-        row.fillLast(timestamp: 10, sender: "@a:s", isOwn: false, profile: .ready("Ann", false, "mxc://s/ann", nil, nil), content: message(.file))
-        var gone = Message(); gone.senderName = "Ann"; gone.timestamp = 12; gone.isOwn = false; gone.isDeleted = true
+        row.fillLast(timestamp: 10, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(file))
+        let gone = deleted(sender: "@a:s", name: "Ann")
         row.fillDeleted(gone)
         XCTAssertEqual(row.lastMessage, "Message deleted")
         XCTAssertEqual(row.lastKind, "")
         XCTAssertEqual(row.lastSenderPicture, "")
         // an older deleted message, or one still there, changes nothing.
         var kept = room()
-        kept.fillLast(timestamp: 10, sender: "@a:s", isOwn: false, profile: .ready("Ann", false, "mxc://s/ann", nil, nil), content: message(.file))
+        kept.fillLast(timestamp: 10, sender: "@a:s", isOwn: false, profile: ready("Ann", "mxc://s/ann"), content: message(file))
         var older = gone; older.timestamp = 3
         kept.fillDeleted(older)
         XCTAssertEqual(kept.lastKind, "file")
@@ -161,13 +198,13 @@ final class PreviewKindTests: XCTestCase {
         // the newest event itself, then the account's channel branch.
         var latest = room()
         latest.channelSenders = [bot]
-        latest.fillLast(timestamp: 9, sender: bot, isOwn: false, profile: .ready("Bot", false, "mxc://s/bot", nil, nil), content: message(.image))
+        latest.fillLast(timestamp: 9, sender: bot, isOwn: false, profile: ready("Bot", "mxc://s/bot"), content: message(image))
         XCTAssertEqual(latest.lastSenderPicture, "mxc://s/bot")
         latest.hideChannelSender()
         XCTAssertEqual(latest.lastSenderName, "")
         XCTAssertEqual(latest.lastSenderPicture, "")
         // a deleted channel post shows no sender or picture either.
-        var gone = Message(); gone.sender = bot; gone.senderName = "Bot"; gone.timestamp = 12; gone.isDeleted = true
+        let gone = deleted(sender: bot, name: "Bot")
         latest.fillDeleted(gone)
         XCTAssertEqual(latest.lastSenderName, "")
         XCTAssertEqual(latest.lastSenderPicture, "")
