@@ -1224,7 +1224,7 @@ component Multiplexer
           else
             dropEdit()
       else if composer.attachments.length > 0
-        if not pending(sentMedia)
+        if not pending(sentMedia) and not sendViaHolds
           // the text is the caption: it goes with the last photo or file, the reply with the first.
           observe("message.media.requested")
           mediaVisit = roomVisit
@@ -1235,7 +1235,7 @@ component Multiplexer
           send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, true)
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           tooLarge = ""
-      else if composer.text.trim() != "" and not pending(sent)
+      else if composer.text.trim() != "" and not pending(sent) and not sendViaHolds
         let sendId = `send-${shown}-${flightSerial + 1}`
         sendingText = composer
         unsentChanged = true
@@ -3070,7 +3070,7 @@ component Multiplexer
                       button appearance="none" press=post backgroundMaterial="glass" -exact-tint-color=appearance.tint
                         border-radius=16 -exact-press-opacity=1 width=32 height=32 retainFocus=true testId="send"
                         display="flex" align-items="center" justify-content="center"
-                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or pending(sentMedia))))
+                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or pending(sentMedia) or sendViaHolds)))
                         aria-label=(editing != "" ? "Save Edit" : "Send")
                         image (editing != "" ? "symbol:checkmark" : "symbol:send") font-size="min(-exact-body, 16px)" color=appearance.onTint
                 // the voice slot: the voice button, Stop while recording, the draft's Send; each liquid glass.

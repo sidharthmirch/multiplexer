@@ -25,9 +25,13 @@ members Multiplexer
   mutation scheduledSend as shape Scheduled refreshes scheduledList then afterSend
   mutation rescheduled as shape Scheduled refreshes scheduledList then afterMove
   mutation scheduledChanged as shape LaterChange refreshes scheduledList then afterChange
+  // the draft Send Via is still sending, untouched since: posting it in its own chat too would send it on
+  // two networks. An edit or a reply is another message.
+  derive sendViaHolds = (sendViaBusy and openRoom == sendViaRoom and not sendViaEdited and composer.replyTo == ""
+    and composer.text == sendViaText and composer.attachments == sendViaAttachments)
   // the composer's text can wait: a chat that is not encrypted, a text and nothing picked, not an edit.
   derive canLater = (laterInfo.room == openRoom and laterInfo.can and editing == "" and composer.attachments.length == 0
-    and composer.text.trim() != "")
+    and composer.text.trim() != "" and not sendViaHolds)
   // one-shot "Send via" for merged chats: independent of Send Later (works on encrypted chats and
   // attachments), and never offered while editing or replying so edits/replies stay on their room.
   derive canSendVia = (composerReady and editing == "" and composer.replyTo == ""

@@ -636,3 +636,32 @@ test('a failed upload leaves a new caption, attachment or reply untouched, and k
     expect(fixture.modals()).toEqual(['send-via-refused']);
   }
 });
+
+// the source keeps its draft until the other network accepts it: Send must not post the same words here too.
+test.each(['text', 'media'] as const)('Send cannot post a %s draft that Send Via still holds, but an edit or a reply goes', (kind) => {
+  const media = kind === 'media';
+  const fixture = sendFixture(media ? [file] : []);
+  const { app, scope, action, draft } = fixture;
+  Reflect.deleteProperty(scope, 'sendViaBusy'); // the app's own derive, from the request in flight.
+  scope.beginSendFlight = () => {};
+  const button = view('app.contract', 'button appearance="none" press=post backgroundMaterial');
+  const here = () => [...fixture.sentMessages, ...fixture.sentMediaCalls].filter(args => args[0] === '!wa');
+  const disabled = () => app.eval(attr(button, 'disabled')!);
+
+  action('sendVia')('!sig', 'Private');
+  expect(disabled()).toBe(true);
+  action('post')();
+  expect(here()).toEqual([]);
+  // a time for later would post it here as well.
+  Object.assign(scope.laterInfo, { can: true });
+  expect(app.read('canLater')).toBe(false);
+
+  scope.composer = { ...draft, replyTo: '$evt-wa' };
+  scope.replying = true;
+  expect(disabled()).toBe(false);
+  scope.composer = { ...draft, text: 'Something else' };
+  scope.replying = false;
+  expect(disabled()).toBe(false);
+  action('post')();
+  expect(here()).toHaveLength(1);
+});
