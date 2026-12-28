@@ -49,7 +49,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private var roomEntries: RoomListEntriesWithDynamicAdaptersResult?
     private var roomOrder: RoomEntries?
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
-    var timelines: [String: Task<LiveTimeline, Error>] = [:]
+    private var timelines: [String: Task<LiveTimeline, Error>] = [:]
     /// The open chats' timelines once they are ready, which `rooms()` reads without waiting.
     private var readyTimelines: [String: LiveTimeline] = [:]
 
@@ -299,6 +299,11 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// The chats whose timeline is open (or opening).
     func openRoomIds() -> [String] { lock.withLock { Array(timelines.keys) } }
+
+    /// Puts an already open timeline in place, so that a test needs no server to open a chat.
+    func setTimelineForTesting(_ timeline: LiveTimeline, roomId: String) {
+        lock.withLock { timelines[roomId] = Task { timeline } }
+    }
 
     /// The chat's live timeline, opened the first time with its last `limit` messages.
     func liveTimeline(_ roomId: String, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {

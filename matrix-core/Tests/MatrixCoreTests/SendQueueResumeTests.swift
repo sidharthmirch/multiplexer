@@ -54,7 +54,7 @@ final class SendQueueResumeTests: XCTestCase {
         let items = TimelineItems(me: "@me:example.org")
         items.onUpdate(diff: [.append(values: [Waiting(waiting[0])])])
         let live = LiveTimeline(timeline: FakeTimeline(chat), items: items, handle: NoWatch(noHandle: .init()))
-        account.timelines["!a"] = Task { live }
+        account.setTimelineForTesting(live, roomId: "!a")
         return (account, chat)
     }
 }
