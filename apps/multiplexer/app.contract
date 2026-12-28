@@ -2812,7 +2812,7 @@ component Multiplexer
                                 text "Delete"
                             if m.id == holdsQueue
                               text "Later messages wait until you try again or delete this one." font="-exact-footnote" color="-exact-secondary-label" text-align=(m.isOwn ? "right" : "left") testId=`holds-${m.id}`
-                          StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.status, m.statusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.ticks, network=openNetwork,
+                          StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.status, m.statusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.ticks,
                             indent=(replyInset(m) + (thread.group and not m.isOwn ? 36 : 0)), identifier=`status-${m.presentationId}`,
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),
                             direct=(not thread.group), readGap=(m.readBreak ? 4 : 0), priorTicks=priorTicks, landing=(m.presentationId == flightId and landing),
@@ -2983,7 +2983,7 @@ component Multiplexer
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red"
                               button press=retry(m.id) disabled=pending(retried) testId=`focus-retry-${m.id}`
                                 text "Try Again"
-                          StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks, network=openNetwork,
+                          StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks,
                             indent=0, identifier=`focus-status-${m.presentationId}`, direct=(not thread.group),
                             readGap=(m.focusTicks == 3 and not thread.group and (match replyRows.at(i + 1) { case some(n) => n.isOwn and not separateTimes(m.time, n.time, time.utcOffset), case none => false }) ? 1 : 0),
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),

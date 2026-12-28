@@ -83,25 +83,15 @@ keyframes receiptLeave
 component ReceiptCaption
   props
     value: string
-    mark: number
     own: bool
     direct: bool
-    network: string
     indent: number
-    identifier: string
   view
     row font="-exact-caption1" align-items="baseline" justify-content=(own ? "flex-end" : "flex-start")
-      gap="0.3em" min-width=0 width="100%" box-sizing="border-box"
-      padding=(own ? (direct ? `0 ${indent + 20}px 0 0` : `3px ${indent + 6}px 0 0`) : `3px 0 0 ${indent + 6}px`)
-      if mark > 0 and not direct
-        ReceiptMark(level=mark, network=network, size=1.0, label="", identifier=`${identifier}-ticks`)
-      if direct and value.startsWith("Read ")
-        text font="-exact-caption1" color="-exact-secondary-label" min-width=0 testId="status"
-          text "Read" font-weight=600 color="-exact-secondary-label"
-          text value.slice(4) color="-exact-secondary-label"
-      else
-        text value font="-exact-caption1" color="-exact-secondary-label" min-width=0
-          font-weight=(direct and mark > 0 ? 600 : 400) text-align=(own and mark == 0 ? "end" : "start") testId="status"
+      min-width=0 width="100%" box-sizing="border-box"
+      padding=(own ? (direct ? `0 ${indent + 1}px 0 0` : `3px ${indent + 1}px 0 0`) : `3px 0 0 ${indent + 6}px`)
+      text value font="-exact-caption1" color="-exact-secondary-label" min-width=0
+        font-weight=400 text-align=(own ? "end" : "start") testId="status"
 
 // keep the slot while its text changes. keyed captions can leave with their actual
 // label and time even after the server has moved the marker to a different row.
@@ -110,7 +100,6 @@ component StatusLine
     label: string
     own: bool
     ticks: number
-    network: string
     indent: number
     identifier: string
     prior: string
@@ -123,7 +112,6 @@ component StatusLine
   state measuredHeight = 15
   derive previous = prior != "" and label == ""
   derive caption = previous ? prior : label
-  derive mark = previous ? priorTicks : ticks
   action measure(width: number, height: number)
     if height > 0
       measuredHeight = height
@@ -134,13 +122,13 @@ component StatusLine
         width="80%" box-sizing="border-box" aria-hidden=landing
         if reduced
           if caption != "" and not landing
-            ReceiptCaption(value=caption, mark=mark, own=own, direct=direct, network=network, indent=indent, identifier=identifier)
+            ReceiptCaption(value=caption, own=own, direct=direct, indent=indent)
         else
           for value in (caption == "" or landing ? [] : [caption]) key=value
             row min-width=0 width="100%" transform-origin=(own ? "100% 50%" : "0% 50%")
               animation="receiptArrive 245ms 85ms cubic-bezier(.22,.72,.25,1) both"
               -exact-exit-animation="receiptLeave 125ms ease-out both"
-              ReceiptCaption(value=value, mark=mark, own=own, direct=direct, network=network, indent=indent, identifier=identifier)
+              ReceiptCaption(value=value, own=own, direct=direct, indent=indent)
 
 // the jump to the newest message, bottom right over the chat while it is out of view, with how
 // many messages are unread ("23" and an arrow, as Beeper has it); the arrow alone when none are.
