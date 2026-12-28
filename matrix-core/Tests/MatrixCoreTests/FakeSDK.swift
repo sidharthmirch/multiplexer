@@ -6,7 +6,7 @@ import XCTest
 /// A call to any other method would crash on the missing handle, so a new call shows at once.
 /// A value that concurrent callbacks share. A change in place (`+=`, `append`, a key) holds the lock throughout.
 @propertyWrapper
-final class Locked<Value>: @unchecked Sendable {
+final class FakeLocked<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
     init(wrappedValue: Value) { value = wrappedValue }
@@ -174,7 +174,7 @@ final class FakeSyncServiceBuilder: SyncServiceBuilder, @unchecked Sendable {
     override func finish() async throws -> SyncService { try await client.buildSyncService() }
 }
 
-extension Locked where Value == Int {
+extension FakeLocked where Value == Int {
     /// The value, then counted up, as one step.
     func next() -> Int {
         var taken = 0
@@ -187,17 +187,17 @@ extension Locked where Value == Int {
 /// The server's account data, and what another device or a failure does to it.
 final class FakeHomeserverState: @unchecked Sendable {
     static let shared = FakeHomeserverState()
-    @Locked var events: [String: String] = [:]
-    @Locked var muted: [String] = []
-    @Locked var deleted: [String] = []
-    @Locked var down = false
+    @FakeLocked var events: [String: String] = [:]
+    @FakeLocked var muted: [String] = []
+    @FakeLocked var deleted: [String] = []
+    @FakeLocked var down = false
     /// The access token it takes, and how many reads it answered.
-    @Locked var token = "t"
-    @Locked var reads = 0
+    @FakeLocked var token = "t"
+    @FakeLocked var reads = 0
     /// What a proxy or a login page in front of the server answers instead of it.
-    @Locked var foreign: (status: Int, body: String)?
+    @FakeLocked var foreign: (status: Int, body: String)?
     /// Run when the push rules are read.
-    @Locked var readingPushRules: () -> Void = {}
+    @FakeLocked var readingPushRules: () -> Void = {}
 
     func reset() {
         (events, muted, deleted, down, token, reads, foreign, readingPushRules) = ([:], [], [], false, "t", 0, nil, {})
@@ -263,8 +263,8 @@ func fakeRoomInfo(_ id: String, heroes: [String] = []) -> RoomInfo {
 /// A joined one-to-one room with a text as its newest event.
 class FakeRoom: Room, @unchecked Sendable {
     let roomId: String
-    @Locked var heroes: [String] = []
-    @Locked var timelineFake: Timeline?
+    @FakeLocked var heroes: [String] = []
+    @FakeLocked var timelineFake: Timeline?
     init(_ roomId: String) {
         self.roomId = roomId
         super.init(noHandle: .init())
@@ -308,17 +308,17 @@ func textContent(_ text: String) -> TimelineItemContent {
 
 /// The sdk's client: its store is what the last sync brought, its writes go to the server.
 final class FakeClient: Client, @unchecked Sendable {
-    @Locked var store: [String: String] = [:]
-    @Locked var token = "t"
+    @FakeLocked var store: [String: String] = [:]
+    @FakeLocked var token = "t"
     /// How long a write waits, as the sdk does when the server limits its rate.
-    @Locked var writeDelay: UInt64 = 0
-    @Locked var services: [FakeSyncService] = []
-    @Locked var attempts = 0
-    @Locked var whileBuilding: (() async -> Void)?
-    @Locked var knownRooms: [FakeRoom] = []
-    @Locked var listingRooms: () -> Void = {}
-    @Locked private var sendQueueStarts = 0
-    @Locked private(set) var backfills = 0
+    @FakeLocked var writeDelay: UInt64 = 0
+    @FakeLocked var services: [FakeSyncService] = []
+    @FakeLocked var attempts = 0
+    @FakeLocked var whileBuilding: (() async -> Void)?
+    @FakeLocked var knownRooms: [FakeRoom] = []
+    @FakeLocked var listingRooms: () -> Void = {}
+    @FakeLocked private var sendQueueStarts = 0
+    @FakeLocked private(set) var backfills = 0
 
     init() { super.init(noHandle: .init()) }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
