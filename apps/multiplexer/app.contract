@@ -212,7 +212,12 @@ shape Thread
   // cached: this is the chat's last answer kept in this session, and the live one is asked for.
   settling: bool
   cached: bool
+  refusedEdit: RefusedEdit
   messages: Message[]
+
+shape RefusedEdit
+  message: string
+  text: string
 
 shape Time
   epochAtZero: number
@@ -473,6 +478,7 @@ component Multiplexer
   // a held photo's Copy: data code writes the picture (@exact/clipboard).
   mutation copiedPhoto as shape Reply
   mutation edited as shape Reply
+  mutation withdrawnEdit as shape Reply refreshes thread
   mutation deletedMessage as shape Reply
   mutation forwarded as shape Reply
   mutation fetched as shape OpenedFile then shareFetched
@@ -604,6 +610,9 @@ component Multiplexer
   // a chat's kept copy is not what is new on it: reading waits for the live answer (it comes at once).
   derive liveChat = top(nav).name == "room" and threadShown and not thread.cached and page.visibilityState == "visible"
   derive reading = liveChat and not replying
+  // an edit the server refused goes back to the composer with its text, then leaves the send queue.
+  task returnRefusedEdit when liveChat and composerReady and editing == "" and recording == "idle" and thread.refusedEdit.message != "" and not pending(thread) and not pending(withdrawnEdit) key=thread.refusedEdit.message
+    after(1, returnRefusedEdit)
   // a chat shown from its kept copy asks for the live answer at once (R04).
   task freshenThread when threadShown and thread.cached key=openRoom
     after(1, reloadThread)
@@ -1167,6 +1176,12 @@ component Multiplexer
       focus("composer")
       // the caret at the text's end, ready to add to it (an offset past the end is clamped).
       setSelectionRange("composer", 1000000, 1000000)
+  // no old text: the bar says the edit was not saved.
+  action returnRefusedEdit
+    editing = thread.refusedEdit.message
+    editText = thread.refusedEdit.text
+    editOld = ""
+    send withdrawnEdit = withdrawRefusedEdit(openRoom, editing)
   action cancelEdit
     editing = ""
     editText = ""
@@ -2177,7 +2192,7 @@ component Multiplexer
                     text "Retry"
               // an edit's bar takes the reply bar's place, in its look; the reply waits with the draft.
               if editing != ""
-                ComposerNote(title="Editing", body=editOld, cancel=cancelEdit, cancelLabel="Cancel Editing", locked=false,
+                ComposerNote(title=(editOld == "" ? "Edit Not Saved" : "Editing"), body=editOld, cancel=cancelEdit, cancelLabel="Cancel Editing", locked=false,
                   identifier="edit-bar", cancelIdentifier="cancel-edit")
               else if replying
                 ReplyFocus(shiftX=replyX, shiftY=replyY, phase=replyPhase, reduced=viewport.prefersReducedMotion)

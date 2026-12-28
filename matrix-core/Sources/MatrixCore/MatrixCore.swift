@@ -270,6 +270,12 @@ public struct MessageImage: Equatable, Sendable {
     public var isAnimated: Bool = false
 }
 
+/// An edit the server refused for good: the message, and the text the edit gave it.
+public struct RefusedEdit: Equatable, Sendable {
+    public var messageId: String
+    public var text: String
+}
+
 /// Where a message is on its way to the server. Others' messages are `sent`.
 public enum SendState: String, Sendable {
     case sending
