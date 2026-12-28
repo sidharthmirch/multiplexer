@@ -98,6 +98,7 @@ members Multiplexer
     jumpEvent = event
     jumpedTo = ""
     jumpMissed = ""
+    forgetOlder()
   action openFoundMessage(room: string, event: string)
     rememberSearch()
     jumpTo(room, event)
