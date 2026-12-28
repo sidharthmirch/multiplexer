@@ -379,7 +379,7 @@ public final class MatrixAccount: @unchecked Sendable {
     public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "", timeout: TimeInterval = 30) async throws -> String? {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         let id = try await live.items.enqueue(.text, presentationId: presentationId) {
-            let content = messageEventContentFromMarkdown(md: text)
+            let content = try typedContent(text)
             if let eventId = live.items.replyEventId(replyTo) {
                 _ = try await live.timeline.sendReply(msg: content, eventId: eventId)
             } else {
