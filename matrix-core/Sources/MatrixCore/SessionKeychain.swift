@@ -29,7 +29,7 @@ public struct StoredSession: Codable, Equatable, Sendable {
 /// Keeps one `StoredSession` in the Keychain, readable on this device only and after
 /// the first unlock, so a notification extension can read it while the phone is locked.
 /// `slot` names the item, so one service can keep more than one (the signed-in session,
-/// and one that still has to be signed out on the server).
+/// and each one that still has to be signed out on the server).
 public struct SessionKeychain: Sendable {
     public var service: String
     public var slot: String
@@ -61,6 +61,20 @@ public struct SessionKeychain: Sendable {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = data as? Data else { throw MatrixCoreError.keychain(status) }
         return try JSONDecoder().decode(StoredSession.self, from: data)
+    }
+
+    /// This service's items whose slot begins with `prefix`, each to read or delete by itself.
+    public func items(prefix: String) throws -> [SessionKeychain] {
+        var query = item
+        query[kSecAttrAccount as String] = nil
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let found = found as? [[String: Any]] else { throw MatrixCoreError.keychain(status) }
+        return found.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix(prefix) }
+            .map { SessionKeychain(service: service, slot: $0, accessGroup: accessGroup) }
     }
 
     public func write(_ stored: StoredSession) throws {

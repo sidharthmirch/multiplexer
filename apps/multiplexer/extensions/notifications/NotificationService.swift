@@ -15,6 +15,9 @@ final class NotificationService: UNNotificationServiceExtension {
     private let lock = NSLock()
     private var handler: ((UNNotificationContent) -> Void)?
     private var fallback: UNNotificationContent?
+    /// Is the account this push was read for still the one signed in? And what shows when it is not.
+    private var stillSignedIn: () -> Bool = { true }
+    private var withheld: UNNotificationContent?
     private var work: Task<Void, Never>?
     private let started = Date()
 
@@ -36,10 +39,7 @@ final class NotificationService: UNNotificationServiceExtension {
         // to the next account, even when both accounts belong to the same room, and never alert for it.
         let marker = info["mux_session"]
         if signedOut || session.map({ marker != nil && marker as? String != NotificationScope.identifier(store: $0.stored.store) }) == true {
-            content.userInfo = NotificationActivation.userInfo(info, userId: nil)
-            content.badge = nil
-            content.sound = nil
-            content.interruptionLevel = .passive
+            Self.hush(content, info)
             contentHandler(content)
             return
         }
@@ -49,6 +49,17 @@ final class NotificationService: UNNotificationServiceExtension {
         lock.withLock {
             handler = contentHandler
             fallback = content.copy() as? UNNotificationContent
+            // sign-out, or another account, can happen during any wait below.
+            if let session {
+                let (keychain, read) = (session.keychain, session.stored)
+                stillSignedIn = {
+                    guard let now = try? keychain.read() else { return false }
+                    return now.store == read.store && now.session.userId == read.session.userId && now.session.deviceId == read.session.deviceId
+                }
+                let generic = UNMutableNotificationContent()
+                Self.hush(generic, info)
+                withheld = generic
+            }
         }
         guard !roomId.isEmpty, !eventId.isEmpty else {
             finish(content, outcome: "no room or event id")
@@ -80,7 +91,13 @@ final class NotificationService: UNNotificationServiceExtension {
                 lock.withLock { fallback = content.copy() as? UNNotificationContent }
                 let avatar = await MatrixPush.senderAvatar(session: fetched.session, url: shown.senderAvatarUrl)
                 guard !Task.isCancelled else { return }
+                // nothing of a signed-out account is donated to the system.
+                guard stillSignedIn() else {
+                    finish(content, outcome: "signed out")
+                    return
+                }
                 let communication = await CommunicationNotification.content(content, shown: shown, avatar: avatar)
+                if !stillSignedIn() { await CommunicationNotification.withdraw() }
                 finish(communication, outcome: avatar == nil ? "shown, no avatar" : "shown, avatar fetched")
             } catch {
                 finish(content, outcome: "failed: \(Self.describe(error))")
@@ -99,8 +116,23 @@ final class NotificationService: UNNotificationServiceExtension {
             defer { self.handler = nil }
             return self.handler
         }) else { return }
-        handler(content)
-        Self.log("\(outcome) in \(Int(Date().timeIntervalSince(started) * 1000)) ms, peak \(Self.memoryMB()) MB")
+        // checked here, so that every way out has it: done, failed and out of time.
+        let (signedIn, generic) = lock.withLock { (stillSignedIn, withheld) }
+        let current = signedIn()
+        handler(current ? content : generic ?? UNMutableNotificationContent())
+        Self.log("\(current ? outcome : "withheld, signed out") in \(Int(Date().timeIntervalSince(started) * 1000)) ms, peak \(Self.memoryMB()) MB")
+    }
+
+    /// A push for an account that is not signed in: nothing of it, no alert and no count.
+    private static func hush(_ content: UNMutableNotificationContent, _ info: [AnyHashable: Any]) {
+        content.title = ""
+        content.subtitle = ""
+        content.body = "New message"
+        content.threadIdentifier = ""
+        content.userInfo = NotificationActivation.userInfo(info, userId: nil)
+        content.badge = nil
+        content.sound = nil
+        content.interruptionLevel = .passive
     }
 
     /// The session from the app's Keychain item, the store from the App Group, then the message.

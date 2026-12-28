@@ -47,13 +47,20 @@ struct PushContent {
     var timestamp: UInt64 = 0
 }
 enum MatrixPush {
-    static func sharedStore(in container: URL, store: String) -> URL { container.appendingPathComponent(store) }
+    static func sharedStore(in container: URL, store: String) -> URL { URL(fileURLWithPath: NSTemporaryDirectory()) }
     static func content(session: SavedSession, storeDirectory: URL, roomId: String, eventId: String,
-                        sessionStorage: SessionStorage) async throws -> PushContent? { nil }
-    static func senderAvatar(session: SavedSession, url: String?) async -> Data? { nil }
+                        sessionStorage: SessionStorage) async throws -> PushContent? { message }
+    static var message: PushContent?
+    static var duringAvatar: () async -> Void = {}
+    static func senderAvatar(session: SavedSession, url: String?) async -> Data? { await duringAvatar(); return nil }
 }
 enum CommunicationNotification {
-    static func content(_ content: UNNotificationContent, shown: PushContent, avatar: Data?) async -> UNNotificationContent { content }
+    static var donated = 0, withdrawn = 0
+    static var duringDonation: () -> Void = {}
+    static func content(_ content: UNNotificationContent, shown: PushContent, avatar: Data?) async -> UNNotificationContent {
+        donated += 1; duringDonation(); return content
+    }
+    static func withdraw() async { withdrawn += 1 }
 }
 final class Delivery {
     let lock = NSLock(); private var contents: [UNNotificationContent] = []
@@ -61,6 +68,47 @@ final class Delivery {
     var values: [UNNotificationContent] { lock.withLock { contents } }
 }
 @main struct Check {
+    // the message is decrypted, then the avatar and the system's donation take their time.
+    static func previews() async throws {
+        MatrixPush.message = PushContent()
+        func signOut() { SessionKeychain.stored = nil }
+        func otherAccount() { SessionKeychain.stored = StoredSession(session: SavedSession(userId: "@test2:example.org", deviceId: "next"), store: "next", storeLocation: .group) }
+        let cases: [(name: String, avatar: () -> Void, donation: () -> Void, expires: Bool, shown: Bool)] = [
+            ("signed in", {}, {}, false, true),
+            ("signed in, out of time", {}, {}, true, true),
+            ("signed out during the avatar", signOut, {}, false, false),
+            ("another account during the avatar", otherAccount, {}, false, false),
+            ("signed out, then out of time", signOut, {}, true, false),
+            ("signed out during the donation", {}, signOut, false, false),
+        ]
+        for check in cases {
+            SessionKeychain.stored = StoredSession(storeLocation: .group)
+            (CommunicationNotification.donated, CommunicationNotification.withdrawn) = (0, 0)
+            CommunicationNotification.duringDonation = check.donation
+            let service = NotificationService(), delivery = Delivery(), content = UNMutableNotificationContent()
+            content.userInfo = ["room_id": "!room:example.org", "event_id": "$event", "unread_count": 3]
+            content.sound = .default
+            MatrixPush.duringAvatar = {
+                check.avatar()
+                // hold the avatar until the system gives up on the extension.
+                if check.expires { service.serviceExtensionTimeWillExpire() }
+            }
+            service.didReceive(UNNotificationRequest(identifier: check.name, content: content, trigger: nil), withContentHandler: delivery.append)
+            for _ in 0..<100 where delivery.values.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+            try await Task.sleep(nanoseconds: 50_000_000)
+            precondition(delivery.values.count == 1, "\(check.name): delivered \(delivery.values.count) times")
+            let shown = delivery.values[0]
+            if check.shown {
+                precondition(shown.body == "Text" && shown.title == "Sender" && shown.badge == 3, "\(check.name): lost the preview")
+            } else {
+                precondition(shown.body == "New message" && shown.title == "" && shown.subtitle == "", "\(check.name): the preview arrived")
+                precondition(shown.badge == nil && shown.sound == nil && shown.interruptionLevel == .passive, "\(check.name): still alerts")
+                precondition(shown.userInfo["exact"] == nil && shown.userInfo["network"] == nil, "\(check.name): kept the account's data")
+                precondition(CommunicationNotification.donated == CommunicationNotification.withdrawn, "\(check.name): a donation stayed")
+            }
+        }
+    }
+
     static func main() async throws {
         for expired in [true, false] {
             SessionKeychain.stored = StoredSession()
@@ -112,6 +160,8 @@ final class Delivery {
         early.didReceive(UNNotificationRequest(identifier: "locked", content: content, trigger: nil), withContentHandler: earlyDelivery.append)
         early.serviceExtensionTimeWillExpire()
         precondition(earlyDelivery.values[0].badge == 5 && earlyDelivery.values[0].sound != nil, "a locked phone's push went quiet")
+        SessionKeychain.locked = false
+        try await previews()
         print("service fallback activation passed")
     }
 }

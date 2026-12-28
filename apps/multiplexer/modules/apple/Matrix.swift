@@ -34,8 +34,6 @@ final class Matrix: ExactModule {
 
     // the agent's data is a fresh scratch tree, so it keeps its session apart from the app's.
     lazy var keychain = SessionKeychain(service: IOSPushConfiguration.sessionService(agent: context.agent))
-    /// A session the server must still forget. Until it does, its device stays on the account.
-    private lazy var pending = SessionKeychain(service: keychain.service, slot: "sign-out")
     private var signingOutPending = false
     private var sessionStore: SessionStore {
         // the mac has no notification extension to share the store with, so no app group.
@@ -811,7 +809,7 @@ final class Matrix: ExactModule {
             return (session, directory)
         case .unavailable: return nil
         case .missing:
-            try pending.write(stored)
+            try queueSignOut(stored)
             try keychain.delete()
             return nil
         }
@@ -825,16 +823,29 @@ final class Matrix: ExactModule {
         return knownStore
     }
 
-    /// Signs the pending session out on the server in the background. If the server cannot
-    /// be reached, the session stays pending for the next launch.
+    /// Keeps a session the server must still forget: until it does, its device stays on the account. Each
+    /// has an item of its own, so none writes over another. ("sign-out" alone is from before that.)
+    private func queueSignOut(_ stored: StoredSession) throws {
+        let slot = "sign-out.\(stored.session.userId).\(stored.session.deviceId)"
+        try SessionKeychain(service: keychain.service, slot: slot).write(stored)
+    }
+
+    /// Signs the pending sessions out on the server in the background. One the server cannot
+    /// be reached for stays pending for the next launch.
     private func signOutPending() {
-        guard !signingOutPending, let stale = try? pending.read() else { return }
+        guard !signingOutPending else { return }
         signingOutPending = true
-        let scratch = context.temporary.appendingPathComponent("matrix-sign-out-\(UUID().uuidString)", isDirectory: true)
         Task { @MainActor in
-            if await MatrixAccount.signOutOnServer(stale.session, scratchDirectory: scratch) {
-                try? pending.delete()
-                moduleLog("matrix: signed out a session whose store was gone")
+            var tried: Set<String> = []
+            // listed again after each: another sign-out can join while one is under way.
+            while let next = (try? keychain.items(prefix: "sign-out"))?.first(where: { !tried.contains($0.slot) }) {
+                tried.insert(next.slot)
+                guard let stale = try? next.read() else { continue }
+                let scratch = context.temporary.appendingPathComponent("matrix-sign-out-\(UUID().uuidString)", isDirectory: true)
+                if await MatrixAccount.signOutOnServer(stale.session, scratchDirectory: scratch) {
+                    try? next.delete()
+                    moduleLog("matrix: signed out a session whose store was gone")
+                }
             }
             signingOutPending = false
         }
@@ -1350,7 +1361,7 @@ final class Matrix: ExactModule {
             forgotten = (try? await signedIn.signOut()) != nil
         }
         account = nil
-        if !forgotten { try pending.write(stored) }
+        if !forgotten { try queueSignOut(stored) }
         try keychain.delete()
         knownStore = ""
         visits.end()

@@ -158,7 +158,7 @@ public enum MessageWindow {
 extension Message: WindowRow {
     public var windowId: String { id }
     public var windowBytes: Int {
-        var texts = [id, presentationId, eventId, sender, senderName, body, senderPicture] + reactions.map(\.key)
+        var texts = [id, presentationId, eventId, sender, senderName, body, editText, senderPicture] + reactions.map(\.key)
         if let reply { texts += [reply.senderName, reply.body, reply.eventId] }
         if let image { texts += [image.thumbnailName, image.fullName] }
         if let file { texts += [file.name, file.mimetype] }

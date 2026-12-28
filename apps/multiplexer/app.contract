@@ -313,10 +313,12 @@ shape FileCopy
   from: string
   to: string
 
-// an edit not saved yet: its message by its event ("" while the server has none), what that said, and the text as typed.
+// an edit not saved yet: its message by its event ("" while the server has none) and by its row's presentationId,
+// what that said, and the text as typed.
 shape KeptEdit
   room: string
   message: string
+  local: string
   old: string
   text: string
 
@@ -420,8 +422,10 @@ fn previewCard(card: LinkPreview, url: string, items: LinkPreview[]): LinkPrevie
 // still held a moment ago does not show again.
 fn withComposer(cs: Composer[], c: Composer): Composer[] = cs.filter(x => x.room != c.room).concat([c])
 
-// which files each composer holds.
-fn heldFiles(cs: Composer[]): string = cs.map(c => `${c.room}/${c.attachments.map(a => a.file.path).join("/")}`).join("/")
+// a returned draft as its composer has it now: the files, and the message it answers.
+fn heldBy(r: Composer, c: Composer): Composer = Composer(r, replyTo=c.replyTo, replyName=c.replyName, replyBody=c.replyBody, attachments=c.attachments)
+// which files each composer holds, and what they answer.
+fn heldFiles(cs: Composer[]): string = cs.map(c => `${c.room}/${c.replyTo}/${c.attachments.map(a => a.file.path).join("/")}`).join("/")
 
 component Multiplexer
   state server = ""
@@ -671,7 +675,7 @@ component Multiplexer
   resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
   mutation savedUnsent as shape SavedUnsent then keepDraftNow
   mutation editFound as shape Thread then editLooked
-  derive returnedNow = returned.map(r => Composer(r, attachments=composerOf(composers, r.room, r).attachments)).filter(r => r.attachments.length > 0)
+  derive returnedNow = returned.map(r => heldBy(r, composerOf(composers, r.room, r))).filter(r => r.attachments.length > 0)
   derive unsentHere = unsent.filter(d => d.room == openRoom)
   derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and sendingMedia.room != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
   derive replying = not composerSurface.desktop and threadShown and editing == "" and composer.replyTo != "" and replyVisit == `${top(nav).id}/${openRoom}`
@@ -714,10 +718,13 @@ component Multiplexer
   derive editedMessage = editing == "" ? none : first(editRows.filter(m => isMessage(m, editing)))
   derive editedEvent = editing.startsWith("$") ? editing : (match editedMessage { case some(m) => m.event, case none => "" })
   derive editTarget = editedEvent != "" ? editedEvent : editing
-  derive otherEdits = edits.filter(e => e.room != openRoom or (e.message != editedEvent and e.message != ""))
+  // tells one unsent message's edit from another's: both have no event.
+  derive editLocal = match editedMessage { case some(m) => m.presentationId, case none => editing }
+  derive otherEdits = edits.filter(e => e.room != openRoom or not ((editedEvent != "" and e.message == editedEvent) or (editLocal != "" and e.local == editLocal)))
   derive keptEdit = first(edits.filter(e => e.room == openRoom))
   derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
-  derive keptEditMessage = first(editRows.filter(m => keptEvent != "" and m.event == keptEvent))
+  derive keptLocal = match keptEdit { case some(e) => e.local, case none => "" }
+  derive keptEditMessage = first(editRows.filter(m => keptEvent != "" ? m.event == keptEvent : isMessage(m, keptLocal)))
   // a refused edit is told first: its alert's answer frees the field.
   derive editReturns = keptEdit != none and editing == "" and liveChat and composerReady and recording == "idle" and savingEdit == none and thread.refusedEdit.message == "" and not tellingRefusedEdit and not pending(withdrawnEdit)
   // the message being edited was deleted, or says something else than when the edit began.
@@ -1214,7 +1221,7 @@ component Multiplexer
         else
           if changed
             observe("message.edit.requested")
-            let edit = KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)
+            let edit = KeptEdit(room=openRoom, message=editedEvent, local=editLocal, old=editOld, text=editText)
             savingEdit = some(SavingEdit(message=editTarget, draft=composer.text, kept=edit))
             send edited = editMessage(openRoom, editTarget, editText.trim())
             // kept until the queue has it (editQueued).
@@ -1710,7 +1717,7 @@ component Multiplexer
   action keepEditNow
     if editing != ""
       editing = editTarget
-      edits = editText == editOld ? otherEdits : otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, old=editOld, text=editText)])
+      edits = editText == editOld ? otherEdits : otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, local=editLocal, old=editOld, text=editText)])
       unsentChanged = true
   // the edit ends: saved, cancelled or discarded.
   action dropEdit
@@ -1732,7 +1739,7 @@ component Multiplexer
               edits = edits.filter(x => x != e)
               unsentChanged = true
             else
-              editing = e.message
+              editing = e.message != "" ? e.message : m.id
               editOld = e.old != "" ? e.old : m.editText
               editText = e.text
           case none
@@ -1773,7 +1780,7 @@ component Multiplexer
       sendViaProblem = `${why} Your text comes back to the message field once that is empty.`
       haptic("error")
       showModal("edit-overtaken")
-    edits = editing != "" ? otherEdits : edits.filter(e => e.room != openRoom or e.message != keptEvent)
+    edits = editing != "" ? otherEdits : edits.filter(e => e.room != openRoom or e.message != keptEvent or (keptEvent == "" and e.local != keptLocal))
     unsentChanged = true
   // Delete asks first: it deletes the message for everyone.
   action askDeleteMessage

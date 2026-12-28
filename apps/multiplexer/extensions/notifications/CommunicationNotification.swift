@@ -40,6 +40,11 @@ enum CommunicationNotification {
         }
     }
 
+    /// Takes back what was donated: sign-out happened while the donation was under way.
+    static func withdraw() async {
+        try? await INInteraction.deleteAll()
+    }
+
     private static func initials(_ name: String) -> Data {
         let words = name.split(whereSeparator: { $0.isWhitespace })
         let text = (words.count > 1

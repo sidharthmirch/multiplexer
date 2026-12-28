@@ -61,6 +61,10 @@ async function keepUnsentFile(path: string, storage: Storage, copies: Result<'sa
   return storage.fs.copyFile(path, kept).then(() => { copies.push({ from: path, to: kept }); return kept; }, () => path);
 }
 const unsentFiles = async (storage: Storage) => (await storage.fs.readdir(UNSENT)).map((name) => `${UNSENT}/${name}`);
+// whether the SDK's draft is still this one on its way. A captionless photo's text is "", as an empty
+// draft's is, so a draft that answers another message is not it.
+const stillDrafted = (d: { text: string; replyTo: string }, draft: { text: string; replyTo: string }) =>
+  d.text === draft.text && (!draft.replyTo || draft.replyTo === d.replyTo);
 const filesOf = (drafts: UnsentDrafts['items']) => drafts.flatMap((d) => d.attachments.map((a) => a.file.path));
 // what an account kept, without the files that are gone.
 type SavedList = UnsentDrafts & { pending: UnsentDrafts['items'] };
@@ -74,7 +78,7 @@ async function readUnsent(owner: string, storage: Storage): Promise<SavedList | 
   const present = (drafts: UnsentDrafts['items']) => drafts.map((d) => ({ ...d, attachments: d.attachments.filter((a) => files.includes(a.file.path)) }));
   // a list from an earlier version has only the items.
   return { owner, pending: present(saved.pending ?? []), items: present(saved.items).filter((d) => d.text.trim() !== '' || d.attachments.length > 0),
-    edits: saved.edits ?? [], returned: present(saved.returned ?? []).filter((d) => d.attachments.length > 0) };
+    edits: (saved.edits ?? []).map((e) => ({ ...e, local: e.local ?? '' })), returned: present(saved.returned ?? []).filter((d) => d.attachments.length > 0) };
 }
 
 async function clearUnsent(storage: Storage) {
@@ -1055,8 +1059,11 @@ const sources: Sources = {
     if (roomId === '' || !native?.available) return none;
     const answer = (await native.later({ op: 'draft', roomId })) as Omit<typeof none, 'attachments'>;
     const kept = await readUnsent(owner, storage).catch(() => undefined);
-    const sending = kept?.pending.find(d => d.room === roomId && d.text === answer.text);
-    return { ...answer, attachments: sending?.attachments ?? kept?.returned.find((d) => d.room === roomId)?.attachments ?? [] };
+    const held = kept?.pending.find(d => d.room === roomId && d.attachments.length > 0 && stillDrafted(d, answer))
+      ?? kept?.returned.find((d) => d.room === roomId);
+    // the store keeps no empty reply: a captionless photo's target is only in the list.
+    const reply = !answer.replyTo && held?.replyTo ? { replyTo: held.replyTo, replyName: held.replyName, replyBody: held.replyBody } : {};
+    return { ...answer, ...reply, attachments: held?.attachments ?? [] };
   },
   loadUnsent: async ([owner], _store, storage, native): Promise<Result<'loadUnsent'>> => {
     const saved = owner === '' ? undefined : await readUnsent(owner, storage);
@@ -1065,8 +1072,8 @@ const sources: Sources = {
     // The app ended during Send. If the SDK still has that draft, give it only its files.
     // Otherwise the text waits behind the newer draft, like a refused send.
     for (const d of pending) {
-      const draft = await native?.later({ op: 'draft', roomId: d.room }).catch(() => undefined) as { text: string } | undefined;
-      if (draft?.text === d.text) {
+      const draft = await native?.later({ op: 'draft', roomId: d.room }).catch(() => undefined) as { text: string; replyTo: string } | undefined;
+      if (draft && stillDrafted(d, draft)) {
         if (d.attachments.length) kept.returned.push(d);
       } else if (d.text.trim() || d.attachments.length) kept.items.unshift(d);
     }

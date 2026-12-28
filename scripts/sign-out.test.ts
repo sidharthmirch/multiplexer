@@ -18,6 +18,24 @@ function coreMember(file: string, from: string) {
   return source.slice(start, end + 7);
 }
 
+// every item of a fake Keychain, by its slot.
+const keychain = `
+enum Locked: Error { case keychain }
+final class SessionKeychain {
+    static var all: [String: StoredSession] = [:]
+    static var pending: [StoredSession] { all.filter { $0.key.hasPrefix("sign-out") }.sorted { $0.key < $1.key }.map(\\.value) }
+    let service: String, slot: String
+    var reads = 0, locked = false
+    init(service: String, slot: String = "session") { (self.service, self.slot) = (service, slot) }
+    var value: StoredSession? { get { Self.all[slot] } set { Self.all[slot] = newValue } }
+    func read() throws -> StoredSession? { reads += 1; if locked { throw Locked.keychain }; return value }
+    func write(_ stored: StoredSession) throws { value = stored }
+    func delete() throws { value = nil }
+    func items(prefix: String) throws -> [SessionKeychain] {
+        Self.all.keys.filter { $0.hasPrefix(prefix) }.sorted().map { SessionKeychain(service: service, slot: $0) }
+    }
+}`;
+
 // the module's own signOut, on a stand-in account, Keychain and notification centre.
 test('signing out leaves nothing of the account on the phone, also without the server', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mux-sign-out-'));
@@ -25,15 +43,12 @@ test('signing out leaves nothing of the account on the phone, also without the s
     const fixture = join(directory, 'Fixture.swift');
     writeFileSync(fixture, `
 import Foundation
-struct StoredSession: Equatable { var name: String }
+struct SavedSession: Equatable { var userId: String; var deviceId: String }
+struct StoredSession: Equatable { var name: String
+    var session: SavedSession { SavedSession(userId: "@\(name):x", deviceId: name) } }
 struct ExactNativeRefusal: Error { init(_ text: String) {} }
 enum Problem: Error { case offline }
-final class SessionKeychain {
-    var value: StoredSession?
-    func read() throws -> StoredSession? { value }
-    func write(_ stored: StoredSession) throws { value = stored }
-    func delete() throws { value = nil }
-}
+${keychain}
 final class UNUserNotificationCenter {
     static let shared = UNUserNotificationCenter()
     static func current() -> UNUserNotificationCenter { shared }
@@ -54,7 +69,7 @@ final class ScreenVisits { var ended = false; func end() { ended = true } }
 final class Downloads { var resets = 0; func reset() { resets += 1 } }
 @MainActor final class Matrix {
     let warming = ThreadWarming(), visits = ScreenVisits(), downloads = Downloads()
-    let keychain = SessionKeychain(), pending = SessionKeychain(), online: Bool
+    let keychain = SessionKeychain(service: "s"), online: Bool
     let directory: URL, media: URL, files: URL
     var available = true, knownStore = "first", conversationRevision = 0, signingOut = false, typing: Int?, shownThumbnails = ["a": "b"]
     var indexedSearch: (task: Task<Void, Never>?, visit: Int)?
@@ -73,6 +88,7 @@ final class Downloads { var resets = 0; func reset() { resets += 1 } }
     func signedIn() async throws -> MatrixAccount { MatrixAccount(online) }
     func deletePusher(_ account: MatrixAccount, _ stored: StoredSession?) async {}
     func signOutPending() {}
+${member('Matrix.swift', '    private func queueSignOut(')}
     var pictureTasks: [String: Task<Void, Never>] = [:], waiting = ["avatar": ["rooms"]], failedDownloads = ["avatar"]
 ${member('Matrix.swift', '    @MainActor private func resetPictures()')}
 ${member('Matrix.swift', '    @MainActor private func signOut()').replace('private ', '')}
@@ -94,7 +110,8 @@ ${member('Matrix.swift', '    @MainActor private func signOut()').replace('priva
             precondition(center.badge == 0, "a signed-out account's unread count stayed on the icon")
             precondition(center.pending.isEmpty, "a signed-out account's waiting notifications stayed")
             for folder in [matrix.directory, matrix.media, matrix.files] { precondition(!FileManager.default.fileExists(atPath: folder.path)) }
-            precondition(matrix.keychain.value == nil && matrix.pending.value == (online ? nil : StoredSession(name: "first")))
+            precondition(matrix.keychain.value == nil && SessionKeychain.pending == (online ? [] : [StoredSession(name: "first")]))
+            SessionKeychain.all = [:]
         }
         let refused = try Matrix(online: true, root: root)
         refused.available = false
@@ -111,6 +128,66 @@ ${member('Matrix.swift', '    @MainActor private func signOut()').replace('priva
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 60_000);
 
+// the module's own background sign-out, with the server answering when the test says.
+test('a slow background sign-out never drops one that came after it', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mux-pending-sign-out-'));
+  try {
+    const fixture = join(directory, 'Fixture.swift');
+    writeFileSync(fixture, `
+import Foundation
+struct SavedSession: Equatable { var userId: String; var deviceId: String }
+struct StoredSession: Equatable { var session: SavedSession }
+${keychain}
+@MainActor enum MatrixAccount {
+    static var asked: [String] = [], waiting: CheckedContinuation<Bool, Never>?
+    static func signOutOnServer(_ session: SavedSession, scratchDirectory: URL) async -> Bool {
+        asked.append(session.deviceId)
+        return await withCheckedContinuation { waiting = $0 }
+    }
+    static func answer(_ forgotten: Bool) async { waiting?.resume(returning: forgotten); waiting = nil; await settle() }
+}
+func settle() async { for _ in 0..<20 { await Task.yield() } }
+func moduleLog(_ line: String) {}
+@MainActor final class Matrix {
+    let keychain = SessionKeychain(service: "s"), context = Context()
+    struct Context { let temporary = FileManager.default.temporaryDirectory }
+    var signingOutPending = false
+${member('Matrix.swift', '    private func queueSignOut(').replace('private ', '')}
+${member('Matrix.swift', '    private func signOutPending()').replace('private ', '')}
+}
+func session(_ device: String) -> StoredSession { StoredSession(session: SavedSession(userId: "@a:x", deviceId: device)) }
+@main struct Check {
+    @MainActor static func main() async throws {
+        for older in [true, false] {
+            (SessionKeychain.all, MatrixAccount.asked) = ([:], [])
+            // one kept by an earlier version of the app.
+            try SessionKeychain(service: "s", slot: "sign-out").write(session("old"))
+            let matrix = Matrix()
+            matrix.signOutPending()
+            await settle()
+            precondition(MatrixAccount.asked == ["old"])
+            try matrix.queueSignOut(session("new"))
+            matrix.signOutPending()
+            precondition(SessionKeychain.pending.map(\\.session.deviceId) == ["old", "new"], "a newer sign-out replaced the older")
+            await MatrixAccount.answer(older)
+            precondition(SessionKeychain.pending.map(\\.session.deviceId) == (older ? ["new"] : ["old", "new"]), "the older one's end dropped the newer")
+            precondition(MatrixAccount.asked == ["old", "new"], "the newer one waited for another launch")
+            // the server cannot be reached for it: it stays.
+            await MatrixAccount.answer(false)
+            precondition(SessionKeychain.pending.map(\\.session.deviceId) == (older ? ["new"] : ["old", "new"]))
+            precondition(!matrix.signingOutPending && MatrixAccount.asked.count == 2)
+        }
+    }
+}
+`);
+    const binary = join(directory, 'check');
+    const compile = Bun.spawnSync(['swiftc', '-parse-as-library', fixture, '-o', binary]);
+    if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());
+    const run = Bun.spawnSync([binary]);
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 60_000);
+
 // app.ts asks for the store between batches of rows, in a JS realm that may know nothing of the session.
 test('the store the module names is the session it keeps now, read from the Keychain once', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mux-current-store-'));
@@ -118,14 +195,11 @@ test('the store the module names is the session it keeps now, read from the Keyc
     const fixture = join(directory, 'Fixture.swift');
     writeFileSync(fixture, `
 import Foundation
-struct StoredSession { var store: String }
+struct SavedSession { var userId = "@a:x", deviceId = "A" }
+struct StoredSession: Equatable { var store: String; var session: SavedSession { SavedSession() }
+    static func == (a: Self, b: Self) -> Bool { a.store == b.store } }
 enum Problem: Error { case locked }
-final class SessionKeychain {
-    var value: StoredSession?, reads = 0, locked = false
-    func read() throws -> StoredSession? { reads += 1; if locked { throw Problem.locked }; return value }
-    func write(_ stored: StoredSession) throws { value = stored }
-    func delete() throws { value = nil }
-}
+${keychain}
 struct SessionStore {
     enum Found { case available(StoredSession, URL), unavailable, missing }
     var found = "available"
@@ -134,9 +208,10 @@ struct SessionStore {
     }
 }
 final class Matrix {
-    let keychain = SessionKeychain(), pending = SessionKeychain()
+    let keychain = SessionKeychain(service: "s")
     var sessionStore = SessionStore()
 ${member('Matrix.swift', '    private func stored()').replace('private ', '')}
+${member('Matrix.swift', '    private func queueSignOut(')}
 ${member('Matrix.swift', '    private var knownStore')}
     var now: String { currentStore }
 }
@@ -161,7 +236,7 @@ ${member('Matrix.swift', '    private var knownStore')}
         // a store that is gone ends the session.
         matrix.sessionStore.found = "missing"
         _ = try matrix.stored()
-        precondition(matrix.now == "" && matrix.keychain.value == nil && matrix.pending.value?.store == "first")
+        precondition(matrix.now == "" && matrix.keychain.value == nil && SessionKeychain.pending.map(\\.store) == ["first"])
     }
 }
 `);
@@ -287,7 +362,7 @@ struct ChatOpening {}
 final class Downloads { var resets = 0; func reset() { resets += 1 } }
 @MainActor final class Matrix {
     let warming = ThreadWarming(), visits = ScreenVisits(), downloads = Downloads()
-    let keychain = SessionKeychain(), pending = SessionKeychain(), snapshots = DispatchQueue(label: "snapshots")
+    let keychain = SessionKeychain(), snapshots = DispatchQueue(label: "snapshots")
     let signed = MatrixAccount(), restoring = Gate()
     let directory = URL(fileURLWithPath: "/nonexistent/store"), media = URL(fileURLWithPath: "/nonexistent/media"), files = URL(fileURLWithPath: "/nonexistent/files")
     var knownStore = "first", conversationRevision = 0, typing: Int?, signingOut = false
@@ -300,6 +375,7 @@ final class Downloads { var resets = 0; func reset() { resets += 1 } }
     func signedIn() async throws -> MatrixAccount { await restoring.pass(); return signed }
     func deletePusher(_ account: MatrixAccount, _ stored: StoredSession?) async {}
     func signOutPending() {}
+    func queueSignOut(_ stored: StoredSession) throws {}
     func resetPictures() {}
     func threadRecord(_ account: MatrixAccount, roomId: String, _ opening: ChatOpening) -> [String: Any] { records.append(roomId); return [:] }
     nonisolated static func keepsMessages(in directory: URL, room: String) -> Bool { false }
