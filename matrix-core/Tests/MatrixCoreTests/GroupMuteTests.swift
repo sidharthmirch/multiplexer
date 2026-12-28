@@ -83,9 +83,11 @@ final class GroupMuteTests: XCTestCase {
             XCTAssertTrue(saved.value)
             written.change { $0.append(operation) }
         }
-        // room rules overlap, so only the result is the same as in planned order.
+        // pairs overlap, so they can land in any order.
         XCTAssertEqual(written.value.count, allowed.count)
-        XCTAssertEqual(try applying(written.value, to: defaults), try applying(allowed, to: defaults))
+        let landed = try applying(written.value, to: defaults), planned = try applying(allowed, to: defaults)
+        XCTAssertEqual(landed.count, planned.count)
+        XCTAssertTrue(planned.allSatisfy(landed.contains))
 
         let legacyRules = try applying(oversized, to: defaults)
         let cleanup = G.clearGroupMutes(legacyRules)
@@ -347,12 +349,23 @@ extension GroupMuteTests {
         XCTAssertFalse(clean.retry())
     }
 
-    func testFailedPartialUnmutePersistsExactDeletesAndClearsEachSuccess() async throws {
+    func testFailedPartialUnmutePersistsExactDeletesUntilThePassEnds() async throws {
         try await checkPartialUnmute(relaunch: false)
     }
 
     func testFailedPartialUnmuteResumesAfterRelaunch() async throws {
         try await checkPartialUnmute(relaunch: true)
+    }
+
+    func testBarePendingResetFromOlderVersionsStillRuns() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("true".utf8).write(to: directory.appendingPathComponent("group-mute-pending.json"))
+        let sync = GroupMuteSync(storeDirectory: directory)
+        XCTAssertTrue(sync.needsReset)
+        sync.enable()
+        XCTAssertTrue(sync.retry())
     }
 
     func testFailedPlanningResumesUnmuteAfterRelaunch() async throws {
@@ -432,7 +445,8 @@ extension GroupMuteTests {
         try await retry.reconcile(allowDeletes: false) {
             try await retry.apply(background) { operation in
                 if operation == .delete(mention) {
-                    XCTAssertEqual(GroupMuteSync(storeDirectory: directory).pendingDeleteIDs, [mention])
+                    // deletes already sent stay saved until the pass ends.
+                    XCTAssertEqual(GroupMuteSync(storeDirectory: directory).pendingDeleteIDs, [mention, mute])
                 }
                 try left.change { $0 = try self.applying([operation], to: $0) }
             }
@@ -593,6 +607,24 @@ extension GroupMuteTests {
         }
     }
 
+    /// Every pair sits between the anchors, mention first, and no `allow.` block is split.
+    private func assertTiers(_ rules: [G.Rule], pairs: some Sequence<Int>, _ note: String = "", line: UInt = #line) throws {
+        let ids = rules.map(\.id)
+        let top = try XCTUnwrap(ids.firstIndex(of: G.anchor), line: line)
+        let bottom = try XCTUnwrap(ids.firstIndex(of: G.netAnchor), line: line)
+        for index in pairs {
+            let mention = try XCTUnwrap(ids.firstIndex(of: pair(index)[0]), note, line: line)
+            let mute = try XCTUnwrap(ids.firstIndex(of: pair(index)[1]), note, line: line)
+            XCTAssertTrue(top < mention && mention < mute && mute < bottom, "pair \(index) \(note)", line: line)
+        }
+        let allowed = ids.indices.filter { ids[$0].hasPrefix(G.prefix + "allow.") }
+        for block in Dictionary(grouping: allowed, by: { ids[$0].components(separatedBy: "!").last }).values {
+            XCTAssertEqual(block.count, 5, note, line: line)
+            XCTAssertEqual(block.last! - block.first!, 4, "split allow block \(note)", line: line)
+            XCTAssertTrue(top < block.first! && block.last! < bottom, note, line: line)
+        }
+    }
+
     /// Runs a plan, finishing held writes in random order. At each step exactly the writes that may
     /// run do run. The write numbered `failing` fails, after reaching the server when `reached`.
     private func run(_ plan: [G.Operation], on start: [G.Rule], seed: UInt64, failing: Int? = nil, reached: Bool = false,
@@ -605,35 +637,35 @@ extension GroupMuteTests {
 
         var next = 0
         while next < plan.count, !failed {
-            let batch = plan[next...].prefix(while: G.canOverlap)
-            let size = max(batch.count, 1)
-            let waits = batch.isEmpty ? [[]] : G.prerequisites(Array(batch))
-            let numbers = Dictionary(uniqueKeysWithValues: (0..<size).map { ("\(plan[next + $0])", $0) })
-            var done = Set<Int>(), running = Set<Int>()
-            while done.count < size {
-                if !failed {
-                    for index in 0..<size where running.count < 8 && !done.contains(index) && waits[index].isSubset(of: done) {
-                        running.insert(index)
-                    }
-                }
-                if running.isEmpty { break }
-                try await held.wait(for: running.count)
-                let current = await held.held.map { numbers["\($0.operation)"] }
-                XCTAssertEqual(Set(current), Set(running.map(Optional.some)))
-                most = max(most, running.count)
-                let write = await held.take(Int.random(in: 0..<running.count, using: &random))
-                let number = try XCTUnwrap(numbers["\(write.operation)"])
-                running.remove(number)
-                done.insert(number)
+            let batch = plan[next...].prefix { G.pairKey($0) != nil }
+            // one queue of writes for each pair; anything else is a queue of its own.
+            var queues: [[G.Operation]] = []
+            for operation in batch.isEmpty ? [plan[next]] : Array(batch) {
+                if let last = queues.last?.last, G.pairKey(last) != nil, G.pairKey(last) == G.pairKey(operation) {
+                    queues[queues.count - 1].append(operation)
+                } else { queues.append([operation]) }
+            }
+            next += max(batch.count, 1)
+            var active: [[G.Operation]] = []
+            while true {
+                while !failed, active.count < 8, !queues.isEmpty { active.append(queues.removeFirst()) }
+                if active.isEmpty { break }
+                try await held.wait(for: active.count)
+                let current = await held.held.map { "\($0.operation)" }
+                XCTAssertEqual(Set(current), Set(active.map { "\($0[0])" }))
+                most = max(most, active.count)
+                let write = await held.take(Int.random(in: 0..<active.count, using: &random))
+                let slot = try XCTUnwrap(active.firstIndex { $0[0] == write.operation })
                 let fails = writes == failing
                 if !fails || reached { rules = try applying([write.operation], to: rules) }
                 if mentionsLead { assertMentionsLead(rules, "seed \(seed), write \(writes)") }
                 writes += 1
+                active[slot].removeFirst()
+                if active[slot].isEmpty || failed || fails { active.remove(at: slot) }
                 if fails { failed = true; write.finish.resume(throwing: URLError(.badServerResponse)) }
                 else if failed { write.finish.resume(throwing: URLError(.timedOut)) } // a later error is not the one thrown
                 else { write.finish.resume() }
             }
-            next += size
         }
         do {
             try await task.value
@@ -655,7 +687,8 @@ extension GroupMuteTests {
         let expected = [".m.rule.master", G.anchor] + (0..<100).flatMap(pair) + [G.netAnchor, ".m.rule.message"]
         for seed in 0..<6 as Range<UInt64> {
             let result = try await run(plan, on: defaults, seed: seed)
-            XCTAssertEqual(result.rules.map(\.id), expected)
+            XCTAssertEqual(result.rules.map(\.id).sorted(), expected.sorted())
+            try assertTiers(result.rules, pairs: 0..<100, "seed \(seed)")
             XCTAssertEqual(result.most, 8)
             XCTAssertEqual(result.writes, 204)
             XCTAssertTrue(G.plan(target, current: result.rules).isEmpty)
@@ -678,25 +711,378 @@ extension GroupMuteTests {
         var edited = old
         let changed = try XCTUnwrap(edited.firstIndex { $0.id == pair(12)[1] })
         edited[changed] = G.Rule(edited[changed].id, [G.roomMatch(roomID(12))], ["dont_notify"])
-        let all = (0..<20).flatMap(pair)
-        let rewritten = (0..<10).flatMap(pair) + pair(12)
-        let fixed = (0..<10).flatMap(pair) + [pair(11)[0]] + pair(13) + [pair(15)[0]]
         let tail = [G.netAnchor, G.prefix + "net.mention.signal", G.prefix + "net.signal", ".m.rule.message"]
-        let cases: [(String, [G.Rule], Bool, [String])] = [
-            ("added to", old, true, [".m.rule.master", G.anchor] + all + tail),
-            ("moved down", below, true, [".m.rule.master", "bridge", G.anchor] + all + tail),
-            ("moved up", noNet, true, [".m.rule.master", G.anchor] + all + tail),
-            ("edited", edited, true, [".m.rule.master", G.anchor] + rewritten + all.filter { !rewritten.contains($0) } + tail),
-            ("broken", broken, false, [".m.rule.master", G.anchor] + fixed + all.filter { !fixed.contains($0) } + tail),
+        let cases: [(String, [G.Rule], Bool)] = [
+            ("added to", old, true), ("moved down", below, true), ("moved up", noNet, true),
+            ("edited", edited, true), ("broken", broken, false),
         ]
         let target = try muted(0..<20, network: true)
-        for (name, start, mentionsLead, expected) in cases {
+        for (name, start, mentionsLead) in cases {
             for seed in 0..<8 as Range<UInt64> {
                 let result = try await run(G.plan(target, current: start), on: start, seed: seed, mentionsLead: mentionsLead)
-                XCTAssertEqual(result.rules.map(\.id), expected, name)
+                XCTAssertEqual(result.rules.count, old.count + 20 + (name == "moved down" ? 1 : 0), name)
+                XCTAssertEqual(result.rules.suffix(4).map(\.id), tail, name)
+                try assertTiers(result.rules, pairs: 0..<20, "\(name), seed \(seed)")
                 XCTAssertFalse(result.rules.contains { $0.owned && $0.enabled == [G.anchor, G.netAnchor].contains($0.id) }, name)
                 XCTAssertTrue(G.plan(target, current: result.rules).isEmpty, name)
             }
+        }
+    }
+
+    func testEachRoomPairCaseWritesOnlyWhatItNeeds() throws {
+        let target = try muted(0..<1)
+        let base = try applying(G.plan(target, current: defaults), to: defaults)
+        let mention = target.rooms[0], mute = target.rooms[1]
+        let m = try XCTUnwrap(base.firstIndex { $0.id == mention.id })
+        let r = m + 1
+        func check(_ start: [G.Rule], _ expected: [G.Operation], _ note: String) throws {
+            let plan = G.plan(target, current: start)
+            XCTAssertEqual(plan, expected, note)
+            var rules = start
+            for operation in plan {
+                rules = try applying([operation], to: rules)
+                assertMentionsLead(rules, note)
+            }
+            try assertTiers(rules, pairs: 0..<1, note)
+            XCTAssertTrue(G.plan(target, current: rules).isEmpty, note)
+        }
+        try check(base, [], "both kept")
+        var off = base
+        off[m].enabled = false
+        off[r].enabled = false
+        try check(off, [.enable(mention.id, true), .enable(mute.id, true)], "both disabled")
+        // and the enables still lead while other pairs are placed.
+        let more = G.plan(try muted(0..<3), current: off)
+        XCTAssertEqual(more.count, 6)
+        XCTAssertEqual(Array(more.prefix(2)), [.enable(mention.id, true), .enable(mute.id, true)])
+        var noMention = base
+        noMention.remove(at: m)
+        try check(noMention, [.put(mention, .before(mute.id))], "mention missing")
+        var noMute = base
+        noMute.remove(at: r)
+        noMute[m].enabled = false
+        try check(noMute, [.enable(mention.id, true), .put(mute, .after(mention.id))], "mute missing")
+        var neither = base
+        neither.removeSubrange(m...r)
+        try check(neither, [.put(mention, .before(G.netAnchor)), .put(mute, .after(mention.id))], "both missing")
+        // another client moved our anchors below an active pair.
+        var above = base
+        let pairRules = Array(above[m...r])
+        above.removeSubrange(m...r)
+        above.insert(contentsOf: pairRules, at: 1)
+        try check(above, [.put(mute, .before(G.netAnchor)), .put(mention, .before(mute.id))], "both above the anchor")
+        // both rewritten where they are: the mention rule is put right first, then the mute under it.
+        var edited = base
+        for i in m...r { edited[i] = G.Rule(edited[i].id, [G.impossible], []) }
+        try check(edited, [.put(mention, .before(mute.id)), .put(mute, .after(mention.id))], "both edited")
+    }
+
+    /// Every start of the first room pair, around the anchors of `base`: each rule missing, or with its
+    /// contents current or stale and on or off, above, between or below the anchors, in either order.
+    private func pairStarts(_ base: [G.Rule]) throws -> [[G.Rule]] {
+        let target = try muted(0..<1)
+        let mention = target.rooms[0], mute = target.rooms[1]
+        let top = try XCTUnwrap(base.first { $0.id == G.anchor })
+        let net = try XCTUnwrap(base.first { $0.id == G.netAnchor })
+        func states(_ rule: G.Rule) -> [G.Rule?] {
+            let stale = G.Rule(rule.id, [G.impossible], [])
+            return [nil] + [rule, stale].flatMap { body in
+                [true, false].map { on in
+                    var copy = body
+                    copy.enabled = on
+                    return copy
+                }
+            }
+        }
+        var starts: [[G.Rule]] = []
+        for upper in states(mention) {
+            for lower in states(mute) {
+                for first in 0..<(upper == nil ? 1 : 3) {
+                    for second in 0..<(lower == nil ? 1 : 3) {
+                        for swapped in upper != nil && lower != nil && first == second ? [false, true] : [false] {
+                            var regions: [[G.Rule]] = [[], [], []]
+                            if let upper { regions[first].append(upper) }
+                            if let lower { regions[second].insert(lower, at: swapped ? 0 : regions[second].count) }
+                            starts.append([defaults[0]] + regions[0] + [top] + regions[1] + [net] + regions[2] + [defaults[1]])
+                        }
+                    }
+                }
+            }
+        }
+        return starts
+    }
+
+    /// Every start of one room pair: each rule missing, or with its contents current or stale and on or
+    /// off, placed above, between or below the anchors, in either order. No pass turns off a mute that is
+    /// on. After every write of the pass, and of a pass resumed from there, a mute that is on has its mention
+    /// rule on, current and above it, except where no single write can get there: the mention rule is off
+    /// and also stale or below the mute, and a replaced rule keeps its off flag.
+    func testEveryPairStartKeepsAnActiveMuteUnderItsMention() throws {
+        let target = try muted(0..<1)
+        let mention = target.rooms[0], mute = target.rooms[1]
+        let base = try applying(G.plan(target, current: defaults), to: defaults)
+        func unguarded(_ rules: [G.Rule]) -> Bool {
+            guard let muteAt = rules.firstIndex(where: { $0.id == mute.id }), rules[muteAt].enabled else { return false }
+            return !rules[..<muteAt].contains { $0 == mention }
+        }
+        func stuck(_ rules: [G.Rule]) -> Bool {
+            guard unguarded(rules), let muteAt = rules.firstIndex(where: { $0.id == mute.id }),
+                  let mentionAt = rules.firstIndex(where: { $0.id == mention.id }), !rules[mentionAt].enabled else { return false }
+            return rules[mentionAt].body != mention.body || mentionAt > muteAt
+        }
+        // The narrower harm: the mute this pass wants starts suppressing with no mention rule above it.
+        func suppressing(_ rules: [G.Rule]) -> Bool { rules.contains(mute) && unguarded(rules) }
+        let starts = try pairStarts(base)
+        XCTAssertEqual(starts.count, 217)
+
+        var unsafe = 0, unsafeStarts = 0, introduced = 0, unfinished = 0, turnedOff = 0, longest = 0
+        var stuckCases = Set<Int>(), unsafeCases = Set<Int>(), activatedCases = Set<Int>(), number = 0
+        func check(_ start: [G.Rule]) throws -> [[G.Rule]] {
+            var rules = start
+            var passed: [[G.Rule]] = []
+            let plan = G.plan(target, current: start)
+            longest = max(longest, plan.count)
+            for operation in plan {
+                if operation == .enable(mute.id, false), rules.contains(where: { $0.id == mute.id && $0.enabled }) { turnedOff += 1 }
+                rules = try applying([operation], to: rules)
+                passed.append(rules)
+                if unguarded(rules) {
+                    unsafe += 1
+                    unsafeCases.insert(number)
+                    if !unguarded(start) { introduced += 1 }
+                }
+                if suppressing(rules), !suppressing(start) { activatedCases.insert(number) }
+            }
+            let ids = rules.map(\.id)
+            if !rules.contains(mention) || !rules.contains(mute) || unguarded(rules)
+                || ids != [defaults[0].id, G.anchor, mention.id, mute.id, G.netAnchor, defaults[1].id]
+                || !G.plan(target, current: rules).isEmpty { unfinished += 1 }
+            return passed
+        }
+        for (index, start) in starts.enumerated() {
+            number = index
+            if unguarded(start) { unsafeStarts += 1 }
+            if stuck(start) { stuckCases.insert(index) }
+            for partial in try check(start) { _ = try check(partial) }
+        }
+        print("pair starts \(starts.count), already unguarded \(unsafeStarts), unguarded states \(unsafe), introduced \(introduced), mutes turned off \(turnedOff), longest pass \(longest), starts with an unguarded state \(unsafeCases.count), "
+              + "starts that begin suppressing unguarded \(activatedCases.count), unfinished \(unfinished)")
+        // One state for each stuck start, after its first write, and none when a pass resumes.
+        XCTAssertEqual(stuckCases.count, 36)
+        XCTAssertEqual(unsafeCases, stuckCases)
+        XCTAssertEqual(unsafe, stuckCases.count)
+        XCTAssertEqual(introduced, 0)
+        XCTAssertEqual(turnedOff, 0)
+        XCTAssertEqual(longest, 4)
+        XCTAssertTrue(activatedCases.isEmpty)
+        XCTAssertEqual(unfinished, 0)
+    }
+
+    /// The same starts for one pair inside a 100 room batch too big to guard: ten other mutes sit above
+    /// the anchor without their mention rules, and 89 pairs are missing. A pass may leave a loose mute loose
+    /// for one more write, but it starts no suppression and reaches the same end.
+    func testEveryPairStartInAnOversizedBatchStartsNoSuppression() throws {
+        let target = try muted(0..<100)
+        let mention = target.rooms[0], mute = target.rooms[1]
+        let done = try applying(G.plan(try muted(0..<1), current: defaults), to: defaults)
+        let others = (1...10).map { target.rooms[$0 * 2 + 1] }
+        let key = G.pairKey(.enable(mention.id, true))
+        func unguarded(_ rules: [G.Rule]) -> Bool {
+            guard let muteAt = rules.firstIndex(where: { $0.id == mute.id }), rules[muteAt].enabled else { return false }
+            return !rules[..<muteAt].contains { $0 == mention }
+        }
+        func suppressing(_ rules: [G.Rule]) -> Bool { rules.contains(mute) && unguarded(rules) }
+
+        var unsafe = 0, introduced = 0, unfinished = 0, turnedOff = 0, longest = 0
+        var unsafeCases = Set<Int>(), activatedCases = Set<Int>(), number = 0
+        // Only the first pair's writes are applied to judge it: other pairs never move its rules apart.
+        func check(_ start: [G.Rule]) throws -> [[G.Rule]] {
+            let plan = G.plan(target, current: start)
+            let own = plan.filter { G.pairKey($0) == key }
+            XCTAssertEqual(plan.count - own.count, 198, "start \(number) was not over the limit")
+            XCTAssertLessThanOrEqual(plan.count, 204)
+            longest = max(longest, own.count)
+            var rules = start
+            var passed: [[G.Rule]] = []
+            for operation in own {
+                if operation == .enable(mute.id, false), rules.contains(where: { $0.id == mute.id && $0.enabled }) { turnedOff += 1 }
+                rules = try applying([operation], to: rules)
+                passed.append(rules)
+                if unguarded(rules) {
+                    unsafe += 1
+                    unsafeCases.insert(number)
+                    if !unguarded(start) { introduced += 1 }
+                }
+                if suppressing(rules), !suppressing(start) { activatedCases.insert(number) }
+            }
+            let whole = try applying(plan, to: start)
+            let ids = whole.map(\.id)
+            let mentionAt = ids.firstIndex(of: mention.id)
+            if !whole.contains(mention) || !whole.contains(mute) || unguarded(whole)
+                || mentionAt.map({ ids[$0 + 1] != mute.id }) != false
+                || !G.plan(target, current: whole).isEmpty { unfinished += 1 }
+            return passed
+        }
+        let starts = try pairStarts(done)
+        XCTAssertEqual(starts.count, 217)
+        for (index, start) in starts.enumerated() {
+            number = index
+            var full = start
+            full.insert(contentsOf: others, at: 1)
+            let before = unsafe
+            for partial in try check(full) { _ = try check(partial) }
+            // The mute sits above its enabled mention, both above the anchor: moving the mute first guards it at once.
+            if index == 17 {
+                XCTAssertEqual(Array(start[1...2]), [mute, mention])
+                XCTAssertEqual(G.plan(target, current: full).filter { G.pairKey($0) == key },
+                               [.put(mute, .before(G.netAnchor)), .put(mention, .before(mute.id))])
+                XCTAssertEqual(unsafe, before)
+            }
+        }
+        print("batch pair starts \(starts.count), unguarded states \(unsafe), introduced \(introduced), mutes turned off \(turnedOff), longest pair \(longest), "
+              + "starts with an unguarded state \(unsafeCases.count), starts that begin suppressing unguarded \(activatedCases.count), unfinished \(unfinished)")
+        XCTAssertEqual(introduced, 0)
+        XCTAssertEqual(turnedOff, 0)
+        XCTAssertEqual(longest, 4)
+        XCTAssertTrue(activatedCases.isEmpty)
+        XCTAssertEqual(unfinished, 0)
+    }
+
+    /// A rule already in place is enabled ahead of the moves, which costs no write.
+    func testOversizedBatchStillEnablesAMentionThatIsAboveItsMute() throws {
+        let target = try muted(0..<100)
+        let done = try applying(G.plan(target, current: defaults), to: defaults)
+        let top = try XCTUnwrap(done.first { $0.id == G.anchor })
+        let net = try XCTUnwrap(done.first { $0.id == G.netAnchor })
+        let mention = target.rooms[10], mute = target.rooms[11]
+        var off = mention
+        off.enabled = false
+        let loose = (0..<5).map { target.rooms[$0 * 2 + 1] }
+        let start = [defaults[0]] + loose + [off, mute, top, net, defaults[1]]
+        let plan = G.plan(target, current: start)
+        XCTAssertEqual(plan.count, 201)
+        let own = plan.filter { G.pairKey($0) == G.pairKey(.enable(mention.id, true)) }
+        XCTAssertEqual(own, [.enable(mention.id, true), .put(mute, .before(G.netAnchor)), .put(mention, .before(mute.id))])
+        var rules = start
+        for operation in plan {
+            rules = try applying([operation], to: rules)
+            if let at = rules.firstIndex(where: { $0.id == mute.id }) {
+                XCTAssertTrue(rules[..<at].contains(mention) || !own.contains(operation), "\(operation)")
+            }
+        }
+        try assertTiers(rules, pairs: 0..<100)
+        XCTAssertTrue(G.plan(target, current: rules).isEmpty)
+    }
+
+    /// Stale mutes above the anchor cost two writes each, mention first, and none suppresses early.
+    func testOversizedBatchRewritesStaleMutesAboveTheAnchorUnderTheirMentions() async throws {
+        let target = try muted(0..<100)
+        let done = try applying(G.plan(target, current: defaults), to: defaults)
+        let top = try XCTUnwrap(done.first { $0.id == G.anchor })
+        let net = try XCTUnwrap(done.first { $0.id == G.netAnchor })
+        let stale = (0..<5).map { G.Rule(target.rooms[$0 * 2 + 1].id, [G.impossible], []) }
+        let start = [defaults[0]] + stale + [top, net, defaults[1]]
+        let plan = G.plan(target, current: start)
+        XCTAssertEqual(plan.count, 200)
+        let written = Locked(0)
+        try await GroupMuteSync().apply(plan) { _ in written.change { $0 += 1 } }
+        XCTAssertEqual(written.value, 200)
+        var rules = start
+        for operation in plan {
+            rules = try applying([operation], to: rules)
+            for index in 0..<5 {
+                let mention = target.rooms[index * 2], mute = target.rooms[index * 2 + 1]
+                if let at = rules.firstIndex(of: mute) {
+                    XCTAssertTrue(rules[..<at].contains(mention), "pair \(index) after \(operation)")
+                }
+            }
+        }
+        try assertTiers(rules, pairs: 0..<100)
+        XCTAssertTrue(G.plan(target, current: rules).isEmpty)
+    }
+
+    /// The guard writes give way in a batch they would push over the limit.
+    func testGuardWritesNeverPushABatchOverTheLimit() throws {
+        let target = try muted(0..<100)
+        let done = try applying(G.plan(target, current: defaults), to: defaults)
+        let top = try XCTUnwrap(done.first { $0.id == G.anchor })
+        let net = try XCTUnwrap(done.first { $0.id == G.netAnchor })
+        func mute(_ index: Int) -> G.Rule { target.rooms[index * 2 + 1] }
+        let offMentions = (0..<2).map { G.Rule(target.rooms[$0 * 2].id, [G.impossible], [], enabled: false) }
+        let below = [defaults[0]] + offMentions + [top, net] + (0..<2).map(mute) + [defaults[1]]
+        let above = [defaults[0]] + (0..<5).map(mute) + [top, net, defaults[1]]
+        for (start, writes) in [(below, 202), (above, 200)] {
+            let plan = G.plan(target, current: start)
+            XCTAssertEqual(plan.count, writes)
+            XCTAssertFalse(plan.contains { if case .enable(_, false) = $0 { return true } else { return false } })
+            let rules = try applying(plan, to: start)
+            try assertTiers(rules, pairs: 0..<100)
+            XCTAssertTrue(G.plan(target, current: rules).isEmpty)
+        }
+        // A batch with room to spare guards all five first, one write more for each.
+        let small = try muted(0..<5)
+        let start = [defaults[0]] + (0..<5).map(mute) + [top, net, defaults[1]]
+        var rules = start
+        XCTAssertEqual(G.plan(small, current: start).count, 15)
+        for (index, operation) in G.plan(small, current: start).enumerated() {
+            rules = try applying([operation], to: rules)
+            if index % 3 == 0 { XCTAssertEqual(operation, .put(small.rooms[index / 3 * 2], .before(mute(index / 3).id))) }
+        }
+    }
+
+    func testInterleavedPairsKeepAllowBlocksAndAnchors() async throws {
+        let rooms = (0..<24).map { index in
+            var chat = RoomSummary(id: roomID(index), name: "Work", isDirect: false, lastMessage: "",
+                                   lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
+            if index >= 20 { chat.network = "whatsapp" }
+            return chat
+        }
+        let settings = try ScopeSettings(json: #"{"network":{"whatsapp":{"mute":"muted"}},"label":{"work":{"mute":"muted"}},"space":{"home":{"mute":"unmuted"}}}"#)
+        let allowed = rooms.suffix(4).map(\.id)
+        func choice(_ count: Int) -> G.Desired {
+            let labels = [ChatLabel(id: "work", name: "Work", roomIds: rooms.prefix(count).map(\.id))]
+            return G.desired(rooms, settings: settings, labels: labels,
+                             spaces: Dictionary(uniqueKeysWithValues: allowed.map { ($0, ["home"]) }), user: user, current: .init())
+        }
+        let old = try applying(G.plan(choice(8), current: defaults), to: defaults)
+        let target = choice(20)
+        XCTAssertEqual(target.notifications.count, 4)
+        for start in [defaults, old] {
+            for seed in 0..<12 as Range<UInt64> {
+                let result = try await run(G.plan(target, current: start), on: start, seed: seed)
+                XCTAssertEqual(result.most, 8)
+                try assertTiers(result.rules, pairs: 0..<20, "seed \(seed)")
+                XCTAssertTrue(G.plan(target, current: result.rules).isEmpty)
+            }
+        }
+    }
+
+    func testDeletesSaveProgressOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let marker = directory.appendingPathComponent("group-mute-pending.json")
+        let rules = try applying(G.plan(try muted(0..<10), current: defaults), to: defaults)
+        let deletes = G.clearGroupMutes(rules)
+        let all = Set(deletes.compactMap { if case .delete(let id) = $0 { return id } else { return nil } })
+        for failing in [0, 7, deletes.count] {
+            let sync = GroupMuteSync(storeDirectory: directory)
+            // an atomic write replaces the file, so an unchanged file number means no write.
+            let files = Locked(Set<Int>())
+            let sent = Locked(0)
+            do {
+                try await sync.apply(deletes) { _ in
+                    let number = try FileManager.default.attributesOfItem(atPath: marker.path)[.systemFileNumber] as! Int
+                    files.change { _ = $0.insert(number) }
+                    XCTAssertEqual(GroupMuteSync(storeDirectory: directory).pendingDeleteIDs, all)
+                    if sent.change({ count in defer { count += 1 }; return count == failing }) { throw URLError(.timedOut) }
+                }
+                XCTAssertEqual(failing, deletes.count)
+            } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+            XCTAssertEqual(files.value.count, 1)
+            let left = Set(deletes.dropFirst(failing).compactMap { if case .delete(let id) = $0 { return id } else { return nil } })
+            XCTAssertEqual(sync.pendingDeleteIDs, left)
+            XCTAssertEqual(GroupMuteSync(storeDirectory: directory).pendingDeleteIDs, left)
         }
     }
 
@@ -719,18 +1105,6 @@ extension GroupMuteTests {
         }
     }
 
-    func testReenabledRulesBringMentionsBackFirst() throws {
-        let target = try muted(0..<3)
-        var rules = try applying(G.plan(target, current: defaults), to: defaults)
-        for index in rules.indices where pair(1).contains(rules[index].id) { rules[index].enabled = false }
-        XCTAssertEqual(G.plan(target, current: rules), pair(1).map { .enable($0, true) })
-        // also around the placement of other pairs.
-        let plan = G.plan(try muted(0..<5), current: rules)
-        XCTAssertEqual(plan.count, 6)
-        XCTAssertEqual(plan.first, .enable(pair(1)[0], true))
-        XCTAssertEqual(plan.last, .enable(pair(1)[1], true))
-    }
-
     func testAnchorsNetworksAndDeletesNeverOverlap() async throws {
         let old = try applying(G.plan(try muted(0..<20, network: true), current: defaults), to: defaults)
         let target = try muted(20..<40, network: true)
@@ -738,25 +1112,26 @@ extension GroupMuteTests {
         let running = Locked<[G.Operation]>([])
         let rules = Locked(old)
         let deletes = Locked<[G.Operation]>([])
+        let saved = Set(plan.compactMap { if case .delete(let id) = $0 { return id } else { return nil } })
         let sync = GroupMuteSync()
         try await sync.apply(plan) { operation in
             running.change { $0.append(operation) }
             for _ in 0..<5 { await Task.yield() }
             let others = running.value
-            if !G.canOverlap(operation) { XCTAssertEqual(others, [operation]) }
+            if G.pairKey(operation) == nil { XCTAssertEqual(others, [operation]) }
             XCTAssertTrue(others.count <= 8)
-            if case .delete(let id) = operation {
-                XCTAssertTrue(sync.pendingDeleteIDs.contains(id))
-                deletes.change { $0.append(operation) }
-            } else { XCTAssertTrue(sync.pendingDeleteIDs.isEmpty) }
+            XCTAssertEqual(sync.pendingDeleteIDs, saved)
+            if case .delete = operation { deletes.change { $0.append(operation) } }
             try rules.change { $0 = try self.applying([operation], to: $0) }
             running.change { list in list.removeAll { $0 == operation } }
         }
         XCTAssertEqual(deletes.value, G.clearGroupMutes(old.filter { rule in (0..<20).contains { self.pair($0).contains(rule.id) } }))
-        XCTAssertEqual(rules.value, try applying(plan, to: old))
+        XCTAssertTrue(sync.pendingDeleteIDs.isEmpty)
+        XCTAssertEqual(rules.value.count, try applying(plan, to: old).count)
+        try assertTiers(rules.value, pairs: 20..<40)
         XCTAssertTrue(G.plan(target, current: rules.value).isEmpty)
-        for operation in G.plan(target, current: defaults) + G.clearGroupMutes(rules.value) where G.canOverlap(operation) {
-            guard case .put(let rule, _) = operation else { return XCTFail("Only placements overlap") }
+        for operation in G.plan(target, current: defaults) + G.clearGroupMutes(rules.value) where G.pairKey(operation) != nil {
+            guard case .put(let rule, _) = operation else { return XCTFail("Only pair placements overlap here") }
             XCTAssertFalse(rule.id.contains("net.") || rule.id.hasSuffix("anchor"))
         }
     }
@@ -821,19 +1196,46 @@ extension GroupMuteTests {
         try await checkReplacedException(from: both, to: label, deletes: 5)
     }
 
+    func testCancellationDuringTheLastRoomWriteStopsTheNetworkWrites() async throws {
+        let plan = G.plan(try muted(0..<1, network: true), current: defaults)
+        let last = try XCTUnwrap(plan.lastIndex { G.pairKey($0) != nil })
+        XCTAssertLessThan(last, plan.count - 1)
+        let held = HeldWrites()
+        let sent = Locked<[G.Operation]>([])
+        let sync = GroupMuteSync()
+        let task = Task {
+            try await sync.reconcile {
+                try await sync.apply(plan) { operation in
+                    sent.change { $0.append(operation) }
+                    if operation == plan[last] { try await held.hold(operation) }
+                }
+            }
+        }
+        try await held.wait(for: 1)
+        task.cancel()
+        await held.take(0).finish.resume()
+        do {
+            try await task.value
+            XCTFail("Expected a cancelled pass")
+        } catch is CancellationError {}
+        XCTAssertEqual(sent.value, Array(plan[...last]))
+        sync.enable()
+        XCTAssertTrue(sync.retry())
+    }
+
     func testCancellationStopsNewWritesAndKeepsTheRetry() async throws {
         let plan = G.plan(try muted(0..<30), current: defaults)
         let held = HeldWrites()
         let sync = GroupMuteSync()
         let task = Task { try await sync.reconcile { try await sync.apply(plan) { try await held.hold($0) } } }
-        for _ in 0..<5 { // the anchors, then the first pair's mention rule
+        for _ in 0..<4 { // the anchors
             try await held.wait(for: 1)
             await held.take(0).finish.resume()
         }
-        try await held.wait(for: 3)
+        try await held.wait(for: 8)
         task.cancel()
         // the writes already sent are waited for, and succeed.
-        for left in [2, 1, 0] {
+        for left in (0..<8).reversed() {
             await held.take(0).finish.resume()
             try await held.wait(for: left)
         }
