@@ -6,7 +6,7 @@ public struct GroupMuteBatchLimit: LocalizedError {
     let writes: Int
 
     public var errorDescription: String? {
-        "This change needs \(writes) notification rule updates. The limit is \(Self.maximumWrites) per change. Choose a smaller group."
+        "This needs \(writes) notification rule updates, over the limit of \(Self.maximumWrites). Choose a smaller group."
     }
 }
 

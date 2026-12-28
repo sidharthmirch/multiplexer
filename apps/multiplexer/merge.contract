@@ -170,11 +170,11 @@ component EditMergeSheet
               if c.id == defaultRoom
                 image "symbol:checkmark" color="AccentColor" aria-hidden=true
           footer
-            text (refused ? "Couldn’t save the merge. Check the connection and try again." : "Chosen when you wrote last, or when the chat opens.")
+            text (refused ? "Couldn’t save the merge. Check the connection and try again." : "A new message goes here, unless the other person wrote last in another chat.")
               color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="edit-merge-note"
         section
           row
             text "Always Reply on Default Network" flex=1 min-width=0
             input type="checkbox" switch checked=always change=toggleAlways aria-label="Always Reply on Default Network" testId="edit-merge-always"
           footer
-            text "Send uses the default network from any tab. Send Later, replies, edits and voice stay on the tab you're in. Send via still sends once elsewhere."
+            text "Send uses the default network from any tab. Replies, edits, voice and Send Later stay on the open tab; Send via sends once elsewhere."
