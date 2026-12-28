@@ -50,10 +50,12 @@ struct ChatNotifications: Equatable {
         return ids.count
     }
 
-    /// at sign-out: what was delivered names the account's chats, and the badge counts them.
+    /// at sign-out: what was delivered or waits to be (reminders) names the account's chats, and the
+    /// badge counts them.
     @MainActor static func clearAll() {
         let center = UNUserNotificationCenter.current()
         ForegroundChat.show(nil, in: center)
+        center.removeAllPendingNotificationRequests()
         center.removeAllDeliveredNotifications()
         center.setBadgeCount(0)
     }
