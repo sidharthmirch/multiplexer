@@ -31,6 +31,7 @@ struct SessionKeychain {
     init(service: String, accessGroup: String) {}
     func read() throws -> StoredSession? { Self.stored }
     func write(_ value: StoredSession) throws {}
+    var sessionStorage: SessionStorage { SessionStorage(load: { Self.stored?.session }, save: { _ in }) }
 }
 struct SessionStorage {
     init(load: @escaping () -> SavedSession?, save: @escaping (SavedSession) -> Void) {}
