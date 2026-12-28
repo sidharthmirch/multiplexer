@@ -323,6 +323,7 @@ public final class MatrixAccount: @unchecked Sendable {
         items.deliveries = deliveries
         items.serviceMembers = Set((try? await target.roomInfo())?.serviceMembers ?? [])
         items.since = await chatMarks().cleared[roomId] ?? 0
+        items.onRefused = { [weak timeline] item, change in _ = try await timeline?.abortSend(itemId: item, target: change) }
         let handle = await timeline.addListener(listener: items)
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
         // a bridge's delivery reports come as room events of their own, while the chat is open.
@@ -847,6 +848,14 @@ final class LiveTimeline: @unchecked Sendable {
     }
 }
 
+/// One refused change's withdrawal; read and written with its timeline's lock held.
+private final class Withdrawal: @unchecked Sendable {
+    static let limit = 3
+    var running = false
+    var tries = 0
+    var lastTried: ContinuousClock.Instant?
+}
+
 /// A timeline's items, kept current by applying the sdk's diffs in order.
 final class TimelineItems: TimelineListener, @unchecked Sendable {
     /// This account's user id: its reactions are marked as its own.
@@ -857,7 +866,16 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var deliveries: Deliveries?
     /// The room's bridge service members, which never count as readers; set once, as the chat opens.
     var serviceMembers: Set<String> = []
+    /// Withdraws a deletion or reaction the server refused for good; set once, as the chat opens.
+    var onRefused: (@Sendable (EventOrTransactionId, SendTarget) async throws -> Void)?
+    /// The least time between two tries at one withdrawal.
+    var retryCooldown = Duration.seconds(5)
+    /// Starts a withdrawal; tests hold it back, to let a diff arrive first.
+    var startWithdrawal: @Sendable (@escaping @Sendable () async -> Void) -> Void = { work in Task { await work() } }
     private let lock = NSLock()
+    /// Each change still refused, with what was tried to withdraw it. It goes once the change is no
+    /// longer refused, so a later refusal starts afresh.
+    private var withdrawing: [String: Withdrawal] = [:]
     private var items: [TimelineItem] = []
     /// The time of the chat's newest message when it was deleted (`ChatMarks.cleared`): messages
     /// up to it do not show. 0 for none.
@@ -908,12 +926,76 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     func onUpdate(diff: [TimelineDiff]) {
-        let changed = lock.withLock {
+        let (changed, withdrawals) = lock.withLock {
             for d in diff { apply(d) }
             lastUpdate = ContinuousClock.now
-            return self.changed
+            return (self.changed, newWithdrawals())
         }
         changed?()
+        guard let onRefused else { return }
+        for (withdrawal, item, change) in withdrawals {
+            startWithdrawal { [self] in
+                // a diff since may have taken the refusal away: a new reaction must not be aborted.
+                let tried = isRefused(item, change)
+                // a failed one is asked for again when a later diff still shows it.
+                if tried { try? await onRefused(item, change) }
+                lock.withLock {
+                    withdrawal.running = false
+                    guard tried else { return }
+                    withdrawal.tries += 1
+                    withdrawal.lastTried = ContinuousClock.now
+                }
+            }
+        }
+    }
+
+    /// What the timeline, with the whole batch applied, leaves to withdraw. An edit is not: its text is
+    /// kept until the person discards it (`MatrixAccount.withdrawRefusedEdit`). Called with the lock held.
+    private func newWithdrawals() -> [(Withdrawal, EventOrTransactionId, SendTarget)] {
+        // a timeline that withdraws nothing (a page's) keeps no record.
+        guard onRefused != nil else { return [] }
+        var due: [(Withdrawal, EventOrTransactionId, SendTarget)] = []
+        var refused: [String: Withdrawal] = [:]
+        let now = ContinuousClock.now
+        for item in items {
+            guard let event = item.asEvent() else { continue }
+            for change in event.refusedChanges where change != .edit {
+                let key = "\(event.eventOrTransactionId) \(change)"
+                let withdrawal = withdrawing[key] ?? Withdrawal()
+                refused[key] = withdrawal
+                // capped: one that keeps failing must not be tried on every diff, its own included.
+                guard !withdrawal.running, withdrawal.tries < Withdrawal.limit,
+                      withdrawal.lastTried.map({ now - $0 >= retryCooldown }) ?? true else { continue }
+                withdrawal.running = true
+                due.append((withdrawal, event.eventOrTransactionId, change))
+            }
+        }
+        withdrawing = refused
+        return due
+    }
+
+    private func isRefused(_ id: EventOrTransactionId, _ change: SendTarget) -> Bool {
+        lock.withLock {
+            items.contains {
+                guard let event = $0.asEvent(), event.eventOrTransactionId == id else { return false }
+                return event.refusedChanges.contains(change)
+            }
+        }
+    }
+
+    /// The records held, for tests.
+    var withdrawalCount: Int { lock.withLock { withdrawing.count } }
+
+    /// The newest message whose edit the server refused for good, with the text it was given.
+    var refusedEdit: RefusedEdit? {
+        lock.withLock {
+            for item in items.reversed() {
+                guard let event = item.asEvent(), event.refusedChanges.contains(.edit),
+                      case .msgLike(let like) = event.content, case .message(let message) = like.kind else { continue }
+                return RefusedEdit(messageId: item.uniqueId().id, text: message.body)
+            }
+            return nil
+        }
     }
 
     private func apply(_ d: TimelineDiff) {
@@ -1086,6 +1168,19 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             }
             return nil
         }
+    }
+}
+
+extension EventTimelineItem {
+    /// The edit, deletion and reactions of this message that the server refused for good. Each stays in the
+    /// chat's send queue until withdrawn.
+    var refusedChanges: [SendTarget] {
+        func refused(_ state: EventSendState?) -> Bool {
+            if case .sendingFailed(_, isRecoverable: false)? = state { return true }
+            return false
+        }
+        return (refused(editSendState) ? [.edit] : []) + (refused(redactionSendState) ? [.redaction] : [])
+            + reactions.filter { $0.senders.contains { refused($0.sendState) } }.map { .reaction(key: $0.key) }
     }
 }
 

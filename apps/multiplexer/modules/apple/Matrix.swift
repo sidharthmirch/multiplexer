@@ -317,6 +317,7 @@ final class Matrix: ExactModule {
                     let messages = opening.messages
                     downloads.observe(messages, room: roomId, account: account, directory: media)
                     reply.send(["atStart": opening.atStart, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
+                                "refusedEdit": ["message": opening.refusedEdit?.messageId ?? "", "text": opening.refusedEdit?.text ?? ""],
                                 "messages": messages.map {
                         ["id": $0.id, "presentationId": $0.presentationId, "event": $0.eventId, "sender": $0.sender, "senderName": $0.senderName, "body": $0.body,
                          "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
@@ -430,7 +431,7 @@ final class Matrix: ExactModule {
                     try await account.toggleReaction(roomId: request["roomId"] as? String ?? "",
                                                      messageId: request["messageId"] as? String ?? "", key: request["key"] as? String ?? "")
                     reply.send(["ok": true])
-                case "edit", "deleteMessage", "forward", "resetEmojis":
+                case "edit", "withdrawEdit", "deleteMessage", "forward", "resetEmojis":
                     // a held message's actions (MatrixCore's MessageActions.swift); a drive makes them
                     // only as a test user, as it reacts.
                     try await messageAction(request)
@@ -741,6 +742,7 @@ final class Matrix: ExactModule {
         let roomId = request["roomId"] as? String ?? "", messageId = request["messageId"] as? String ?? ""
         switch request["op"] as? String {
         case "edit": try await account.edit(roomId: roomId, messageId: messageId, text: request["text"] as? String ?? "")
+        case "withdrawEdit": try await account.withdrawRefusedEdit(roomId: roomId, messageId: messageId)
         case "deleteMessage": try await account.delete(roomId: roomId, messageId: messageId)
         case "forward":
             for target in request["to"] as? [String] ?? [] { try await account.forward(roomId: roomId, messageId: messageId, to: target) }
