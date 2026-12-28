@@ -92,12 +92,15 @@ members Multiplexer
   action openFoundChat(id: string)
     rememberSearch()
     follow(path("room", id))
-  action openFoundMessage(room: string, event: string)
-    rememberSearch()
+  // the chat pages back to the message once it is open (jumpWhenOpen).
+  action jumpTo(room: string, event: string)
     jumpRoom = room
     jumpEvent = event
     jumpedTo = ""
     jumpMissed = ""
+  action openFoundMessage(room: string, event: string)
+    rememberSearch()
+    jumpTo(room, event)
     follow(path("room", room))
   action openFoundLink(url: string)
     rememberSearch()
