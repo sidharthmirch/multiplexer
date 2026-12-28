@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'bun:test';
 import { isDeepStrictEqual } from 'node:util';
+import { attr, content, contract, draw, paths, view } from './contract-harness.ts';
 import { sendViaChoices, type SendViaTab } from './send-via.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -9,9 +10,26 @@ mock.module('@exact/notifications', () => ({
 }));
 const { answer } = await import('./app.ts');
 
-const chatContract = await Bun.file(new URL('./chat.contract', import.meta.url)).text();
 const appContract = await Bun.file(new URL('./app.contract', import.meta.url)).text();
 const sendLaterMembers = await Bun.file(new URL('./send-later-members.contract', import.meta.url)).text();
+
+const wa = { id: '!wa', network: 'whatsapp', numberLabel: '' };
+const sig = { id: '!sig', network: 'signal', numberLabel: '' };
+const holdMenu = (laterInfo: { room: string; can: boolean }, composer: object, more: object = {}) => contract({
+  openRoom: '!wa', openMerge: { mergeRooms: [wa, sig] }, composerReady: true, editing: '', holdingSentDraft: false,
+  sendViaList: { room: '!wa', choices: sendViaChoices([wa, sig], '!wa') }, laterInfo, composer, ...more,
+});
+// what the hold-Send menu draws: its buttons' labels, with a rule where it has one.
+function menuItems(app: ReturnType<typeof contract>) {
+  const sent: unknown[][] = [];
+  const menu = view('app.contract', 'column id="send-later-menu"');
+  const nodes = draw(menu, app.eval);
+  const items = nodes.flatMap(({ node, locals }) => node.code === 'hr' ? ['—']
+    : node.code.startsWith('text ') ? [app.eval(content(node), locals) as string] : []);
+  for (const { node, locals } of nodes) if (node.code.startsWith('button press=sendVia('))
+    app.eval(attr(node, 'press')!, { ...locals, sendVia: (...args: unknown[]) => sent.push(args) });
+  return { items, sent };
+}
 
 function actionBody(source: string, name: string): string {
   const body = source.match(new RegExp(`^  action ${name}\\b[^\\n]*\\n((?:    .*\\n)+)`, 'm'))?.[1];
@@ -219,42 +237,39 @@ test('loadSendViaChoices source returns choices keyed to openRoom', async () => 
 });
 
 test('hold-Send menu opens in merged chats independently of canLater and hides Send via for replies/edits', () => {
-  const popover = appContract.match(/contextmenu=holdSend contextPopover=\(([^\n]+)\)/)?.[1];
-  expect(popover).toBeDefined();
-  const menuFor = new Function('s', `with (s) { return (${toJsExpr(popover!)}); }`);
-  expect(appContract).toMatch(/column id="send-later-menu"[\s\S]*?if canLater[\s\S]*?if canLater and canSendVia\s+hr\s+if canSendVia/);
-  expect(appContract).toContain('text `Send via ${c.label}`');
+  const opener = view('app.contract', 'view position="absolute" right=8 bottom=8 contextmenu=holdSend');
+  const menuFor = (app: ReturnType<typeof contract>) => app.eval(attr(opener, 'contextPopover')!);
+  const draft = (text: string, replyTo = '', attachments: unknown[] = []) => ({ text, replyTo, attachments });
+  const later = ['Tomorrow, 9:00 AM', 'Custom Time…'];
 
   for (const [canSchedule, text, attachments] of [
     [false, 'Hi', []],
     [true, '', [{ path: 'a.jpg' }]],
     [false, 'Caption', [{ path: 'a.jpg' }]],
   ] as const) {
-    const state = evalDerives({
-      laterInfo: { room: '!wa', can: canSchedule },
-      composer: { text, replyTo: '', attachments: [...attachments] },
-    });
-    expect(state).toMatchObject({ canLater: false, canSendVia: true });
-    expect(menuFor(state)).toBe('send-later-menu');
+    const app = holdMenu({ room: '!wa', can: canSchedule }, draft(text, '', [...attachments]));
+    expect([app.read('canLater'), app.read('canSendVia'), menuFor(app)]).toEqual([false, true, 'send-later-menu']);
+    expect(menuItems(app)).toEqual({ items: ['Send via Signal'], sent: [['!sig', 'Signal']] });
   }
 
-  // Merged chat with unencrypted text: both sections offered.
-  expect(evalDerives({ laterInfo: { room: '!wa', can: true }, composer: { text: 'Hi', replyTo: '', attachments: [] } }))
-    .toMatchObject({ canLater: true, canSendVia: true, canHoldSend: true });
+  // Merged chat with unencrypted text: both sections offered, with a rule between them.
+  const both = holdMenu({ room: '!wa', can: true }, draft('Hi'));
+  expect(menuItems(both).items.filter(i => i !== 'Monday, 9:00 AM')).toEqual([...later, '—', 'Send via Signal']);
 
   // Replying pins to openRoom: Send Later stays available, Send via is hidden.
-  expect(evalDerives({ laterInfo: { room: '!wa', can: true }, composer: { text: 'Hi', replyTo: '$evt-wa', attachments: [] } }))
-    .toMatchObject({ canLater: true, canSendVia: false, canHoldSend: true });
+  const replying = holdMenu({ room: '!wa', can: true }, draft('Hi', '$evt-wa'));
+  expect(menuItems(replying).items.filter(i => i !== 'Monday, 9:00 AM')).toEqual(later);
+  expect(menuFor(replying)).toBe('send-later-menu');
 
   // Editing pins to openRoom: neither Send Later nor Send via is offered.
-  expect(evalDerives({ laterInfo: { room: '!wa', can: true }, editing: 'msg-1', composer: { text: 'Hi', replyTo: '', attachments: [] } }))
-    .toMatchObject({ canLater: false, canSendVia: false, canHoldSend: false });
+  const editing = holdMenu({ room: '!wa', can: true }, draft('Hi'), { editing: 'msg-1' });
+  expect([menuItems(editing).items, menuFor(editing)]).toEqual([[], '']);
 
   // Non-merged chat keeps Send Later gating unchanged.
-  expect(evalDerives({ openMerge: null, laterInfo: { room: '!wa', can: false }, composer: { text: 'Hi', replyTo: '', attachments: [] } }))
-    .toMatchObject({ canLater: false, canSendVia: false, canHoldSend: false });
-  expect(evalDerives({ openMerge: null, laterInfo: { room: '!wa', can: true }, composer: { text: 'Hi', replyTo: '', attachments: [] } }))
-    .toMatchObject({ canLater: true, canSendVia: false, canHoldSend: true });
+  const plain = (can: boolean) => holdMenu({ room: '!wa', can }, draft('Hi'), { openMerge: undefined, sendViaList: { room: '!wa', choices: [] } });
+  expect([menuItems(plain(false)).items, menuFor(plain(false))]).toEqual([[], '']);
+  expect(menuItems(plain(true)).items.filter(i => i !== 'Monday, 9:00 AM')).toEqual(later);
+  expect(menuFor(plain(true))).toBe('send-later-menu');
 });
 
 type Draft = { room: string; text: string; replyTo: string; attachments: unknown[] };
@@ -412,13 +427,27 @@ test.each(['text', 'media'] as const)('successful Send Via clears its source and
   action(media ? 'afterSendViaMedia' : 'afterSendViaText')();
   expect(scope.composers).toEqual([otherDraft, { ...draft, text: '', attachments: [] }]);
   expect(scope).toMatchObject({ nav: 'room:!wa', openRoom: '!wa', mediaVisit: '', unsaved: '!wa', sendViaToast: 'Sent via Private' });
-  expect(appContract).toMatch(/task hideSendViaToast[^\n]*\n    after\(2000, clearSendViaToast\)/);
-  expect(appContract).toContain('ChatBar(sendViaToast=sendViaToast,');
-  expect(chatContract.match(/SendViaToast\(sendViaToast=sendViaToast\)/g)).toHaveLength(2);
-  expect(chatContract).toContain('top="100%" margin-top=8');
-  expect(chatContract).toMatch(/text sendViaToast[^\n]*role="status" testId="send-via-toast"/);
-  action('clearSendViaToast')();
-  expect(scope.sendViaToast).toBe('');
+});
+
+test('the Send Via confirmation shows in the chat bar and clears itself after 2 seconds', () => {
+  const app = contract({ sendViaToast: 'Sent via Private', sendViaToastSerial: 1 }, {}, ['sendViaToast']);
+  app.set({});
+  app.pass(1999);
+  expect(app.read('sendViaToast')).toBe('Sent via Private');
+  app.pass(1);
+  expect(app.read('sendViaToast')).toBe('');
+
+  const toast = view('chat.contract', 'component SendViaToast');
+  const shown = (sendViaToast: string) => draw(paths(toast, code => code === 'view')[0]!.at(-1)!, app.eval, { sendViaToast })
+    .filter(d => d.node.code.startsWith('text ')).map(d => [app.eval(content(d.node), { sendViaToast }), attr(d.node, 'role')]);
+  expect(shown('Sent via Private')).toEqual([['Sent via Private', '"status"']]);
+  expect(shown('')).toEqual([]);
+  // layout wiring the harness cannot run: the chat hands its toast to the bar, which hangs it below itself in both layouts.
+  const chat = view('app.contract', 'ChatBar(sendViaToast=sendViaToast,');
+  expect(attr(chat, 'sendViaToast')).toBe('sendViaToast');
+  const bar = view('chat.contract', 'component ChatBar');
+  expect(paths(bar, code => code === 'SendViaToast(sendViaToast=sendViaToast)')).toHaveLength(2);
+  expect(attr(paths(toast, code => code.startsWith('row '))[0]!.at(-1)!, 'top')).toBe('"100%"');
 });
 
 test.each(['text', 'attachments', 'reply', 'tab'] as const)('successful Send Via preserves the composer after a change to %s', (changed) => {
@@ -464,7 +493,17 @@ test.each(['afterSendViaText', 'afterSendViaMedia', 'failSendVia'])('a refusal t
   expect(scope.sendViaToast).toBe('');
   expect(scope.sendViaProblem).toContain('Couldn’t send via Private.');
   expect(modals).toEqual(['send-via-refused']);
-  expect(appContract).toMatch(/task sendViaRefused[^\n]*failed\(sentViaMedia\)[^\n]*failed\(sentVia\)[^\n]*\n    after\(1, failSendVia\)/);
+});
+
+test.each([['sentVia', []], ['sentViaMedia', [{ path: 'a.jpg' }]]] as const)('a rejected %s request reports the refusal by itself', (mutation, attachments) => {
+  const app = contract({
+    sendViaLabel: 'Private', sendViaRoom: '!wa', sendViaBusy: false, sendViaAttachments: [...attachments], sendViaProblem: '',
+    composers: [], savedDraft: { room: '!wa', text: 'Hi', replyTo: '', attachments: [] },
+  });
+  app.resource(mutation, { failed: true });
+  app.pass(1);
+  expect(app.read('sendViaProblem')).toContain('Couldn’t send via Private.');
+  expect(app.calls).toContainEqual(['showModal', 'send-via-refused']);
 });
 
 test('Send Via rejects stale targets, replies, edits and another in-flight Send Via; default Send uses the visible tab', () => {
@@ -519,7 +558,10 @@ test('send sources carry the destination draft flag into native calls and report
 
 test('Always Reply blocks fallback while loading and warns only for a missing loaded choice', () => {
   // only a merged chat that always replies elsewhere has a reply room; every case below sets it by hand.
-  expect(sendLaterMembers).toContain('m.mergeAlways and m.mergeDefault != "" and m.mergeDefault != openRoom ? m.mergeDefault : ""');
+  const replyRoom = (openMerge: object | undefined) => contract({ openRoom: '!wa', openMerge }).read('replyRoom');
+  expect(replyRoom({ mergeAlways: true, mergeDefault: '!sig' })).toBe('!sig');
+  for (const none of [{ mergeAlways: false, mergeDefault: '!sig' }, { mergeAlways: true, mergeDefault: '!wa' },
+    { mergeAlways: true, mergeDefault: '' }, undefined]) expect(replyRoom(none)).toBe('');
   const guard = appContract.match(/if ([^\n]+)\n +text "Default network unavailable[^\n]*\n +[^\n]*role="status" testId="always-reply-unavailable"/)![1]!;
   const visible = new Function('s', 'sendViaList', `with (s) { return (${toJsExpr(guard)}); }`);
   const { scope, action, draft, otherDraft, sentMessages, sentMediaCalls } = sendFixture();
@@ -598,10 +640,7 @@ test('a forward to a merged chat goes to the room its own Send uses, shown by th
     room('merge:ben', 'signal', { open: '!sig', mergeDefault: '!wa', mergeAlways: true, mergeRooms: tabs }),
     room('!plain', 'telegram'),
   ];
-  const sendsTo = appContract.match(/^fn sendsTo\(r: Room\): string = (.*)$/m)![1]!;
-  const expr = toJsExpr(deriveExpr(appContract, 'forwardChats')).replace(/ForwardChat\((.*)\)\)$/, (_, fields: string) =>
-    `({ ${fields.replace(/\b(id|name|avatar|initials|network|room)=/g, '$1: ')} }))`);
-  const forwardChats = new Function('roomList', 'first', `const sendsTo = r => ${toJsExpr(sendsTo)}; return ${expr}`)({ rooms }, (list: unknown[]) => list[0]) as { room: string; network: string }[];
+  const forwardChats = contract({ roomList: { rooms } }).read('forwardChats') as { room: string; network: string }[];
   expect(forwardChats.map(c => [c.room, c.network])).toEqual([['!sig', 'signal'], ['!wa', 'whatsapp'], ['!plain', 'telegram']]);
 
   const calls: unknown[][] = [];
@@ -701,22 +740,18 @@ test('signing out drops an attachment send\'s saved draft, so a late refusal bri
 });
 
 test('a second refused forward raises its own alert, though the first refusal is still held', () => {
-  const guard = toJsExpr(appContract.match(/^  task forwardFailed when (.*)$/m)![1]!
-    .replace('match forwarded { case some(r) => not r.ok, case none => false }', '(forwarded ? !forwarded.ok : false)'));
-  const holds = new Function('forwarded', 'pending', 'failed', `return (${guard});`);
-  let alerts = 0, held = false;
-  // a task's timer starts each time its guard turns true.
-  const see = (reply: { ok: boolean } | undefined, sending: boolean) => {
-    const now = Boolean(holds(reply, () => sending, () => false));
-    if (now && !held) alerts++;
-    held = now;
-  };
-  see(undefined, true);
-  see({ ok: false }, false);
+  const app = contract({ forwardChats: [], sendViaProblem: '' });
+  const alerts = () => app.calls.filter(c => c[0] === 'showModal').length;
+  app.resource('forwarded', { pending: true });
+  app.resource('forwarded', { value: { ok: false, failed: [] } });
+  app.pass(1);
+  expect(alerts()).toBe(1);
   // the next forward keeps the last reply until its own arrives.
-  see({ ok: false }, true);
-  see({ ok: false }, false);
-  expect(alerts).toBe(2);
+  app.resource('forwarded', { value: { ok: false, failed: [] }, pending: true });
+  app.pass(1);
+  app.resource('forwarded', { value: { ok: false, failed: [] } });
+  app.pass(1);
+  expect(alerts()).toBe(2);
 });
 
 test('a failed upload leaves a new caption, attachment or reply untouched, and keeps what did not go', () => {
