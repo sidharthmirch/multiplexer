@@ -3109,7 +3109,7 @@ component Multiplexer
               AddPanel(photos=choosePhotos, camera=openCamera, cameraOffered=cameraOffered, files=chooseFiles, gifs=openGifs,
                 reduced=viewport.prefersReducedMotion)
             if jumpMissed != "" and jumpMissed == openRoom
-              JumpNote(largeText=viewport.accessibilityTextSize)
+              JumpNote(failed=(match jumped { case some(j) => j.failed, case none => false }), largeText=viewport.accessibilityTextSize)
             ChatBar(sendViaToast=sendViaToast, desktop=composerSurface.desktop, numberLabel=openNumberLabel, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=requestBack, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
