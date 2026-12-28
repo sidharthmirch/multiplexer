@@ -31,7 +31,7 @@ function phone() {
   };
   const replies = new Map<string, string>();
   const native = { available: true, later: async ({ op, roomId, text, replyTo }: { replyTo: string; op: string; roomId: string; text: string }) => {
-    if (op === 'draft') return { room: roomId, text: drafts.get(roomId) ?? '', replyTo: replies.get(roomId) ?? '', replyName: '', replyBody: '' };
+    if (op === 'draft') return { room: roomId, text: drafts.get(roomId) ?? '', replyTo: replies.get(roomId) ?? '', replyName: replies.get(roomId) ? 'Ana' : '', replyBody: replies.get(roomId) ? `Photo ${replies.get(roomId)}` : '' };
     if (op === 'saveDraft') { drafts.set(roomId, text); replies.set(roomId, replyTo); }
     return { ok: true };
   } };
@@ -450,3 +450,56 @@ for (const phase of [1, 2, 3, 4, 0]) for (const next of ['again', 'new']) {
     expect([app.composer().text, reopened.composer().text]).toEqual([next, next]);
   });
 }
+
+// Send, and the app ends before the queue answers.
+async function ended(on: Phone, replyTo: string, files: Photo[]) {
+  const app = await launch(on, { picked: true });
+  app.act('attachPhotos', files);
+  app.set({ composers: [{ ...app.composer(), replyTo, replyName: 'Ana', replyBody: `Photo ${replyTo}` }] });
+  app.act('post');
+  app.pass(10);
+  await app.save();
+  return app;
+}
+
+test('a captionless photo reply keeps its target over a restart, on its way or given back', async () => {
+  for (const refused of [false, true]) {
+    const on = phone();
+    const app = await ended(on, '$a', [a]);
+    if (refused) {
+      app.answer('sentMedia', { ok: false, queued: 0 });
+      app.pass(10);
+      await app.save();
+    }
+    for (let restarts = 0; restarts < 2; restarts++) {
+      const next = await launch(on);
+      expect(next.composer()).toMatchObject({ text: '', replyTo: '$a', replyName: 'Ana', replyBody: 'Photo $a' });
+      expect(names(next.composer())).toEqual(['1-1.jpg']);
+      await next.save();
+    }
+  }
+});
+
+test('one captionless photo reply does not take the other one\'s target', async () => {
+  const on = phone();
+  await ended(on, '$a', [a]);
+  // a second one's draft is in the store: the Mac keeps an empty reply.
+  await on.ask('saveDraft', '!a', '', '$b');
+  const next = await launch(on);
+  expect(next.composer()).toMatchObject({ replyTo: '$b', attachments: [] });
+  expect(next.read('unsentHere')).toMatchObject([{ text: '', replyTo: '$a', attachments: [{ file: { name: '1-1.jpg' } }] }]);
+});
+
+test('a reply cancelled on photos given back stays cancelled after a restart', async () => {
+  const on = phone();
+  const app = await ended(on, '$a', [a]);
+  app.answer('sentMedia', { ok: false, queued: 0 });
+  app.pass(10);
+  await app.save();
+  app.act('cancelReply');
+  // the draft's timer, which the harness does not run.
+  app.act('keepDraftNow');
+  app.pass(1000);
+  await app.save();
+  expect((await launch(on)).composer()).toMatchObject({ replyTo: '', attachments: [{ file: { name: '1-1.jpg' } }] });
+});

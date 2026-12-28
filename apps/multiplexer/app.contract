@@ -422,8 +422,10 @@ fn previewCard(card: LinkPreview, url: string, items: LinkPreview[]): LinkPrevie
 // still held a moment ago does not show again.
 fn withComposer(cs: Composer[], c: Composer): Composer[] = cs.filter(x => x.room != c.room).concat([c])
 
-// which files each composer holds.
-fn heldFiles(cs: Composer[]): string = cs.map(c => `${c.room}/${c.attachments.map(a => a.file.path).join("/")}`).join("/")
+// a returned draft as its composer has it now: the files, and the message it answers.
+fn heldBy(r: Composer, c: Composer): Composer = Composer(r, replyTo=c.replyTo, replyName=c.replyName, replyBody=c.replyBody, attachments=c.attachments)
+// which files each composer holds, and what they answer.
+fn heldFiles(cs: Composer[]): string = cs.map(c => `${c.room}/${c.replyTo}/${c.attachments.map(a => a.file.path).join("/")}`).join("/")
 
 component Multiplexer
   state server = ""
@@ -673,7 +675,7 @@ component Multiplexer
   resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
   mutation savedUnsent as shape SavedUnsent then keepDraftNow
   mutation editFound as shape Thread then editLooked
-  derive returnedNow = returned.map(r => Composer(r, attachments=composerOf(composers, r.room, r).attachments)).filter(r => r.attachments.length > 0)
+  derive returnedNow = returned.map(r => heldBy(r, composerOf(composers, r.room, r))).filter(r => r.attachments.length > 0)
   derive unsentHere = unsent.filter(d => d.room == openRoom)
   derive unsentReturns = composerReady and editing == "" and recording == "idle" and not flying and not pending(sent) and sendingMedia.room != openRoom and composer.text == "" and composer.attachments.length == 0 and (match first(unsentHere) { case some(d) => composer.replyTo == "" or composer.replyTo == d.replyTo, case none => false })
   derive replying = not composerSurface.desktop and threadShown and editing == "" and composer.replyTo != "" and replyVisit == `${top(nav).id}/${openRoom}`
