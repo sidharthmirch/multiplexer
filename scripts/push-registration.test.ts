@@ -25,7 +25,17 @@ import Foundation
 struct Session { var userId = "@test1"; var deviceId = "device"; var accessToken = "old" }
 struct StoredSession { var session = Session(); var store = "store"; var pushkey: String? = "old-key"; var pusherAppId: String? = "app" }
 ${pusher}
-final class Keychain { var value: StoredSession? = StoredSession(); func read() throws -> StoredSession? { value }; func write(_ value: StoredSession) throws { self.value = value } }
+// \`write\` adds a missing item, so a sign-out in the other process between a read and it is undone.
+final class Keychain {
+    var value: StoredSession? = StoredSession(); var writes = 0
+    func read() throws -> StoredSession? { value }
+    func write(_ value: StoredSession) throws { writes += 1; self.value = value }
+    func update(_ change: (inout StoredSession) -> Bool) throws -> Bool {
+        guard var stored = value, change(&stored) else { return false }
+        value = stored
+        return true
+    }
+}
 enum Problem: Error { case offline }
 @MainActor enum PushToken {
     static var appId = "app"; static var isDevelopment = false
@@ -92,6 +102,7 @@ func moduleLog(_ line: String) {}
         disabling.account.failsDelete = false
         try await disabling.unregisterPush()
         precondition(disabling.keychain.value?.pushkey == nil)
+        precondition(refreshed.keychain.writes == 0 && disabling.keychain.writes == 0, "a push change could add back a signed-out session")
         print("native push failure and session regressions passed")
     }
 }
