@@ -64,6 +64,12 @@ enum FormattedText {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// text typed here that Markdown would drop from the message: a word in angle brackets (`<name>`)
+    /// passes as an html tag, and a line like `[Ann]: yes`, in a list too, defines a link.
+    static func losesWords(markdown text: String) -> Bool {
+        text.range(of: #"<[A-Za-z/!?]|(?m)^[ >]*(?:(?:[-*+]|[0-9]+[.)]) +)?\[[^\]\n]+\]:"#, options: .regularExpression) != nil
+    }
+
     private static func strip(_ s: String) -> String { replace(s, #"<[^>]+>"#) { _ in "" } }
 
     private static func decode(_ s: String) -> String {
