@@ -90,6 +90,8 @@ shape SearchFound
 // a found message's chat, paged back to it: the message's id there ("" when it is further back).
 shape Jump
   id: string
+  // the chat could not be read (offline), so the message may still be there.
+  failed: bool
 
 // the kinds above the results, as Beeper names them: Audio in one chat only.
 fn kindName(k: string): string = k == "images" ? "Images" : (k == "videos" ? "Videos" : (k == "links" ? "Links" : (k == "files" ? "Files" : (k == "bookmarks" ? "Bookmarks" : "Audio"))))
@@ -535,3 +537,14 @@ component JumpNote
       testId="jump-note"
       text "Couldn’t find that message here. Showing the newest messages." font="-exact-footnote" color="-exact-label"
         text-align="center" padding="8px 14px" border-radius=18 backgroundMaterial="glass" role="status"
+
+// the same place, when the chat could not be read: the message may still be there.
+component JumpFailedNote
+  props
+    largeText: bool
+  view
+    row position="absolute" top=(largeText ? 124 : 108) left=16 right=16 justify-content="center" pointer-events="none" z-index=20
+      testId="jump-note"
+      column padding="8px 14px" border-radius=18 backgroundMaterial="glass" role="status"
+        text "Couldn’t load that message. Check your connection and try again." font="-exact-footnote" color="-exact-label"
+          text-align="center"

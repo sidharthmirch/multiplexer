@@ -18,7 +18,7 @@ use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
 use Run, dayNumber, DayHeader, NewLine, StatusLine, ReceiptMark, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, OlderLine from "./details.contract"
 use VoiceBar, VoiceBubble, VoiceStill, VoiceButton, VoiceCancel, VoiceStop, RecordingBar, DraftBar from "./voice.contract"
 use NewConversation from "./new-conversation.contract"
-use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
+use SearchBar, SearchResults, ChatSearchResults, JumpNote, JumpFailedNote, Jump from "./search.contract"
 use SettingsScreen, Profile from "./settings.contract"
 use InfoPage, MemberPage, EditGroupSheet, CustomNameSheet, AddMemberSheet from "./info.contract"
 use ScheduledBar, ScheduledScreen, LaterSheet, laterProblem, weekdayOf from "./send-later.contract"
@@ -1056,10 +1056,7 @@ component Multiplexer
       openQuoted(event)
   action openQuoted(event: string)
     if event != ""
-      jumpRoom = openRoom
-      jumpEvent = event
-      jumpedTo = ""
-      jumpMissed = ""
+      jumpTo(openRoom, event)
   // Send Later's text now waits on the server: the composer empties, its reply too. A root action,
   // as a members file cannot name Composer (send-later-members.contract calls it).
   action clearComposer
@@ -2359,7 +2356,10 @@ component Multiplexer
               AddPanel(photos=choosePhotos, camera=openCamera, cameraOffered=cameraOffered, files=chooseFiles, gifs=openGifs,
                 reduced=viewport.prefersReducedMotion)
             if jumpMissed != "" and jumpMissed == openRoom
-              JumpNote(largeText=viewport.accessibilityTextSize)
+              if (match jumped { case some(j) => j.failed, case none => false })
+                JumpFailedNote(largeText=viewport.accessibilityTextSize)
+              else
+                JumpNote(largeText=viewport.accessibilityTextSize)
             ChatBar(desktop=composerSurface.desktop, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=back, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
