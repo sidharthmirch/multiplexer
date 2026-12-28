@@ -60,16 +60,11 @@ component BookmarkRow
   view
     row delete=remove(item.room, item.event) contextmenu=aim(item.event) contextPopover="bookmark-menu" testId=`${identifier}-row`
       button appearance="none" press=open(item.room, item.event) aria-label=bookmarkLabel(item, inChat) testId=identifier
-        display="flex" flex-direction="row" align-items="flex-start" gap=12 flex=1 min-width=0 text-align="start" padding="8px 0"
-        if not inChat
-          view position="relative" flex-shrink=0
-            Face(picture=item.avatar, initials=item.initials, size=40)
-            if item.network != "matrix"
-              NetworkBadge(network=item.network, identifier=`${identifier}-network`)
-        column flex=1 min-width=0 gap=2
+        display="flex" flex-direction="row-reverse" align-items="flex-start" flex=1 min-width=0 text-align="start"
+        column flex=1 min-width=0 gap=2 padding="8px 0"
           // at large text sizes the time wraps under the name instead of narrowing it.
           row flex-wrap="wrap" column-gap=6 align-items="baseline"
-            text (inChat ? bookmarkSender(item) : item.chatName) font="-exact-subheadline" font-weight=600 color="-exact-label"
+            text (inChat ? bookmarkSender(item) : item.chatName) font="-exact-headline" font-weight=600 color="-exact-label"
               flex="1 1 6rem" min-width=0 line-clamp=1
             text formatDay(item.time, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
           text font="-exact-subheadline" color="-exact-secondary-label" line-clamp=3 testId=`${identifier}-text`
@@ -79,6 +74,11 @@ component BookmarkRow
               image symbol width="1em" height="1em" vertical-align="-0.125em" color="-exact-secondary-label" aria-hidden=true
               text " "
             text bookmarkLine(item)
+        if not inChat
+          view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
+            Face(picture=item.avatar, initials=item.initials, size=46)
+            if item.network != "matrix"
+              NetworkBadge(network=item.network, identifier=`${identifier}-network`)
 
 // a saved message's long-press menu (BookmarkRow's), beside the list that holds the rows: a
 // popover inside a section would be its cells. Copy for a text or a caption.

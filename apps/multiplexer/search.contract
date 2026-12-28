@@ -208,13 +208,12 @@ component ChatResult
     offset: number
     largeText: bool
   view
+    // the inbox row's scale, here and in the rows below. Beside a face the text is written first and
+    // the picture shown before it, so a list's line starts at the text. No padding on a button that
+    // is the list's cell: it would take the place of the cell's side margins.
     button appearance="none" press=open(chat.open) aria-label=chatLabel(chat) testId=`found-chat-${chat.id}`
-      display="flex" flex-direction="row" align-items="center" width="100%" text-align="start"
-      view position="relative" flex-shrink=0 margin-right=12
-        Face(picture=chat.avatar, initials=chat.initials, size=48)
-        if chat.network != "matrix"
-          NetworkBadge(network=chat.network, identifier=`found-network-${chat.id}`)
-      column flex=1 min-width=0 gap=2
+      display="flex" flex-direction="row-reverse" align-items="center" width="100%" text-align="start"
+      column flex=1 min-width=0 gap=2 padding="8px 0"
         row flex-wrap="wrap" column-gap=6 align-items="baseline"
           row flex="1 1 10rem" min-width=0 gap=4 align-items="baseline"
             text chat.name font="-exact-headline" font-weight=(chat.loud ? 700 : 600) color="-exact-label" line-clamp=(largeText ? 2 : 1)
@@ -226,7 +225,7 @@ component ChatResult
           if chat.lastTime > 0
             text formatDay(chat.lastTime, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
         row gap=8 align-items="flex-start"
-          text chat.preview font="-exact-subheadline" color="-exact-secondary-label" line-clamp=2 min-height="2.6em" flex=1 min-width=0
+          text chat.preview font="-exact-subheadline" color="-exact-secondary-label" line-clamp=2 min-height="2.667em" flex=1 min-width=0
             overflow-wrap="break-word"
           if chat.mentions > 0
             view flex-shrink=0
@@ -237,6 +236,10 @@ component ChatResult
           else if chat.markedUnread
             view width=12 height=12 border-radius=6 margin="4px 4px 0" aria-label="Unread"
               background-color=(chat.muted ? "-exact-tertiary-label" : "AccentColor")
+      view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
+        Face(picture=chat.avatar, initials=chat.initials, size=46)
+        if chat.network != "matrix"
+          NetworkBadge(network=chat.network, identifier=`found-network-${chat.id}`)
 
 // a found message: its chat's picture, the chat's name and the message's time, then who sent it
 // and its text with the words in bold. A link's row shows its link in the accent first, and a
@@ -254,27 +257,27 @@ component MessageResult
   view
     row align-items="center" gap=0 width="100%"
       button appearance="none" press=open(message.room, message.event) aria-label=messageLabel(message, inChat)
-        testId=`found-${message.event}` display="flex" flex-direction="row" align-items="flex-start" flex=1 min-width=0 text-align="start"
-        view position="relative" flex-shrink=0 margin-right=12
-          if inChat
-            Face(picture=message.senderAvatar, initials=message.senderInitials, size=40)
-          else
-            Face(picture=message.avatar, initials=message.initials, size=40)
-            if message.network != "matrix"
-              NetworkBadge(network=message.network, identifier=`found-network-${message.event}`)
-        column flex=1 min-width=0 gap=2
+        testId=`found-${message.event}` display="flex" flex-direction="row-reverse" align-items="center" flex=1 min-width=0 text-align="start"
+        column flex=1 min-width=0 gap=2 padding="8px 0"
           row flex-wrap="wrap" column-gap=6 align-items="baseline"
             // a basis that leaves the time room beside a link's button: it wraps under at large sizes only.
-            text (inChat ? message.sender : message.chatName) font="-exact-subheadline" font-weight=600 color="-exact-label" flex="1 1 6rem"
+            text (inChat ? message.sender : message.chatName) font="-exact-headline" font-weight=600 color="-exact-label" flex="1 1 6rem"
               min-width=0 line-clamp=1
             text formatDay(message.time, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
           if showLink and message.link != ""
             text message.link font="-exact-subheadline" color="AccentColor" line-clamp=1 testId=`found-link-${message.event}`
-          text font="-exact-subheadline" color="-exact-secondary-label" line-clamp=(showLink ? 1 : 2) testId=`found-text-${message.event}`
+          text font="-exact-subheadline" color="-exact-secondary-label" line-clamp=(showLink ? 1 : 2) min-height=(showLink ? "0px" : "2.667em") testId=`found-text-${message.event}`
             if message.sender != "" and not inChat
               text `${message.sender}: ` color="-exact-secondary-label"
             for r in message.snippet key=r.id
               text r.text font-weight=(r.hit ? 600 : 400) color=(r.hit ? "-exact-label" : "-exact-secondary-label")
+        view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
+          if inChat
+            Face(picture=message.senderAvatar, initials=message.senderInitials, size=46)
+          else
+            Face(picture=message.avatar, initials=message.initials, size=46)
+            if message.network != "matrix"
+              NetworkBadge(network=message.network, identifier=`found-network-${message.event}`)
       if showLink and message.link != ""
         button press=openLink(message.link) aria-label="Open Link" testId=`open-link-${message.event}` margin-left=8
           image "symbol:icon.safari"
@@ -314,12 +317,12 @@ component FileResult
   view
     button appearance="none" press=open(message.room, message.event) aria-label=`${message.fileName}, ${from}`
       testId=`found-${message.event}`
-      display="flex" flex-direction="row" align-items="center" gap=12 width="100%" text-align="start"
-      view width=40 height=40 border-radius=10 flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
+      display="flex" flex-direction="row" align-items="center" gap=10 width="100%" text-align="start"
+      view width=46 height=46 border-radius=12 margin="8px 0" flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
         justify-content="center"
         // the box keeps its size at every text size: its symbol grows to fill it, no further.
         image "symbol:document" font-size="min(-exact-title3, 22px)" color="AccentColor" aria-hidden=true
-      column flex=1 min-width=0 gap=2
+      column flex=1 min-width=0 gap=2 padding="8px 0"
         // at large text sizes the time wraps under the name instead of narrowing it.
         row flex-wrap="wrap" column-gap=6 align-items="baseline"
           text message.fileName font="-exact-subheadline" font-weight=600 color="-exact-label" line-clamp=1 flex="1 1 8rem" min-width=0
@@ -338,11 +341,11 @@ component AudioResult
   view
     button appearance="none" press=open(message.room, message.event) aria-label=`${audioTitle(message)}, ${audioLine(message)}`
       testId=`found-${message.event}`
-      display="flex" flex-direction="row" align-items="center" gap=12 width="100%" text-align="start"
-      view width=40 height=40 border-radius=20 flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
+      display="flex" flex-direction="row" align-items="center" gap=10 width="100%" text-align="start"
+      view width=46 height=46 border-radius=23 margin="8px 0" flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
         justify-content="center"
         image "symbol:icon.waveform" font-size="min(-exact-title3, 22px)" color="AccentColor" aria-hidden=true
-      column flex=1 min-width=0 gap=2
+      column flex=1 min-width=0 gap=2 padding="8px 0"
         row flex-wrap="wrap" column-gap=6 align-items="baseline"
           text audioTitle(message) font="-exact-subheadline" font-weight=600 color="-exact-label" line-clamp=1 flex="1 1 8rem" min-width=0
           text formatDay(message.time, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"

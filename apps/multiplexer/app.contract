@@ -3328,7 +3328,7 @@ component RoomFace
     // the text is written first and the picture shown before it: a list's line starts at a row's
     // first text in written order, so every row's line starts at the name, not at the initials.
     row flex-direction="row-reverse" align-items="center" flex=1 min-width=0
-      column flex=1 min-width=0 gap=2 padding=(desktop ? "7px 0" : "10px 0")
+      column flex=1 min-width=0 gap=2 padding=(desktop ? "7px 0" : "8px 0")
         // at large text sizes the time wraps under the name instead of covering it.
         row flex-wrap=(desktop and not largeText ? "nowrap" : "wrap") column-gap=6 align-items="baseline"
           // a muted chat: a crossed bell after its name's last word, as beeper shows it.
@@ -3353,7 +3353,7 @@ component RoomFace
           row flex=1 min-width=0 gap="0.3em" align-items="baseline" font="-exact-subheadline"
             if r.lastIsOwn and r.lastStatus != "" and r.lastMessage != ""
               ReceiptMark(network=r.network, level=(r.lastStatus == "seen" ? 3 : (r.lastStatus == "delivered" ? 2 : 1)), size=0.95,
-                label=(r.lastStatus == "seen" ? "Seen" : (r.lastStatus == "delivered" ? "Delivered" : "Sent")), identifier=`receipt-${r.id}`)
+                label=(r.lastStatus == "seen" ? (r.isDirect ? "Read" : "Seen") : (r.lastStatus == "delivered" ? "Delivered" : "Sent")), identifier=`receipt-${r.id}`)
             // a group's other sender's picture, then the media kind's icon, before the line.
             if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastMessage != ""
               view aria-hidden=true flex-shrink=0 testId=`preview-sender-${r.id}`
@@ -3363,7 +3363,7 @@ component RoomFace
                 color="-exact-secondary-label" testId=`preview-kind-${r.id}`
             text (r.lastMessage != "" ? preview(r) : "") font=(desktop ? "-exact-footnote" : "-exact-subheadline")
               color="-exact-secondary-label" line-clamp=(desktop and not largeText ? 1 : 2)
-              min-height=(desktop and not largeText ? "1.3em" : "2.6em") flex=1 min-width=0 overflow-wrap="break-word" testId=`room-preview-${r.id}`
+              min-height=(desktop and not largeText ? "1.3em" : (desktop ? "2.6em" : "2.667em")) flex=1 min-width=0 overflow-wrap="break-word" testId=`room-preview-${r.id}`
           if r.mentions > 0
             view flex-shrink=0 testId=`count-${r.id}`
               AccentBadge(appearance=appearance, label=`@ ${countText(max(r.unread, r.mentions))}`, muted=false)
@@ -3383,8 +3383,8 @@ component RoomFace
       // initials grow with the text size, to a cap. a bridged chat's
       // network logo sits on its corner, outside the clipped circle.
       if picture
-        view position="relative" flex-shrink=0 margin=(desktop ? "7px 10px 7px 0" : "8px 12px 8px 0")
-          view width=(desktop ? 34 : 48) height=(desktop ? 34 : 48) border-radius=(desktop ? 17 : 24) overflow="hidden"
+        view position="relative" flex-shrink=0 margin=(desktop ? "7px 10px 7px 0" : "8px 10px 8px 0")
+          view width=(desktop ? 34 : 46) height=(desktop ? 34 : 46) border-radius=(desktop ? 17 : 23) overflow="hidden"
             background-color="-exact-tertiary-fill" display="flex" align-items="center" justify-content="center"
             testId=`avatar-${r.id}`
             if r.avatar != ""
