@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 
 type Action = { params: string[]; body: string[] };
-type Task = { name: string; when: string; key: string; ms: number; action: string };
+type Task = { name: string; when: string; key: string; ms: number; action: string; waits: boolean; max?: number };
 const states: Record<string, string> = {}, derives: Record<string, string> = {}, thens: Record<string, string> = {};
 const actions: Record<string, Action> = {}, tasks: Task[] = [], fns: Record<string, { params: string[]; expr: string }> = {};
 
@@ -115,8 +115,8 @@ for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => 
     else if ((m = /^  mutation (\w+) .*?(?: then (\w+))?$/.exec(lines[i]!))) thens[m[1]!] = m[2] ?? '';
     else if ((m = /^  action (\w+)(?:\((.*)\))?$/.exec(lines[i]!)))
       actions[m[1]!] = { params: (m[2] ?? '').split(',').map(p => p.split(':')[0]!.trim()).filter(Boolean), body };
-    else if ((m = /^task (\w+) when (.+?)(?: key=(.+?))? after\((\d+), (\w+)/.exec(joined)) && lines[i]!.startsWith('  task'))
-      tasks.push({ name: m[1]!, when: js(m[2]!), key: js(m[3] ?? '""'), ms: Number(m[4]), action: m[5]! });
+    else if ((m = /^task (\w+) when (.+?)(?: key=(.+?))? after\((\d+), (\w+)(, wait=scrollend)?(?:, max=(\d+))?/.exec(joined)) && lines[i]!.startsWith('  task'))
+      tasks.push({ name: m[1]!, when: js(m[2]!), key: js(m[3] ?? '""'), ms: Number(m[4]), action: m[5]!, waits: !!m[6], max: m[7] ? Number(m[7]) : undefined });
   }
 }
 
@@ -180,8 +180,8 @@ type Entry = { id: number; name: string; params: string[] };
 type Slot = { value?: unknown; failed?: boolean; pending?: boolean };
 
 // `world` holds what the test decides: resources' slots by name, states and derives by value. `also`
-// names states whose tasks run too.
-export function contract(world: Record<string, unknown> = {}, resources: Record<string, Slot> = {}, also: string[] = []) {
+// names states whose tasks run too. `stuckScroll`: no `scrollend` comes, so a task waiting for it runs at its max.
+export function contract(world: Record<string, unknown> = {}, resources: Record<string, Slot> = {}, also: string[] = [], { stuckScroll = false } = {}) {
   let entry = 1, now = 0;
   const values: Record<string, unknown> = {}, slots: Record<string, Slot> = { ...resources };
   const calls: [string, ...unknown[]][] = [], sends: { mutation: string; source: string; args: unknown[] }[] = [], refreshed: string[] = [];
@@ -241,7 +241,7 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
     for (const t of gates()) {
       if (!evaluate(t.when)) { armed.delete(t.name); continue; }
       const key = evaluate(t.key);
-      if (armed.get(t.name)?.key !== key || !armed.has(t.name)) armed.set(t.name, { key, at: now + t.ms });
+      if (armed.get(t.name)?.key !== key || !armed.has(t.name)) armed.set(t.name, { key, at: now + t.ms + (stuckScroll && t.waits ? t.max ?? Infinity : 0) });
     }
   }
   function act(name: string, ...given: unknown[]) {
