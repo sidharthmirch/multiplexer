@@ -7,6 +7,28 @@ import XCTest
 final class MessageExpiryTests: XCTestCase {
     private let roomName = "Multiplexer expiry test"
 
+    func testOnlyTheRoomsBridgeOffersTimersUnderAStateKeyOfItsOwn() {
+        func event(_ type: String, _ key: String, _ sender: String, _ content: [String: Any]) -> [String: Any] {
+            ["type": type, "state_key": key, "sender": sender, "content": content]
+        }
+        func offer(_ key: String, _ sender: String, _ timers: [Int], type: String = "after_send") -> [String: Any] {
+            event(MatrixAccount.expiryFeatures, key, sender, ["disappearing_timer": ["types": [type], "timers": timers]])
+        }
+        let bridges = [event("m.bridge", "bridge", "@bot:x", ["protocol": ["id": "whatsapp"]]), event("m.bridge", "other", "@other:x", ["protocol": ["id": "signal"]]),
+                       event("m.bridge", "left", "@old:x", [:])]
+        let others = [offer("bridge", "@member:x", [3]), offer("left", "@old:x", [4]), offer("other", "@bot:x", [5]), offer("more", "@bot:x", [6])]
+        let own = offer("bridge", "@bot:x", [7, 0, 1, -1]), shared = offer("", "@bot:x", [9, 8])
+        XCTAssertNil(MessageExpiry.choices(in: [own]), "a room with no bridge")
+        XCTAssertNil(MessageExpiry.choices(in: bridges + others), "the sender or the state key is not the bridge's, or the bridge left")
+        XCTAssertNil(MessageExpiry.choices(in: bridges + [offer("bridge", "@bot:x", [2], type: "after_read")]))
+        XCTAssertNil(MessageExpiry.choices(in: bridges + [offer("bridge", "@bot:x", [0])]))
+        XCTAssertEqual(MessageExpiry.choices(in: others + [own] + bridges), [1, 7])
+        XCTAssertEqual(MessageExpiry.choices(in: bridges + [shared, own]), [1, 7], "the bridge's own offer wins")
+        XCTAssertEqual(MessageExpiry.choices(in: bridges + [own, shared]), [1, 7], "in any order")
+        XCTAssertEqual(MessageExpiry.choices(in: bridges + others + [shared]), [8, 9])
+        XCTAssertEqual(MessageExpiry.choices(in: [shared]), [8, 9], "the empty state key needs no bridge event")
+    }
+
     func testAMessageExpiryIsReadSetAndCleared() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let user = env["MATRIX_TEST_USER"], let password = env["MATRIX_TEST_PASSWORD"], !password.isEmpty else {
@@ -46,6 +68,38 @@ final class MessageExpiryTests: XCTestCase {
         try await account.setMessageExpiry(roomId: roomId, timer: 0)
         let cleared = try await account.messageExpiry(roomId: roomId)
         XCTAssertEqual(cleared?.timer, 0)
+    }
+
+    /// A bridge can keep its timers under a state key of its own, beside an unusable event at the empty one. The
+    /// same offer in a room with no bridge is none: nothing there deletes the messages.
+    func testABridgesOwnStateKeyIsRead() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let user = env["MATRIX_TEST_USER"], let password = env["MATRIX_TEST_PASSWORD"], !password.isEmpty else {
+            throw XCTSkip("MATRIX_TEST_USER and MATRIX_TEST_PASSWORD are not set")
+        }
+        let account = try await signIn(env["MATRIX_TEST_HOMESERVER"] ?? "matrix.org", user, password)
+        let name = "Multiplexer bridged expiry test"
+        let existing = try await account.rooms(timeout: 120).first { $0.name == name }?.id
+        let roomId: String
+        if let existing { roomId = existing } else { roomId = try await account.createRoom(name: name) }
+        let session = try account.savedSession(), day = 86_400_000, key = "example-bridge"
+
+        _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryFeatures], [:], session: session)
+        _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryFeatures, key],
+                          ["disappearing_timer": ["types": ["after_send"], "timers": [day]]], session: session)
+        _ = try await api("PUT", ["rooms", roomId, "state", MatrixAccount.expiryTimer], [:], session: session)
+        _ = try await api("PUT", ["rooms", roomId, "state", "m.bridge", key], [:], session: session)
+        let unbridged = try await account.messageExpiry(roomId: roomId)
+        XCTAssertNil(unbridged)
+
+        _ = try await api("PUT", ["rooms", roomId, "state", "m.bridge", key],
+                          ["bridgebot": user, "protocol": ["id": "example"], "channel": ["id": "1"]], session: session)
+        let off = try await account.messageExpiry(roomId: roomId)
+        XCTAssertEqual(off, MessageExpiry(timer: 0, choices: [day]))
+        try await account.setMessageExpiry(roomId: roomId, timer: day)
+        let set = try await account.messageExpiry(roomId: roomId)
+        XCTAssertEqual(set?.timer, day)
+        try await account.setMessageExpiry(roomId: roomId, timer: 0)
     }
 
     // MARK: helpers
