@@ -1,3 +1,4 @@
+import { contract as harness } from './contract-harness.ts';
 import { expect, mock, test } from 'bun:test';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -52,15 +53,20 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
   expect(row).toMatch(/view display="flex" min-width=0\n\s+text suggestionNetworks\(s, chats\)/);
   expect(row).toMatch(/if suggestionTaken\(s, picked\)\n\s+image "symbol:checkmark" .*aria-hidden=true/);
 
-  const action = members.match(/action pickMergeSuggestion\(id: string\)\n([\s\S]*?)\n  action typeMergeName/)![1];
-  expect(action).toContain('mergePicked = s.rooms');
-  expect(action).toContain('mergeName = s.name');
-  expect(action).toContain('mergeDefault = s.defaultRoom');
-  // tapping a taken suggestion unpicks it, like the checkbox says; a name the person typed is kept.
-  expect(action).toMatch(/if suggestionTaken\(s, mergePicked\)\n\s+mergePicked = \[\]\n\s+mergeDefault = ""\n\s+if not typed\n\s+mergeName = ""/);
-  expect(action).toContain('let typed = mergeName.trim() != "" and mergeSuggestionsShown.filter(o => o.name == mergeName).length == 0');
-  expect(action).toMatch(/else\n\s+mergePicked = s\.rooms\n\s+mergeDefault = s\.defaultRoom\n\s+if not typed\n\s+mergeName = s\.name/);
-  expect(action).not.toMatch(/send |mergeChats|saveMerge/);
+  const suggestion = { name: 'Ana', defaultRoom: '!b', rooms: ['!a', '!b'] };
+  const form = harness({ mergeSuggestionsShown: [suggestion] });
+  for (const name of ['', 'My title']) {
+    form.act('typeMergeName', name);
+    form.act('pickMergeSuggestion', '!b');
+    expect(form.read('mergePicked')).toEqual(suggestion.rooms);
+    expect(form.read('mergeDefault')).toBe('!b');
+    expect(form.read('mergeName')).toBe(name || 'Ana');
+    form.act('pickMergeSuggestion', '!b');
+    expect(form.read('mergePicked')).toEqual([]);
+    expect(form.read('mergeDefault')).toBe('');
+    expect(form.read('mergeName')).toBe(name);
+  }
+  expect(form.sends).toEqual([]);
   expect(members).toContain('resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge")');
   expect(app).toContain('suggestions=mergeSuggestionsShown');
   expect(app).toContain('pickSuggestion=pickMergeSuggestion');

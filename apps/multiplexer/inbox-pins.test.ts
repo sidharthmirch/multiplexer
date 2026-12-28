@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { contract } from './contract-harness.ts';
 import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -7,27 +8,6 @@ mock.module('@exact/notifications', () => ({
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
 const answer = onDevice((await import('./app')).answer);
-const source = await Bun.file(new URL('./app.contract', import.meta.url)).text();
-
-// The view's own expressions run here, so the test fails when app.contract changes, not a copy of it.
-// They use only operators that map onto JavaScript's; anything else is a syntax error in `new Function`.
-const js = (expression: string) =>
-  expression.replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\s+/g, '!');
-const only = (pattern: RegExp, name: string) => {
-  const found = [...source.matchAll(pattern)];
-  if (found.length !== 1) throw new Error(`${name} is in app.contract ${found.length} times`);
-  return found[0];
-};
-const fn = (name: string) => {
-  const [, params, body] = only(new RegExp(`^fn ${name}\\((.*?)\\): bool = (.*)$`, 'gm'), name);
-  return `const ${name} = (${params.replace(/: \w+(\[\])?/g, '')}) => ${js(body)};`;
-};
-const derive = (name: string) => `const ${name} = ${js(only(new RegExp(`^  derive ${name} = (.*)$`, 'gm'), name)[1])};`;
-const view = new Function('roomList', 'filter', 'network', 'spaceId', 'chatList', 'labelFilter', 'labelRoomIds', [
-  ...['hasLabel', 'inChatList'].map(fn),
-  ...['scopedRooms', 'scopedIds', 'shownPins', 'pinnedIds', 'listedRooms', 'gridShown'].map(derive),
-  'return { rows: listedRooms.map(r => r.id), grid: gridShown ? shownPins.map(p => p.id) : [] };',
-].join('\n'));
 
 const filters = ['all', 'unread', 'unanswered', 'people', 'groups'] as const;
 type Filter = (typeof filters)[number];
@@ -56,8 +36,9 @@ async function inbox(filter: Filter, { network = '', spaceId = '', chatList = 'i
     pinned, networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0,
   }) };
   const list = await answer('loadRoomsByRecency', ['owner', filter], {} as never, {} as never, native as never);
-  const shown: { rows: string[]; grid: string[] } =
-    view(list, filter, network, spaceId, chatList, label ? 'label' : '', label ?? []);
+  const view = contract({ roomList: list, filter, network, spaceId, chatList, labelFilter: label ? 'label' : '', labelRoomIds: label ?? [] });
+  const idsOf = (name: string) => (view.read(name) as { id: string }[]).map(r => r.id);
+  const shown = { rows: idsOf('listedRooms'), grid: view.read('gridShown') ? idsOf('shownPins') : [] };
   const ids = [...shown.grid, ...shown.rows];
   expect(new Set(ids).size).toBe(ids.length);
   return shown;
@@ -98,15 +79,11 @@ test('inboxHidden suppresses only unscoped Inbox rows', async () => {
   expect((await inbox('all', { chatList: 'archive' })).rows).toEqual(['old']);
 });
 
-test('opening a pin outside the grid scope keeps its unpin actions', async () => {
-  const select = await Bun.file(new URL('./select-members.contract', import.meta.url)).text();
-  const chosen = select.match(/^  derive chosenPinned = (.*)$/m)![1];
-  const actions = new Function('roomList', 'network', 'spaceId', 'openChatId', 'aimed', 'chosenIds', [
-    ...['scopedRooms', 'scopedIds', 'shownPins', 'pinnedIds'].map(derive),
-    derive('allPinnedIds'),
-    derive('openPinned'), derive('aimedPinned'),
-    `return [pinnedIds, openPinned, aimedPinned, ${js(chosen)}];`,
-  ].join('\n'));
+test('opening a pin outside the grid scope keeps its unpin actions', () => {
+  function actions(roomList: object, network: string, spaceId: string, openChatId: string, aimed: string, chosenIds: string[]) {
+    const view = contract({ roomList, network, spaceId, openChatId, aimed, chosenIds });
+    return ['pinnedIds', 'openPinned', 'aimedPinned', 'chosenPinned'].map(view.read);
+  }
   const rooms = { rooms: chats, pinned: pinned.map(id => ({ id })) };
   const archived = { rooms: chats, pinned: [...rooms.pinned, { id: 'old' }] };
   expect(actions(archived, '', '', 'old', 'old', ['old'])).toEqual([pinned, true, true, true]);

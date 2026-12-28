@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { contract } from './contract-harness.ts';
 import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -196,88 +197,69 @@ test('closing peek leaves an open thread on the same room watching and skips sta
   expect(h.count('messages', '!roomA')).toBe(1);
 });
 
-test('app.contract gates peek on peeking and keeps aimed intact when chat-menu closes', async () => {
-  const contract = await Bun.file(new URL('./app.contract', import.meta.url)).text();
-  expect(contract).toContain('state peeking = false');
-  expect(contract).toContain('derive peekRoom = peeking ? aimedOpen : ""');
-  expect(contract).toContain('resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? aimedNetwork : "matrix"), "peek")');
-  expect(contract).toContain('derive peekShown = peek.room == peekRoom and peekRoom != ""');
-  expect(contract).toContain('task freshenPeek when peekShown and peek.cached key=peekRoom');
-  expect(contract).toContain('column id="chat-menu" popover="auto" role="menu" toggle=chatMenuToggle');
-  expect(contract).not.toMatch(/action chatMenuToggle[\s\S]{0,80}aimed = ""/);
-  expect(contract).toMatch(/action signOut[\s\S]{0,160}aimed = ""\s+peeking = false\s+menuOpen = false/);
-  expect(contract).toMatch(/action reloadPeek\s+if peekRoom != ""\s+refresh peek/);
+test('the menu and the peek resource use the preview controls', async () => {
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  expect(app).toContain('resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? aimedNetwork : "matrix"), "peek")');
+  expect(app).toContain('column id="chat-menu" popover="auto" role="menu" toggle=chatMenuToggle');
 });
 
-// The contract's own actions and gate run here, so a change to them fails the test.
-const contractLines = (await Bun.file(new URL('./app.contract', import.meta.url)).text()).split('\n');
-const js = (e: string) => e.replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\s+/g, '!');
-const only = (start: string) => {
-  const at = contractLines.flatMap((line, i) => line.startsWith(`  ${start}`) ? [i] : []);
-  if (at.length !== 1) throw new Error(`${start} is in app.contract ${at.length} times`);
-  return at[0];
-};
-function body(action: string) {
-  const out: string[] = [];
-  for (let i = only(`action ${action}`) + 1; contractLines[i].startsWith('    '); i++) {
-    const line = contractLines[i], code = line.trim();
-    if (code.startsWith('//')) continue;
-    if (code.startsWith('if ')) out.push(`if (${js(code.slice(3))}) {`);
-    else out.push(`${js(code)};${line.startsWith('      ') ? ' }' : ''}`);
-  }
-  return out.join('\n');
-}
-type Peek = { aimed: string; peeking: boolean; menuOpen: boolean; selecting: boolean };
-// As in Exact, an action reads the state from before it: its writes land when it ends.
-const act = (s: Peek, action: string, arg?: unknown) => {
-  const writes: Partial<Peek> = {};
-  const during = new Proxy({ ...s }, { set: (_before, key, value) => Reflect.set(writes, key, value) });
-  new Function('s', 'arg', `with (s) { const ${action === 'aim(' ? 'id' : 'e'} = arg; ${body(action)} }`)(during, arg);
-  Object.assign(s, writes);
-};
-const settles = (s: Peek) => {
-  const [, gate] = contractLines[only('task settlePeek')].match(/when (.*) key=aimed$/)!;
-  return new Function('s', `with (s) { return ${js(gate)}; }`)(s) as boolean;
-};
-const peekState = (more: Partial<Peek> = {}): Peek => ({ aimed: '', peeking: false, menuOpen: false, selecting: false, ...more });
+const preview = () => contract({ roomList: { rooms: [] }, composerReady: false, replying: false },
+  { peek: { value: { room: '!roomA', cached: true } } }, ['menuOpen']);
 
-test('the preview outlasts its menu until it settles, and an open menu never loses it', () => {
-  expect(contractLines[only('task settlePeek') + 1].trim()).toBe('after(1500, stopPeeking)');
-  const s = peekState();
-  act(s, 'aim(', '!roomA');
-  expect(s).toMatchObject({ aimed: '!roomA', peeking: true, menuOpen: false });
-  act(s, 'chatMenuToggle(', { newState: 'open' });
-  expect(settles(s)).toBe(false);
-  act(s, 'stopPeeking');
-  expect(s).toMatchObject({ peeking: true, menuOpen: true });
-  act(s, 'chatMenuToggle(', { newState: 'closed' });
-  expect(s).toMatchObject({ aimed: '!roomA', peeking: true, menuOpen: false });
-  expect(settles(s)).toBe(true);
-  act(s, 'stopPeeking');
-  expect(s).toMatchObject({ aimed: '!roomA', peeking: false });
-  expect(settles(s)).toBe(false);
+test('only a matching cached preview refreshes and sign-out closes it', () => {
+  const p = preview();
+  expect(p.read('peeking')).toBe(false);
+  p.act('reloadPeek');
+  p.act('aim', '!other');
+  p.pass(1);
+  expect(p.refreshed).toEqual([]);
+  p.resource('peek', { value: { room: '!roomA', cached: false } });
+  p.act('aim', '!roomA');
+  p.pass(1);
+  expect(p.refreshed).toEqual([]);
+  p.resource('peek', { value: { room: '!roomA', cached: true } });
+  p.pass(1);
+  expect(p.refreshed).toEqual(['peek']);
+  p.act('chatMenuToggle', { newState: 'open' });
+  p.act('signOut');
+  expect([p.read('aimed'), p.read('peeking'), p.read('menuOpen')]).toEqual(['', false, false]);
 });
 
-test('a press released before its menu opens settles, and a late menu brings the preview back', () => {
-  const s = peekState();
-  act(s, 'aim(', '!roomA');
-  expect(settles(s)).toBe(true);
-  act(s, 'stopPeeking');
-  expect(s.peeking).toBe(false);
-  act(s, 'chatMenuToggle(', { newState: 'open' });
-  expect(s.peeking).toBe(true);
+test('the preview stays while the menu is open and for 1500 ms after closing', () => {
+  const p = preview();
+  p.act('aim', '!roomA');
+  p.act('chatMenuToggle', { newState: 'open' });
+  expect(p.read('menuOpen')).toBe(true);
+  p.pass(1500);
+  p.act('stopPeeking');
+  expect(p.read('peekRoom')).toBe('!roomA');
+  p.act('chatMenuToggle', { newState: 'closed' });
+  p.pass(1499);
+  expect(p.read('peekRoom')).toBe('!roomA');
+  p.pass(1);
+  expect(p.read('peekRoom')).toBe('');
+  expect(p.read('aimed')).toBe('!roomA');
+});
+
+test('a short press settles, a late menu restores the preview and opening the chat keeps it drawn', () => {
+  const p = preview();
+  p.act('aim', '!roomA');
+  expect(p.read('peekRoom')).toBe('!roomA');
+  p.pass(1500);
+  expect(p.read('peekRoom')).toBe('');
+  p.act('chatMenuToggle', { newState: 'open' });
+  expect(p.read('peekRoom')).toBe('!roomA');
+  p.act('openChat', '!roomA');
+  expect((p.read('nav') as unknown[]).at(-1)).toMatchObject({ name: 'room', params: ['!roomA'] });
+  expect(p.read('peekRoom')).toBe('!roomA');
 });
 
 test('a long press while choosing chats loads no preview', () => {
-  const s = peekState({ selecting: true });
-  act(s, 'aim(', '!roomA');
-  expect(s).toMatchObject({ aimed: '!roomA', peeking: false });
-  expect(settles(s)).toBe(false);
-});
-
-test('opening a chat from its preview leaves the preview drawn while it grows into the chat', () => {
-  expect(body('prepareNavigation')).not.toContain('peeking');
-  expect(body('openChat(')).not.toContain('peeking');
+  const p = preview();
+  p.set({ selecting: true });
+  p.act('aim', '!roomA');
+  expect(p.read('aimed')).toBe('!roomA');
+  expect(p.read('peekRoom')).toBe('');
 });
 
 test('reopening a detached thread or preview returns to live unless the reader is active', async () => {

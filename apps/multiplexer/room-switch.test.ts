@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { contract } from './contract-harness.ts';
 
 const source = (await Promise.all(['app', 'merge-members', 'new-conversation-members', 'details-members',
   'search-members', 'bookmarks-members', 'send-later-members'].map(name =>
@@ -11,7 +12,6 @@ function action(name: string) {
 }
 
 test('every room replacement prepares navigation before changing the route', () => {
-  expect(action('switchMerged')).toBe('if id != openRoom\n      prepareNavigation()\n      nav = replace(nav, path("room", id))');
   for (const name of ['follow', 'openChat', 'didStartConversation', 'markUnreadOpen']) {
     expect(action(name)).toMatch(/prepareNavigation\(\)[\s\S]*nav = /);
   }
@@ -21,43 +21,32 @@ test('every room replacement prepares navigation before changing the route', () 
   }
 });
 
-// Run the contract's departure actions, including the real save arguments.
-// Like Exact, reads see the outgoing snapshot until all writes commit.
 function depart(text: string, attachments: string[], editing: string) {
   const composer = { room: 'A', text, attachments, replyTo: 'event-A' };
   const other = { room: 'B', text: 'second', attachments: ['b.jpg'], replyTo: 'event-B' };
-  const saved: unknown[][] = [];
-  const before = {
-    composer, composers: [composer, other], composerReady: true, replying: !editing,
-    openRoom: 'A', needsBackup: false, unsaved: 'A', unsavedComposer: composer, editing, composerFocus: true,
-    peeking: true, aimed: 'A', menuOpen: true,
-    keepEditNow: () => {}, // kept-edit.test.ts
-    saveDraft: (...args: unknown[]) => saved.push(args), blur: () => {},
-    Composer: (c: typeof composer, replyTo: string) => ({ ...c, replyTo }),
-    withComposer: (cs: typeof composer[], next: typeof composer) => cs.map(c => c.room === next.room ? next : c),
+  const state = {
+    composers: [composer, other], replying: !editing, openRoom: 'A', needsBackup: false, unsaved: 'A',
+    editing, editText: 'new', editOld: 'old', held: 'a', deleting: 'a', panel: true, composerFocus: true,
+    tooLarge: 'a', revealing: 'a', replyVisit: 'a', replyPhase: 1, atReplyEnd: false,
+    away: true, atTranscriptEnd: false, sentAway: 'a', newLine: 'a', newLineRoom: 'a', seenUnread: ['a'], placing: true,
+    olderVisit: 'a', olderAsked: 'a', olderFirst: 'a', olderEmpty: 1, olderEmptyVisit: 'a',
+    jumpRoom: 'a', jumpEvent: 'a', jumpedTo: 'a', jumpMissed: 'a', laterText: 'a', mediaVisit: 'a',
+    peeking: true, aimed: 'A', menuOpen: true, keepEditNow: () => {}, // kept-edit.test.ts
   };
-  const writes: Record<string, unknown> = {};
-  const scope = new Proxy(before, {
-    has: () => true,
-    set: (_, key, value) => Reflect.set(writes, key, value),
-  });
-  for (const name of ['prepareNavigation', 'dismissComposerControls', 'cancelEdit', 'forgetNewLine', 'keepDraftNow']) {
-    const code = action(name).replace(/\band\b/g, '&&').replace(/\bnot /g, '!')
-      .replace(/send keptDraft = /g, '').replace('Composer(composer, replyTo=', 'Composer(composer, ')
-      .replace(/^ *if (.*)((?:\n      .*)+)/gm, 'if ($1) {$2\n}');
-    Object.assign(before, { [name]: new Function('s', `with (s) { ${code} }`).bind(null, scope) });
-  }
-  Reflect.get(scope, 'prepareNavigation')();
-  expect(saved).toEqual([['A', text, !editing && !text ? '' : 'event-A']]);
-  expect(writes.unsaved).toBe('');
-  const result = { ...before, ...writes };
-  expect(result.composers[1]).toBe(other);
-  return result;
+  const c = contract(state);
+  c.act('switchMerged', 'A');
+  expect(c.sends).toEqual([]);
+  c.act('switchMerged', 'B');
+  expect(c.read('nav')).toMatchObject([{ name: 'home' }, { name: 'room', params: ['B'] }]);
+  expect(c.sends).toEqual([{ mutation: 'keptDraft', source: 'saveDraft', args: ['A', text, !editing && !text ? '' : 'event-A'] }]);
+  expect(state.unsaved).toBe('');
+  expect(state.composers.find(d => d.room === 'B')).toBe(other);
+  return { ...state, draft: state.composers.find(d => d.room === 'A')! };
 }
 
 test('a tab switch flushes A before B can type, ends editing and keeps both drafts and the preview', () => {
   const state = depart('first', ['a.jpg'], 'edit-A');
-  expect(state.composers[0]).toEqual({ room: 'A', text: 'first', attachments: ['a.jpg'], replyTo: 'event-A' });
+  expect(state.draft).toEqual({ room: 'A', text: 'first', attachments: ['a.jpg'], replyTo: 'event-A' });
   expect(state).toMatchObject({ editing: '', editText: '', editOld: '', held: '', deleting: '', panel: false,
     composerFocus: false, tooLarge: '', revealing: '', replyVisit: '', replyPhase: 0, atReplyEnd: true,
     away: false, atTranscriptEnd: true, sentAway: '', newLine: '', newLineRoom: '', seenUnread: [], placing: false,
@@ -67,9 +56,9 @@ test('a tab switch flushes A before B can type, ends editing and keeps both draf
 });
 
 test('only an empty focused reply is discarded on departure', () => {
-  expect(depart('', [], '').composers[0].replyTo).toBe('');
-  expect(depart('reply', [], '').composers[0].replyTo).toBe('event-A');
-  expect(depart('', ['photo'], '').composers[0].replyTo).toBe('event-A');
+  expect(depart('', [], '').draft.replyTo).toBe('');
+  expect(depart('reply', [], '').draft.replyTo).toBe('event-A');
+  expect(depart('', ['photo'], '').draft.replyTo).toBe('event-A');
 });
 
 test('late completions cannot use a cleared visit to scroll or clear the next draft', () => {

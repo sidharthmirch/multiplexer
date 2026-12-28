@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { contract, js } from './contract-harness.ts';
 import { onDevice } from './native-stand-in.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,34 +16,15 @@ const answer = onDevice(app.answer);
 const appSource = readFileSync(join(import.meta.dir, 'app.contract'), 'utf8');
 const detailsSource = readFileSync(join(import.meta.dir, 'details.contract'), 'utf8');
 
-// the app's older-messages gate, read from the contract.
-function canLoadOlderExpression(): string {
-  const lines = appSource.split('\n');
-  const start = lines.findIndex((line) => line.trimStart().startsWith('derive canLoadOlder ='));
-  expect(start).toBeGreaterThanOrEqual(0);
-  let expr = lines[start].replace(/^\s*derive\s+canLoadOlder\s*=\s*/, '').trim();
-  const open = (s: string) => [...s].reduce((n, ch) => n + (ch === '(' ? 1 : ch === ')' ? -1 : 0), 0);
-  for (let i = start + 1; open(expr) !== 0 && i < lines.length; i++) expr += ' ' + lines[i].trim();
-  return expr;
-}
-
-function canLoadOlder(thread: { atStart: boolean; atEnd: boolean; settling: boolean }): boolean {
-  const env: Record<string, unknown> = {
-    liveChat: true, latestVisit: "", thread_atStart: thread.atStart, thread_atEnd: thread.atEnd, thread_settling: thread.settling,
-    pending_older: false, olderAsked: '', roomVisit: 'v1/!room', placing: false, placeUnread: false,
-    newLineRoom: '', openRoom: '!room', jumpEvent: '', jumpRoom: '',
-  };
-  const js = canLoadOlderExpression()
-    .replace(/\bpending\((\w+)\)/g, 'pending_$1')
-    .replace(/\bthread\.([A-Za-z0-9_]+)/g, 'thread_$1')
-    .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\b/g, '!');
-  return Boolean(new Function(...Object.keys(env), `return (${js});`)(...Object.values(env)));
-}
+const page = (thread: object, state = {}) => contract({
+  thread, liveChat: true, roomVisit: 'v1/!room', openRoom: '!room', placeUnread: false, replying: false,
+  firstKey: '', lastRow: 'last', olderRetry: false, threadShown: true, ...state,
+});
 
 test('both live and detached pages can load history until the start', () => {
   for (const atEnd of [true, false]) {
-    expect(canLoadOlder({ atStart: false, atEnd, settling: false })).toBe(true);
-    expect(canLoadOlder({ atStart: true, atEnd, settling: false })).toBe(false);
+    expect(page({ atStart: false, atEnd, settling: false }).read('canLoadOlder')).toBe(true);
+    expect(page({ atStart: true, atEnd, settling: false }).read('canLoadOlder')).toBe(false);
   }
   expect(detailsSource).not.toContain('Older messages hidden');
   expect(appSource).toContain('away or not thread.atEnd');
@@ -92,37 +74,31 @@ test('legacy answers default to live and keep only the newest 40 rows', async ()
   expect(JSON.parse(saved[0]).messages).toHaveLength(40);
 });
 
-// a `derive` or an attribute's expression from the contract, run over the values it reads.
-function run(expression: string, env: Record<string, unknown>): boolean {
-  const js = expression
-    .replace(/\bpending\((\w+)\)/g, 'pending_$1')
-    .replace(/\bthread\.([A-Za-z0-9_]+)/g, 'thread_$1')
-    .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\b/g, '!');
-  return Boolean(new Function(...Object.keys(env), `return (${js});`)(...Object.values(env)));
-}
-
 test('newer rows load only in a chat anchored in history', () => {
-  const expression = /derive canLoadNewer = ([\s\S]*?)\n\s*action loadNewer/.exec(appSource)![1].replace(/\n/g, ' ');
-  const env = {
-    liveChat: true, latestVisit: '', roomVisit: 'v1/!room', thread_atEnd: false, thread_settling: false, pending_newer: false,
-    pending_older: false, olderFirst: '', placing: false, placeUnread: false, newLineRoom: '', openRoom: '!room',
-    jumpEvent: '', jumpRoom: '',
-  };
-  expect(run(expression, env)).toBe(true);
-  for (const blocked of [
-    { thread_atEnd: true }, { thread_settling: true }, { pending_newer: true }, { pending_older: true },
+  const thread = { atStart: false, atEnd: false, settling: false };
+  for (const action of ['loadNewer', 'loadOlder']) {
+    const c = page(thread);
+    expect(c.read('canLoadNewer')).toBe(true);
+    c.act(action);
+    expect(c.sends[0].source).toBe(action + 'Messages');
+    expect(c.read('canLoadNewer')).toBe(false);
+  }
+  for (const blocked of [{ thread: { ...thread, atEnd: true } }, { thread: { ...thread, settling: true } },
     { olderFirst: 'm-0' }, { latestVisit: 'v1/!room' }, { placing: true }, { jumpEvent: '$ev', jumpRoom: '!room' },
-  ]) expect(run(expression, { ...env, ...blocked })).toBe(false);
+  ]) expect(page(thread, blocked).read('canLoadNewer')).toBe(false);
   expect(appSource).toContain('reachend=loadNewer');
-  // unread rows below are never read by loading them.
-  expect(appSource).toContain('derive reading = liveChat and thread.atEnd and not replying');
+  expect(page(thread).read('reading')).toBe(false);
+  expect(page({ ...thread, atEnd: true }).read('reading')).toBe(true);
+  expect(page({ ...thread, atEnd: true }, { replying: true }).read('reading')).toBe(false);
+  expect(page({ ...thread, atEnd: true }, { liveChat: false }).read('reading')).toBe(false);
 });
 
 test('the transcript does not follow its end while it pages toward the newest', () => {
   const expression = /scrollFollowEnd=\((.*?)\) scroll-behavior=/.exec(appSource)![1];
-  expect(run(expression, { catchingUp: '', roomVisit: 'v1/!room', olderLanding: false })).toBe(true);
-  expect(run(expression, { catchingUp: 'v1/!room', roomVisit: 'v1/!room', olderLanding: false })).toBe(false);
-  expect(run(expression, { catchingUp: 'v1/!other', roomVisit: 'v1/!room', olderLanding: false })).toBe(true);
+  const follows = new Function('catchingUp', 'roomVisit', 'olderLanding', 'return ' + js(expression));
+  expect(follows('', 'v1/!room', false)).toBe(true);
+  expect(follows('v1/!room', 'v1/!room', false)).toBe(false);
+  expect(follows('v1/!other', 'v1/!room', false)).toBe(true);
 });
 
 test('newer asks the native window to slide, and the newest page is live again', async () => {
