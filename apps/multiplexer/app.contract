@@ -765,6 +765,7 @@ component Multiplexer
       observe("auth.sign_in.completed")
       password = ""
       nav = go(nav, path("home"))
+      activeLabel = ""
       network = ""
       community = ""
       chatList = "inbox"
@@ -1273,11 +1274,12 @@ component Multiplexer
     nav = push(nav, path("inboxes"))
   action chooseNetwork(n: string)
     observe("inbox.network.selected")
+    toTop()
+    activeLabel = ""
     network = n
     community = ""
     if top(nav).name == "inboxes"
       nav = back(nav)
-    toTop()
     haptic("selection")
   // the first collection key reaches the top even when its row is outside the mounted window.
   action toTop
@@ -1297,11 +1299,12 @@ component Multiplexer
   // the filter sheet's Inbox, Archive and Low Priority rows: that list on every network.
   // a community's row: its chats in the list shown, as a network's row.
   action chooseCommunity(id: string)
+    toTop()
+    activeLabel = ""
     community = id
     network = ""
     if top(nav).name == "inboxes"
       nav = back(nav)
-    toTop()
     haptic("selection")
   action chooseList(l: string)
     activeLabel = ""
