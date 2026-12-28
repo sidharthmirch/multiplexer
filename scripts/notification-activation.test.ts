@@ -125,6 +125,27 @@ precondition(app.sessions[0].events[1].2.contains("!other:example.org"))
 MainActor.assumeIsolated { ForegroundChat.show(nil, in: center) }
 let after = try presentation(notice("after", info))
 precondition(center.delegate === presenter && after == baseline)
+// sign-out, on a stand-in for the centre: the real one's scheduled and delivered lists are the system's.
+final class Center: NSObject {
+    var pending = ["Reply to Maya"], delivered = ["Maya: a private line"], badge = 3
+    @objc var delegate: UNUserNotificationCenterDelegate?
+    @objc func removeAllPendingNotificationRequests() { pending = [] }
+    @objc func removeAllDeliveredNotifications() { delivered = [] }
+    @objc(setBadgeCount:withCompletionHandler:) func setBadgeCount(_ count: Int, completion: ((Error?) -> Void)?) { badge = count }
+}
+let standIn = Center()
+standIn.delegate = presenter
+let current = class_getClassMethod(UNUserNotificationCenter.self, NSSelectorFromString("currentNotificationCenter"))!
+let stand: @convention(block) (AnyObject) -> AnyObject = { _ in standIn }
+let real = method_setImplementation(current, imp_implementationWithBlock(stand))
+MainActor.assumeIsolated {
+    ForegroundChat.show(chat, in: .current())
+    precondition(standIn.delegate !== presenter)
+    ChatNotifications.clearAll()
+}
+method_setImplementation(current, real)
+precondition(standIn.pending.isEmpty, "a signed-out account's reminder still comes")
+precondition(standIn.delivered.isEmpty && standIn.badge == 0 && standIn.delegate === presenter)
 print("native notification activation passed")
 `);
     const bundle = join(directory, 'Fixture.app/Contents');

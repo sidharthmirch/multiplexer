@@ -73,37 +73,104 @@ type RoomsAnswer = {
 
 // Remind Me: a reminder lives in the account's data (MatrixCore's Reminders.swift), and its
 // notification on this iPhone, tagged by the chat. What this iPhone scheduled is kept in a file, so
-// a reminder answered or cleared on another device has its notification taken away here.
-const REMINDERS = 'app:/data/reminders', SCHEDULED = `${REMINDERS}/scheduled.json`;
+// a reminder answered or cleared on another device has its notification taken away here. Each
+// signed-in store has its own file: a write that lands late cannot replace a later session's.
+const REMINDERS = 'app:/data/reminders';
+const indexOf = (store: string) => `${REMINDERS}/scheduled-${store}.json`;
+// the one file of builds before each store had its own.
+const OLD_INDEX = `${REMINDERS}/scheduled.json`;
 export const reminderTag = (roomId: string) => `reminder-${roomId}`;
 type ReminderChat = { id: string; name: string; reminder: number; lastMessage: string; lastSender: string; lastIsOwn: boolean; merge: string };
+const readIndex = async (storage: Storage, path: string): Promise<Record<string, number>> =>
+  JSON.parse(new TextDecoder().decode(await storage.fs.readFile(path)));
 let syncing: Promise<void> = Promise.resolve();
+let syncingStore = '';
 let roomRequest = 0;
 let latestRoomSnapshot = 0;
-const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage) => (syncing = syncing.then(() => syncNow(wanted, storage), () => syncNow(wanted, storage)));
-async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage) {
+const syncReminders = (wanted: Map<string, ReminderChat>, storage: Storage, native: Native, store: string) => {
+  // one at a time for a session. an earlier session's sync that hangs does not hold up this one's.
+  if (store !== syncingStore) { syncingStore = store; syncing = Promise.resolve(); }
+  const run = () => syncNow(wanted, storage, native, store);
+  return (syncing = syncing.then(run, run));
+};
+async function syncNow(wanted: Map<string, ReminderChat>, storage: Storage, native: Native, store: string) {
   let scheduled: Record<string, number> = {};
-  try { scheduled = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(SCHEDULED))); } catch { /* none yet */ }
-  let changed = false;
-  for (const id of Object.keys(scheduled)) {
-    if (wanted.has(id)) continue;
+  let old = false;
+  try { scheduled = await readIndex(storage, indexOf(store)); } catch (e) {
+    if ((e as { code?: string }).code === 'ENOENT') {
+      try { scheduled = await readIndex(storage, OLD_INDEX); old = true; } catch { /* none yet */ }
+    }
+  }
+  const gone = Object.keys(scheduled).filter((id) => !wanted.has(id));
+  const missing = [...wanted.values()].filter((r) => scheduled[r.id] !== r.reminder);
+  if (!store || (!old && !gone.length && !missing.length)) return;
+  // the native session, not what this realm last saw: another realm can sign out.
+  const storeNow = () => native.later({ op: 'sessionStore' })
+    .then((r) => (r as { store: string }).store, () => undefined);
+  if ((await storeNow()) !== store) return;
+  for (const id of gone) {
     await closeNotification({ tag: reminderTag(id) });
     delete scheduled[id];
-    changed = true;
   }
-  const missing = [...wanted.values()].filter((r) => scheduled[r.id] !== r.reminder);
+  const posted: string[] = [];
+  // the next session's scheduled reminders, none if signed out.
+  const theirs = async (next = ''): Promise<Record<string, number>> =>
+    next ? readIndex(storage, indexOf(next)).catch(() => ({})) : {};
+  // takes back what was posted before the session changed, except what the next one has since
+  // posted under the same tag.
+  const takeBack = async (next?: string) => {
+    const kept = await theirs(next);
+    for (const id of posted) if (!(id in kept)) await closeNotification({ tag: reminderTag(id) });
+    await storage.fs.rm(indexOf(store)).catch(() => {});
+  };
   // a post asks for the permission while it is not given yet: here only when it is, as the
   // first reminder's press asks for it (app.contract's afterRemind).
   if (missing.length && (await notificationStatus({})).state === 'granted') {
     for (const r of missing) {
+      let next = await storeNow();
+      if (next !== store) return takeBack(next);
       await showNotification(reminderNotice(r));
+      next = await storeNow();
+      if (next !== store) {
+        // it may have landed after sign-out cleared the phone, so it goes. if it replaced the next
+        // session's reminder of this chat, that session's index goes too, to post it again.
+        await closeNotification({ tag: reminderTag(r.id) });
+        if (next && r.id in (await theirs(next))) await storage.fs.rm(indexOf(next)).catch(() => {});
+        return takeBack(next);
+      }
+      posted.push(r.id);
       scheduled[r.id] = r.reminder;
-      changed = true;
     }
   }
-  if (!changed) return;
-  await storage.fs.mkdir(REMINDERS).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
-  await storage.fs.atomicWriteFile(SCHEDULED, new TextEncoder().encode(JSON.stringify(scheduled)));
+  if (!old && !gone.length && !posted.length) return;
+  let next = await storeNow();
+  if (next !== store) return takeBack(next);
+  try {
+    await storage.fs.mkdir(REMINDERS).catch((e: { code?: string }) => { if (e?.code !== 'EEXIST') throw e; });
+    await storage.fs.atomicWriteFile(indexOf(store), new TextEncoder().encode(JSON.stringify(scheduled)));
+  } catch (e) {
+    // an index that was not written cannot lead a later sign-out to them.
+    next = await storeNow();
+    if (next !== undefined && next !== store) await takeBack(next);
+    throw e;
+  }
+  // exact can refuse a native call once only storage is left of an answer: an unknown store is no change.
+  next = await storeNow();
+  if (next !== undefined && next !== store) return takeBack(next);
+  if (old) await storage.fs.rm(OLD_INDEX).catch(() => {});
+}
+/** At sign-out: every reminder an index names, then the indexes, which name the account's chats. It
+ * waits for no sync, so one that hangs does not hold up sign-out. */
+async function clearReminders(storage: Storage) {
+  const names = await storage.fs.readdir(REMINDERS)
+    .catch((e: { code?: string }) => { if (e?.code === 'ENOENT') return []; throw e; });
+  for (const name of names) {
+    if (!/^scheduled(-.+)?\.json$/.test(name)) continue;
+    const path = `${REMINDERS}/${name}`;
+    const scheduled = await readIndex(storage, path).catch(() => ({})); // a corrupt one names nothing
+    for (const id of Object.keys(scheduled)) await closeNotification({ tag: reminderTag(id) });
+    await storage.fs.rm(path);
+  }
 }
 const reminderNotice = (r: ReminderChat) => ({
   title: `Reply to ${r.name}`,
@@ -548,7 +615,7 @@ const sources: Sources = {
       }
     }
     // a newer native answer may finish its batches first.
-    if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage).catch((e) => console.log(`reminders: ${e}`));
+    if (snapshot === latestRoomSnapshot) syncReminders(wanted, storage, native, store).catch((e) => console.log(`reminders: ${e}`));
     const result = {
       cached: false, owner: userId, filter, network, community, list: '', label, networks: answer.networks, communities: answer.communities, unread: answer.unread,
       archiveUnread: answer.archiveUnread, lowPriorityUnread: answer.lowPriorityUnread, reminders: answer.reminders,
@@ -1043,9 +1110,11 @@ const sources: Sources = {
     const p = (await native.later({ op: 'profile' })) as { userId: string; name: string; avatar: string; version: string };
     return { userId: p.userId, name: p.name, avatar: p.avatar, initials: initials(p.name), version: p.version };
   },
-  signOut: async (_args, _store, _storage, native): Promise<Result<'signOut'>> => {
+  signOut: async (_args, _store, storage, native): Promise<Result<'signOut'>> => {
     await native!.later({ op: 'signOut' });
     useStore('');
+    // a reminder's notification says a chat's name and last message: none may come after the account left.
+    await clearReminders(storage).catch((e) => console.log(`reminders: ${e}`));
     return { ok: true };
   },
 };

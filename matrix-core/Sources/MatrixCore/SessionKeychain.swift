@@ -63,9 +63,46 @@ public struct SessionKeychain: Sendable {
         return try JSONDecoder().decode(StoredSession.self, from: data)
     }
 
+    /// Held for each change of an item: the sdk saves tokens from its own threads.
+    private static let changes = NSLock()
+
+    /// The sdk's storage for the app and the notification extension: this item, whose session a
+    /// refreshed token of the same account and device replaces.
+    public var sessionStorage: SessionStorage {
+        SessionStorage(load: { try? read()?.session }, save: { session in
+            _ = try? update { stored in
+                // the sdk of an account signed out since can save late.
+                guard stored.session.userId == session.userId, stored.session.deviceId == session.deviceId else { return false }
+                stored.session = session
+                return true
+            }
+        })
+    }
+
+    /// Changes the item that is there, unless `change` returns false; true when it changed. It never adds
+    /// one: a sign-out between the read and the write, here or in the app's other process, stays signed out.
+    @discardableResult
+    public func update(_ change: (inout StoredSession) -> Bool) throws -> Bool {
+        try Self.changes.withLock {
+            guard var stored = try read(), change(&stored) else { return false }
+            let status = SecItemUpdate(item as CFDictionary, try values(stored) as CFDictionary)
+            if status == errSecItemNotFound { return false }
+            guard status == errSecSuccess else { throw MatrixCoreError.keychain(status) }
+            return true
+        }
+    }
+
+    private func values(_ stored: StoredSession) throws -> [String: Any] {
+        [kSecValueData as String: try JSONEncoder().encode(stored),
+         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+    }
+
     public func write(_ stored: StoredSession) throws {
-        let values: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(stored),
-                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        try Self.changes.withLock { try put(stored) }
+    }
+
+    private func put(_ stored: StoredSession) throws {
+        let values = try values(stored)
         // update in place: a failed write must leave the old session recoverable after a move.
         let updated = SecItemUpdate(item as CFDictionary, values as CFDictionary)
         if updated == errSecSuccess { return }
@@ -77,7 +114,7 @@ public struct SessionKeychain: Sendable {
     }
 
     public func delete() throws {
-        let status = SecItemDelete(item as CFDictionary)
+        let status = Self.changes.withLock { SecItemDelete(item as CFDictionary) }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw MatrixCoreError.keychain(status) }
     }
 }
