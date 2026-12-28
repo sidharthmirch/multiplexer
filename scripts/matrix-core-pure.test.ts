@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -22,9 +22,13 @@ test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
     // The Exact build compiles the bindings in the same module, so canImport alone
     // cannot tell the production build from this offline build.
     const sources = ['Reminders', 'ChatActions', 'RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'Labels', 'GroupMute',
-      'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow', 'SendEchoes', 'RoomKinds', 'AddressBook', 'Search', 'FormattedText',
+      'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow', 'SendEchoes', 'AddressBook', 'Search', 'FormattedText',
       'EditableText', 'RoomName']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
+    // without its account extension, which fetches from the server.
+    const roomKinds = join(directory, 'RoomKinds.swift');
+    writeFileSync(roomKinds, readFileSync(join(core, 'Sources/MatrixCore/RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]!);
+    sources.push(roomKinds);
     // the two names those sources take from the sdk or the account.
     const stubs = join(directory, 'Stubs.swift');
     writeFileSync(stubs, `

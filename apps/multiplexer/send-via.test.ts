@@ -411,6 +411,8 @@ test('Always Reply blocks fallback while loading and warns only for a missing lo
   for (const none of [{ mergeAlways: false, mergeDefault: '!sig' }, { mergeAlways: true, mergeDefault: '!wa' },
     { mergeAlways: true, mergeDefault: '' }, undefined]) expect(replyRoom(none)).toBe('');
   const warning = view('app.contract', 'if replyRoom != "" and replyVia == none');
+  expect(content(warning.children[0]!)).toBe('"Default network unavailable. Switch tabs or change Always Reply in Edit Merge."');
+  expect(attr(warning.children[0]!, 'role')).toBe('"status"');
   expect(attr(warning.children[0]!, 'testId')).toBe('"always-reply-unavailable"');
   const fixture = sendFixture();
   const { scope, action, draft, otherDraft } = fixture;
@@ -460,7 +462,9 @@ test('a toggle-only merge edit leaves the stored default alone until a tab is ch
   const app = contract(scope);
   const save = async () => {
     app.act('saveMergeEdit');
-    await answer('editMerge', app.sends.at(-1)!.args as never, {} as never, {} as never, native);
+    const { source, args } = app.sends.at(-1)!;
+    expect(source).toBe('editMerge');
+    await answer(source as 'editMerge', args as never, {} as never, {} as never, native);
   };
   app.act('toggleMergeAlways', true);
   await save();

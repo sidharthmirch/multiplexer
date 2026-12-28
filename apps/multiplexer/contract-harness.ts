@@ -61,8 +61,8 @@ export function js(src: string): string {
     } else if (/^[=!]=/.test(src.slice(i))) { out += src[i] + '=='; i += 2; }
     else out += src[i++];
   }
-  // a contract compares lists by value.
-  return out.replace(/\b([\w.]+\.attachments) === (\w+)/g, 'Bun.deepEquals($1, $2)');
+  // a contract compares lists by value: each operand is a whole dotted name, spaced or not.
+  return out.replace(/(?<![\w.])([A-Za-z_][\w.]*\.attachments)\s*===\s*([A-Za-z_][\w.]*)/g, 'Bun.deepEquals($1, $2, true)');
 }
 // named arguments go last, as one record.
 function args(src: string, names = false): string {

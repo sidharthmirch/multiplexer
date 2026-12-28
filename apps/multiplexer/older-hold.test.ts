@@ -7,6 +7,9 @@ const loaded = (from: number, to: number, room = '!a') => ({
   messages: Array.from({ length: to - from }, (_, i) => ({ id: `m${from + i}`, presentationId: `m${from + i}` })),
 });
 
+// every request: its mutation, source and room.
+const loads = (count: number) => Array(count).fill({ mutation: 'older', source: 'loadOlderMessages', args: ['!a'] });
+
 function history({ stuckScroll = false } = {}) {
   const world = {
     page: { visibilityState: 'visible' }, composerReady: false, roomList: { rooms: [] },
@@ -25,7 +28,7 @@ function history({ stuckScroll = false } = {}) {
   const follows = () => app.eval(attr(view('app.contract', 'list id="transcript"'), 'scrollFollowEnd')!);
   app.act('sawOlder', true);
   app.pass(250);
-  expect(app.sends).toEqual([{ mutation: 'older', source: 'loadOlderMessages', args: ['!a'] }]);
+  expect(app.sends).toEqual(loads(1));
   expect(hold()).toEqual([app.read('roomVisit'), 'm360', false]);
   return { app, world, retry: () => app.press(attr(button!, 'press')!, { retry: () => app.act(retry) }), offersRetry, scrolls, hold, follows };
 }
@@ -39,7 +42,7 @@ test.each(['the request', 'the refresh after it'])('a failed history load (%s) r
     // still held while the thread refreshes.
     app.resource('thread', { value: loaded(360, 364), pending: true });
     app.pass(10);
-    expect(app.sends).toHaveLength(1);
+    expect(app.sends).toEqual(loads(1));
     app.resource('thread', { value: loaded(360, 364), failed: true });
   }
   app.pass(1);
@@ -51,10 +54,10 @@ test.each(['the request', 'the refresh after it'])('a failed history load (%s) r
   // no retry by itself, with the line still on screen, nor by reaching the top again.
   app.pass(5_000);
   app.act('loadOlder');
-  expect(app.sends).toHaveLength(1);
+  expect(app.sends).toEqual(loads(1));
 
   retry();
-  expect(app.sends).toHaveLength(2);
+  expect(app.sends).toEqual(loads(2));
   expect(offersRetry()).toBe(false);
   expect(hold()).toEqual([app.read('roomVisit'), 'm360', false]);
   app.answer('older', { ok: true });
@@ -77,33 +80,33 @@ test('a failed refresh releases the hold, and the next live refresh that works l
   expect(offersRetry()).toBe(true);
   app.resource('thread', { value: loaded(360, 364) });
   app.pass(250);
-  expect(app.sends).toHaveLength(2);
+  expect(app.sends).toEqual(loads(2));
 });
 
 test('loads that add nothing release the hold, try again after 250ms, and stop at Retry after 3 rounds', () => {
   const { app, retry, offersRetry, hold } = history();
   for (let round = 1; round <= 3; round++) {
-    expect(app.sends).toHaveLength(round);
+    expect(app.sends).toEqual(loads(round));
     app.answer('older', { ok: true });
     app.resource('thread', { value: loaded(360, 364), pending: true });
     app.pass(5);
     // reaching the top during the refresh must not send a second request.
     app.act('loadOlder');
-    expect(app.sends).toHaveLength(round);
+    expect(app.sends).toEqual(loads(round));
     app.resource('thread', { value: loaded(360, 364) });
     app.pass(5);
     expect(hold()).toEqual(released);
     expect(app.read('olderEmpty')).toBe(round);
     app.pass(244);
-    expect(app.sends).toHaveLength(round);
+    expect(app.sends).toEqual(loads(round));
     app.pass(6);
   }
   expect(app.read('olderStalled')).toBe(true);
   expect(offersRetry()).toBe(true);
   app.pass(5_000);
-  expect(app.sends).toHaveLength(3);
+  expect(app.sends).toEqual(loads(3));
   retry();
-  expect(app.sends).toHaveLength(4);
+  expect(app.sends).toEqual(loads(4));
   expect(app.read('olderEmpty')).toBe(0);
 });
 
@@ -117,17 +120,32 @@ test('older messages that landed show although no scrollend comes', () => {
   expect(hold()).toEqual(released);
 });
 
+test('reaching the top while the thread refreshes loads nothing, with no hold in hand', () => {
+  const { app, hold } = history();
+  app.answer('older', { ok: true });
+  app.resource('thread', { value: loaded(356, 364) });
+  app.pass(10);
+  expect(hold()).toEqual(released);
+  app.resource('thread', { value: loaded(356, 364), pending: true });
+  app.act('loadOlder');
+  expect(app.sends).toEqual(loads(1));
+  expect(hold()).toEqual(released);
+  app.resource('thread', { value: loaded(356, 364) });
+  app.act('loadOlder');
+  expect(app.sends).toEqual(loads(2));
+});
+
 test('older messages showing while the request is in flight neither release the hold nor allow a second one', () => {
   const { app, hold } = history();
   app.resource('thread', { value: loaded(350, 364) });
   app.pass(2_000);
   expect(hold()).toEqual([app.read('roomVisit'), 'm360', true]);
   app.act('loadOlder');
-  expect(app.sends).toHaveLength(1);
+  expect(app.sends).toEqual(loads(1));
   app.answer('older', { ok: true });
   // answered but not yet cleared: the hold alone stops a second request.
   app.act('loadOlder');
-  expect(app.sends).toHaveLength(1);
+  expect(app.sends).toEqual(loads(1));
   app.pass(10);
   expect(hold()).toEqual(released);
 });
@@ -178,7 +196,7 @@ test.each(['answers', 'fails'])('leaving a chat releases its history hold, and t
   app.pass(5_000);
   expect(hold()).toEqual(released);
   expect([app.read('olderHidden'), offersRetry(), scrolls()]).toEqual([0, false, []]);
-  expect(app.sends).toHaveLength(1);
+  expect(app.sends).toEqual(loads(1));
 });
 
 test('a room change the chat did not ask for does not show the old hold in the new room', () => {

@@ -270,7 +270,6 @@ final class RoomKinds: @unchecked Sendable {
     }
 }
 
-#if !MATRIX_CORE_PURE_TESTS
 extension MatrixAccount {
     /// Avoid downloading the full state of a large unbridged room on open.
     func openingFeatures(roomId: String) async -> BridgedChat? {
@@ -293,4 +292,3 @@ extension MatrixAccount {
         return BridgedChat.of(state: data)
     }
 }
-#endif
