@@ -1043,9 +1043,11 @@ const sources: Sources = {
     const p = (await native.later({ op: 'profile' })) as { userId: string; name: string; avatar: string; version: string };
     return { userId: p.userId, name: p.name, avatar: p.avatar, initials: initials(p.name), version: p.version };
   },
-  signOut: async (_args, _store, _storage, native): Promise<Result<'signOut'>> => {
+  signOut: async (_args, _store, storage, native): Promise<Result<'signOut'>> => {
     await native!.later({ op: 'signOut' });
     useStore('');
+    // a reminder's notification says a chat's name and last message: none may come after the account left.
+    await syncReminders(new Map(), storage).catch((e) => console.log(`reminders: ${e}`));
     return { ok: true };
   },
 };

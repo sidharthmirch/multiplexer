@@ -39,13 +39,6 @@ enum Place {
     }
 }
 
-/// the session as the sdk keeps it: a refreshed token replaces the one in the Keychain item.
-let sessionStorage = SessionStorage(load: { try? Place.keychain.read()?.session }, save: { session in
-    guard var stored = try? Place.keychain.read() else { return }
-    stored.session = session
-    try? Place.keychain.write(stored)
-})
-
 func signedIn() async throws -> (MatrixAccount, StoredSession) {
     guard let stored = try Place.keychain.read() else { throw Failure("signed out: run `mx login` first") }
     let directory = Place.store(stored.store)
@@ -53,7 +46,7 @@ func signedIn() async throws -> (MatrixAccount, StoredSession) {
         throw Failure("the store \(directory.path) is gone, so this device lost its keys: run `mx logout`, then `mx login`")
     }
     let account = try await MatrixAccount.restore(stored.session, storeDirectory: directory, searchIndexKey: stored.searchKey,
-                                                  sessionStorage: sessionStorage)
+                                                  sessionStorage: Place.keychain.sessionStorage)
     return (account, stored)
 }
 
@@ -71,7 +64,7 @@ func login(_ args: [String]) async throws {
     do {
         let account = try await MatrixAccount.signIn(homeserver: String(server), user: user, password: password,
                                                      deviceName: "Mux CLI", storeDirectory: directory,
-                                                     searchIndexKey: searchKey, sessionStorage: sessionStorage)
+                                                     searchIndexKey: searchKey, sessionStorage: Place.keychain.sessionStorage)
         do {
             try Place.keychain.write(StoredSession(session: try account.savedSession(), store: store, searchKey: searchKey,
                                                    storeLocation: .data))

@@ -1,9 +1,14 @@
 import { expect, mock, test } from 'bun:test';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
+// the phone's waiting notifications, by tag.
+const pending = new Set<string>();
+let permission = '';
 mock.module('@exact/notifications', () => ({
-  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
-  setAppBadge: async () => {}, showNotification: async () => {},
+  clearAppBadge: async () => {}, setAppBadge: async () => {},
+  closeNotification: async ({ tag }: { tag: string }) => { pending.delete(tag); },
+  notificationStatus: async () => ({ state: permission }),
+  showNotification: async ({ tag }: { tag: string }) => { pending.add(tag); },
 }));
 const { answer } = await import('./app');
 
@@ -177,4 +182,39 @@ test('a partial or older timeline cannot overwrite the newest complete screen', 
   expect(writes).toHaveLength(2);
   expect(JSON.parse(writes[1]).messages).toHaveLength(40);
   await answer('signOut', [], ...params);
+});
+
+test('sign-out leaves no reminder pending or indexed, and signing in again schedules it', async () => {
+  permission = 'granted';
+  let index = '{}';
+  const storage = { fs: {
+    readFile: async () => new TextEncoder().encode(index), mkdir: async () => {},
+    atomicWriteFile: async (_path: string, bytes: Uint8Array) => { index = new TextDecoder().decode(bytes); },
+  } };
+  const native = {
+    available: true, watch: () => {},
+    later: async ({ op }: { op: string }) => {
+      // ios removes the account's notifications itself at sign-out.
+      if (op === 'signOut') pending.clear();
+      return {
+        rooms: [{ id: 'chat', name: 'First Last', oneToOne: true, reminder: 2000, merge: '', lastMessage: '', unread: 0 }],
+        pinned: [], networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 1,
+      };
+    },
+  };
+  const params = [{} as never, storage as never, native as never] as const;
+  // the inbox reconciles reminders without waiting for them.
+  const signIn = async () => {
+    await answer('loadRoomsByRecency', ['owner', '', '', '', ''], ...params);
+    await Bun.sleep(0);
+  };
+  const state = () => ({ pending: [...pending], index: Object.keys(JSON.parse(index)) });
+  await signIn();
+  expect(state()).toEqual({ pending: ['reminder-chat'], index: ['chat'] });
+  await answer('signOut', [], ...params);
+  expect(state()).toEqual({ pending: [], index: [] });
+  await signIn();
+  expect(state()).toEqual({ pending: ['reminder-chat'], index: ['chat'] });
+  await answer('signOut', [], ...params);
+  permission = '';
 });
