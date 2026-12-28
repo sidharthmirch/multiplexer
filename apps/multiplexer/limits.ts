@@ -15,8 +15,7 @@ const untilOf = (fallbackMs: number | undefined, time: number, seconds?: number)
 };
 
 /** The time (ms since 1970) after which a message sent at `time` on `network` can no longer be
- * edited, or deleted for everyone; 0 when the network sets no limit.
- * `seconds`: optional room override from `com.beeper.room_features` (0: no limit). */
+ * edited, or deleted for everyone; 0 when the network sets no limit. `seconds` overrides it (0: no limit). */
 export const editUntil = (network: string, time: number, seconds?: number): number =>
   untilOf(EDIT_MS.get(network), time, seconds);
 export const deleteUntil = (network: string, time: number, seconds?: number): number =>

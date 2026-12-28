@@ -3,10 +3,8 @@ import Foundation
 import MatrixRustSDK
 #endif
 
-/// Starts the sync again after an error. The sdk's sync service ends at its first one (the network
-/// lost, a session the server expired while the app was in the background) and waits to be started;
-/// until then rooms and chats answer from the store, so nothing else would show that it ended.
-/// Its own offline mode asks again at once while the server refuses the session: this waits longer each time.
+/// Restarts the sync after an error: the sdk's sync service stops at the first one while the store
+/// still answers. It backs off, unlike the sdk's offline mode.
 final class SyncKeeper: SyncServiceStateObserver, @unchecked Sendable {
     private let firstDelay: TimeInterval, longestDelay: TimeInterval
     private let lock = NSLock()

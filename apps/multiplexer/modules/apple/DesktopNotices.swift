@@ -1,8 +1,7 @@
 import Foundation
 
-/// What the Mac's message notifications have seen (desktop-notifications.ts decides which to show). It
-/// lives here because each app.ts call may run in a fresh JS realm, where every message looks new or none
-/// does. Exact calls it on the main thread, so each answer is one step.
+/// What the Mac's notifications have seen; in Swift as each app.ts call may run in a fresh JS realm.
+/// Exact calls it on the main thread, so each answer is one step.
 final class DesktopNotices {
     private var userId = ""
     private var settings = ""
@@ -28,9 +27,8 @@ final class DesktopNotices {
 
     var current: [String: Any] { ["revision": revision, "delivery": delivery] }
 
-    /// What was seen of each room before this snapshot, in its order, and the snapshot is now seen: a
-    /// message is new to one ask only. `startup`: the account's first snapshot, whose messages are old.
-    /// The marks keep their highest time when a room disappears or an older snapshot comes late.
+    /// Returns what was seen of each room, in snapshot order, and marks it seen. `startup`: all are old.
+    /// Marks keep their highest time when a room disappears or an older snapshot arrives late.
     func see(userId: String, now: Double, rooms: [[String: Any]]) -> [String: Any] {
         let startup = userId != self.userId
         if startup {

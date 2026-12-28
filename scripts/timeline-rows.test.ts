@@ -93,8 +93,7 @@ final class Timeline: Sendable {
 }
 `;
 
-// what every change of an open chat did before only the window's messages were made: every loaded
-// item converted, in order. The rows must stay equal to it.
+// the reference: every loaded item converted, in order. The windowed rows must stay equal to it.
 const reference = `
 /// the info page's own timeline, whose rows go by their ids (ChatInfo.swift).
 enum MediaTimeline { static let prefix = "media-" }
@@ -278,7 +277,7 @@ func compare(seed: UInt64) {
     items.serviceMembers = services
     items.channelSenders = { services }
     var reference = Reference(deliveries: deliveries, services: services, channel: services)
-    // the window as it was: over messages that are all made.
+    // the reference window, over messages that are all made.
     var window = MessageWindow.Cursor()
     let live = LiveTimeline(timeline: Timeline(), items: items, handle: TaskHandle())
     func update(_ diffs: [TimelineDiff]) { items.onUpdate(diff: diffs); diffs.forEach { reference.apply($0) } }
@@ -314,7 +313,7 @@ func compare(seed: UInt64) {
         let rows = reference.rows(), all = rows.map(\\.message), old = window.page(Array(rows.suffix(limit)), atStart: false)
         let new = live.page(limit: limit, windowed: true)
         check(new.messages == old.messages.map(\\.message) && new.atEnd == old.atEnd, "seed \\(seed): the window's messages differ")
-        // the names of every loaded message are asked for, as before, not only the window's.
+        // the names of every loaded message are asked for, not only the window's.
         check(items.names.take().sorted() == reference.names.take().sorted(), "seed \\(seed): the names asked for differ")
         check(live.page(limit: limit).messages == Array(all.suffix(limit)) && items.messages() == all, "seed \\(seed): the messages differ")
         check(items.newestTime() == all.map(\\.timestamp).max() ?? 0, "seed \\(seed): the newest message's time differs")

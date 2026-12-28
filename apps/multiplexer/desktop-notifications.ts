@@ -20,9 +20,8 @@ export type DesktopNotification = { title: string; body: string; tag: string; da
  * time and mentions already dealt with. startup: the account's first snapshot. */
 export type DesktopSeen = { startup: boolean; rooms: { time: number; mentions: number }[] };
 
-/** The messages of an unfiltered account snapshot to notify of. Nothing is kept here: a JS realm may
- * last one call. Preview edits and receipt updates are not message identities. Without event ids, two
- * messages sharing a timestamp cannot both notify. */
+/** Messages to notify of from an unfiltered snapshot; preview edits and receipts are not new messages.
+ * Without event ids, two messages sharing a timestamp cannot both notify. */
 export function desktopNotices(snapshot: DesktopNotificationSnapshot, seen: DesktopSeen): DesktopNotification[] {
   const { userId, rooms, openRoom, foreground, visible, notificationsEnabled, permissionGranted } = snapshot;
   if (!userId || seen.startup) return [];

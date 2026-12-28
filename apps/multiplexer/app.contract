@@ -453,9 +453,8 @@ component Multiplexer
   // what was held: "text" (a bubble or a large emoji), "photo", "video", "sticker" or "file"; the
   // overlay lifts a copy of it.
   state heldKind = "text"
-  // your own message being edited in the open chat ("" for none), by its event; one not sent yet has only its
-  // row's id, which names another message once the chat opens anew. The composer holds its new text, editOld
-  // what it said, and the chat's draft waits until the edit ends.
+  // your own message being edited in the open chat ("" none), by event, or by row id until sent (which names
+  // another message on reopen). The composer holds the new text, editOld the old; the chat's draft waits.
   state editing = ""
   state editText = ""
   state editOld = ""
@@ -586,9 +585,8 @@ component Multiplexer
     match scopeChanged { case some(r) => r.problem, case none => "" })
   mutation changedChat as shape ChatChanged queue refreshes roomList then chatChanged
   mutation changedRow as shape ChatChanged queue refreshes roomList then rowChanged
-  // archive, unarchive and delete ("archive:!room") show only once the server has them: until then the row
-  // waits, dimmed. those on their way, one for each send, and those saved that the list does not show yet.
-  // the other changes show at once (changedChat), so their rows stay usable.
+  // archive, unarchive and delete ("archive:!room") wait for the server, dimmed (in flight, or saved but not
+  // yet listed). Other changes show at once (changedChat), so their rows stay usable.
   state rowChanges: string[] = []
   state savedRows: string[] = []
   derive waitingChanges = savedRows.concat(pending(changedRow) ? rowChanges : []).concat(pending(changedChats) ? chosenChanges : [])
@@ -859,9 +857,8 @@ component Multiplexer
     after(1, failSendVia)
   task editFailed when savingEdit != none and failed(edited)
     after(1, editRefused)
-  // the server refuses an edit after it was queued, maybe once the chat or the app was closed: the chat
-  // tells it when it is next open, one alert at a time. The queue keeps the text until the alert is answered,
-  // so an app that ends under the alert tells it again.
+  // the server can refuse a queued edit after its chat closed: the chat tells it when next open, one alert
+  // at a time, and the queue keeps the text until the alert is answered.
   task editTurnedDown when thread.refusedEdit.message != "" and savingEdit == none and not tellingRefusedEdit and liveChat and composerReady and not pending(thread) and not pending(withdrawnEdit) and not failed(withdrawnEdit)
     after(300, tellRefusedEdit)
   // Only retry the withdrawal the user answered, and only in that visit.
@@ -928,9 +925,8 @@ component Multiplexer
     held = ""
     panel = false
     tooLarge = ""
-  // Flush the outgoing room before navigation. Keep its text, attachments and
-  // drafted reply together. An empty focused reply belongs only to this visit.
-  // The inbox preview stays drawn until settlePeek finishes its animation.
+  // Flush the outgoing room's text, attachments and reply before navigating; an empty focused reply stays
+  // with this visit. The inbox preview stays drawn until settlePeek ends its animation.
   action prepareNavigation
     let wasFocused = composerFocus
     keepDraftNow()
@@ -1870,8 +1866,7 @@ component Multiplexer
     send retried = retryMessage(openRoom, id)
   // not before or while the chat moves to its "New" line: the list's first render and that move can
   // reach the top of what is loaded, and older messages added above then move the line out of view.
-  // nor while the opening fill still runs (settling), nor during a jump to a found message, which
-  // pages back by itself.
+  // nor during the opening fill (settling) or a jump to a found message, which pages back by itself.
   derive canLoadOlder = (liveChat and latestVisit != roomVisit and not thread.atStart and not thread.settling and not (pending(older) and olderAsked == roomVisit) and not placing and
     (not placeUnread or newLineRoom == openRoom) and (jumpEvent == "" or jumpRoom != openRoom))
   action loadOlder

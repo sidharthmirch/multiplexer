@@ -190,8 +190,7 @@ final class CommunitiesTests: XCTestCase {
         // a partial earlier attempt: one room is already present and must survive retry.
         try await account.addToSpace(roomId: ids[0], spaceId: space)
         var partial: Community?
-        // this device is new: the addition comes back with the sync that brings its other chats, which
-        // `rooms()` no longer waits for (12 s to over 20 s here).
+        // a new device gets the addition with its later sync (12 s to over 20 s), which `rooms()` does not await.
         for _ in 0..<180 {
             partial = try await account.editableCommunities(for: merged).first { $0.id == space }
             if partial?.rooms.contains(ids[0]) == true { break }

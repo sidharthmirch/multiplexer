@@ -365,7 +365,6 @@ function useStore(store: string) {
   threadCopies.clear();
   cards.clear();
 }
-// the signed-in account's store as Swift knows it now, "" for none.
 // one of a chat's actions. a failed request runs no `then`: a refusal is an answer that names the change,
 // so its row (rowChanges) stops waiting.
 async function chatChange(native: Native, asked: { roomId: string; action: string; owner?: string }) {
@@ -378,6 +377,7 @@ async function chatChange(native: Native, asked: { roomId: string; action: strin
     return { ok: false, change };
   }
 }
+// the signed-in account's store as Swift knows it now, "" for none.
 const storeNow = (native: Native) => (native.call({ op: 'store' }) as { store: string }).store;
 function openStore(native: Native) {
   const store = storeNow(native);
@@ -1000,8 +1000,7 @@ const sources: Sources = {
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
     const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, native, store);
-    // the chat's links' kept previews join their messages (cards). Fetching and updates are
-    // links-members.contract's, so a completed preview updates cards without reloading the chat.
+    // kept previews join as cards. links-members.contract fetches and updates them without a chat reload.
     // The long-press preview draws no cards, and a screen that closed meanwhile needs none.
     if (screen === 'peek' || !now().shown) return thread;
     const links = new Set(thread.messages.map((m) => m.previewUrl).filter((u) => u !== ''));
@@ -1017,20 +1016,15 @@ const sources: Sources = {
     // A preview may have arrived while the rows were yielding.
     return { ...thread, messages: thread.messages.map((m) => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
   },
-  // the chats at the top of the list get their first screen before they are opened, one at a time,
-  // so a first open shows its messages at once, as a later one does. It marks nothing read. Swift
-  // (ThreadWarming.swift) knows what is ready or loading and keeps the copies on disk; a newer list,
-  // also an empty one, stops the older. Its own answer, as Exact refuses native work that no answer waits for.
+  // readies the top chats' first screens one at a time, marking nothing read (ThreadWarming.swift).
+  // Its own answer, as Exact refuses native work that no answer waits for.
   warmThreads: async ([roomIds], _store, _storage, native): Promise<Result<'warmThreads'>> => {
     // offline or signed out: the next list tries again.
     if (native?.available) await native.later({ op: 'warmThreads', roomIds, limit: MESSAGE_COUNT }).catch(() => {});
     return { ok: true };
   },
-  // link previews (R11): `fetch`, the links on screen, are fetched on the phone when no preview is
-  // kept; `known`, the loaded messages' links without a ready card (the view's), answer their ready
-  // previews, so a card fetched on screen stays after it scrolls away and a completed fetch updates rows
-  // without reloading the chat. Nothing here outlives the call (Exact 3 gives each call a fresh
-  // realm): `cards` only spares native lookups, and an off-screen link is checked until it is known.
+  // link previews (R11): fetches on-screen `fetch` links and returns the ready ones among them and `known`.
+  // Exact 3 gives each call a fresh realm: `cards` only spares native lookups.
   loadLinkPreviews: async ([roomId, fetch, known], _store, _storage, native): Promise<Result<'loadLinkPreviews'>> => {
     if (!native?.available || roomId === '') return { items: [] };
     const visible = [...new Set(fetch.filter((u) => u !== ''))];

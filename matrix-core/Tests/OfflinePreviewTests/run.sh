@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# runs the preview kind tests with no server, no simulator and no matrix sdk: it stages the real
-# RoomSummary, LatestMessages and NewestMessages.Found sources, plus the real preview-kind
-# functions cut out of MatrixAccount.swift and MessageActions.swift, beside small stand-ins
-# for the few sdk types they name (Stubs.swift), in a small package, and runs XCTest on macOS.
-# the package stays in matrix-core/.build, so a repeat run only rebuilds what changed.
+# preview kind tests with no server, simulator or sdk: real sources and functions beside Stubs.swift,
+# run by XCTest on macOS. The package stays in matrix-core/.build, so repeat runs rebuild less.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

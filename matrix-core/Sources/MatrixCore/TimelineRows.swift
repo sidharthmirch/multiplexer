@@ -3,11 +3,8 @@ import Foundation
 import MatrixRustSDK
 #endif
 
-/// One item of a timeline, with what a chat needs to know of it before its message is made: reading
-/// an event out of the sdk copies all of it, so it happens once, as the item arrives, and again only
-/// for the messages a chat shows (`ChatRows`). An sdk item never changes: a new state of a message
-/// (an edit, a reaction, a receipt, its sending, its sender's name, its key, its quote) is a new item
-/// in a diff, so these facts live exactly as long as they are true.
+/// A timeline item with what a chat needs before making its message, read once as reading copies it all.
+/// An sdk item never changes (a new state is a new item), so these facts stay true.
 final class LoadedItem: Sendable {
     struct Event: Sendable {
         let sender: String
@@ -109,12 +106,8 @@ struct ChatRow: WindowRow {
     var message: Message? { rows.message(index) }
 }
 
-/// A timeline's items as the chat's messages, oldest first, at one moment. Each message carries the
-/// read receipts of others on it; a receipt on an event the chat does not show (a join, a new
-/// name) counts for the message before it, as the sdk moves one off a hidden event.
-/// A receipt that is a bridge's status event's own is no reading (`Deliveries.isReport`), and a
-/// bridge's service member (its bot) is never a reader: its events move its receipt, not a person's.
-/// Used by one call at a time: the messages it makes are kept without a lock.
+/// A timeline's messages, oldest first, with others' receipts (not bridge bots' or delivery reports).
+/// A hidden event's receipt counts for the message before. Not thread-safe: made messages are unlocked.
 final class ChatRows {
     /// What the messages depend on beside their items.
     struct Context {

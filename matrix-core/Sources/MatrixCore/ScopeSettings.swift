@@ -60,9 +60,8 @@ public struct ScopeSettings: Sendable {
         rules[kind]?.values.contains { $0.inbox != nil } == true
     }
 
-    /// Whether a chat can stay out of the inbox, or be muted, for what the first sync does not bring with
-    /// it: its spaces' own rooms, or its number, which its bridge tells. An archived chat whose mute is not
-    /// known yet would come back to the inbox and lose its mark.
+    /// Whether data the first sync lacks (its spaces' rooms, its bridge's number) could hide or mute a chat.
+    /// An archived chat whose mute is not known yet would return to the inbox and lose its mark.
     var needsUnsyncedData: Bool { ["space", "number"].contains { hasInbox($0) || hasMute($0) } }
 
     func hasMute(_ kind: String) -> Bool {

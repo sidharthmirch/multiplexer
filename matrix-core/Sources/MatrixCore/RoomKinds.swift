@@ -156,10 +156,8 @@ final class RoomKinds: @unchecked Sendable {
     /// How many rooms one `fetchAll` reads.
     static let pageSize = 100
 
-    /// Asks the server for each room's kind not known yet: `fetchAll` reads a page of rooms at a
-    /// time, and `fetch` one room, for those it did not answer (from the first page it fails on, nil).
-    /// Failed lookups can be retried by a later ask; `done` runs after each page, and after each
-    /// batch of eight successes of `fetch` and the remainder.
+    /// Asks for unknown room kinds: `fetchAll` by page, then `fetch` for each room it did not answer.
+    /// `done` runs after each page, each eight successful fetches and the rest; a later ask retries failures.
     func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [],
              fetchAll: @escaping @Sendable ([String]) async -> [String: BridgedChat]? = { _ in nil },
              fetch: @escaping @Sendable (String) async -> BridgedChat?,

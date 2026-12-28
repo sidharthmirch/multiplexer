@@ -232,9 +232,8 @@ final class LabelStates: @unchecked Sendable {
 
     static let maximumOverlap = 8
 
-    // each field has its own key, so the order they reach the server in does not matter. fields start
-    // in order, and after a failure no more start. those running finish, so no write lands after the
-    // error is reported, which is the first failed field's, as if they were written one by one.
+    // Each field has its own key, so arrival order does not matter. After a failure none start, but running
+    // ones finish, so no write lands after the error, the first failed field's, is reported.
     private static func write(_ fields: [LabelStore.Field],
                               _ write: @escaping @Sendable (LabelStore.Field) async throws -> Void) async throws {
         let failure = await withTaskGroup(of: (Int, Error)?.self) { group in

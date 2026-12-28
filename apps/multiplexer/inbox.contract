@@ -5,8 +5,7 @@ use MergeTab from "./chat.contract"
 
 // avatar: the room's picture once it is downloaded (""), else its initials show. network: the
 // chat network its bridge brings it from (whatsapp, instagram, ...), or matrix for none. listed:
-// under the filter across all scopes and lists. The view picks the scope and capsule
-// locally. A pinned chat in the inbox sits in the grid under every filter.
+// under the filter in every scope and list (the view picks those); pinned inbox chats stay in the grid.
 // markedUnread: marked unread by hand. muted: its messages do not notify,
 // so its count is grey; mentions: its unread messages that mention you. lowPriority, archived:
 // in those lists, not the inbox.
@@ -91,11 +90,11 @@ fn deleteChatsMessage(n: number): string = `${n == 1 ? "It leaves" : "They leave
 fn selectedTitle(n: number): string = n == 0 ? "Select Chats" : `${n} Selected`
 
 // the floating bar over the chat list: a round filter button on the left (filled with the accent
-// while a filter is on), a capsule in the middle: Inbox (the active label's tag, or the chosen
-// network's logo when the filter sheet chose one), Archive, the list shown selected, then the
-// up-down button that opens the filter sheet; and a round search button on the right, which turns
-// into the search's field (search.contract's SearchBar). a press on the list shown goes back to its
-// top. glass that comes close merges, as the platform's does.
+// while a filter is on), a capsule in the middle: Inbox (the active label's tag, or the chosen network's logo when the
+// filter sheet chose one), Archive, the list shown selected, then the up-down button that opens
+// the filter sheet; and a round search button on the right, which turns into the search's field
+// (search.contract's SearchBar). a press on the list shown goes back to its top. glass that comes
+// close merges, as the platform's does.
 component BottomBar
   props
     compact: bool

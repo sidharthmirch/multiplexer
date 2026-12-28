@@ -1,9 +1,8 @@
 @testable import Staged
 import XCTest
 
-/// The inbox preview's kind and sender picture (RoomSummary.lastKind, lastSenderPicture), with no
-/// server and no sdk: see run.sh. The sdk types are stand-ins, so the mapping from a real
-/// TimelineItemContent is checked on its shape only.
+/// RoomSummary.lastKind and lastSenderPicture with no server or sdk (see run.sh).
+/// The sdk types are stand-ins, so only the shape of the TimelineItemContent mapping is checked.
 final class PreviewKindTests: XCTestCase {
     private func message(_ type: MessageType, body: String = "") -> TimelineItemContent {
         .msgLike(MsgLike(kind: .message(MessageStub(msgType: type, body: body))))

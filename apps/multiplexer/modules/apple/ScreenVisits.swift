@@ -1,8 +1,7 @@
 import Foundation
 
-/// Which chat each screen shows, which load of a chat is the newest (app.ts's loadMessages), and whether
-/// the chat list has shown. It lives here because each app.ts call may run in a fresh JS realm, where
-/// every load looks like a first open.
+/// Which chat each screen shows, each chat's newest load, and whether the chat list has shown.
+/// In Swift as each app.ts call may run in a fresh JS realm, where every load looks like a first open.
 @MainActor final class ScreenVisits {
     private struct Visit {
         let id: Int, room: String

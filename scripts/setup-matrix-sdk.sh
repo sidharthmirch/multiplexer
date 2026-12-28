@@ -3,8 +3,7 @@
 # the checksum in the release's Package.swift, and copies the sdk and matrix-core
 # into the exact app's native module folder. when scripts/build-matrix-sdk-macos.sh
 # has built the macos slice, the xcframework gets it beside the released ios slices.
-# the download is kept in one per-user cache (MUX_SDK_CACHE moves it), so a new
-# worktree only clones it.
+# one per-user cache (MUX_SDK_CACHE moves it) keeps the download, so a new worktree only clones it.
 set -euo pipefail
 
 version="26.10.27"
