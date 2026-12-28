@@ -118,6 +118,8 @@ final class RoomKinds: @unchecked Sendable {
     private let lock = NSLock()
     private var kinds: [String: BridgedChat]
     private var receiverRetryAfter: [String: TimeInterval] = [:]
+    /// When a chat's opening may read its room again: never once read in this session.
+    private var refreshAfter: [String: TimeInterval] = [:]
     private var inFlight: Set<String> = []
     /// The asks under way, which a sign-out stops and waits for (as `NewestMessages`).
     private var running: [Task<Void, Never>] = []
@@ -158,7 +160,8 @@ final class RoomKinds: @unchecked Sendable {
 
     /// Asks for unknown room kinds: `fetchAll` by page, then `fetch` for each room it did not answer.
     /// `done` runs after each page, each eight successful fetches and the rest; a later ask retries failures.
-    func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [],
+    /// `refresh`: also rooms whose kept answer is from an earlier session (a failed read rests a minute).
+    func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [], refresh: Bool = false,
              fetchAll: @escaping @Sendable ([String]) async -> [String: BridgedChat]? = { _ in nil },
              fetch: @escaping @Sendable (String) async -> BridgedChat?,
              resolved: @escaping @Sendable (String, BridgedKind) -> Void = { _, _ in }, done: @escaping @Sendable () -> Void) {
@@ -169,9 +172,11 @@ final class RoomKinds: @unchecked Sendable {
                 let chat = kinds[id]
                 let needsReceiver = receivers.contains(id) && chat?.kind != .group && chat?.receiver?.isEmpty != false
                     && now >= (receiverRetryAfter[id] ?? 0)
-                return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil))
+                let stale = refresh && now >= (refreshAfter[id] ?? 0)
+                return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil) || stale)
                     && inFlight.insert(id).inserted
             }
+            if refresh { for id in todo { refreshAfter[id] = now + 60 } }
             guard !todo.isEmpty else { return }
             let task = Task.detached(priority: .utility) { [weak self] in
                 var alone: [String] = []
@@ -230,6 +235,7 @@ final class RoomKinds: @unchecked Sendable {
     private func keep(_ id: String, _ chat: BridgedChat?, receivers: Set<String>, limits: Set<String>) {
         lock.withLock {
             if let chat {
+                if limits.contains(id) { refreshAfter[id] = .infinity }
                 let existing = kinds[id]
                 var receiver = existing?.receiver
                 if receivers.contains(id), chat.kind != .group {
