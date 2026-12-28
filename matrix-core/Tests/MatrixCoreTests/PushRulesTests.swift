@@ -22,7 +22,10 @@ final class PushRulesTests: XCTestCase {
         let before = try await server.snapshot().overrides
         guard !before.contains(where: \.owned) else { throw XCTSkip("existing group rules") }
         var target = GroupMute.Desired()
-        target.rooms = [GroupMute.Rule(GroupMute.prefix + "room.probe", [GroupMute.roomMatch("!probe:invalid")], [])]
+        let room = GroupMute.roomMatch("!probe:invalid")
+        let mention: GroupMute.Object = ["kind": "event_property_contains", "key": "content.m\\.mentions.user_ids", "value": user]
+        target.rooms = [GroupMute.Rule(GroupMute.prefix + "mention.probe", [room, mention], [["set_tweak": "highlight", "value": true]]),
+                        GroupMute.Rule(GroupMute.prefix + "room.probe", [room], [])]
         let plan = GroupMute.plan(target, current: before)
         func cleanUp() async throws {
             let rules = try await server.snapshot().overrides
@@ -32,7 +35,7 @@ final class PushRulesTests: XCTestCase {
             try await server.apply(plan)
             let after = try await server.snapshot().overrides
             XCTAssertTrue(GroupMute.plan(target, current: after).isEmpty)
-            XCTAssertEqual(after.filter(\.owned).map(\.enabled), [false, true, false])
+            XCTAssertEqual(after.filter(\.owned).map(\.enabled), [false, true, true, false])
         } catch {
             try await cleanUp()
             throw error
