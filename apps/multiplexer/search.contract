@@ -131,30 +131,46 @@ component SearchBar
     // the reader chose one of the accessibility text sizes; asked for less motion.
     largeText: bool
     reduced: bool
+    // Reduce Transparency and dark mode: the edge under the bar, as the composer's.
+    solid: bool
+    dark: bool
   view
-    row position=(desktop ? "relative" : "absolute") order=(desktop ? -1 : 0) z-index=1 flex-shrink=0 left=0 right=0 bottom=0 padding=(desktop ? "8px 12px" : "0 16px") align-items="center" gap=12 glassGroup=12
-      translate=(focused and not desktop ? "0px -10px" : "0px 0px") transition=(reduced ? "none" : "translate -exact-spring(400, 36, 1)")
-      pointer-events="none" testId="search-bar"
-      // the field's own fill and border give way to the glass; a chat search takes the plain
-      // keyboard with Search, not the web's address keyboard.
-      row flex=1 min-width=0 min-height=48 border-radius=24 backgroundMaterial="glass" align-items="center" gap=8 padding="0 12px 0 16px"
-        pointer-events="auto" sharedElement="search" -exact-layout-transition=(reduced ? "none" : "340ms cubic-bezier(.32,.72,0,1)")
-        // the symbols and the query grow with the text, to the bar's cap: at the largest sizes the query
-        // stays readable beside the results, and the capsule grows to hold it.
-        image "symbol:search" font-size="min(-exact-body, 26px)" color="-exact-secondary-label" aria-hidden=true
-        input type="search" inputmode="text" id="search-field" value=query input=type submit=submit focus=focus blur=blur autofocus=true
-          enterkeyhint="search"
-          placeholder=searchPlaceholder(kind, scope) aria-label=searchPlaceholder(kind, scope) font-size="min(-exact-body, 28px)"
-          border="none" background-color="transparent" flex=1 min-width=0 min-height=44 testId="search-field"
-      if desktop
-        button press=close width=32 height=32 pointer-events="auto" aria-label="Close Search" testId="close-search"
-          image "symbol:close" color="-exact-label"
-      else
-        view backgroundMaterial="glass" width=48 height=48 border-radius=24 pointer-events="auto"
-          animation=(reduced ? "none" : "appear 200ms ease 120ms both")
-          button appearance="none" press=close width=48 height=48 border-radius=24 aria-label="Close Search" testId="close-search"
-            display="flex" align-items="center" justify-content="center"
-            image "symbol:close" font-size="min(-exact-title3, 24px)" color="-exact-label"
+    view position=(desktop ? "relative" : "absolute") order=(desktop ? -1 : 0) z-index=1 flex-shrink=0 left=0 right=0 bottom=0 pointer-events="none"
+      // the composer's soft edge (app.contract), outside the bar's glass group so its glass stays its
+      // own. It stays at the bottom while the bar lifts on focus, so it starts 10 points higher. No
+      // animated opacity on it (B-04).
+      if not desktop
+        if solid
+          view position="absolute" left=0 right=0 top=-34 bottom=-40 pointer-events="none" aria-hidden=true
+            background-image="linear-gradient(to top, -exact-background 0%, transparent 100%)"
+        else
+          view position="absolute" left=0 right=0 top=-34 bottom=-40 pointer-events="none" aria-hidden=true
+            backgroundMaterial=(dark ? "dark" : "ultra-thin") mask-image="linear-gradient(to top, black 0%, transparent 100%)"
+          view position="absolute" left=0 right=0 top=-34 bottom=-40 pointer-events="none" aria-hidden=true
+            background-image="linear-gradient(to top, chat.edge-bottom 0%, transparent 100%)"
+      row position="relative" padding=(desktop ? "8px 12px" : "0 16px") align-items="center" gap=12 glassGroup=12
+        translate=(focused and not desktop ? "0px -10px" : "0px 0px") transition=(reduced ? "none" : "translate -exact-spring(400, 36, 1)")
+        pointer-events="none" testId="search-bar"
+        // the field's own fill and border give way to the glass; a chat search takes the plain
+        // keyboard with Search, not the web's address keyboard.
+        row flex=1 min-width=0 min-height=48 border-radius=24 backgroundMaterial="glass" align-items="center" gap=8 padding="0 12px 0 16px"
+          pointer-events="auto" sharedElement="search" -exact-layout-transition=(reduced ? "none" : "340ms cubic-bezier(.32,.72,0,1)")
+          // the symbols and the query grow with the text, to the bar's cap: at the largest sizes the query
+          // stays readable beside the results, and the capsule grows to hold it.
+          image "symbol:search" font-size="min(-exact-body, 26px)" color="-exact-secondary-label" aria-hidden=true
+          input type="search" inputmode="text" id="search-field" value=query input=type submit=submit focus=focus blur=blur autofocus=true
+            enterkeyhint="search"
+            placeholder=searchPlaceholder(kind, scope) aria-label=searchPlaceholder(kind, scope) font-size="min(-exact-body, 28px)"
+            border="none" background-color="transparent" flex=1 min-width=0 min-height=44 testId="search-field"
+        if desktop
+          button press=close width=32 height=32 pointer-events="auto" aria-label="Close Search" testId="close-search"
+            image "symbol:close" color="-exact-label"
+        else
+          view backgroundMaterial="glass" width=48 height=48 border-radius=24 pointer-events="auto"
+            animation=(reduced ? "none" : "appear 200ms ease 120ms both")
+            button appearance="none" press=close width=48 height=48 border-radius=24 aria-label="Close Search" testId="close-search"
+              display="flex" align-items="center" justify-content="center"
+              image "symbol:close" font-size="min(-exact-title3, 24px)" color="-exact-label"
 
 // a kind above the results: a round button with its symbol and its name under it, filled with
 // the accent while it is chosen (a second press clears it).
@@ -192,13 +208,12 @@ component ChatResult
     offset: number
     largeText: bool
   view
+    // the inbox row's scale, here and in the rows below. Beside a face the text is written first and
+    // the picture shown before it, so a list's line starts at the text. No padding on a button that
+    // is the list's cell: it would take the place of the cell's side margins.
     button appearance="none" press=open(chat.open) aria-label=chatLabel(chat) testId=`found-chat-${chat.id}`
-      display="flex" flex-direction="row" align-items="center" width="100%" text-align="start"
-      view position="relative" flex-shrink=0 margin-right=12
-        Face(picture=chat.avatar, initials=chat.initials, size=48)
-        if chat.network != "matrix"
-          NetworkBadge(network=chat.network, identifier=`found-network-${chat.id}`)
-      column flex=1 min-width=0 gap=2
+      display="flex" flex-direction="row-reverse" align-items="center" width="100%" text-align="start"
+      column flex=1 min-width=0 gap=2 padding="8px 0"
         row flex-wrap="wrap" column-gap=6 align-items="baseline"
           row flex="1 1 10rem" min-width=0 gap=4 align-items="baseline"
             text chat.name font="-exact-headline" font-weight=(chat.loud ? 700 : 600) color="-exact-label" line-clamp=(largeText ? 2 : 1)
@@ -210,7 +225,7 @@ component ChatResult
           if chat.lastTime > 0
             text formatDay(chat.lastTime, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
         row gap=8 align-items="flex-start"
-          text chat.preview font="-exact-subheadline" color="-exact-secondary-label" line-clamp=2 min-height="2.6em" flex=1 min-width=0
+          text chat.preview font="-exact-subheadline" color="-exact-secondary-label" line-clamp=2 min-height="2.667em" flex=1 min-width=0
             overflow-wrap="break-word"
           if chat.mentions > 0
             view flex-shrink=0
@@ -221,6 +236,10 @@ component ChatResult
           else if chat.markedUnread
             view width=12 height=12 border-radius=6 margin="4px 4px 0" aria-label="Unread"
               background-color=(chat.muted ? "-exact-tertiary-label" : "AccentColor")
+      view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
+        Face(picture=chat.avatar, initials=chat.initials, size=46)
+        if chat.network != "matrix"
+          NetworkBadge(network=chat.network, identifier=`found-network-${chat.id}`)
 
 // a found message: its chat's picture, the chat's name and the message's time, then who sent it
 // and its text with the words in bold. A link's row shows its link in the accent first, and a
@@ -238,27 +257,27 @@ component MessageResult
   view
     row align-items="center" gap=0 width="100%"
       button appearance="none" press=open(message.room, message.event) aria-label=messageLabel(message, inChat)
-        testId=`found-${message.event}` display="flex" flex-direction="row" align-items="flex-start" flex=1 min-width=0 text-align="start"
-        view position="relative" flex-shrink=0 margin-right=12
-          if inChat
-            Face(picture=message.senderAvatar, initials=message.senderInitials, size=40)
-          else
-            Face(picture=message.avatar, initials=message.initials, size=40)
-            if message.network != "matrix"
-              NetworkBadge(network=message.network, identifier=`found-network-${message.event}`)
-        column flex=1 min-width=0 gap=2
+        testId=`found-${message.event}` display="flex" flex-direction="row-reverse" align-items="center" flex=1 min-width=0 text-align="start"
+        column flex=1 min-width=0 gap=2 padding="8px 0"
           row flex-wrap="wrap" column-gap=6 align-items="baseline"
             // a basis that leaves the time room beside a link's button: it wraps under at large sizes only.
-            text (inChat ? message.sender : message.chatName) font="-exact-subheadline" font-weight=600 color="-exact-label" flex="1 1 6rem"
+            text (inChat ? message.sender : message.chatName) font="-exact-headline" font-weight=600 color="-exact-label" flex="1 1 6rem"
               min-width=0 line-clamp=1
             text formatDay(message.time, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
           if showLink and message.link != ""
             text message.link font="-exact-subheadline" color="AccentColor" line-clamp=1 testId=`found-link-${message.event}`
-          text font="-exact-subheadline" color="-exact-secondary-label" line-clamp=(showLink ? 1 : 2) testId=`found-text-${message.event}`
+          text font="-exact-subheadline" color="-exact-secondary-label" line-clamp=(showLink ? 1 : 2) min-height=(showLink ? "0px" : "2.667em") testId=`found-text-${message.event}`
             if message.sender != "" and not inChat
               text `${message.sender}: ` color="-exact-secondary-label"
             for r in message.snippet key=r.id
               text r.text font-weight=(r.hit ? 600 : 400) color=(r.hit ? "-exact-label" : "-exact-secondary-label")
+        view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
+          if inChat
+            Face(picture=message.senderAvatar, initials=message.senderInitials, size=46)
+          else
+            Face(picture=message.avatar, initials=message.initials, size=46)
+            if message.network != "matrix"
+              NetworkBadge(network=message.network, identifier=`found-network-${message.event}`)
       if showLink and message.link != ""
         button press=openLink(message.link) aria-label="Open Link" testId=`open-link-${message.event}` margin-left=8
           image "symbol:icon.safari"
@@ -298,12 +317,12 @@ component FileResult
   view
     button appearance="none" press=open(message.room, message.event) aria-label=`${message.fileName}, ${from}`
       testId=`found-${message.event}`
-      display="flex" flex-direction="row" align-items="center" gap=12 width="100%" text-align="start"
-      view width=40 height=40 border-radius=10 flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
+      display="flex" flex-direction="row" align-items="center" gap=10 width="100%" text-align="start"
+      view width=46 height=46 border-radius=12 margin="8px 0" flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
         justify-content="center"
         // the box keeps its size at every text size: its symbol grows to fill it, no further.
         image "symbol:document" font-size="min(-exact-title3, 22px)" color="AccentColor" aria-hidden=true
-      column flex=1 min-width=0 gap=2
+      column flex=1 min-width=0 gap=2 padding="8px 0"
         // at large text sizes the time wraps under the name instead of narrowing it.
         row flex-wrap="wrap" column-gap=6 align-items="baseline"
           text message.fileName font="-exact-subheadline" font-weight=600 color="-exact-label" line-clamp=1 flex="1 1 8rem" min-width=0
@@ -322,11 +341,11 @@ component AudioResult
   view
     button appearance="none" press=open(message.room, message.event) aria-label=`${audioTitle(message)}, ${audioLine(message)}`
       testId=`found-${message.event}`
-      display="flex" flex-direction="row" align-items="center" gap=12 width="100%" text-align="start"
-      view width=40 height=40 border-radius=20 flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
+      display="flex" flex-direction="row" align-items="center" gap=10 width="100%" text-align="start"
+      view width=46 height=46 border-radius=23 margin="8px 0" flex-shrink=0 background-color="-exact-tertiary-fill" display="flex" align-items="center"
         justify-content="center"
         image "symbol:icon.waveform" font-size="min(-exact-title3, 22px)" color="AccentColor" aria-hidden=true
-      column flex=1 min-width=0 gap=2
+      column flex=1 min-width=0 gap=2 padding="8px 0"
         row flex-wrap="wrap" column-gap=6 align-items="baseline"
           text audioTitle(message) font="-exact-subheadline" font-weight=600 color="-exact-label" line-clamp=1 flex="1 1 8rem" min-width=0
           text formatDay(message.time, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
@@ -362,10 +381,10 @@ component SearchResults
     // over the inbox's list, which stays where it was under it; its ground reaches past the
     // screen's top and bottom edges, under the status bar and the home indicator, where the list
     // would show.
-    column position="absolute" left=0 right=0 top=(desktop ? 0 : -120) bottom=(desktop ? 0 : -60) padding=(desktop ? "66px 0 0" : "120px 0 60px") box-sizing="border-box" display="flex"
+    column position="absolute" left=0 right=0 top=(desktop ? 0 : -120) bottom=(desktop ? 0 : -60) padding=(desktop ? "66px 0 0" : "120px 0 26px") box-sizing="border-box" display="flex"
       flex-direction="column" background-color="-exact-background" animation=(reduced ? "none" : "appear 220ms ease both") testId="search-screen"
       // up and down only, as the chat list (R01).
-      list id="search-results" appearance="auto" listStyle="plain" keyboardDismissMode="on-drag" flex=1 min-height=0 padding-bottom=(desktop ? 8 : 72)
+      list id="search-results" appearance="auto" listStyle="plain" keyboardDismissMode="on-drag" flex=1 min-height=0 padding-bottom=(desktop ? 8 : 106)
         overflow-x="hidden"
         testId="search-results"
         section
