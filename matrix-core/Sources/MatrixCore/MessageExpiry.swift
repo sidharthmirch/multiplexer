@@ -46,7 +46,8 @@ public struct MessageExpiry: Equatable, Sendable {
     /// read `true` as 1 and cut 1.7 to 1.
     static func milliseconds(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              let timer = Int(exactly: number.doubleValue), timer > 0 else { return nil }
+              let timer = Int(exactly: number.doubleValue), timer > 0,
+              number.decimalValue == Decimal(timer) else { return nil }
         return timer
     }
 }

@@ -55,6 +55,9 @@ final class MessageExpiryStateTests: XCTestCase {
 
         XCTAssertEqual(try MessageExpiry.offeredChoices(in: events(state)), [1, 86_400_000])
         XCTAssertNil(MessageExpiry.choices(from: ["disappearing_timer": ["types": ["after_send"], "timers": [Double.nan, Double.infinity]]]))
+        // more digits than a Double holds: it is not 1.
+        let precise = try events(Data(#"[{"timers":[1.00000000000000001]}]"#.utf8))[0]["timers"]
+        XCTAssertNil(MessageExpiry.milliseconds((precise as? [Any])?.first))
     }
 
     private func events(_ state: Data) throws -> [[String: Any]] {
