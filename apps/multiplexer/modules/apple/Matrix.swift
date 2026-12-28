@@ -655,7 +655,7 @@ final class Matrix: ExactModule {
             let signedIn = try await MatrixAccount.signIn(homeserver: server, user: user, password: password,
                                                           deviceName: context.agent ? "Mux test" : "Mux",
                                                           storeDirectory: directory, searchIndexKey: searchKey,
-                                                          sessionStorage: sessionStorage)
+                                                          sessionStorage: keychain.sessionStorage)
             do {
                 try keychain.write(StoredSession(session: try signedIn.savedSession(), store: store, searchKey: searchKey, storeLocation: location))
             } catch {
@@ -697,7 +697,7 @@ final class Matrix: ExactModule {
         }
         let restoring = Task { [stored] in
             try await MatrixAccount.restore(stored.session, storeDirectory: resolved.directory, searchIndexKey: stored.searchKey,
-                                            sessionStorage: sessionStorage)
+                                            sessionStorage: keychain.sessionStorage)
         }
         account = restoring
         do {
@@ -711,17 +711,6 @@ final class Matrix: ExactModule {
             account = nil
             throw error
         }
-    }
-
-    /// The session as the sdk keeps it for the notification extension too: the Keychain item,
-    /// whose session a refreshed token replaces.
-    private var sessionStorage: SessionStorage {
-        let keychain = self.keychain
-        return SessionStorage(load: { try? keychain.read()?.session }, save: { session in
-            guard var stored = try? keychain.read() else { return }
-            stored.session = session
-            try? keychain.write(stored)
-        })
     }
 
     /// Read receipts go out, except in a drive on an account that is not a test user: a drive
@@ -1041,6 +1030,7 @@ final class Matrix: ExactModule {
         guard let resolved else {
             if try keychain.read() != nil { throw ExactNativeRefusal("the session's store is unavailable") }
             signOutPending()
+            ChatNotifications.clearAll()
             return
         }
         let stored = resolved.session
@@ -1057,6 +1047,7 @@ final class Matrix: ExactModule {
         try? FileManager.default.removeItem(at: media)
         try? FileManager.default.removeItem(at: files)
         shownThumbnails = [:]
+        ChatNotifications.clearAll()
         if !forgotten { signOutPending() }
     }
 }
