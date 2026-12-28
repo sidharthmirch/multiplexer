@@ -43,4 +43,34 @@ final class FormattedTextTests: XCTestCase {
         XCTAssertEqual(FormattedText.caption("a photo", html: nil), "a photo")
         XCTAssertEqual(FormattedText.caption(nil, html: nil), "")
     }
+    // words Markdown would take for an html tag or a link's definition go as they were typed.
+    func testTypedWordsMarkdownWouldDropAreFound() {
+        for text in ["Use <name> here", "Dear <Sid>,", "<!-- a --> b", "</b>", "hi\n[Ann]: yes",
+                     "- [Ann]: yes", "2) [Ann]: yes", "> - [Ann]: yes"] {
+            XCTAssertTrue(FormattedText.losesWords(markdown: text), text)
+        }
+        for text in ["", "I <3 you", "a < b and c > d", "x<5", "**bold**", "[a link](https://a.example)", "see [1]: ok",
+                     "- [x] done", "- [a link](https://a.example): notes", "-[1]: ok"] {
+            XCTAssertFalse(FormattedText.losesWords(markdown: text), text)
+        }
+    }
+    // a tag or a definition that does lose words, also behind code, escapes or a list in a list.
+    func testLostWordsAreFoundBesideLiteralText() {
+        for text in ["a<b and c>d", "`code` <name>", "```\nx\n```\n<name>", "<https://a.example> <name>",
+                     "**bold** <name>", #"\`<name>\`"#, #"\\<name>"#, "press <b> now",
+                     "- - [Ann]: yes", "1. - [Ann]: yes", "- a\n\n    - [Ann]: yes", #"[a\]b]: yes"#,
+                     String(repeating: "-  ", count: 200) + "[Ann]: yes"] {
+            XCTAssertTrue(FormattedText.losesWords(markdown: text), text)
+        }
+    }
+    // code, addresses, escapes and html meant as formatting keep their Markdown.
+    func testLiteralTextAndDeliberateHtmlKeepTheirMarkdown() {
+        for text in ["```\n<tag>\n```", "~~~html\n<tag>\n~~~\n**bold**", "```\n<tag>", "> ```\n> <tag>\n> ```",
+                     "```\n[Ann]: yes\n```", "see `<tag>` here", "``a ` <tag>``", "a<b", "if a<b && c",
+                     "<https://example.com>", "<ann@example.com>", #"\<x>"#, #"\<x\>"#, #"[Ann\]: yes"#,
+                     "**bold**", "<b>bold</b>", "H<sub>2</sub>O", "one<br>two",
+                     ##"<span data-mx-color="#ff0000">red <em>x</em></span>"##] {
+            XCTAssertFalse(FormattedText.losesWords(markdown: text), text)
+        }
+    }
 }

@@ -64,6 +64,32 @@ enum FormattedText {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// text typed here that Markdown would drop from the message: a word in angle brackets (`<name>`)
+    /// passes as an html tag, and a line like `[Ann]: yes`, in a list too, defines a link. Code,
+    /// escapes, `<address>` links and known html written as formatting lose nothing.
+    static func losesWords(markdown text: String) -> Bool {
+        // what Markdown reads literally, the leftmost first: a fenced block, an escaped mark, a code
+        // span, an address in angle brackets. A letter stands in, so a label keeps its length.
+        let line = #"^[ \t>]*(?:(?:[-*+]|[0-9]+[.)])[ \t][ \t>]*)*"#
+        let fences = line + #"(`{3,})[^`\n]*$(?s:.*?)(?:^[ \t>]*\1`*[ \t]*$|\z)|"#
+            + line + #"(~{3,})(?s:.*?)(?:^[ \t>]*\2~*[ \t]*$|\z)"#
+        let span = #"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)(?s:.))+?(?<!`)\3(?!`)"#
+        let address = #"<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*|[^<>\s@\\]+@[A-Za-z0-9.-]+)>"#
+        var rest = replace(text, "(?m)" + fences + #"|\\[\p{P}\p{S}]|"# + span + "|" + address) { _ in "x" }
+        // a known tag with its pair, or a break, rule or image, is formatting someone meant.
+        let pair = #"(?is)<(a|b|i|u|s|em|strong|del|strike|sub|sup|code|pre|span|p|div|blockquote|ul|ol|li|h[1-6]|details|summary|table|thead|tbody|tr|th|td|caption)(?:\s[^<>]*)?>((?:(?!<\1[\s/>]).)*?)</\1\s*>"#
+        var before: String
+        repeat {
+            before = rest
+            rest = replace(rest, pair) { m in m[2] }
+        } while rest != before
+        rest = replace(rest, #"(?i)<(?:br|hr|img)\b[^<>]*>"#) { _ in "" }
+        // any other html as Markdown knows it (`a<b` is not a tag), or a link's definition.
+        let tag = #"<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*/?>"#
+        let other = #"</[A-Za-z][A-Za-z0-9-]*\s*>|<!--[\s\S]*?-->|<![A-Za-z\[][^>]*>|<\?[\s\S]*?\?>"#
+        return rest.range(of: tag + "|" + other + "|(?m)" + line + #"\[[^\]\n]+\]:"#, options: .regularExpression) != nil
+    }
+
     private static func strip(_ s: String) -> String { replace(s, #"<[^>]+>"#) { _ in "" } }
 
     private static func decode(_ s: String) -> String {
