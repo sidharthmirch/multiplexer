@@ -265,12 +265,8 @@ extension MatrixAccount {
         }
     }
 
-    /// Changes the marks one change at a time, from the server's, so two changes in a row both
-    /// stay. Marks whose chat came back are dropped on the way. The list shows the result once the
-    /// server has it, also when another device already made the change and the store does not have it yet.
-    /// A save that fails for now is tried again until `patience` is over, each time from the
-    /// server's marks as they are then: another device's stay, and a save whose answer was lost is found.
-    /// One that lands late, over what was saved since, is put right (`watchLateSaves`).
+    /// Changes the marks one at a time from the server's, dropping those of chats that came back.
+    /// A failed save retries from fresh marks until `patience`; a late landing is repaired (`watchLateSaves`).
     private func changeMarks(patience: TimeInterval = ChatStates.savePatience,
                              _ change: @escaping @Sendable (inout ChatMarks) -> Void) async throws {
         try await chats.serially(\.savingMarks) {

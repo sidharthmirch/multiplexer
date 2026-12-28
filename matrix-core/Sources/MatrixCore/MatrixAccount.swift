@@ -580,9 +580,8 @@ public final class MatrixAccount: @unchecked Sendable {
         try await live.showOlder(count)
     }
 
-    /// Shows `count` newer messages in an open chat anchored in history. The timeline already
-    /// holds them: there is nothing to page from the server. The step is larger than
-    /// `loadOlder`'s, so the new last row lands past the list's `reachend` margin.
+    /// Shows `count` newer messages the timeline already holds. The step exceeds `loadOlder`'s so the new
+    /// last row lands past the list's `reachend` margin.
     public func loadNewer(roomId: String, count: Int = 50) {
         readyTimeline(roomId)?.showNewer(count)
     }
@@ -1213,9 +1212,7 @@ final class LiveTimeline: @unchecked Sendable {
     var isFilling: Bool { lock.withLock { fill != nil } }
 
     /// Pages back, behind the opened chat, until it shows its last `count` messages (or the room's
-    /// first); `done` runs when the fill ends (even offline or without new messages) so `settling`
-    /// clears. Paging back for older messages or to an event waits for it, so two page-backs never
-    /// run at once.
+    /// first); `done` runs even offline, so `settling` clears. Other page-backs wait for it.
     func startFill(to count: Int, done: @escaping @Sendable () -> Void) {
         lock.withLock {
             let resets = items.resetCount
@@ -1354,9 +1351,8 @@ final class LiveTimeline: @unchecked Sendable {
         showLoaded(count, generation: generation, orFewer: true)
     }
 
-    /// Shows `count` older messages the timeline holds; false, showing none, when it holds fewer
-    /// and not `orFewer`. The messages are read under the lock, so a call never moves the first one
-    /// shown from an older view of them than another call's.
+    /// Shows `count` older messages the timeline holds; false, showing none, if fewer and not `orFewer`.
+    /// Reads under the lock, so no call moves the first shown message from an older view.
     @discardableResult
     private func showLoaded(_ count: Int, generation: Int, orFewer: Bool = false) -> Bool {
         lock.withLock {
@@ -1686,9 +1682,8 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
 }
 
 extension EventTimelineItem {
-    /// This account's edit, deletion and reactions of the message that the server refused for good (a
-    /// second reaction with the same emoji, say). Each stays in the chat's send queue, unseen, and holds every
-    /// later message until it is withdrawn; the message then shows as the server has it.
+    /// This account's edits, deletions and reactions the server refused for good. Each stays unseen in the
+    /// send queue, holding every later message until it is withdrawn.
     var refusedChanges: [SendTarget] {
         func refused(_ state: EventSendState?) -> Bool {
             if case .sendingFailed(_, isRecoverable: false)? = state { return true }
