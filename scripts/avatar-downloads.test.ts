@@ -137,7 +137,8 @@ struct MediaOrigin {}
     let downloads = Downloads()
     let media = URL(fileURLWithPath: CommandLine.arguments[1])
     var pictureTasks = [String: Task<Void, Never>](), waiting = [String: Set<String>]()
-    var failedDownloads = Set<String>(), shownThumbnails = [String: String]()
+    var failedDownloads: [String: Date] = [:], shownThumbnails = [String: String]()
+    let clock: () -> Date = { Date() }
     var changes = [String]()
     func changed(topic: String) { changes.append(topic) }
     ${method('@MainActor private func roomRecord')}

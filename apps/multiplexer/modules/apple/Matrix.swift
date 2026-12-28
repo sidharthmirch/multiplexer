@@ -121,7 +121,9 @@ final class Matrix: ExactModule {
     /// Topics waiting for each file. Avatar cooldowns belong to the account.
     private var waiting: [String: Set<String>] = [:]
     private var pictureTasks: [String: Task<Void, Never>] = [:]
-    private var failedDownloads: Set<String> = []
+    /// When each failed download may be asked for again, so a network blip does not last until relaunch.
+    private var failedDownloads: [String: Date] = [:]
+    private let clock: () -> Date = { Date() }
     /// Each photo's last thumbnail shown, by room and message: a photo this device sent keeps it
     /// while the server's copy, under a new name, comes from the cache.
     private var shownThumbnails: [String: String] = [:]
@@ -1239,7 +1241,8 @@ final class Matrix: ExactModule {
     @MainActor func cached(_ name: String, topic: String, origin: MediaOrigin? = nil, fetch: @escaping () async throws -> Void) -> String {
         guard !name.isEmpty else { return "" }
         if FileManager.default.fileExists(atPath: media.appendingPathComponent(name).path) { return "app:/cache/matrix-media/\(name)" }
-        guard !failedDownloads.contains(name) else { return "" }
+        if let rest = failedDownloads[name], clock() < rest { return "" }
+        failedDownloads[name] = nil
         let first = waiting[name] == nil
         waiting[name, default: []].insert(topic)
         guard first else { return "" }
@@ -1257,7 +1260,7 @@ final class Matrix: ExactModule {
                 guard !Task.isCancelled else { return }
                 waiting.removeValue(forKey: name)
                 if (error as? URLError)?.code != .resourceUnavailable && !(error is CancellationError) {
-                    failedDownloads.insert(name)
+                    failedDownloads[name] = clock().addingTimeInterval(60)
                 }
             }
         }

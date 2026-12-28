@@ -15,6 +15,7 @@ test('shared picture downloads wake all readers once and base changes cover thei
     expect(end).toBeGreaterThan(start);
     return matrix.slice(start, end + 6);
   }
+  const line = (start: string) => matrix.split('\n').find(l => l.trim().startsWith(start))!.trim();
   const directory = mkdtempSync(join(tmpdir(), 'mux-picture-topics-'));
   try {
     const source = join(directory, 'Check.swift');
@@ -28,7 +29,9 @@ struct MediaOrigin {}
     let media = URL(fileURLWithPath: CommandLine.arguments[1])
     var pictureTasks: [String: Task<Void, Never>] = [:]
     var waiting: [String: Set<String>] = [:]
-    var failedDownloads: Set<String> = []
+    ${line('private var failedDownloads')}
+    var later: TimeInterval = 0
+    var clock: () -> Date { { Date().addingTimeInterval(self.later) } }
     var changedTopics: Set<String> = []
     var emitted: [String] = []
     var context: Check { self }
@@ -54,8 +57,18 @@ struct MediaOrigin {}
         try await Task.sleep(nanoseconds: 500_000_000)
         precondition(fetches == 1 && shared.waiting.isEmpty && shared.saved == ["avatar"])
         precondition(shared.emitted.sorted() == [members, "rooms/pictures"])
-        precondition(failed.emitted.isEmpty && failed.saved.isEmpty && failed.waiting.isEmpty && failed.failedDownloads == ["missing"])
+        precondition(failed.emitted.isEmpty && failed.saved.isEmpty && failed.waiting.isEmpty)
         precondition(batch.emitted.sorted() == ["info:!group:example.org", "rooms"])
+        // a failed download rests for a while, then the next ask fetches it again.
+        var retries = 0
+        _ = failed.cached("missing", topic: members) { retries += 1 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        precondition(retries == 0, "asked again during the rest")
+        failed.later = 61
+        _ = failed.cached("missing", topic: members) { retries += 1 }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        precondition(retries == 1, "never asked again after the rest")
+        precondition(failed.saved == ["missing"] && failed.emitted == [members] && failed.failedDownloads.isEmpty)
     }
 }
 
