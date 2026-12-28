@@ -65,6 +65,7 @@ public enum SearchIndex {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 /// The kinds a search shows across chats or in one chat (audio: one chat only), newest first,
 /// with or without words.
 public enum SearchKind: String, CaseIterable, Sendable {
@@ -252,8 +253,10 @@ final class SearchState: @unchecked Sendable {
 
     fileprivate func picture(_ eventId: String) -> Picture? { lock.withLock { pictures[eventId] } }
 }
+#endif
 
 extension MatrixAccount {
+#if !MATRIX_CORE_PURE_TESTS
     /// Starts the sdk's search backfill: every chat paged back a week at a time, the newest
     /// week of every chat first, to 3 months; at the foreground's pace, a chat a second.
     func startSearchBackfill() {
@@ -368,6 +371,7 @@ extension MatrixAccount {
     public func chats(_ ids: [String], timeout: TimeInterval = 30) async throws -> [RoomSummary] {
         Self.recentChats(ids, in: try await rooms(timeout: timeout))
     }
+#endif
 
     static func recentChats(_ ids: [String], in chats: [RoomSummary]) -> [RoomSummary] {
         let byId = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -401,6 +405,7 @@ extension MatrixAccount {
         return ranked.sorted { ($0.rank, $0.at) < ($1.rank, $1.at) }.map(\.chat)
     }
 
+#if !MATRIX_CORE_PURE_TESTS
     /// A found photo's thumbnail or video's poster as a file in `directory`, under the name the
     /// chat gives it, so one downloaded for either shows in both.
     public func searchPicture(eventId: String, directory: URL, side: UInt64 = 800) async throws -> URL {
@@ -438,11 +443,13 @@ extension MatrixAccount {
         if id != nil { notify(.room(roomId)) }
         return id
     }
+#endif
 
     static func searchable(_ chat: RoomSummary, at timestamp: UInt64, cleared: [String: UInt64]) -> Bool {
         !chat.isHidden && timestamp > (cleared[chat.id] ?? 0)
     }
 
+#if !MATRIX_CORE_PURE_TESTS
     /// The index's messages with every word and one of `also`, the newest first, that `keep`
     /// keeps, read page after page (20 a page) until `limit` are kept or `pages` are read. Those of
     /// chats deleted from this app, or not in the list, are left out.
@@ -480,8 +487,10 @@ extension MatrixAccount {
         handle.cancel()
         return collector.all
     }
+#endif
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension TimelineItems {
     // a raw event ends pagination, even if the chat does not display it.
     func containsEvent(_ eventId: String) -> Bool {
@@ -559,3 +568,4 @@ private final class SearchResultsCollector: SearchServiceResultsListener, @unche
         }
     }
 }
+#endif

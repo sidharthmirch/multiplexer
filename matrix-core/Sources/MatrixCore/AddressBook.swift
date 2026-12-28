@@ -238,6 +238,7 @@ struct BookIndex {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension ConversationResolved {
     /// the bridge's contact as a person with numbers; nil for one with no user on matrix.
     func person(source: ConversationSource) -> BridgePerson? {
@@ -247,6 +248,7 @@ extension ConversationResolved {
                             phones: phones, room: dm_room_mxid ?? "")
     }
 }
+#endif
 
 struct BridgePeople {
     var people: [BridgePerson]
@@ -255,6 +257,7 @@ struct BridgePeople {
     var complete: Bool
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension ConversationHTTP {
     /// every bridge login's contact list with numbers. a bridge without a list (501, 404) adds no
     /// one; nil when every login failed, so the people known before are kept.
@@ -322,3 +325,4 @@ extension MatrixAccount {
     }
 
 }
+#endif

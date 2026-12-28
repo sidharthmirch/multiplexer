@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -22,37 +22,20 @@ test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
     // The Exact build compiles the bindings in the same module, so canImport alone
     // cannot tell the production build from this offline build.
     const sources = ['Reminders', 'ChatActions', 'RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'Labels', 'GroupMute',
-      'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow', 'SendEchoes']
+      'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow', 'SendEchoes', 'RoomKinds', 'AddressBook', 'Search', 'FormattedText',
+      'EditableText', 'RoomName']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
-    const roomKinds = join(directory, 'RoomKinds.swift');
-    writeFileSync(roomKinds, readFileSync(join(core, 'Sources/MatrixCore/RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]!);
-    sources.push(roomKinds);
-    // the address book's search, without its bridge requests.
-    const coreSource = (name: string) => readFileSync(join(core, 'Sources/MatrixCore', name + '.swift'), 'utf8');
-    const addressBook = join(directory, 'AddressBook.swift');
-    const fold = coreSource('Search').match(/^    static func fold\([\s\S]*?^    \}/m)![0];
-    const bridgePeople = coreSource('AddressBook').match(/^struct BridgePeople \{[\s\S]*?^\}/m)![0];
-    writeFileSync(addressBook, `${coreSource('AddressBook').split('extension ConversationResolved')[0]}
-${bridgePeople}
-enum SearchIndex {
-${fold}
-}
-enum MatrixAccount {
-${coreSource('Search').match(/^    static func recentChats\([\s\S]*?^    \}/m)![0]}
-${coreSource('Search').match(/^    static func searchable\([\s\S]*?^    \}/m)![0]}
-${coreSource('Search').match(/^    public static func chatsNamed\([\s\S]*?^    \}/m)![0]}
-}
-`);
-    // a message's html as text, without the sdk's message kinds.
-    const formattedText = join(directory, 'FormattedText.swift');
-    writeFileSync(formattedText, `${coreSource('FormattedText').split('extension FormattedText')[0]}
+    // the two names those sources take from the sdk or the account.
+    const stubs = join(directory, 'Stubs.swift');
+    writeFileSync(stubs, `
+enum MatrixAccount {}
 struct FormattedBody {
     enum Format { case html, unknown(format: String) }
     var format: Format
     var body: String
 }
 `);
-    sources.push(formattedText, addressBook, join(core, 'Sources/MatrixCore/EditableText.swift'), join(core, 'Sources/MatrixCore/RoomName.swift'));
+    sources.push(stubs);
     const compile = Bun.spawnSync([...swiftc, '-D', 'MATRIX_CORE_PURE_TESTS', '-module-name', 'MatrixCore',
       '-emit-module', '-emit-library', '-enable-testing', ...sources, '-o', join(directory, 'libMatrixCore.dylib')]);
     if (compile.exitCode !== 0) throw new Error(compile.stderr.toString());

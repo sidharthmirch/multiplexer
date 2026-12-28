@@ -136,6 +136,7 @@ enum FormattedText {
     }
 }
 
+#if !MATRIX_CORE_PURE_TESTS
 extension FormattedText {
     /// a message's own words as every screen shows them: a text's, notice's or emote's, and a photo's,
     /// video's, file's or audio's caption ("" without one), each from its html when it has one; nil for
@@ -153,3 +154,4 @@ extension FormattedText {
         }
     }
 }
+#endif
