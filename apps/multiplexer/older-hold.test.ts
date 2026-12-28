@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { attr, contract as harness, view } from './contract-harness.ts';
 
 const detailsSource = readFileSync(join(import.meta.dir, 'details-members.contract'), 'utf8');
 const appSource = readFileSync(join(import.meta.dir, 'app.contract'), 'utf8');
@@ -455,4 +456,89 @@ test('a chat left while older messages load does not stop the next chat followin
   runAction(s, 'loadOlder');
   Object.assign(s, { roomVisit: 'v2/!book', openRoom: '!book', firstKey: 'other-1' });
   expect(envOf(s).followEnd).toBe(true);
+});
+
+// The tests above simulate the hold's own timers. These run the app's actions and tasks in the shared harness.
+const loaded = (from: number, to: number, room = '!a') => ({
+  room, atStart: false, atEnd: true, settling: false, cached: false, firstUnread: '', openAtUnread: false, refusedEdit: { message: '', text: '' },
+  messages: Array.from({ length: to - from }, (_, i) => ({ id: `m${from + i}`, presentationId: `m${from + i}` })),
+});
+
+function history() {
+  const world = {
+    page: { visibilityState: 'visible' }, composerReady: false, roomList: { rooms: [] },
+    // the rows' places: the one being read sits 40 points under the list's top.
+    frame: (id: string) => ({ unavailable: false, y: id === 'transcript' ? 100 : 140, height: 50 }),
+    openRoom: '!a',
+  };
+  const app = harness(world, { thread: { value: loaded(360, 364) } });
+  // the retry button is wired to the action the line's `retry` prop names.
+  const retry = attr(view('app.contract', 'OlderLine('), 'retry')!;
+  const offersRetry = () => app.eval(attr(view('app.contract', 'OlderLine('), 'failed')!, {}) as boolean;
+  const scrolls = () => app.calls.filter(c => c[0] === 'scrollIntoView');
+  const hold = () => [app.read('olderAsked'), app.read('olderFirst'), app.read('olderLanding')];
+  app.act('sawOlder', true);
+  app.pass(250);
+  expect(app.sends).toEqual([{ mutation: 'older', source: 'loadOlderMessages', args: ['!a'] }]);
+  expect(hold()).toEqual([app.read('roomVisit'), 'm360', false]);
+  return { app, world, retry: () => app.act(retry), offersRetry, scrolls, hold };
+}
+const released = ['', '', false];
+
+test.each(['the request', 'the refresh after it'])('a failed history load (%s) releases the hold, and Retry loads without losing the place', failure => {
+  const { app, retry, offersRetry, scrolls, hold } = history();
+  if (failure === 'the request') app.fail('older');
+  else {
+    app.answer('older', { ok: true });
+    app.resource('thread', { value: loaded(360, 364), failed: true });
+  }
+  app.pass(1);
+  expect(app.read('olderFirst')).toBe('');
+  expect(app.read('olderLanding')).toBe(false);
+  expect(app.read('olderHidden')).toBe(0);
+  expect(offersRetry()).toBe(true);
+  // no retry by itself, with the line still on screen, nor by reaching the top again.
+  app.pass(5_000);
+  app.act('loadOlder');
+  expect(app.sends).toHaveLength(1);
+
+  retry();
+  expect(app.sends).toHaveLength(2);
+  expect(offersRetry()).toBe(false);
+  expect(hold()).toEqual([app.read('roomVisit'), 'm360', false]);
+  app.answer('older', { ok: true });
+  app.resource('thread', { value: loaded(356, 364) });
+  // the new rows stay hidden until the list is still, then show around the row being read.
+  expect([app.read('olderLanding'), app.read('olderHidden')]).toEqual([true, 4]);
+  expect(scrolls()).toEqual([]);
+  app.pass(1);
+  expect(scrolls()).toEqual([['scrollIntoView', 'transcript', 'm361', { offset: -40, behavior: 'instant' }]]);
+  expect(hold()).toEqual(released);
+  expect([app.read('olderHidden'), offersRetry()]).toEqual([0, false]);
+});
+
+test.each(['answers', 'fails'])('leaving a chat releases its history hold, and the old request that then %s holds nothing', outcome => {
+  const { app, world, hold, offersRetry, scrolls } = history();
+  const before = app.read('roomVisit');
+  app.act('openChat', '!b');
+  world.openRoom = '!b';
+  app.resource('thread', { value: loaded(0, 4, '!b') });
+  expect(app.read('roomVisit')).not.toBe(before);
+  expect(hold()).toEqual(released);
+  if (outcome === 'fails') app.fail('older');
+  else app.answer('older', { ok: true });
+  app.pass(5_000);
+  expect(hold()).toEqual(released);
+  expect([app.read('olderHidden'), offersRetry(), scrolls()]).toEqual([0, false, []]);
+  expect(app.sends).toHaveLength(1);
+});
+
+test('a room change the chat did not ask for does not show the old hold in the new room', () => {
+  const { app, world } = history();
+  // no action clears the hold here: the visit alone must keep it out of the next room.
+  app.set({ nav: [{ id: 0, name: 'home', params: [] }, { id: 99, name: 'room', params: ['!b'] }] });
+  world.openRoom = '!b';
+  app.resource('thread', { value: loaded(0, 4, '!b') });
+  expect(app.read('olderFirst')).toBe('m360');
+  expect([app.read('olderLanding'), app.read('olderHidden'), app.read('canLoadOlder')]).toEqual([false, 0, true]);
 });
