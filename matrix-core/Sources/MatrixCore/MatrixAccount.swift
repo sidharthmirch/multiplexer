@@ -41,7 +41,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let whoamiNames: WhoamiNames
     /// Fills `whoamiNames` and the connection issues from the bridges (BridgeConnections.swift).
     private let whoamiPoller: WhoamiPoller
-    private var bridgeHealthForeground = false
+    private var isForeground = false
     private var bridgeHealthNetworks: Set<String> = []
     private var bridgeHealthPoller: Task<Void, Never>?
     /// This account's messages that a bridge reported as delivered (Deliveries.swift).
@@ -377,21 +377,20 @@ public final class MatrixAccount: @unchecked Sendable {
         return rooms
     }
 
-    public func setBridgeHealthForeground(_ foreground: Bool) {
+    public func setForeground(_ foreground: Bool) {
         lock.withLock {
-            // a short loss of the network stops a chat's send queue, and the room list may not notice it:
-            // the queues start again as the app comes back to the front.
-            if foreground, !bridgeHealthForeground, !loginEnded, !signingOut {
+            // A short outage can stop a send queue without changing the room list state.
+            if foreground, !isForeground, !loginEnded, !signingOut {
                 Task { [weak self] in await self?.client.enableAllSendQueues(enable: true) }
             }
-            bridgeHealthForeground = foreground
+            isForeground = foreground
             updateBridgeHealthPoller()
         }
     }
 
     /// Called with the account lock held.
     private func updateBridgeHealthPoller() {
-        guard !signingOut, bridgeHealthForeground, !bridgeHealthNetworks.isEmpty else {
+        guard !signingOut, isForeground, !bridgeHealthNetworks.isEmpty else {
             bridgeHealthPoller?.cancel()
             bridgeHealthPoller = nil
             whoamiPoller.cancelRefresh()
@@ -413,7 +412,7 @@ public final class MatrixAccount: @unchecked Sendable {
 
     private func refreshBridgeHealthIfNeeded() -> Task<Void, Never>? {
         lock.withLock {
-            guard !Task.isCancelled, !signingOut, bridgeHealthForeground, !bridgeHealthNetworks.isEmpty else { return nil }
+            guard !Task.isCancelled, !signingOut, isForeground, !bridgeHealthNetworks.isEmpty else { return nil }
             return refreshWhoami(.health)
         }
     }

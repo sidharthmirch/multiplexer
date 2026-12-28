@@ -137,8 +137,8 @@ final class MatrixAccount: @unchecked Sendable {
     func updateBridgeHealthPoller() {}
     func watchSendQueue() async throws {}
     func stopSendQueueWatch() {}
-    var bridgeHealthForeground = false
-    ${section('public func setBridgeHealthForeground', '/// Called with the account lock held.')}
+    var isForeground = false
+    ${section('public func setForeground', '/// Called with the account lock held.')}
     let newestMessages = AccountDataWatch(), roomKinds = AccountDataWatch()
     var heldByTests = false, changes = 0
     var changeHandler: (() -> Void)?
@@ -312,17 +312,17 @@ final class MatrixAccount: @unchecked Sendable {
         resumed.client.services = [SyncService(.ready)]
         try await resumed.startSync(timeout: 1)
         try await resumed.client.waitForSendQueueStarts(1)
-        resumed.setBridgeHealthForeground(true)
+        resumed.setForeground(true)
         try await resumed.client.waitForSendQueueStarts(2)
-        resumed.setBridgeHealthForeground(true)
+        resumed.setForeground(true)
         try await Task.sleep(nanoseconds: 100_000_000)
         try await resumed.client.waitForSendQueueStarts(2)
-        resumed.setBridgeHealthForeground(false)
-        resumed.setBridgeHealthForeground(true)
+        resumed.setForeground(false)
+        resumed.setForeground(true)
         try await resumed.client.waitForSendQueueStarts(3)
         await resumed.stopSync()
-        resumed.setBridgeHealthForeground(false)
-        resumed.setBridgeHealthForeground(true)
+        resumed.setForeground(false)
+        resumed.setForeground(true)
         try await Task.sleep(nanoseconds: 100_000_000)
         try await resumed.client.waitForSendQueueStarts(3)
         try await resumed.signOut()
