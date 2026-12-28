@@ -65,6 +65,9 @@ final class BridgeInfoTests: XCTestCase {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         await account.roomKinds.stop()
+        XCTAssertEqual(FakeBridgeServer.script.syncURLs, ["/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"])
+        // the pages, and each room read alone after them.
+        XCTAssertEqual(FakeBridgeServer.script.authorizations, ["Bearer t"])
         let kinds = account.roomKinds
         for (i, room) in rooms.enumerated() {
             // a group's receiver is not kept.
@@ -83,6 +86,7 @@ final class BridgeInfoTests: XCTestCase {
         let paged = try await read { self.answer($0) }
         XCTAssertEqual(paged.syncs.map(subscribed),
                        [Array(rooms[0..<100]), Array(rooms[100..<200]), Array(rooms[200...])].map { $0.sorted() })
+        XCTAssertEqual(paged.mostAtOnce, 1)
         XCTAssertEqual(paged.singles, [])
         for body in paged.syncs {
             XCTAssertEqual(body.keys.sorted(), ["conn_id", "room_subscriptions"])
@@ -92,7 +96,6 @@ final class BridgeInfoTests: XCTestCase {
             XCTAssertEqual(room["required_state"] as? [[String]],
                            [["m.bridge", "*"], ["uk.half-shot.bridge", "*"], ["com.beeper.room_features", "*"]])
         }
-        XCTAssertEqual(paged.authorizations, ["Bearer t"])
     }
 
     func testARoomTheAnswerLeavesOutIsReadAlone() async throws {
@@ -151,10 +154,14 @@ private final class FakeBridgeServer: URLProtocol {
         @FakeLocked var singles: [String] = []
         @FakeLocked var timeouts: Set<TimeInterval> = []
         @FakeLocked var authorizations: Set<String> = []
+        @FakeLocked var syncURLs: Set<String> = []
+        @FakeLocked var atOnce = 0
+        @FakeLocked var mostAtOnce = 0
         var sync: @Sendable ([String: Any]) -> (Int, Data)? = { _ in nil }
         var state: @Sendable (String) -> Data = { _ in Data() }
     }
     nonisolated(unsafe) static var script = Script()
+    private var synced: (Int, Data)?
 
     override class func canInit(with request: URLRequest) -> Bool {
         guard let url = request.url, url.host == "home.test" else { return false }
@@ -170,14 +177,24 @@ private final class FakeBridgeServer: URLProtocol {
             return respond(200, script.state(room))
         }
         script.timeouts.insert(request.timeoutInterval)
+        let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        script.syncURLs.insert(parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?" + $0 } ?? ""))
+        script.atOnce += 1
+        script.mostAtOnce = max(script.mostAtOnce, script.atOnce)
         let stream = request.httpBodyStream!
         stream.open()
         var data = Data(), bytes = [UInt8](repeating: 0, count: 4096)
         while case let n = stream.read(&bytes, maxLength: bytes.count), n > 0 { data.append(contentsOf: bytes[..<n]) }
         let body = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         script.syncs.append(body)
-        guard let (status, answer) = script.sync(body) else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
-        if status != 0 { respond(status, answer) }
+        synced = script.sync(body)
+        // answered a little later, so a page asked for before this one is answered overlaps it.
+        if synced?.0 != 0 { perform(#selector(answerSync), with: nil, afterDelay: 0.05) }
+    }
+    @objc private func answerSync() {
+        Self.script.atOnce -= 1
+        guard let (status, answer) = synced else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
+        respond(status, answer)
     }
     private func respond(_ status: Int, _ data: Data) {
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
@@ -185,5 +202,5 @@ private final class FakeBridgeServer: URLProtocol {
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
-    override func stopLoading() {}
+    override func stopLoading() { NSObject.cancelPreviousPerformRequests(withTarget: self) }
 }

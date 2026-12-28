@@ -33,7 +33,7 @@ final class SpaceMenuTests: XCTestCase {
         let account = try fakeAccount(client, in: self)
 
         let chats = try await account.spaceChats(spaceId: "s")
-        XCTAssertEqual(chats.map(\.id).sorted(), ["direct", "merge:x"])
+        XCTAssertEqual(chats.map(\.id), ["merge:x", "direct"])
 
         let changes = FakeChanges()
         account.onChange { if case .rooms = $0 { changes.count += 1 } }
