@@ -338,6 +338,12 @@ final class FakeClient: Client, @unchecked Sendable {
         FakeHomeserverState.shared.events[eventType] = content
     }
     override func getNotificationSettings() async -> NotificationSettings { FakeNotificationSettings() }
+    /// What every media request answers.
+    @FakeLocked var media = Data()
+    override func getMediaContent(mediaSource: MediaSource) async throws -> Data { media }
+    override func getMediaThumbnail(mediaSource: MediaSource, width: UInt64, height: UInt64) async throws -> Data { media }
+    @FakeLocked var spaces: SpaceService?
+    override func spaceService() async -> SpaceService { spaces! }
     override func rooms() -> [Room] {
         listingRooms()
         return knownRooms
