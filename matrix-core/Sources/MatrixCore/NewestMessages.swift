@@ -18,6 +18,14 @@ final class NewestMessages: @unchecked Sendable {
         var senderName: String
         var isOwn: Bool
         var preview: String
+        /// What the message is (`RoomSummary.lastKind`); nil in a file written before it was kept.
+        var kind: String?
+
+        /// A fetched event carries no sender picture, and a member lookup per row costs too much.
+        func fill(_ summary: inout RoomSummary) {
+            summary.lastTimestamp = timestamp
+            summary.showLast(message: preview, kind: kind ?? "", senderName: senderName, senderPicture: "", isOwn: isOwn)
+        }
     }
 
     /// At most this many chats are asked at once.
@@ -44,10 +52,7 @@ final class NewestMessages: @unchecked Sendable {
     /// Fills a summary from the newest message found for its chat; false when none is known yet.
     func fill(_ summary: inout RoomSummary) -> Bool {
         guard let newest = newest(summary.id) else { return false }
-        summary.lastTimestamp = newest.timestamp
-        summary.lastMessage = newest.preview
-        summary.lastSenderName = newest.senderName
-        summary.lastIsOwn = newest.isOwn
+        newest.fill(&summary)
         return true
     }
 
@@ -122,19 +127,19 @@ extension MatrixAccount {
             guard !Task.isCancelled else { return nil }
             guard let event = try? await room.loadOrFetchEvent(eventId: id),
                   case .messageLike(let content)? = try? event.content() else { continue }
-            let text: String
+            let text: String, kind: String
             switch content {
-            case .roomMessage(let type, _): text = preview(type)
-            case .sticker: text = "Sticker"
-            case .poll(let question): text = question
-            case .roomEncrypted: text = "Encrypted message"
+            case .roomMessage(let type, _): text = preview(type); kind = previewKind(for: type)
+            case .sticker: text = "Sticker"; kind = "sticker"
+            case .poll(let question): text = question; kind = "poll"
+            case .roomEncrypted: text = "Encrypted message"; kind = ""
             default: continue
             }
             let sender = event.senderId()
             let name = (try? await room.memberDisplayName(userId: sender)) ?? nil
             return NewestMessages.Found(eventId: id, timestamp: event.timestamp(), sender: sender,
                                         senderName: name.flatMap { $0.isEmpty ? nil : $0 } ?? sender,
-                                        isOwn: sender == me, preview: text)
+                                        isOwn: sender == me, preview: text, kind: kind)
         }
         return nil
     }

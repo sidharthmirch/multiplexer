@@ -35,9 +35,7 @@ final class LatestMessages: @unchecked Sendable {
         lock.withLock {
             guard summary.lastTimestamp > 0, !summary.lastMessage.isEmpty else { return }
             if let before = shown[summary.id], summary.lastTimestamp < before.timestamp {
-                summary.lastMessage = "Message deleted"
-                summary.lastSenderName = before.senderName
-                summary.lastIsOwn = before.isOwn
+                summary.showDeleted(senderName: before.senderName, isOwn: before.isOwn)
                 return
             }
             let now = Shown(timestamp: summary.lastTimestamp, senderName: summary.lastSenderName, isOwn: summary.lastIsOwn)

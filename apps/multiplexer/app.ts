@@ -517,6 +517,11 @@ const sources: Sources = {
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
       if (saved && saved.owner === userId && saved.filter === filter && saved.network === network &&
           saved.community === community && saved.label === label && Array.isArray(saved.rooms) && saved.rooms.length) {
+        // Older snapshots lack the preview's kind and sender picture: show plain rows until the live answer.
+        for (const room of saved.rooms) {
+          room.lastKind = typeof room.lastKind === 'string' ? room.lastKind : '';
+          room.lastSenderAvatar = typeof room.lastSenderAvatar === 'string' ? room.lastSenderAvatar : '';
+        }
         return { ...saved, cached: true };
       }
     }

@@ -754,6 +754,10 @@ final class Matrix: ExactModule {
         downloads.rooms[room.id] = room.name
         return ["id": room.id, "name": room.name, "roomName": room.roomName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
+         "lastKind": room.lastKind,
+         // Only another person in a group shows a picture, so no other one is downloaded.
+         "lastSenderAvatar": (!room.isOneToOne && !room.lastIsOwn && !room.lastSenderName.isEmpty && !room.lastSenderPicture.isEmpty)
+            ? cached(avatarFileName(room.lastSenderPicture), topic: topic) { _ = try await account.pictureFile(url: room.lastSenderPicture, directory: self.media) } : "",
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
          "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",
          "muted": room.isMuted, "mentions": room.unreadMentions, "lowPriority": room.isLowPriority,
