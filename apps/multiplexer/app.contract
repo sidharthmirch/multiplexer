@@ -98,7 +98,7 @@ shape RoomList
 
 // state: "sending", "sent" or "failed". startsGroup: the day and time show above it (a new day, or
 // an hour after the message before). endsRun: the
-// sender's next message is not next, so this bubble has the tail and their picture beside it.
+// sender's next message is not next, so their picture sits beside this bubble and more space follows it.
 // showName: the sender's name shows above it. A photo (isImage) has its size in pixels
 // (0 when unknown), its width in the chat in rem, and its thumbnail's path once it is
 // downloaded ("" until then); its body is the caption, or "". waitingForKey: an encrypted
@@ -450,7 +450,6 @@ component Multiplexer
   // its row as last loaded: the live page can start after a message held on the saved copy.
   state heldBefore: Message[] = []
   state heldOwn = false
-  state heldTail = false
   state heldY = 0
   state heldHeight = 0
   state heldWidth = 0
@@ -1525,7 +1524,7 @@ component Multiplexer
       composers = withComposer(composers, Composer(composer, replyTo=""))
       unsaved = openRoom
   // a long press lifts the bubble where it is, with reactions above it and actions under it.
-  action hold(id: string, own: bool, tail: bool)
+  action hold(id: string, own: bool)
     // the clock moves once a minute: Edit and Delete read it fresh.
     now = performanceNow()
     heldY = frame(`message-${id}`).y
@@ -1537,7 +1536,6 @@ component Multiplexer
     heldBefore = thread.messages.filter(m => isMessage(m, id))
     heldKind = "text"
     heldOwn = own
-    heldTail = tail
     blur("composer")
     haptic("impact-light")
   // a long press on a photo or a file lifts it the same way.
@@ -1551,7 +1549,6 @@ component Multiplexer
     heldBefore = thread.messages.filter(m => isMessage(m, id))
     heldKind = kind
     heldOwn = own
-    heldTail = false
     blur("composer")
     haptic("impact-light")
   // a deleted message has no menu.
@@ -2293,10 +2290,10 @@ component Multiplexer
                       text "No Messages Yet" font="-exact-headline" color="-exact-secondary-label"
                   else if peekShown
                     for m in peek.messages key=m.id
-                      column align-items=(m.isOwn ? "flex-end" : "flex-start") padding="1px 12px" padding-bottom=(m.endsRun ? 8 : 1)
+                      column align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 12px" padding-bottom=(m.endsRun ? 15 : 4)
                         flex-shrink=0
                         if m.showName
-                          text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=14 margin-bottom=2
+                          text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=12 margin-bottom=2
                             overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                         // a video shows its poster here, a sticker its picture.
                         if m.isImage or m.isVideo or m.isSticker
@@ -2312,11 +2309,11 @@ component Multiplexer
                               stacked=viewport.accessibilityTextSize, label=bubbleLabel(m.isOwn ? "You" : m.senderName, `Voice message, ${lengthText(m.seconds)}`, m.state),
                               identifier=`peek-voice-${m.id}`)
                         if m.waitingForKey
-                          text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) padding="8px 14px 9px" border-radius=20 font-style="italic"
+                          text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) padding="10px 12px" border-radius=20 line-height=1.25 font-style="italic"
                             background-color="-exact-fill" color="-exact-secondary-label"
                         else if m.balloon or m.bigEmoji
-                          view max-width="80%" padding-bottom=(m.endsRun ? 6.65 : 0)
-                            Balloon(appearance=appearance, body=m.body, outgoing=m.isOwn, tail=m.endsRun, dimmed=(m.state == "sending"), identifier=`peek-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state))
+                          view max-width="80%"
+                            Balloon(appearance=appearance, body=m.body, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`peek-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state))
                   else
                     column flex=1 justify-content="center" align-items="center"
                       progress aria-busy=true aria-label="Loading messages"
@@ -2477,7 +2474,7 @@ component Multiplexer
                         if not m.own and not r.isDirect and r.lastSender != ""
                           text r.lastSender font="-exact-caption1" color="-exact-secondary-label" padding="0 12px 4px"
                         view max-width=(viewport.accessibilityTextSize ? "90%" : "78%")
-                          Balloon(appearance=appearance, body=m.body, outgoing=m.own, tail=true, dimmed=false, identifier=m.id,
+                          Balloon(appearance=appearance, body=m.body, outgoing=m.own, dimmed=false, identifier=m.id,
                             label=bubbleLabel(m.own ? "You" : (r.isDirect ? r.name : r.lastSender), m.body, "sent"))
                 column flex-shrink=0 role="toolbar" toolbarPlacement="keyboard"
                   ComposerRow(ready=true, groupedGlass=composerSurface.groupedGlass)
@@ -2642,7 +2639,7 @@ component Multiplexer
                     testId="transcript"
                     for m, i in transcriptRows key=m.presentationId
                       // a found message the chat opened at is marked a moment (search-members.contract).
-                      column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="1px 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 8 : 1)
+                      column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 15 : 4)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
                           OlderLine(atStart=(thread.atStart and olderHidden == 0), failed=olderRetry, retry=retryOlder)
@@ -2658,17 +2655,16 @@ component Multiplexer
                               outgoing=m.replyOwn, group=thread.group, adjacent=(m.replyAdjacent and not m.startsGroup), sameSide=(m.replyOwn == m.isOwn),
                               press=showReplies(m.replyEvent, m.replyName, m.replyBody), message=m.id)
                           if m.showName
-                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=(thread.group ? 50 + replyInset(m) : 14) padding-right=replyNameEnd(m)
+                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=(thread.group ? 48 + replyInset(m) : 12) padding-right=replyNameEnd(m)
                               margin-bottom=2 overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           // in a group, the sender's picture sits beside the last bubble of their run.
                           row position="relative" max-width="80%" min-width=0
                             margin-left=(m.isOwn ? 0 : replyInset(m)) margin-right=(m.isOwn ? replyInset(m) : 0)
                             padding-left=(thread.group and not m.isOwn ? 36 : 0)
-                            padding-bottom=(m.endsRun and m.balloon and (thread.group or not m.isOwn) ? 6.65 : 0)
                             transform-origin="0% 80%"
                             animation=(entering and m.presentationId == lastKey ? (crossfadeDots ? "replaceTyping 230ms ease-out both" : "incoming 250ms cubic-bezier(.2,.8,.25,1) both") : "none")
                             if thread.group and not m.isOwn and m.senderName != "" and m.endsRun
-                              view position="absolute" left=0 bottom=(m.balloon ? 6.65 : 0)
+                              view position="absolute" left=0 bottom=0
                                 // a tap on the sender's picture opens their page, as the members' list's does.
                                 button appearance="none" press=openMember(m.sender) id=`member-${m.sender}` border-radius=18
                                   display="flex" align-items="center" justify-content="center" min-width=36 min-height=36
@@ -2737,10 +2733,10 @@ component Multiplexer
                                     padding="2px 8px" user-select="text" testId=`transcript-${m.id}`
                               // a message on its way is dimmed; one that failed says so, with a way to send it again.
                               if m.waitingForKey
-                                text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) padding="8px 14px 9px" border-radius=20 font-style="italic"
+                                text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) padding="10px 12px" border-radius=20 line-height=1.25 font-style="italic"
                                   background-color="-exact-fill" color="-exact-secondary-label" testId=`message-${m.id}`
                               else if m.isDeleted
-                                text "Message deleted" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Message deleted", m.state) padding="8px 14px 9px" border-radius=20 font-style="italic"
+                                text "Message deleted" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Message deleted", m.state) padding="10px 12px" border-radius=20 line-height=1.25 font-style="italic"
                                   background-color="-exact-fill" color="-exact-secondary-label" testId=`deleted-${m.id}`
                               else if m.balloon or m.bigEmoji
                                 // a message that is only a link with its card: the whole card opens the link, and the
@@ -2750,17 +2746,17 @@ component Multiplexer
                                   case some(p)
                                     view opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) max-width="100%"
                                       SwipeReply(reply=startReply(m.id), open=openLink(m.previewUrl),
-                                        hold=hold(m.id, m.isOwn, m.endsRun),
+                                        hold=hold(m.id, m.isOwn),
                                         label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.linkSite}` : m.linkSite), m.state), identifier=`bubble-${m.id}`)
                                         LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=true, site=m.linkSite, preview=p, outgoing=m.isOwn,
-                                          tail=m.endsRun, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=m.body, open=openLink)
+                                          dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=m.body, open=openLink)
                                   case none
                                     // a swipe right answers it; a long press opens its reactions and actions. The bubble
                                     // follows the finger and, with the transition, springs back when it lets go.
                                     box id=`bubble-${m.id}` testId=`bubble-${m.id}` tabindex=0 retainFocus=true user-select="none" max-width="100%"
                                       position="relative" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
                                       opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id)
-                                      contextmenu=hold(m.id, m.isOwn, m.endsRun) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state)
+                                      contextmenu=hold(m.id, m.isOwn) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state)
                                       // the reply arrow, left of the bubble's middle: unseen at rest, it grows in as the
                                       // swipe nears the 64 points that answer. On release it leaves faster than the bubble
                                       // springs back, so it is gone before it reaches a sender's picture. It grows with the
@@ -2777,10 +2773,10 @@ component Multiplexer
                                         match (previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(m.card, m.previewUrl, linkPreviews.items)) : none)
                                           case some(p)
                                             LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite,
-                                              preview=p, outgoing=m.isOwn, tail=m.endsRun, dimmed=(m.state == "sending"), identifier=`message-${m.id}`,
+                                              preview=p, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`message-${m.id}`,
                                               label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), open=openLink)
                                           case none
-                                            RichBalloon(appearance=appearance, runs=m.runs, outgoing=m.isOwn, tail=m.endsRun, dimmed=(m.state == "sending"),
+                                            RichBalloon(appearance=appearance, runs=m.runs, outgoing=m.isOwn, dimmed=(m.state == "sending"),
                                               identifier=`message-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state),
                                               open=openLink, shift=0, shiftMotion="none")
                               if m.isEdited
@@ -2799,8 +2795,6 @@ component Multiplexer
                                         if x.count > 1
                                           text `${x.count}` font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums"
                                             color=(x.isMine ? "AccentColor" : "-exact-secondary-label")
-                          if m.isOwn and not thread.group and m.balloon
-                            view height=(m.endsRun ? 6.65 : 0) transition=receiptSpacing
                           if m.replyCount > 0 and m.event != "" and (m.replyCount > 1 or (match transcriptRows.at(i + 1) { case some(n) => not n.replyAdjacent or n.startsGroup, case none => true }))
                             ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m) + (thread.group and not m.isOwn ? 36 : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
                           if m.state == "failed"
@@ -2815,12 +2809,12 @@ component Multiplexer
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.status, m.statusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.ticks,
                             indent=(replyInset(m) + (thread.group and not m.isOwn ? 36 : 0)), identifier=`status-${m.presentationId}`,
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),
-                            direct=(not thread.group), readGap=(m.readBreak ? 4 : 0), priorTicks=priorTicks, landing=(m.presentationId == flightId and landing),
+                            readGap=(m.readBreak ? 4 : 0), priorTicks=priorTicks, landing=(m.presentationId == flightId and landing),
                             spacing=receiptSpacing, reduced=viewport.prefersReducedMotion)
                           if m.isOwn and not thread.group
-                            view height=(m.endsRun ? 7 : 0) transition=receiptSpacing
+                            view height=(m.endsRun ? 11 : 0) transition=receiptSpacing
                           if m.presentationId == lastKey and crossfadeDots
-                            view position="absolute" top=1 left=12 aria-hidden=true pointer-events="none" animation="fadeDots 175ms ease-out both"
+                            view position="absolute" top=0 left=12 aria-hidden=true pointer-events="none" animation="fadeDots 175ms ease-out both"
                               TypingBubble(still=true)
             else
               if failed(thread) and not pending(thread)
@@ -2854,9 +2848,9 @@ component Multiplexer
                         BigEmoji(body=m.body, dimmed=false, identifier="flying-message", label=m.body)
                       else if not replying and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready"
                         LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite, preview=previewCard(m.card, m.previewUrl, linkPreviews.items),
-                          outgoing=true, tail=m.endsRun, dimmed=false, identifier="flying-message", label=m.body, open=openLink)
+                          outgoing=true, dimmed=false, identifier="flying-message", label=m.body, open=openLink)
                       else
-                        RichBalloon(appearance=appearance, runs=m.runs, outgoing=true, tail=(replying or m.endsRun), dimmed=false,
+                        RichBalloon(appearance=appearance, runs=m.runs, outgoing=true, dimmed=false,
                           identifier="flying-message", label=m.body, open=openLink, shift=flightShift, shiftMotion=narrowMotion)
             // the reply bar and the composer float over the transcript's end, as Beeper's do: the
             // messages under them use the same soft edge as the home bottom bar (one material plus
@@ -2932,13 +2926,13 @@ component Multiplexer
                     max-height=replyHeight scroll=repliesScrolled scroll-behavior=(viewport.prefersReducedMotion or expandingReply ? "auto" : "smooth") -exact-scroll-edge-effect="none"
                     for m, i in replyRows key=m.presentationId
                       column height=(expandingReply and m.presentationId == flightId ? flightRowHeight : "auto")
-                        column id=`focus-row-${m.id}` flex-shrink=0 align-items=(m.isOwn ? "flex-end" : "flex-start") padding="4px 12px 8px"
+                        column id=`focus-row-${m.id}` flex-shrink=0 align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 12px" padding-bottom=(m.endsRun ? 15 : 4)
                           opacity=(m.id == replyTargetId or replyPhase == 2 or viewport.prefersReducedMotion ? 1 : 0)
                           transition=(viewport.prefersReducedMotion or m.id == replyTargetId ? "none" : "opacity 155ms 55ms ease-out")
                           if i == 0 or (match replyRows.at(i - 1) { case some(p) => separateTimes(p.time, m.time, time.utcOffset), case none => false })
                             DayHeader(time=m.time, now=shown, offset=time.utcOffset, identifier=`reply-time-${m.id}`)
                           if thread.group and not m.isOwn and m.senderName != ""
-                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding="0 14px 2px"
+                            text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding="0 12px 2px"
                               overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           column max-width="80%" min-width=0 align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2
                             id=`focus-${m.id}` testId=`focus-${m.id}` opacity=(flying and flightId == m.presentationId ? 0 : 1)
@@ -2957,7 +2951,7 @@ component Multiplexer
                                 testId=`show-in-chat-${m.id}` aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.isDeleted ? "Message deleted" : (m.waitingForKey ? "Waiting for this message" : messageLine(m))}, show in chat`, m.state) max-width="100%" min-width=0
                                 display="flex" flex-direction="column" align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2 text-align="start"
                                 if m.waitingForKey or m.isDeleted
-                                  text (m.isDeleted ? "Message deleted" : "Waiting for this message") padding="8px 14px 9px" border-radius=20
+                                  text (m.isDeleted ? "Message deleted" : "Waiting for this message") padding="10px 12px" border-radius=20 line-height=1.25
                                     font-style="italic" background-color="-exact-fill" color="-exact-secondary-label"
                                 else if m.bigEmoji
                                   BigEmoji(body=m.body, dimmed=false, identifier=`focused-emoji-${m.id}`, label=m.body)
@@ -2970,21 +2964,19 @@ component Multiplexer
                                   else if m.isFile
                                     FileBubble(appearance=appearance, name=m.fileName, label=m.fileName, size=m.fileSize, outgoing=m.isOwn, progress=m.progress, opening=false, stacked=viewport.accessibilityTextSize)
                                   if m.body != "" or ((m.isImage or m.isSticker) and m.image == "")
-                                    Balloon(appearance=appearance, outgoing=m.isOwn, tail=true, dimmed=false, body=messageLine(m), identifier=`focused-text-${m.id}`, label=messageLine(m))
+                                    Balloon(appearance=appearance, outgoing=m.isOwn, dimmed=false, body=messageLine(m), identifier=`focused-text-${m.id}`, label=messageLine(m))
                             if m.isAudio and m.body == ""
                               button appearance="none" press=revealOriginal(m.event) retainFocus=true testId=`show-in-chat-${m.id}` min-height=44 margin="-8px 10px"
                                 disabled=(m.event == "") aria-hidden=(m.event == "") opacity=(m.event == "" or (flying and flightId == m.presentationId) ? 0 : 1)
                                 transition=(viewport.prefersReducedMotion ? "none" : "opacity 180ms ease-out")
                                 text "Show in Chat" font="-exact-caption1" color="AccentColor"
-                          if m.balloon
-                            view height=6.65
                           if m.state == "failed"
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red"
                               button press=retry(m.id) disabled=pending(retried) testId=`focus-retry-${m.id}`
                                 text "Try Again"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks,
-                            indent=0, identifier=`focus-status-${m.presentationId}`, direct=(not thread.group),
+                            indent=0, identifier=`focus-status-${m.presentationId}`,
                             readGap=(m.focusTicks == 3 and not thread.group and (match replyRows.at(i + 1) { case some(n) => n.isOwn and not separateTimes(m.time, n.time, time.utcOffset), case none => false }) ? 1 : 0),
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),
                             priorTicks=priorTicks, landing=(m.presentationId == flightId and landing),
@@ -3205,16 +3197,15 @@ component Multiplexer
                     column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth max-height=heldCap overflow="hidden"
                       animation=menuLiftMotion
                       border-radius=(heldHeight > heldCap ? 20 : 0)
-                      padding-bottom=6.65
                       // a link with a card lifts its card, so the bubble keeps its shape under the finger.
                       match heldMessage
                         case some(hm)
                           match (previewCard(hm.card, hm.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(hm.card, hm.previewUrl, linkPreviews.items)) : none)
                             case some(p)
                               LinkBalloon(appearance=appearance, runs=hm.runs, linkOnly=hm.linkOnly, site=hm.linkSite,
-                                preview=p, outgoing=heldOwn, tail=heldTail, dimmed=false, identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.body, hm.state), open=letGoLink)
+                                preview=p, outgoing=heldOwn, dimmed=false, identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.body, hm.state), open=letGoLink)
                             case none
-                              RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, tail=heldTail, dimmed=false,
+                              RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, dimmed=false,
                                 identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.body, hm.state), open=letGoLink, shift=0, shiftMotion="none")
                         case none
                           view
