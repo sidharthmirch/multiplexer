@@ -7,7 +7,9 @@ const read = (name: string) => readFileSync(join(import.meta.dir, '../matrix-cor
 /** One method of the account, from its signature to its closing brace. */
 function method(file: string, signature: string): string {
   const source = read(file), start = source.indexOf(signature);
-  return start < 0 ? '' : source.slice(start, source.indexOf('\n    }\n', start) + 7);
+  const end = source.indexOf('\n    }\n', start);
+  if (start < 0 || end < 0) throw new Error('Missing Swift member ' + signature);
+  return source.slice(start, end + 7);
 }
 /** Compiles the Swift program and runs it: a failed precondition fails the test. */
 function run(program: string) {

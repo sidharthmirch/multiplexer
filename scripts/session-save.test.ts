@@ -7,7 +7,7 @@ const read = (path: string) => readFileSync(join(import.meta.dir, '..', path), '
 /** From a line's start to the first line after it that is `end` at the same indentation. */
 function block(source: string, from: string, end: string): string {
   const at = source.indexOf(from);
-  if (at < 0) return '';
+  if (at < 0) throw new Error('Missing Swift block ' + from);
   const start = source.lastIndexOf('\n', at) + 1, indent = source.slice(start, start + source.slice(start).search(/\S/));
   const stop = source.indexOf(`\n${indent}${end}\n`, at);
   if (stop < 0) throw new Error('Missing Swift block ' + from);
