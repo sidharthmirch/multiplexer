@@ -109,6 +109,9 @@ final class PreviewReceipts: @unchecked Sendable {
 final class PreviewReceiptWatch: @unchecked Sendable {
     private var task: Task<Void, Never>?
     private let lock = NSLock()
+    private var _starts = 0
+    /// How often it was started, for the tests.
+    var starts: Int { lock.withLock { _starts } }
     /// Off while the app is in the background or the list is not on screen: no reads then.
     private var active = true
     func setActive(_ on: Bool) { lock.withLock { active = on } }
@@ -134,6 +137,7 @@ final class PreviewReceiptWatch: @unchecked Sendable {
         lock.withLock {
             self.task?.cancel()
             self.task = task
+            _starts += 1
         }
     }
 

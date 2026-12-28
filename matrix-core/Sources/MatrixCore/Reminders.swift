@@ -155,7 +155,7 @@ extension MatrixAccount {
         }
     }
 
-    private func changeReminders(_ change: @escaping @Sendable (inout [String: Reminder]) -> Void) async throws {
+    func changeReminders(_ change: @escaping @Sendable (inout [String: Reminder]) -> Void) async throws {
         try await reminderStates.serially {
             let content = try await self.accountDataForChange(ReminderStore.type)
             var all = ReminderStore.reminders(json: content)

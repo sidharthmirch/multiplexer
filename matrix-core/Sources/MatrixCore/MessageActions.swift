@@ -211,7 +211,7 @@ extension MatrixAccount {
     }
 
     /// Changes the emoji counts one change at a time, from the server's.
-    private func changeEmojiUses(_ change: @escaping @Sendable (inout EmojiUses) -> Void) async throws {
+    func changeEmojiUses(_ change: @escaping @Sendable (inout EmojiUses) -> Void) async throws {
         try await emojiUses.serially {
             let content = try await self.accountDataForChange(Self.recentEmojiType)
             let before = EmojiUses(json: content)

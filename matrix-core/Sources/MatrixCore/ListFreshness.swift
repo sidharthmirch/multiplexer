@@ -67,6 +67,9 @@ final class AccountDataWatch: @unchecked Sendable {
                         LabelStore.type, LabelStore.markerType, ScopeSettings.type]
     private var task: Task<Void, Never>?
     private let lock = NSLock()
+    private var _starts = 0
+    /// How often it was started, for the tests.
+    var starts: Int { lock.withLock { _starts } }
 
     static func values(_ client: Client) async -> [String: String] {
         var values: [String: String] = [:]
@@ -92,6 +95,7 @@ final class AccountDataWatch: @unchecked Sendable {
         lock.withLock {
             self.task?.cancel()
             self.task = task
+            _starts += 1
         }
     }
 

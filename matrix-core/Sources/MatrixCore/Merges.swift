@@ -302,7 +302,7 @@ extension MatrixAccount {
         rooms = MergeStore.fold(rooms, merges, loading: loading)
     }
 
-    private func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) throws -> Void) async throws {
+    func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) throws -> Void) async throws {
         try await mergeStates.serially {
             let content = try await self.accountDataForChange(MergeStore.type)
             var all = MergeStore.merges(json: content)

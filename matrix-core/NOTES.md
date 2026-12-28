@@ -529,7 +529,7 @@ custom room account data, so they are one global account data event,
   account writes whole: the names (`com.ramimaalouf.multiplexer.names`), the number names
   (`.numbers`), the archive and delete marks (`.chats`), the reminders (`.reminders`), the merged
   chats (`.merges`), the scope settings (`.scopes`), the frequent emojis (`io.element.recent_emoji`)
-  and the bookmarks (`scripts/account-data.test.ts`). Account data has no compare-and-set, so what
+  and the bookmarks (`AccountDataChangeTests`). Account data has no compare-and-set, so what
   another device saves between the read and the write (about one round trip) is still replaced.
 - **The first rows do not wait for `running`** (2026-12-25, sdk 26.10.27). A new device's first answer has
   the newest 20 rooms and the account data (names, archive marks and merges were in the first list read,

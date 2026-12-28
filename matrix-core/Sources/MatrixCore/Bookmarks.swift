@@ -70,7 +70,7 @@ extension MatrixAccount {
 
     /// Changes the bookmarks one change at a time, from the server's, so two changes in a row
     /// both stay. The list shows a change at once, also one another device already made.
-    private func changeBookmarks(_ change: @escaping @Sendable (inout Bookmarks) -> Void) async throws {
+    func changeBookmarks(_ change: @escaping @Sendable (inout Bookmarks) -> Void) async throws {
         try await bookmarkStates.serially {
             let content = try await self.accountDataForChange(Bookmarks.type)
             let before = Bookmarks(json: content)
