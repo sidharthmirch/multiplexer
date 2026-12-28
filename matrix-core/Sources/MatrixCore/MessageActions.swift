@@ -130,9 +130,7 @@ extension RoomSummary {
     /// latest event's, as the list's order does.
     mutating func fillDeleted(_ newest: Message) {
         guard newest.isDeleted, newest.timestamp >= lastTimestamp else { return }
-        lastMessage = "Message deleted"
-        lastSenderName = newest.senderName
-        lastIsOwn = newest.isOwn
+        showDeleted(senderName: newest.senderName, isOwn: newest.isOwn)
     }
 }
 
