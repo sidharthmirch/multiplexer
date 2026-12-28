@@ -119,6 +119,62 @@ for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => 
   }
 }
 
+// A view as its indented lines: enough to say where a control sits and what a state would draw.
+export type Node = { code: string; children: Node[] };
+// the node whose line starts with `head` (with its attributes' lines), and what is under it.
+export function view(file: string, head: string): Node {
+  const root: Node = { code: '', children: [] }, open = [{ indent: -1, node: root }];
+  let last = root, found: Node | undefined;
+  for (const line of readFileSync(`${import.meta.dir}/${file}`, 'utf8').split('\n')) {
+    const code = line.trim(), indent = line.search(/\S/);
+    if (!code || code.startsWith('//')) continue;
+    // attributes and unfinished expressions go on over deeper lines.
+    const unfinished = /[,(]$/.test(last.code) || last.code.split('(').length > last.code.split(')').length;
+    if (indent > open.at(-1)!.indent && (unfinished || /^([\w-]+=|[?:])/.test(code))) { last.code += ` ${code}`; continue; }
+    while (indent <= open.at(-1)!.indent) open.pop();
+    last = { code, children: [] };
+    open.at(-1)!.node.children.push(last);
+    open.push({ indent, node: last });
+    if (!found && code.startsWith(head)) found = last;
+  }
+  if (!found) throw new Error(`no ${head} in ${file}`);
+  return found;
+}
+// the node and its ancestors, outermost first, for each node that matches.
+export function paths(node: Node, match: (code: string) => boolean, above: Node[] = []): Node[][] {
+  const here = [...above, node];
+  return [...(match(node.code) ? [here] : []), ...node.children.flatMap(c => paths(c, match, here))];
+}
+// the expression that starts at `from`: up to the next space, comma or closing bracket.
+function expression(code: string, from: number): string {
+  let i = from;
+  while (i < code.length && !/[\s,)]/.test(code[i]!)) i = /["`([{]/.test(code[i]!) ? skip(code, i) : i + 1;
+  return code.slice(from, i);
+}
+export function attr(node: Node, name: string): string | undefined {
+  const m = new RegExp(`(?<![\\w-])${name}=(?!=)`).exec(node.code);
+  return m ? expression(node.code, m.index + m[0].length) : undefined;
+}
+export const content = (node: Node) => expression(node.code, node.code.indexOf(' ') + 1);
+type Evaluate = (src: string, locals: Record<string, unknown>) => unknown;
+export type Drawn = { node: Node; locals: Record<string, unknown> };
+// the nodes under `node` that `if` and `for` leave on screen, each with its loop values.
+export function draw(node: Node, evaluate: Evaluate, locals: Record<string, unknown> = {}): Drawn[] {
+  let taken = false;
+  return node.children.flatMap((child): Drawn[] => {
+    const branch = /^(else )?if (.+)$/.exec(child.code), loop = /^for (\w+) in (.+?) key=/.exec(child.code);
+    if (branch || child.code === 'else') {
+      if (branch && !branch[1]) taken = false;
+      if (taken) return [];
+      taken = branch ? Boolean(evaluate(branch[2]!, locals)) : true;
+      return taken ? draw(child, evaluate, locals) : [];
+    }
+    if (loop) return (evaluate(loop[2]!, locals) as unknown[]).flatMap(v => draw(child, evaluate, { ...locals, [loop[1]!]: v }));
+    if (/^(match|case) /.test(child.code)) throw new Error(`draw cannot choose ${child.code}`);
+    return [{ node: child, locals }, ...draw(child, evaluate, locals)];
+  });
+}
+
 type Entry = { id: number; name: string; params: string[] };
 type Slot = { value?: unknown; failed?: boolean; pending?: boolean };
 
@@ -196,6 +252,19 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
   }
   return {
     act, calls, sends, refreshed, read: (name: string) => read(name),
+    // a view's expression, its props and loop values over the app's own names.
+    eval(src: string, locals: Record<string, unknown> = {}): unknown {
+      const over = new Proxy({}, {
+        has: (_, name) => typeof name === 'string' && !name.startsWith('$'),
+        get: (_, name) => typeof name !== 'string' ? undefined : Object.hasOwn(locals, name) ? locals[name] : read(name),
+      });
+      return new Function('$s', `with ($s) { return (${js(src)}); }`)(over);
+    },
+    // a view's `press=`: a call, or an action or prop by name.
+    press(src: string, locals: Record<string, unknown> = {}) {
+      const pressed = this.eval(src, locals);
+      if (typeof pressed === 'function') pressed();
+    },
     set(changes: Record<string, unknown>) { Object.assign(world, changes); step(); },
     // the request in flight for a mutation ends: with an answer (then its `then`), or refused.
     answer(mutation: string, value: unknown) {
