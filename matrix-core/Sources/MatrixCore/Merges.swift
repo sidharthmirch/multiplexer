@@ -62,6 +62,20 @@ enum MergeStore {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The name a merge keeps, trimmed. "" (`fold` then shows the lead chat's name) for one that only
+    /// the address book gives a chat, so account data never holds it. Any chat's: the merge sheet
+    /// keeps a name it filled in after that chat is unpicked. A member's room name, or the account's
+    /// own name for it, is on the server already and stays.
+    static func storedName(_ name: String, members: [String], among chats: [RoomSummary]) -> String {
+        func key(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: .caseInsensitive, locale: nil) }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines), typed = key(name)
+        let fromContacts = chats.contains { $0.nameBeforeContacts != nil && key($0.name) == typed && key($0.roomName) != typed }
+        let onServer = chats.contains {
+            members.contains($0.id) && (key($0.roomName) == typed || ($0.nameBeforeContacts == nil && key($0.name) == typed))
+        }
+        return fromContacts && !onServer ? "" : trimmed
+    }
+
     static func applyingUpdate(id: String, defaultRoom: String?, alwaysReplyOnDefault: Bool?, to merges: inout [ChatMerge]) throws {
         let key = id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
         guard let i = merges.firstIndex(where: { $0.id == key }) else { throw MergeStoreError.noMerge }
@@ -238,12 +252,15 @@ extension MatrixAccount {
 
     /// Merges `rooms` (two or more) into one chat named `name`, sending to `defaultRoom` when no
     /// other is meant. A room already in another merge leaves it. Returns the merged chat's id.
+    /// A contact's name is not kept (`MergeStore.storedName`).
     @discardableResult
     public func merge(rooms: [String], name: String, defaultRoom: String) async throws -> String {
         let unique = rooms.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         guard unique.count >= 2 else { throw MatrixCoreError.mergeNeedsTwo }
         for roomId in unique { _ = try await room(roomId, timeout: 30) }
-        let made = ChatMerge(id: UUID().uuidString.lowercased(), name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+        // the rows the name was picked from. no rows, no merge: a contact's name could not be told apart.
+        let kept = MergeStore.storedName(name, members: unique, among: try await roomsForSearch())
+        let made = ChatMerge(id: UUID().uuidString.lowercased(), name: kept,
                              rooms: unique, defaultRoom: unique.contains(defaultRoom) ? defaultRoom : unique[0])
         try await changeMerges { all in
             all = all.map { var m = $0; m.rooms.removeAll { unique.contains($0) }; return m }.filter { $0.rooms.count >= 2 }
