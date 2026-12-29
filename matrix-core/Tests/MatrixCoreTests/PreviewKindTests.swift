@@ -288,4 +288,51 @@ final class PreviewKindTests: XCTestCase {
         XCTAssertEqual(latest.lastSenderName, "")
         XCTAssertEqual(latest.lastSenderPicture, "")
     }
+
+    // two deletes in a row, and the open chat still holds only the older one: once it has the newer, the list keeps its time.
+    func testADeletionTheOpenChatIsBehindOnDoesNotKeepTheOlderOnesTime() async throws {
+        let room = LaggingRoom("!a"), client = FakeClient()
+        client.services = [FakeSyncService(.ready)]
+        client.knownRooms = [room]
+        let account = try fakeAccount(client, in: self)
+        let deletedContent = TimelineItemContent.msgLike(content: MsgLikeContent(kind: .redacted, inReplyTo: nil, threadRoot: nil, threadSummary: nil))
+        let chat = HeldTimeline([FakeItem("a", eventId: "$a", timestamp: 10, content: deletedContent)])
+        room.timelineFake = chat
+        _ = try await account.liveTimeline("!a", limit: 20, timeout: 5)
+        // the list shows the newest message, which the open chat does not have yet, then its deletion.
+        func listed(sdkLatest: UInt64) async throws -> RoomSummary {
+            room.latestAt = sdkLatest
+            let rooms = try await account.rooms()
+            return try XCTUnwrap(rooms.first)
+        }
+        _ = try await listed(sdkLatest: 20)
+        let behind = try await listed(sdkLatest: 5)
+        XCTAssertEqual(behind.lastMessage, "Message deleted")
+        chat.add(FakeItem("b", eventId: "$b", timestamp: 20, content: deletedContent))
+        let caughtUp = try await listed(sdkLatest: 5)
+        XCTAssertEqual(caughtUp.lastTimestamp, 20)
+        account.closeMessages(roomId: "!a")
+        let closed = try await listed(sdkLatest: 5)
+        XCTAssertEqual(closed.lastMessage, "Message deleted")
+        XCTAssertEqual(closed.lastTimestamp, 20, "the list moved the chat back to the older deletion")
+        try? await account.signOut()
+    }
+}
+
+/// The sdk's latest event is the message sent at `latestAt`.
+private final class LaggingRoom: FakeRoom, @unchecked Sendable {
+    @FakeLocked var latestAt: UInt64 = 0
+    override func latestEvent() async -> LatestEventValue {
+        .remote(timestamp: latestAt, sender: "@b:x", isOwn: false, profile: .pending, content: textContent("hi"))
+    }
+}
+
+/// An open chat's timeline that hears more when the test says so.
+private final class HeldTimeline: FakeChatTimeline, @unchecked Sendable {
+    @FakeLocked private var listener: TimelineListener?
+    override func addListener(listener: TimelineListener) async -> TaskHandle {
+        self.listener = listener
+        return await super.addListener(listener: listener)
+    }
+    func add(_ item: TimelineItem) { listener?.onUpdate(diff: [.append(values: [item])]) }
 }

@@ -383,12 +383,13 @@ final class FakeItem: TimelineItem, @unchecked Sendable {
     let id: String
     private let event: EventTimelineItem
     @FakeLocked var reads = 0
-    init(_ id: String, eventId: String? = nil, own: Bool = false, timestamp: UInt64 = 1) {
+    init(_ id: String, eventId: String? = nil, own: Bool = false, timestamp: UInt64 = 1,
+         content: TimelineItemContent = textContent("hi")) {
         self.id = id
         event = EventTimelineItem(
             isRemote: eventId != nil, eventOrTransactionId: eventId.map { .eventId(eventId: $0) } ?? .transactionId(transactionId: id),
             sender: own ? "@a:home.test" : "@b:x", senderProfile: .pending, forwarder: nil, forwarderProfile: nil, isOwn: own,
-            isEditable: false, content: textContent("hi"),
+            isEditable: false, content: content,
             reactions: [], eventTypeRaw: nil, timestamp: timestamp, localSendState: nil, editSendState: nil, redactionSendState: nil,
             localCreatedAt: nil, readReceipts: [:], origin: nil, canBeRepliedTo: true,
             lazyProvider: LazyTimelineItemProvider(noHandle: .init()))

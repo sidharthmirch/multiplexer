@@ -48,9 +48,10 @@ final class LatestMessages: @unchecked Sendable {
     }
 
     /// The open chat knows when a deleted message was sent: the time listed for it may be an edit's.
+    /// A chat behind on the newest deletion says an older time for a moment; the newer one is taken back.
     func correct(_ roomId: String, time: UInt64) {
         lock.withLock {
-            guard let known = shown[roomId], known.timestamp > time else { return }
+            guard let known = shown[roomId], known.timestamp != time else { return }
             shown[roomId]?.timestamp = time
             changed = true
         }
