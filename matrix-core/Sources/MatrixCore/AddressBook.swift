@@ -106,25 +106,51 @@ final class ContactBook: @unchecked Sendable {
 
     /// the name and numbers each direct chat's person has in the address book: by the bridge's
     /// direct chat, by the chat's other person, or by a number in that person's user id
-    /// ("@whatsapp_14155550101:server"). a bridge's contact without an address book entry keeps
-    /// the bridge's name for it, which whatsapp takes from the phone's own contacts.
+    /// ("@whatsapp_14155550101:server"). a whatsapp contact named with an international number
+    /// can also match by that number. a contact without an address book match keeps the bridge's name.
     static func link(_ rooms: [RoomSummary], book: [BookContact], people: [BridgePerson]) -> [String: (name: String, phones: [String])] {
         let index = BookIndex(book)
-        let byRoom = Dictionary(people.filter { !$0.room.isEmpty }.map { ($0.room, $0) }, uniquingKeysWith: { first, _ in first })
-        let byUser = Dictionary(people.map { ($0.userId, $0) }, uniquingKeysWith: { first, _ in first })
+        let byRoom = Dictionary(grouping: people.filter { !$0.room.isEmpty }, by: \.room)
+        let byUser = Dictionary(grouping: people, by: \.userId)
+        func matches(_ records: [BridgePerson], fromName: Bool = false) -> [(contact: BookContact, phones: [String])] {
+            records.flatMap { person in
+                let numbers = fromName ? internationalNumberName(person).map { [$0] } ?? [] : person.phones
+                return numbers.compactMap { phone in index.contact(phone).map { ($0, person.phones) } }
+            }
+        }
         var linked: [String: (name: String, phones: [String])] = [:]
         for room in rooms where room.isOneToOne || byRoom[room.id] != nil {
-            if let person = byRoom[room.id] ?? (room.counterpart.isEmpty ? nil : byUser[room.counterpart]) {
-                let contact = person.phones.lazy.compactMap(index.contact).first
-                if let name = RoomName.visible(contact?.name) ?? RoomName.visible(person.name) {
-                    linked[room.id] = (name, person.phones)
+            let exact = byRoom[room.id] ?? []
+            let counterpart = room.counterpart.isEmpty ? [] : byUser[room.counterpart] ?? []
+            let exactMatches = matches(exact)
+            var candidates = exactMatches.isEmpty ? matches(counterpart) : exactMatches
+            if candidates.isEmpty {
+                if let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
+                   let name = RoomName.visible(index.contact(number)?.name) {
+                    linked[room.id] = (name, [number])
+                    continue
                 }
-            } else if let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
-                      let name = RoomName.visible(index.contact(number)?.name) {
-                linked[room.id] = (name, [number])
+                let exactNameMatches = matches(exact, fromName: true)
+                candidates = exactNameMatches.isEmpty ? matches(counterpart, fromName: true) : exactNameMatches
+            }
+            if let first = candidates.first,
+               candidates.allSatisfy({ $0.contact.id == first.contact.id }),
+               let name = RoomName.visible(first.contact.name) {
+                linked[room.id] = (name, first.phones)
+            } else if let person = exact.first ?? counterpart.first, let name = RoomName.visible(person.name) {
+                linked[room.id] = (name, person.phones)
             }
         }
         return linked
+    }
+
+    private static func internationalNumberName(_ person: BridgePerson) -> String? {
+        guard person.network == "whatsapp" else { return nil }
+        let name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.hasPrefix("+"), !name.dropFirst().contains("+"),
+              PhoneNumber.looksLikeNumber(name, least: 8) else { return nil }
+        let digits = PhoneNumber.parse(name).digits
+        return digits.count <= 15 ? "+" + digits : nil
     }
 
     // mark: searching
@@ -231,10 +257,13 @@ struct BookIndex {
 
     init(_ book: [BookContact]) { byPhone = PhoneIndex(book.map { ($0.phones, $0) }) }
 
-    /// the contact with `phone`, when exactly one person has it.
+    /// the contact with `phone`, when one card has it or the cards agree on a visible name.
     func contact(_ phone: String) -> BookContact? {
         let matches = byPhone.matches(phone)
-        return Set(matches.map(\.id)).count == 1 ? matches.first : nil
+        guard let first = matches.first else { return nil }
+        if matches.allSatisfy({ $0.id == first.id }) { return first }
+        guard let name = RoomName.visible(first.name), matches.allSatisfy({ $0.name == name }) else { return nil }
+        return first
     }
 }
 
