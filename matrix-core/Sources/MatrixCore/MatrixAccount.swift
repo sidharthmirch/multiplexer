@@ -852,7 +852,9 @@ public final class MatrixAccount: @unchecked Sendable {
         if let kept {
             (service, keeper, state, connection) = kept
         } else {
-            service = try await client.syncService().finish()
+            // The SDK counts unread messages from the events in each sync. Its one-event
+            // default drops earlier messages when a short burst lands in the same batch.
+            service = try await client.syncService().withRoomListTimelineLimit(limit: 3).finish()
             keeper = SyncKeeper()
             // Resume queued sends when the first answer arrives or connectivity returns.
             state = RoomListState { [weak self] in

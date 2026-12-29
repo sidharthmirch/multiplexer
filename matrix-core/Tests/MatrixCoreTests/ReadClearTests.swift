@@ -27,6 +27,55 @@ final class ReadClearTests: XCTestCase {
         try await expect(account, [1, 0, 0])
     }
 
+    func testBurstDuringReadCountsEveryArrivalWithoutReopening() async throws {
+        for batches in [[1], [1, 2], [3]] {
+            let client = FakeClient()
+            client.services = [FakeSyncService(.ready)]
+            let (account, room) = try account(unread: 1, client: client)
+            try await account.startSync(timeout: 2)
+            let read = Task { try await account.markRead(roomId: "!a") }
+            try await room.asked(1)
+            try await expect(account, [0, 0, 0])
+            // Sliding sync returns only the last timelineLimit events in a batch.
+            // The SDK counts those events, even when the batch was limited.
+            var arrivals = 0, delivered: UInt64 = 0
+            for batch in batches {
+                arrivals += batch
+                delivered += UInt64(min(batch, client.timelineLimit))
+                room.message(at: 10 + UInt64(arrivals), unread: 1 + delivered)
+                try await expect(account, [arrivals, 0, 0])
+            }
+            room.answer(1, nil)
+            try await read.value
+            room.synced(unread: delivered, receipt: "$read")
+            try await expect(account, [arrivals, 0, 0])
+            // A second device advances the receipt without changing the preview.
+            room.synced(unread: 1, receipt: "$later")
+            try await expect(account, [1, 0, 0])
+            room.synced(unread: 0, receipt: "$end")
+            try await expect(account, [0, 0, 0])
+        }
+    }
+
+    func testOnlyTheShownMemberClearsAndItsBurstCountsInTheMerge() async throws {
+        let (account, room) = try account(unread: 1)
+        let merge = ChatMerge(id: "pair", name: "", rooms: ["!a", "!b"], defaultRoom: "!a")
+        var other = RoomSummary(id: "!b", name: "", isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 5, unreadCount: 2)
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        for count in [0, 3] {
+            if count > 0 { room.message(at: 20, unread: 4) }
+            let rooms = try await account.storedRooms()
+            other.fillReads(account.chats, receipt: "$other")
+            let folded = MergeStore.fold(rooms + [other], [merge])
+            XCTAssertEqual(folded.first { $0.id == "!a" }?.unreadCount, count)
+            XCTAssertEqual(folded.first { $0.id == "!b" }?.unreadCount, 2)
+            XCTAssertEqual(folded.first { $0.id == merge.chatId }?.unreadCount, count + 2)
+        }
+        room.answer(1, nil)
+        try await read.value
+    }
+
     func testARefusedReceiptBringsTheBadgeBack() async throws {
         for failure in [FakeReceiptRefused(status: 403), FakeReceiptRefused(status: 429), FakeReceiptRefused(status: 500), URLError(.notConnectedToInternet)] as [Error] {
             let (account, room) = try account(unread: 3, mentions: 1, marked: true)
@@ -39,6 +88,8 @@ final class ReadClearTests: XCTestCase {
             do { try await read.value; XCTFail("no failure told: \(failure)") } catch {}
             XCTAssertGreaterThan(told.count, 0, "the list is not told: \(failure)")
             try await expect(account, [3, 1, 1], "\(failure)")
+            XCTAssertFalse(account.chats.hasReads("!a"))
+            XCTAssertEqual(room.attempts, 1)
             XCTAssertEqual(room.unmarked, 0, "a chat that was not read lost its mark")
             // the next try is a new one.
             let again = Task { try await account.markRead(roomId: "!a") }
@@ -138,9 +189,9 @@ final class ReadClearTests: XCTestCase {
         XCTAssertEqual(room.unmarked, 0)
     }
 
-    private func account(unread: UInt64, mentions: UInt64 = 0, marked: Bool = false) throws -> (MatrixAccount, ReadRoom) {
+    private func account(unread: UInt64, mentions: UInt64 = 0, marked: Bool = false, client: FakeClient = FakeClient()) throws -> (MatrixAccount, ReadRoom) {
         FakeHomeserverState.shared.reset()
-        let client = FakeClient(), room = ReadRoom("!a")
+        let room = ReadRoom("!a")
         (room.unread, room.mentions, room.marked) = (unread, mentions, marked)
         client.knownRooms = [room]
         return (try fakeAccount(client, in: self), room)
@@ -169,6 +220,7 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked private var newest: UInt64 = 10
     @FakeLocked private var receipt = "$before"
     @FakeLocked private var asks: [CheckedContinuation<Void, Error>] = []
+    var attempts: Int { asks.count }
 
     override func roomInfo() async throws -> RoomInfo {
         var info = fakeRoomInfo(roomId)

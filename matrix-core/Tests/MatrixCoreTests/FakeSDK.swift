@@ -171,6 +171,10 @@ final class FakeSyncServiceBuilder: SyncServiceBuilder, @unchecked Sendable {
         super.init(noHandle: .init())
     }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
+    override func withRoomListTimelineLimit(limit: UInt32) -> SyncServiceBuilder {
+        client.timelineLimit = Int(limit)
+        return self
+    }
     override func finish() async throws -> SyncService { try await client.buildSyncService() }
 }
 
@@ -328,6 +332,7 @@ final class FakeClient: Client, @unchecked Sendable {
     /// How long a write waits, as the sdk does when the server limits its rate.
     @FakeLocked var writeDelay: UInt64 = 0
     @FakeLocked var services: [FakeSyncService] = []
+    @FakeLocked var timelineLimit = 1 // SDK 26.10.27 default for all_rooms
     @FakeLocked var attempts = 0
     @FakeLocked var whileBuilding: (() async -> Void)?
     @FakeLocked var knownRooms: [FakeRoom] = []
