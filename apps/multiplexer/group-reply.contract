@@ -46,19 +46,18 @@ component GroupQuote
               text note font-size="0.75rem" line-height=1.25 color="-exact-secondary-label" line-clamp=1 overflow-wrap="break-word"
                 min-width=0
 
-// a group message's replies, in a small pill under its bubble. Its 44 point target reaches up into the bubble's
-// padding: 18 points under a text bubble (`tucked`), 12 where Edited, reactions or no bubble is above it.
+// a group message's replies, in a small pill in the normal layout, 4 points under the bubble and any Edited or
+// reactions. No negative margin: its 44 point target goes down from the pill, so it never covers what is above.
 component GroupReplies
   props
     count: number
     outgoing: bool
-    tucked: bool
     press: action
     message: string
   view
     button appearance="none" press=press testId=`replies-${message}` retainFocus=true
       aria-label=(count == 1 ? "1 Reply" : `${count} Replies`)
-      display="flex" align-items="center" justify-content="center" min-width=44 min-height=44
-      margin=`${tucked ? -18 : -12}px ${outgoing ? 4 : 0}px -12px ${outgoing ? 0 : senderGutter() + 4}px`
+      display="flex" align-items="flex-start" justify-content="center" min-width=44 min-height=44 box-sizing="border-box"
+      padding-top=4 margin=`0px ${outgoing ? 4 : 0}px 0px ${outgoing ? 0 : senderGutter() + 4}px`
       text (count == 1 ? "1 Reply" : `${count} Replies`) font-size="0.75rem" line-height=1.25 font-weight=500 color="AccentColor"
         padding="3px 8px" border-radius=14 background-color="-exact-tertiary-grouped-background"

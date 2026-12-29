@@ -2874,7 +2874,7 @@ component Multiplexer
                                             color=(x.isMine ? "AccentColor" : "-exact-secondary-label")
                           if m.replyCount > 0 and m.event != "" and (m.replyCount > 1 or (match transcriptRows.at(i + 1) { case some(n) => not n.replyAdjacent or n.startsGroup, case none => true }))
                             if thread.group
-                              GroupReplies(count=m.replyCount, outgoing=m.isOwn, tucked=(m.balloon and not m.isEdited and m.reactions.length == 0),
+                              GroupReplies(count=m.replyCount, outgoing=m.isOwn,
                                 press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
                             else
                               ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
