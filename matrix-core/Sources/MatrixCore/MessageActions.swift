@@ -11,7 +11,10 @@ extension MatrixAccount {
     public func editTarget(roomId: String, eventId: String, transaction: String = "", timeout: TimeInterval = 15) async throws -> ChatOpening {
         // A local send may have been kept before it acquired an event id: its transaction names it.
         if eventId.isEmpty {
+            if !transaction.isEmpty { seekSentEvent(transaction) }
             let message = transaction.isEmpty ? nil : try await unsentTarget(roomId, transaction, timeout: timeout)
+            // a message still unsent is looked for again by its transaction, and so is one this throws for.
+            if message?.eventId != "" { foundSentEvent(transaction) }
             return ChatOpening(messages: message.map { [$0] } ?? [], firstUnread: nil, atStart: false, settling: false, limits: roomKinds.limits(roomId))
         }
         let message: Message?
@@ -98,7 +101,9 @@ extension MatrixAccount {
 
     /// One message's own timeline, which leaves the open chat's page alone.
     private func timeline(of eventId: String, roomId: String, timeout: TimeInterval) async throws -> Timeline {
-        try await room(roomId, timeout: timeout).timelineWithConfiguration(configuration: TimelineConfiguration(
+        let room = try await room(roomId, timeout: timeout)
+        try? await watchSendQueue()
+        return try await room.timelineWithConfiguration(configuration: TimelineConfiguration(
             focus: .event(eventId: eventId, numContextEvents: 0, threadMode: .automatic(hideThreadedEvents: false)),
             filter: .all, internalIdPrefix: nil, dateDividerMode: .monthly, trackReadReceipts: .disabled, reportUtds: false))
     }

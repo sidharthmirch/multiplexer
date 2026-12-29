@@ -45,7 +45,8 @@ final class MergesTests: XCTestCase {
             XCTAssertEqual(row.mergeDefault, "a")
             XCTAssertEqual(row.mergeAlways, always)
             var answered = rooms
-            answered[1].lastIsOwn = true
+            // your own answer reads the chat too.
+            (answered[1].lastIsOwn, answered[1].unreadCount) = (true, 0)
             XCTAssertEqual(MergeStore.fold(answered, [merge]).first?.opensRoom, "a")
             merge.defaultRoom = "c"
             let missing = try XCTUnwrap(MergeStore.fold(answered, [merge]).first)

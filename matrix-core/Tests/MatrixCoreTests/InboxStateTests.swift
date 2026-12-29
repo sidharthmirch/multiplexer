@@ -54,6 +54,29 @@ final class InboxStateTests: XCTestCase {
         XCTAssertEqual(archive.unreadCount, 2)
     }
 
+    /// A merged chat opens on the network with the newest unread message, else where it did.
+    func testAMergeOpensItsNewestUnreadMember() {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["a", "b", "c"], defaultRoom: "c")
+        func opens(_ unread: [Int], own: Bool = false, marked: [String] = [], archived: String = "") -> String {
+            var chats = [room("a", at: 10), room("b", at: 20), room("c", at: 30, own: own)]
+            for i in chats.indices {
+                chats[i].unreadCount = unread[i]
+                chats[i].isMarkedUnread = marked.contains(chats[i].id)
+                chats[i].isArchived = chats[i].id == archived
+            }
+            return MergeStore.fold(chats, [merge]).first { $0.id == merge.chatId }!.opensRoom
+        }
+        XCTAssertEqual(opens([1, 0, 0]), "a", "the only unread one, though another is newer")
+        XCTAssertEqual(opens([5, 1, 0], own: true), "b", "the newest of the unread ones")
+        XCTAssertEqual(opens([1, 1, 1]), "c")
+        XCTAssertEqual(opens([1, 1, 0], archived: "b"), "a", "one the row does not count")
+        XCTAssertEqual(opens([0, 0, 0]), "c")
+        XCTAssertEqual(opens([0, 0, 0], own: true), "c")
+        XCTAssertEqual(opens([0, 0, 0], marked: ["a"]), "a", "marked unread by hand")
+        XCTAssertEqual(opens([1, 0, 0], marked: ["b"]), "a", "a message before a mark")
+        XCTAssertEqual(opens([0, 0, 0], own: true, marked: ["a", "b", "c"]), "c", "all marked: where it did")
+    }
+
     func testMergeShowsAsOneChatWhileItsOtherMemberLoads() {
         let merge = ChatMerge(id: "pair", name: "Ana", rooms: ["a", "b"], defaultRoom: "b")
         let loading = MergeStore.fold([room("a", at: 13), room("c", at: 10)], [merge], loading: true)
