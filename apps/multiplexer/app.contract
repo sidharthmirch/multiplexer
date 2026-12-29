@@ -2095,6 +2095,8 @@ component Multiplexer
   view
     main accent-color=appearance.tint testId="root" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow notificationclick=openReminder interactive-widget=(top(nav).name == "room" or top(nav).name == "sampleRoom" ? "overlays-content" : "resizes-content")
       width="100%" height="100%" keycapture=desktopShortcut
+      // as tall as the reader's body text: textSized reads it (appearance-members.contract).
+      view position="absolute" top=0 left=0 width=1 height="1rem" visibility="hidden" pointer-events="none" aria-hidden=true resize=textSized
       for e in stack(nav) key=e.id
         if e.name == "home" or e.name == "signIn"
           if failed(session) and not session.resolved

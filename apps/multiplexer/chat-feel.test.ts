@@ -194,3 +194,11 @@ test('a group picture is 35 points, and everything beside it starts past the sam
   expect(app).toContain('padding-left=(thread.group ? 12 + senderGutter() + replyInset(m) : 12)');
   expect(bubble).toContain('margin-left=(group and not outgoing ? senderGutter() : 0)');
 });
+
+test('a bubble keeps 17 point words under the default text size, grows above it, and leaves the mac alone', () => {
+  const size = (smallText: boolean, desktop: boolean) =>
+    (contract({ smallText, composerSurface: { desktop }, accent: {} }).read('appearance') as { bubbleText: string }).bubbleText;
+  expect(size(true, false)).toBe('17px');
+  expect(size(false, false)).toBe('1rem');
+  expect(size(true, true)).toBe('1rem');
+});

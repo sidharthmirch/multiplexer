@@ -48,5 +48,5 @@ export function appearance(chosen: string) {
   const lightTint = tint(fill, false), darkTint = tint(fill, true);
   const lightInk = foreground(lightTint), darkInk = foreground(darkTint);
   return { fill, ...bubbleOf(fill), tint: `light-dark(${lightTint}, ${darkTint})`,
-    onTint: `light-dark(${lightInk}, ${darkInk})` };
+    onTint: `light-dark(${lightInk}, ${darkInk})`, bubbleText: '1rem' };
 }

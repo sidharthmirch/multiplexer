@@ -1,11 +1,13 @@
 // fill is the exact device preference; tint is readable against platform surfaces. bubble is own
 // messages' fill (the accent, or a slightly deeper shade of it for white text), onFill its ink.
+// bubbleText is the font size of a bubble's words.
 shape Appearance
   fill: string
   bubble: string
   onFill: string
   tint: string
   onTint: string
+  bubbleText: string
 
 shape AccentPreset
   id: string
