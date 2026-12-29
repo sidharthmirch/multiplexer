@@ -71,6 +71,92 @@ final class InboxLoadTests: XCTestCase {
         XCTAssertEqual(room.loads, 0)
     }
 
+    /// A member the store knows is named at once; the others when the list has settled, and never by a wait of the list.
+    func testPreviewNamesComeFromTheDeviceUntilTheListHasSettled() async throws {
+        for found in [false, true] {
+            let (account, room) = try inbox()
+            room.isGroup = true
+            if found {
+                account.newestMessages.settled = { true }
+                account.newestMessages.patience = (0, 0)
+                _ = try await account.storedRooms()
+                try await waitFor(3, "the wait's end") { account.newestMessages.isBlank(room.roomId, showed: false) {} }
+                _ = try await account.storedRooms()
+                try await waitFor(3, "the found message") { account.newestMessages.newest(room.roomId) != nil }
+            } else {
+                room.latest = .remote(timestamp: 50, sender: "@s:x", isOwn: false, profile: .pending, content: textContent("hello"))
+            }
+            let told = FakeLocked(wrappedValue: 0)
+            account.onChange { if $0 == .rooms { told.wrappedValue += 1 } }
+            var row = try await account.storedRooms().first
+            XCTAssertEqual(row?.lastSenderName, "@s:x")
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(room.memberReads, 0, "the first lists read the members from the server")
+
+            // the first read fails: the id stays, and a later list asks again.
+            account.previewNames.retry = .zero
+            room.serverName = .failure(URLError(.timedOut))
+            account.listHasSettled()
+            try await waitFor(2, "the settled list's read") { told.wrappedValue >= 1 }
+            _ = try await account.storedRooms()
+            try await waitFor(2, "the read of the members") { room.memberReads == 1 }
+            try await Task.sleep(for: .milliseconds(200))
+            room.serverName = .success("Sam")
+            let before = told.wrappedValue
+            row = try await account.storedRooms().first
+            XCTAssertEqual(row?.lastSenderName, "@s:x")
+            try await waitFor(2, "the found name") { told.wrappedValue > before }
+            row = try await account.storedRooms().first
+            XCTAssertEqual(row?.lastSenderName, "Sam", "the row kept the id")
+            XCTAssertEqual(room.memberReads, 2)
+            await account.previewNames.stop()
+        }
+    }
+
+    func testANameOnTheDeviceIsShownAtOnce() async throws {
+        let (account, room) = try inbox()
+        room.isGroup = true
+        room.latest = .remote(timestamp: 50, sender: "@s:x", isOwn: false,
+                              profile: .ready(displayName: "Sam", displayNameAmbiguous: false, avatarUrl: nil, status: nil, call: nil),
+                              content: textContent("hello"))
+        let row = try await account.storedRooms().first
+        XCTAssertEqual(row?.lastSenderName, "Sam")
+        // and for a message that was looked up.
+        room.stored = [member("@o:x", "Olga"), member("@s:x", "Sam")]
+        let found = await account.newestMessage(roomId: room.roomId)
+        XCTAssertEqual(found?.senderName, "Sam")
+        XCTAssertEqual(room.memberReads, 0)
+    }
+
+    /// The members whose receipts count come from the device too, until the list has settled.
+    func testReceiptsReadNoMembersFromTheServerWhileTheListComesIn() async throws {
+        let (account, room) = try inbox()
+        room.latest = .remote(timestamp: 50, sender: "@a:home.test", isOwn: true, profile: .pending, content: textContent("mine"))
+        room.time = 1_000
+        room.onServer = [member("@s:x", "Sam")]
+        var row = try await account.storedRooms().first
+        XCTAssertEqual(row?.lastStatus, "sent")
+        XCTAssertEqual(room.memberReads, 0, "the first lists read the members from the server")
+        account.listHasSettled()
+        row = try await account.storedRooms().first
+        XCTAssertEqual(row?.lastStatus, "seen", "the empty answer from before was kept")
+        XCTAssertEqual(room.memberReads, 1)
+
+        let (known, local) = try inbox()
+        local.latest = room.latest
+        local.time = 1_000
+        local.stored = [member("@s:x", "Sam")]
+        row = try await known.storedRooms().first
+        XCTAssertEqual(row?.lastStatus, "seen")
+        XCTAssertEqual(local.memberReads, 0)
+    }
+
+    private func member(_ id: String, _ name: String) -> RoomMember {
+        RoomMember(userId: id, displayName: name, avatarUrl: nil, status: nil, call: nil, membership: .join, isNameAmbiguous: false,
+                   powerLevel: .value(value: 0), isIgnored: false, suggestedRoleForPowerLevel: .user, membershipChangeReason: nil,
+                   isServiceMember: false)
+    }
+
     private func inbox() throws -> (MatrixAccount, InboxRoom) {
         FakeHomeserverState.shared.reset()
         FakeHomeserverState.shared.events["messages"] = newestMessagesAnswer(["sticker"])
@@ -84,9 +170,37 @@ final class InboxLoadTests: XCTestCase {
 final class InboxRoom: NewestRoom, @unchecked Sendable {
     @FakeLocked var latest: LatestEventValue = .none
     @FakeLocked private(set) var loads = 0
+    @FakeLocked var isGroup = false
+    /// The members the store has, and those only the server has.
+    @FakeLocked var stored: [RoomMember] = []
+    @FakeLocked var onServer: [RoomMember] = []
+    @FakeLocked var serverName: Result<String?, Error> = .success(nil)
+    /// How many times the sdk had to read the members from the server.
+    @FakeLocked private(set) var memberReads = 0
+    override func isDirect() async -> Bool { !isGroup }
     override func latestEvent() async -> LatestEventValue { latest }
+    override func membersNoSync() async throws -> RoomMembersIterator { FakeMembers(stored) }
+    override func members() async throws -> RoomMembersIterator {
+        memberReads += 1
+        return FakeMembers(onServer)
+    }
+    override func memberDisplayName(userId: String) async throws -> String? {
+        memberReads += 1
+        return try serverName.get()
+    }
     override func loadOrFetchEvent(eventId: String) async throws -> TimelineEvent {
         loads += 1
         return try await super.loadOrFetchEvent(eventId: eventId)
     }
+}
+
+private final class FakeMembers: RoomMembersIterator, @unchecked Sendable {
+    @FakeLocked private var left: [RoomMember] = []
+    init(_ members: [RoomMember]) {
+        super.init(noHandle: .init())
+        left = members
+    }
+    required init(unsafeFromHandle handle: UInt64) { fatalError() }
+    // one at a time: a caller must read on.
+    override func nextChunk(chunkSize: UInt32) -> [RoomMember]? { left.isEmpty ? nil : [left.removeFirst()] }
 }
