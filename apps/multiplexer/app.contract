@@ -2666,7 +2666,7 @@ component Multiplexer
                     testId="transcript"
                     for m, i in transcriptRows key=m.presentationId
                       // a found message the chat opened at is marked a moment (search-members.contract).
-                      column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 12px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 15 : 4)
+                      column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 16px" padding-bottom=(m.endsRun ? (thread.group or not m.isOwn ? 15 : 4) : 2)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
                           OlderLine(atStart=(thread.atStart and olderHidden == 0), failed=olderRetry, retry=retryOlder)
@@ -2685,7 +2685,7 @@ component Multiplexer
                             text m.senderName font="-exact-caption1" font-weight=600 color=senderColor(m.sender) padding-left=(thread.group ? 12 + senderGutter() + replyInset(m) : 12) padding-right=replyNameEnd(m)
                               margin-bottom=2 overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           // in a group, the sender's picture sits beside the last bubble of their run.
-                          row position="relative" max-width="80%" min-width=0
+                          row position="relative" max-width="78.4%" min-width=0
                             margin-left=(m.isOwn ? 0 : replyInset(m)) margin-right=(m.isOwn ? replyInset(m) : 0)
                             padding-left=(thread.group and not m.isOwn ? senderGutter() : 0)
                             transform-origin="0% 80%"
