@@ -63,6 +63,8 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The sdk's queues send from the first look at them, before a watch can hear: they are held until it does.
     private enum SendQueues { case untouched, held, started }
     private var sendQueues = SendQueues.untouched
+    /// How long a chat or the sync waits for the sdk to hold the queues, listen to them or start them.
+    var sendQueuePatience: Duration = .seconds(5)
     private struct SendRetry {
         let transaction: String
         let delay: Duration
@@ -986,16 +988,36 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// Sends what the queues hold, once the watch hears of it. A watch that failed holds no message back.
     private func startSendQueues() async {
+        let deadline = ContinuousClock.now + sendQueuePatience
         try? await watchSendQueue()
         let starts = lock.withLock {
             guard !loginEnded, !signingOut else { return false }
             sendQueues = .started
             return true
         }
-        if starts { await client.enableAllSendQueues(enable: true) }
+        if starts { await switchSendQueues(on: true, until: deadline) }
     }
 
-    /// Wait at most five seconds for the first subscription. The SDK can still
+    /// Asks the sdk to start or hold every queue, and waits for it until the deadline only. The call itself always
+    /// runs to its end, and a hold that ends after the queues had to start starts them again.
+    private func switchSendQueues(on: Bool, until deadline: ContinuousClock.Instant) async {
+        let (done, signal) = AsyncStream<Void>.makeStream()
+        Task { [weak self, client] in
+            await client.enableAllSendQueues(enable: on)
+            signal.finish()
+            if !on, self?.queuesMayRun == true { await client.enableAllSendQueues(enable: true) }
+        }
+        let timer = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            signal.finish()
+        }
+        defer { timer.cancel() }
+        for await _ in done {}
+    }
+
+    private var queuesMayRun: Bool { lock.withLock { sendQueues == .started && !loginEnded && !signingOut } }
+
+    /// Waits at most `sendQueuePatience` for the hold and the first subscription. The SDK can still
     /// deliver a useful watch after the queues have had to start without it.
     func watchSendQueue() async throws {
         let start: Task<Void, Error>? = lock.withLock {
@@ -1004,9 +1026,10 @@ public final class MatrixAccount: @unchecked Sendable {
             let hold = sendQueues == .untouched
             if hold { sendQueues = .held }
             let (ready, signal) = AsyncThrowingStream<Void, Error>.makeStream()
+            let deadline = ContinuousClock.now + sendQueuePatience
             let task = Task { [weak self, client] in
                 // Subscribing starts each room's queue before it listens.
-                if hold { await client.enableAllSendQueues(enable: false) }
+                if hold { await self?.switchSendQueues(on: false, until: deadline) }
                 try Task.checkCancellation()
                 let observer = SendQueueObserver { [weak self] room, update in
                     self?.sendQueueUpdated(room, update: update)
@@ -1023,18 +1046,18 @@ public final class MatrixAccount: @unchecked Sendable {
                         case false?: break
                         }
                     } catch {
-                        await self?.releaseHeldQueues(failed: true)
+                        await self?.releaseHeldQueues(failed: true, until: deadline)
                         signal.finish(throwing: error)
                     }
                 }
                 let timer = Task {
-                    try await Task.sleep(for: .seconds(5))
+                    try await Task.sleep(until: deadline, clock: .continuous)
                     signal.finish()
                 }
                 defer { timer.cancel() }
                 for try await _ in ready {}
                 try Task.checkCancellation()
-                await self?.releaseHeldQueues(failed: false)
+                await self?.releaseHeldQueues(failed: false, until: deadline)
             }
             sendQueueWatchStart = task
             return task
@@ -1052,14 +1075,14 @@ public final class MatrixAccount: @unchecked Sendable {
         }
     }
 
-    private func releaseHeldQueues(failed: Bool) async {
+    private func releaseHeldQueues(failed: Bool, until deadline: ContinuousClock.Instant) async {
         let release = lock.withLock {
             if failed { sendQueueWatchStart = nil }
             guard sendQueueWatch == nil, sendQueues == .held, !loginEnded, !signingOut else { return false }
             sendQueues = .started
             return true
         }
-        if release { await client.enableAllSendQueues(enable: true) }
+        if release { await switchSendQueues(on: true, until: deadline) }
     }
 
     private func stopSendQueueWatch() {
