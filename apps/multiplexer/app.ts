@@ -1,5 +1,5 @@
 import { connectionNotice } from './connections.ts';
-import { withReplyThreads } from './reply-threads.ts';
+import { quoteLine, withReplyThreads } from './reply-threads.ts';
 import type { Answer, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
 import { ClipboardItem, write } from '@exact/clipboard';
 import { clearAppBadge, closeNotification, notificationStatus, setAppBadge, showNotification } from '@exact/notifications';
@@ -1363,8 +1363,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     if (write.answered && !write.reply?.ok) continue;
     if (write.answered) write.keep();
     const quote = replyTo ? messages.find(m => m.event === replyTo) ?? messages.find(m => m.id === replyTo || m.presentationId === replyTo) : undefined;
-    const quoteBody = quote && (quote.body || (quote.isAudio ? 'Voice message' : quote.isImage ? 'Photo'
-      : quote.isVideo ? 'Video' : quote.isSticker ? 'Sticker' : quote.fileName));
+    const quoteBody = quote && quoteLine(quote);
     const raw: MessagesAnswer['messages'][number] = {
       id: presentationId, presentationId, event: '', sender, senderName: 'You', senderPicture: '',
       body: typeof content === 'string' ? content : '', time, isOwn: true, state: 'sending', isImage: false, image: '', imageWidth: 0, imageHeight: 0,

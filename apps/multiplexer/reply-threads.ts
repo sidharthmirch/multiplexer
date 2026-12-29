@@ -2,6 +2,7 @@ type ReplyMessage = {
   id: string; event: string; presentationId: string; replyEvent: string;
   isDeleted: boolean; waitingForKey: boolean; isOwn: boolean;
   body?: string; senderName?: string;
+  isImage?: boolean; isVideo?: boolean; isSticker?: boolean; isAudio?: boolean; fileName?: string;
   hasReply: boolean; replyName: string; replyBody: string; replyOwn?: boolean;
 };
 
@@ -9,6 +10,11 @@ type ReplyNode = {
   key: string; target: string; message: ReplyMessage; hidden: boolean; parent?: ReplyNode;
   remaining: number; count: number; root: string;
 };
+
+// the one line that names a message in a quote: its text, else what it is.
+export function quoteLine(m: Pick<ReplyMessage, 'body' | 'isImage' | 'isVideo' | 'isSticker' | 'isAudio' | 'fileName'>): string {
+  return m.body || (m.isAudio ? 'Voice message' : m.isImage ? 'Photo' : m.isVideo ? 'Video' : m.isSticker ? 'Sticker' : m.fileName || '');
+}
 
 // identity comes from the event, or from the local presentation while a send is pending.
 // use one node for each message, even if a page boundary repeats its event.
@@ -67,7 +73,7 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
     // text of a deleted or inaccessible message from an earlier snapshot.
     const hide = node.hidden || parent?.hidden || node.remaining > 0;
     const original = parent?.message;
-    const fallback = !m.hasReply && original?.body;
+    const fallback = !m.hasReply && original ? quoteLine(original) : '';
     return {
       ...m,
       hasReply: !hide && (m.hasReply || !!fallback),
