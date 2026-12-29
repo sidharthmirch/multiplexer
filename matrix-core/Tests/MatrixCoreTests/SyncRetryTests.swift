@@ -14,7 +14,10 @@ final class SyncRetryTests: XCTestCase {
     private func made(_ services: [FakeSyncService]) throws -> (MatrixAccount, FakeClient) {
         let client = FakeClient()
         client.services = services
-        return (try fakeAccount(client, in: self), client)
+        let account = try fakeAccount(client, in: self)
+        // the fake server lists chats that never come.
+        account.listPatience = 0.2
+        return (account, client)
     }
 
     private func assertClean(_ account: MatrixAccount, _ client: FakeClient, file: StaticString = #filePath, line: UInt = #line) {
