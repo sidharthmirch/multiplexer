@@ -154,9 +154,12 @@ component InboxSheet
         SheetRow(alert=false, rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
           value="archive", choose=chooseList, largeText=largeText, identifier="inboxes-archive")
         for l in labels key=l.id
-          view contextPopover=`label-menu-${l.id}` display="flex" flex-direction="column" width="100%"
-            SheetRow(alert=false, rounded=false, picture="symbol:icon.tag", logo=false, name=l.name, unread=l.unread, noun="unread", chosen=(activeLabel == l.id),
-              value=l.id, choose=chooseLabel, largeText=largeText, identifier=`label-filter-${l.id}`)
+          row align-items="center"
+            view contextPopover=`label-menu-${l.id}` display="flex" flex-direction="column" flex=1 min-width=0
+              SheetRow(alert=false, rounded=false, picture="symbol:icon.tag", logo=false, name=l.name, unread=l.unread, noun="unread", chosen=(activeLabel == l.id),
+                value=l.id, choose=chooseLabel, largeText=largeText, identifier=`label-filter-${l.id}`)
+            button popovertarget=`label-menu-${l.id}` width=44 height=44 aria-label=`Options for ${l.name}` testId=`label-menu-button-${l.id}`
+              image "symbol:ellipsis"
         SheetRow(alert=false, rounded=false, picture="symbol:add", logo=false, name="Create Label", unread=0, noun="", chosen=false,
           value="", choose=createLabel, largeText=largeText, identifier="inboxes-create-label")
         SheetRow(alert=false, rounded=false, picture="symbol:icon.alarm", logo=false, name="Reminders", unread=reminders, noun="chats", chosen=(list == "reminders"),
