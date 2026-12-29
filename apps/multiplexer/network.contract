@@ -17,13 +17,16 @@ component NetworkBadge
       testId=identifier
       image `assets/networks/${network}.png` width=16 height=16 aria-label=networkName(network)
 
-// a merged chat's networks (Merge Chats): each one's logo side by side, at the picture's corner.
+// a merged chat's networks (Merge Chats): one capsule at the picture's corner, a hairline between
+// the logos, in a thin ring of the list's background that stands it apart from the picture.
 component NetworkBadges
   props
     networks: string[]
     identifier: string
   view
-    row position="absolute" right=-6 bottom=-2 gap=1 padding=1.5 border-radius=5 background-color="-exact-background"
-      testId=identifier
-      for n in networks key=n
-        image `assets/networks/${n}.png` width=15 height=15 aria-label=networkName(n)
+    row position="absolute" right=-6 bottom=-2 align-items="center" padding="2px 3px" border-radius=999
+      border="1px solid -exact-background" background-color="-exact-secondary-background" testId=identifier
+      for n, i in networks key=n
+        if i > 0
+          view width="-exact-hairline" height=11 flex-shrink=0 margin="0 1.5px" background-color="-exact-separator" aria-hidden=true
+        image `assets/networks/${n}.png` width=11 height=11 flex-shrink=0 aria-label=networkName(n)
