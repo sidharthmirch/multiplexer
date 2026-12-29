@@ -106,15 +106,16 @@ final class ContactBook: @unchecked Sendable {
 
     /// the name and numbers each direct chat's person has in the address book: by the bridge's
     /// direct chat, by the chat's other person, or by a number in that person's user id
-    /// ("@whatsapp_14155550101:server"). a bridge's contact without an address book entry keeps
-    /// the bridge's name for it, which whatsapp takes from the phone's own contacts.
+    /// ("@whatsapp_14155550101:server"). a whatsapp contact named with an international number
+    /// can also match by that number. a contact without an address book match keeps the bridge's name.
     static func link(_ rooms: [RoomSummary], book: [BookContact], people: [BridgePerson]) -> [String: (name: String, phones: [String])] {
         let index = BookIndex(book)
         let byRoom = Dictionary(grouping: people.filter { !$0.room.isEmpty }, by: \.room)
         let byUser = Dictionary(grouping: people, by: \.userId)
-        func matches(_ records: [BridgePerson]) -> [(contact: BookContact, phones: [String])] {
+        func matches(_ records: [BridgePerson], fromName: Bool = false) -> [(contact: BookContact, phones: [String])] {
             records.flatMap { person in
-                person.phones.compactMap { phone in index.contact(phone).map { ($0, person.phones) } }
+                let numbers = fromName ? internationalNumberName(person).map { [$0] } ?? [] : person.phones
+                return numbers.compactMap { phone in index.contact(phone).map { ($0, person.phones) } }
             }
         }
         var linked: [String: (name: String, phones: [String])] = [:]
@@ -122,19 +123,34 @@ final class ContactBook: @unchecked Sendable {
             let exact = byRoom[room.id] ?? []
             let counterpart = room.counterpart.isEmpty ? [] : byUser[room.counterpart] ?? []
             let exactMatches = matches(exact)
-            let candidates = exactMatches.isEmpty ? matches(counterpart) : exactMatches
+            var candidates = exactMatches.isEmpty ? matches(counterpart) : exactMatches
+            if candidates.isEmpty {
+                if let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
+                   let name = RoomName.visible(index.contact(number)?.name) {
+                    linked[room.id] = (name, [number])
+                    continue
+                }
+                let exactNameMatches = matches(exact, fromName: true)
+                candidates = exactNameMatches.isEmpty ? matches(counterpart, fromName: true) : exactNameMatches
+            }
             if let first = candidates.first,
                candidates.allSatisfy({ $0.contact.id == first.contact.id }),
                let name = RoomName.visible(first.contact.name) {
                 linked[room.id] = (name, first.phones)
-            } else if candidates.isEmpty, let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
-                      let name = RoomName.visible(index.contact(number)?.name) {
-                linked[room.id] = (name, [number])
             } else if let person = exact.first ?? counterpart.first, let name = RoomName.visible(person.name) {
                 linked[room.id] = (name, person.phones)
             }
         }
         return linked
+    }
+
+    private static func internationalNumberName(_ person: BridgePerson) -> String? {
+        guard person.network == "whatsapp" else { return nil }
+        let name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.hasPrefix("+"), !name.dropFirst().contains("+"),
+              PhoneNumber.looksLikeNumber(name, least: 8) else { return nil }
+        let digits = PhoneNumber.parse(name).digits
+        return digits.count <= 15 ? "+" + digits : nil
     }
 
     // mark: searching
