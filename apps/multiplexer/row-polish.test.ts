@@ -102,3 +102,18 @@ test('a single network badge is as it was', () => {
   expect(box!.code).toBe('view position="absolute" right=-1 bottom=-1 padding=2 border-radius=6 background-color="-exact-background" display="flex" testId=identifier');
   expect(box!.children.map(c => c.code)).toEqual(['image `assets/networks/${network}.png` width=16 height=16 aria-label=networkName(network)']);
 });
+
+test('the composer glass is never shorter than the 48 point circles beside it', () => {
+  const glasses = app(/^column .*backgroundMaterial="glass" .*press=(pressField|focusExample)/);
+  // the chat's and the sample's; the sending copy sits in the chat's, so it takes the same height.
+  expect(glasses.length).toBe(2);
+  for (const glass of glasses) {
+    expect(attr(glass, 'min-height'), glass.code).toBe('48');
+    expect(attr(glass, 'justify-content'), glass.code).toBe('"center"');
+    // a height would stop it growing with its lines and the text size.
+    expect(attr(glass, 'height'), glass.code).toBeUndefined();
+  }
+  const copy = paths(view('app.contract', 'component Multiplexer'), code => code.startsWith('text flightDraft'));
+  expect(copy.length).toBe(1);
+  expect(copy[0]!.some(n => n.code === glasses[1]!.code)).toBe(true);
+});

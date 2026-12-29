@@ -2591,7 +2591,7 @@ component Multiplexer
                             label=bubbleLabel(m.own ? "You" : (r.isDirect ? r.name : r.lastSender), m.body, "sent"))
                 column flex-shrink=0 role="toolbar" toolbarPlacement="keyboard"
                   ComposerRow(ready=true, groupedGlass=composerSurface.groupedGlass)
-                    column flex=1 min-width=0 border-radius=24 backgroundMaterial="glass" position="relative" press=focusExample retainFocus=true -exact-press-opacity=1
+                    column flex=1 min-width=0 min-height=48 justify-content="center" border-radius=24 backgroundMaterial="glass" position="relative" press=focusExample retainFocus=true -exact-press-opacity=1
                       row align-items="flex-end" padding="0 50px 0 16px"
                         if not viewport.accessibilityTextSize and r.network != "matrix"
                           ComposerNetwork(network=r.network)
@@ -3135,7 +3135,7 @@ component Multiplexer
                 // voice button keeps its focus; the recording or draft capsule covers it. Its press makes
                 // the glass interactive, as Beeper's field is: held, it swells and follows the finger.
                 // above the voice button (z-index), so the voice mark it swallows stays under Send.
-                column flex=1 min-width=0 border-radius=24 backgroundMaterial="glass" position="relative" z-index=1 press=pressField retainFocus=true
+                column flex=1 min-width=0 min-height=48 justify-content="center" border-radius=24 backgroundMaterial="glass" position="relative" z-index=1 press=pressField retainFocus=true
                   border=(composerSurface.desktop and composerFocus ? "1px solid AccentColor" : "none")
                   -exact-press-opacity=1 id="composer-glass" testId="composer-glass"
                   opacity=(flying and flightPhase == 2 ? 0.02 : 1)
@@ -3160,7 +3160,7 @@ component Multiplexer
                       text "What didn’t go comes back here once this draft is sent or cleared."
                         font="-exact-footnote" color="-exact-secondary-label" padding="8px 12px 0" testId="unsent"
                   // the field's own padding makes it as tall as the circles beside it (48 points); the row
-                  // adds none above or below. a bridged chat's network logo at the field's start says where
+                  // adds none above or below, and the glass centres it where smaller text leaves it short. a bridged chat's network logo at the field's start says where
                   // the message goes, as the placeholder does ("Reply on WhatsApp").
                   // once there is something to send, Send sits inside the field at its end, as Beeper's
                   // does, and the field reaches the row's end (the voice button's slot goes).
