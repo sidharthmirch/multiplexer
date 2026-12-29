@@ -42,8 +42,10 @@ members Multiplexer
     labelOwner = session.userId
     network = ""
     community = ""
-    // the list shown once the label is cleared or deleted.
+    // the label's own list, and the one shown once it is cleared or deleted.
     chatList = "inbox"
+    slotKind = "label"
+    slotId = id
     nav = back(nav)
     toTop()
     haptic("selection")

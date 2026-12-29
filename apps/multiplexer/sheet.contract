@@ -1,7 +1,7 @@
 // the filter sheet, after Beeper's: the up-down button in the inbox's bar opens it from the
 // bottom at half height, and it pulls up to full. Its rows choose which chats the list shows:
-// a list (the inbox, the Archive or Low Priority, on every network), or one network's chats in
-// the list shown. Each row says how many of its chats are unread, as the list's accent marks
+// a list (the inbox, the Archive or Low Priority, on every network), or the normal chats of one
+// network, community or label, which the bar's slot then holds. Each row says how many of its chats are unread, as the list's accent marks
 // show them (a muted chat counts only with a mention). The rows that do nothing yet come with
 // their tasks (see InboxSheet).
 use networkName from "./network.contract"
@@ -83,7 +83,7 @@ component SheetRow
 // the sheet's rows, in Beeper's order. list: the list shown (inbox, archive, lowPriority or
 // reminders); chosen: the network it shows ("" for every network); community: the community it
 // shows ("" for none). A list's row shows that list on every network (chooseList); a network's or
-// a community's row shows its chats in the list shown (choose, chooseCommunity).
+// a community's row shows its normal chats (choose, chooseCommunity).
 component InboxSheet
   props
     labels: ChatLabel[]
