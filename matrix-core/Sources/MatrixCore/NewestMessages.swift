@@ -44,6 +44,13 @@ final class NewestMessages: @unchecked Sendable {
     /// client signs out made the sign-out fail, and the device stayed on the server (seen 2026-11-06).
     private var running: [Task<Void, Never>] = []
     private var stopped = false
+    /// The chats whose first latest event is waited for, since when; and those that had one, or waited enough.
+    private var blank: [String: ContinuousClock.Instant] = [:]
+    private var waited: Set<String> = []
+    private var blankWait: Task<Void, Never>?
+    /// How long (seconds) a chat's first latest event is waited for, once the list has settled and before.
+    var patience: (settled: TimeInterval, loading: TimeInterval) = (5, 30)
+    var settled: @Sendable () -> Bool = { false }
 
     /// `file`: where they are kept; nil keeps them in memory only.
     init(file: URL?) {
@@ -58,6 +65,48 @@ final class NewestMessages: @unchecked Sendable {
         lock.withLock {
             guard !failed.contains(request), let previous = found[request.id], (previous.seen ?? 0) > 0 else { return nil }
             return previous.timestamp
+        }
+    }
+
+    /// The chat has a latest event.
+    func hasLatest(_ roomId: String) {
+        lock.withLock {
+            waited.insert(roomId)
+            blank[roomId] = nil
+        }
+    }
+
+    /// Whether a chat without a latest event has none to come: it had one (`showed`: in an earlier launch), so
+    /// its message was deleted, or none came for a while. The sdk works out a chat's first one after the chat
+    /// is in the list, and a lookup then would only be asked again by its time. `due` runs when a wait ends.
+    func isBlank(_ roomId: String, showed before: Bool, due: @escaping @Sendable () -> Void) -> Bool {
+        lock.withLock {
+            guard !stopped else { return false }
+            if before || waited.contains(roomId) || found[roomId] != nil { return true }
+            if blank[roomId] == nil { blank[roomId] = .now }
+            if blankWait == nil { blankWait = Task { [weak self] in await self?.waitForBlank(due) } }
+            return false
+        }
+    }
+
+    /// One wait for all the chats; the read that `due` asks for starts the next, for those not due yet.
+    private func waitForBlank(_ due: @Sendable () -> Void) async {
+        while true {
+            try? await Task.sleep(for: .milliseconds(500))
+            if Task.isCancelled { return }
+            let limit = Duration.seconds(settled() ? patience.settled : patience.loading)
+            let (over, ends) = lock.withLock { () -> (Bool, Bool) in
+                let over = blank.filter { .now - $0.value >= limit }.keys
+                for id in over {
+                    blank[id] = nil
+                    waited.insert(id)
+                }
+                let ends = !over.isEmpty || blank.isEmpty
+                if ends { blankWait = nil }
+                return (!over.isEmpty, ends)
+            }
+            if over { due() }
+            if ends { return }
         }
     }
 
@@ -115,8 +164,8 @@ final class NewestMessages: @unchecked Sendable {
     func stop() async {
         let tasks = lock.withLock { () -> [Task<Void, Never>] in
             stopped = true
-            defer { running = [] }
-            return running
+            defer { (running, blankWait) = ([], nil) }
+            return running + [blankWait].compactMap { $0 }
         }
         for task in tasks { task.cancel() }
         for task in tasks { await task.value }
