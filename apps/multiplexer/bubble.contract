@@ -7,11 +7,10 @@ use Appearance from "./appearance.contract"
 fn senderColors(): string[] = ["light-dark(#b3261e, #ff8a80)", "light-dark(#8f4300, #ffb05c)", "light-dark(#1d6b2f, #6fdc8c)",
   "light-dark(#00606f, #5fd4e3)", "light-dark(#0055b8, #7ab8ff)", "light-dark(#4a43b5, #aba6ff)", "light-dark(#8a2da5, #e29bf5)",
   "light-dark(#a8155a, #ff8fbf)"]
-// every character counts wherever it is: the codes' sum, weighted by place, stays below 1031 (a prime longer than
-// any id), and cubing it there parts ids that differ by one digit. Whole numbers far below 2^53 throughout.
-fn senderSum(code: string): number = sum(range(code.length).map(i => ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()%".indexOf(code.slice(i, i + 1)) + 1) * (i + 1))) % 1031
-// encoded, an id has only the characters above.
-fn senderSlot(id: string): number = senderSum(encodeURIComponent(id)) * senderSum(encodeURIComponent(id)) * senderSum(encodeURIComponent(id)) % 1031 % senderColors().length
+// every character counts wherever it is. A place's weight is odd, and the palette has 8 colours, so ids that differ
+// in one digit by less than 8 never share one: neighbouring numbers part, whichever digit they part at.
+// encoded, an id has only these characters.
+fn senderSlot(id: string): number = sum(range(encodeURIComponent(id).length).map(i => ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()%".indexOf(encodeURIComponent(id).slice(i, i + 1)) + 1) * (2 * i + 1))) % senderColors().length
 fn senderColor(id: string): string = senderColors().slice(senderSlot(id), senderSlot(id) + 1).join("")
 // the room left of another's bubble in a group: the sender's 35 point picture and its gap.
 fn senderGutter(): number = 42
