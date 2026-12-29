@@ -39,6 +39,7 @@ struct ScheduledMessage {
     static func date(for value: String) -> Date? { nil }
 }
 @MainActor final class MatrixAccount {
+    let userId = "@test:x"
     var populated = false, offline = false, reads = 0
     func startSync(timeout: TimeInterval) async throws {
         precondition(timeout == 30)

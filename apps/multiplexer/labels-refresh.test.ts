@@ -178,7 +178,9 @@ const made = { ok: true, id: 'trip', error: '' };
 
 test('the picker and the filter sheet say where a new label comes from', async () => {
   expect(picker).toContain('press=create("pick")');
-  expect(await read('sheet.contract')).toContain('value="", choose=createLabel');
+  const sheet = await read('sheet.contract');
+  expect(sheet).toContain('kind="create", id="create-label", name="Create Label"');
+  expect(sheet).toMatch(/else if kind == "create"\s+createLabel\(""\)/);
 });
 
 test('a label created in the picker gets the chat by its returned id', () => {

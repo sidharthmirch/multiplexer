@@ -525,6 +525,18 @@ test('label loading carries settings on accounts without private labels', async 
   expect(await answer('loadLabels', ['owner'], {} as never, {} as never, native)).toEqual({ owner: 'owner', labels: [], rows });
 });
 
+test('a label look write forwards the owner and only the fields selected in the picker', async () => {
+  const requests: unknown[] = [];
+  const native = { later: async (request: unknown) => { requests.push(request); return { ok: true, id: 'a', error: '' }; } } as never;
+  const args = [{} as never, {} as never, native] as const;
+  await answer('updateLabelLook', ['owner', 'a', 'star', null], ...args);
+  await answer('updateLabelLook', ['owner', 'a', null, ''], ...args);
+  expect(requests).toEqual([
+    { op: 'label', action: 'look', owner: 'owner', id: 'a', icon: 'star' },
+    { op: 'label', action: 'look', owner: 'owner', id: 'a', color: '' },
+  ]);
+});
+
 test('space edits send only changed fields and always discard the compressed upload', async () => {
   const calls: unknown[] = [], removed: string[] = [];
   const storage = { fs: {

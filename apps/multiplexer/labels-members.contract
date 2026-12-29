@@ -1,4 +1,4 @@
-use ChatLabel, LabelList, LabelWrite from "./labels.contract"
+use ChatLabel, LabelList, LabelWrite, labelRowIcon, labelRowColor from "./labels.contract"
 
 members Multiplexer
   state activeLabel = "" persist
@@ -18,10 +18,16 @@ members Multiplexer
   state labelEditOwner = ""
   state labelEditVisit = ""
   state labelRetry = ""
+  state labelLookId = ""
+  state labelLookOwner = ""
+  state labelLookVisit = ""
+  state labelIconDraft: option<string> = none
+  state labelColorDraft: option<string> = none
   resource labelList = loadLabels(session.userId) as shape LabelList else empty()
   mutation labelEdited as shape LabelWrite refreshes labelList, roomList then afterLabelEdit
   mutation labelAssigned as shape LabelWrite refreshes labelList, roomList then afterLabelAssign
   mutation labelDeleted as shape LabelWrite refreshes labelList, roomList then afterLabelDelete
+  mutation labelLookSaved as shape LabelWrite refreshes labelList then afterSaveLabelLook
   derive labelsShown = labelList.owner == session.userId ? labelList.labels : []
   derive labelRowSettings = labelList.owner == session.userId ? labelList.rows : []
   // keep the choice during loading; a label deleted on another device returns to the list.
@@ -32,6 +38,11 @@ members Multiplexer
   derive labelEditError = pending(labelEdited) ? "" : (failed(labelEdited) ? "Couldn’t save the label. Check your connection and try again." : (match labelEdited { case some(r) => r.error, case none => "" }))
   derive labelAssignError = pending(labelAssigned) ? "" : (failed(labelAssigned) ? (labelRetry != "" and labelSent == `+${labelRetry}` ? (labelChatCount == 1 ? "Couldn’t add the chat to the new label. Tap the label to try again." : "Couldn’t add every chat to the new label. Tap the label to try again.") : "Couldn’t update every chat’s labels. Some may have changed. Try again.") : (match labelAssigned { case some(r) => r.error, case none => "" }))
   derive labelDeleteError = pending(labelDeleted) ? "" : (failed(labelDeleted) ? "Couldn’t delete the label. Try again." : (match labelDeleted { case some(r) => r.error, case none => "" }))
+  derive labelLookName = match first(labelsShown.filter(l => l.id == labelLookId)) { case some(l) => l.name, case none => "Label" }
+  derive labelIconShown = match labelIconDraft { case some(v) => v, case none => labelRowIcon(labelRowSettings, labelLookId) }
+  derive labelColorShown = match labelColorDraft { case some(v) => v, case none => labelRowColor(labelRowSettings, labelLookId) }
+  derive labelLookDirty = labelIconDraft != none or labelColorDraft != none
+  derive labelLookError = pending(labelLookSaved) ? "" : (failed(labelLookSaved) ? "Couldn’t save the label appearance. Try again." : (match labelLookSaved { case some(r) => r.error, case none => "" }))
 
   // chat info's labels: a merged chat's every room, a label on only some of them marked so.
   derive openLabelRooms = match openMerge { case some(m) => m.mergeRooms.map(t => t.id), case none => [openRoom] }
@@ -89,6 +100,28 @@ members Multiplexer
         sendLabel(made, true)
   action closeLabelEditor
     if not pending(labelEdited)
+      nav = back(nav)
+  action editLabelLook(id: string)
+    labelLookId = id
+    labelLookOwner = session.userId
+    labelIconDraft = none
+    labelColorDraft = none
+    labelLookSaved = none
+    nav = push(nav, path("labelLook"))
+  action chooseLabelIcon(icon: string)
+    labelIconDraft = some(icon)
+  action chooseLabelColor(color: string)
+    labelColorDraft = some(color)
+  action saveLabelLook
+    if labelLookDirty and labelLookOwner == session.userId and not pending(labelLookSaved)
+      labelLookVisit = `${top(nav).id}`
+      send labelLookSaved = updateLabelLook(labelLookOwner, labelLookId, labelIconDraft, labelColorDraft)
+  action afterSaveLabelLook
+    if (match labelLookSaved { case some(r) => r.ok, case none => false }) and labelLookOwner == session.userId and `${top(nav).id}` == labelLookVisit
+      nav = back(nav)
+      haptic("success")
+  action closeLabelLook
+    if not pending(labelLookSaved)
       nav = back(nav)
   action labelAimed
     pickLabels(match first(roomList.rooms.filter(r => r.id == aimed)) { case some(r) => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id], case none => [aimed] })

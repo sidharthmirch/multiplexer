@@ -5,7 +5,7 @@
 // show them (a muted chat counts only with a mention). The rows that do nothing yet come with
 // their tasks (see InboxSheet).
 use networkName from "./network.contract"
-use ChatLabel, LabelRowSettings, settingsForRow from "./labels.contract"
+use ChatLabel, LabelRowSettings, settingsForRow, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
 
 // a network the account has chats on, and how many of them are unread.
 shape NetworkCount
@@ -47,11 +47,12 @@ fn filterDestinations(builtIn: FilterDestination[], shared: FilterDestination[],
 fn filterRowIdentifier(row: FilterDestination): string = row.kind == "label" ? `label-filter-${row.id}` : (row.kind == "space" ? `inboxes-community-${row.id}` : (row.id == "scheduled" ? "inboxes-send-later" : (row.id == "lowPriority" ? "inboxes-low-priority" : `inboxes-${row.id}`)))
 
 // one row: a symbol or a network's logo, a name, and the unread chats (none when 0). The row
-// chosen sits on a light pill, as Beeper shows it. choose(value) chooses it.
+// chosen sits on a light pill, as Beeper shows it.
 component SheetRow
   props
     alert: bool
     picture: string
+    color: string
     logo: bool
     // a community's picture: a rounded square, as WhatsApp and Beeper draw one.
     rounded: bool
@@ -86,7 +87,7 @@ component SheetRow
             align-items="center" justify-content="center"
             image picture font-size=(side * 0.5) color="-exact-secondary-label" aria-hidden=true
         else
-          image picture font-size=symbolSize color="-exact-label" aria-hidden=true
+          image picture font-size=symbolSize color=color aria-hidden=true
       // at the accessibility text sizes the count goes under the name, so a long word ("WhatsApp")
       // has the row's width; a name longer than that wraps between its words.
       if largeText
@@ -114,6 +115,7 @@ component InboxSheet
     chooseLabel: action
     createLabel: action
     renameLabel: action
+    editLabelLook: action
     deleteLabel: action
     overrides: InboxOverride[]
     networks: NetworkCount[]
@@ -193,6 +195,9 @@ component InboxSheet
         button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-rename-${l.id}`
           image "symbol:pencil"
           text "Rename Label"
+        button press=editLabelLook(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-appearance-${l.id}`
+          image "symbol:adjust"
+          text "Label Appearance…"
         button press=deleteLabel(l.id) destructive=true popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-delete-${l.id}`
           image "symbol:delete"
           text "Delete Label"
@@ -204,7 +209,8 @@ component InboxSheet
         for r in destinations key=`${r.kind}:${r.id}`
           row align-items="center"
             view contextPopover=(r.kind == "label" or r.kind == "network" ? `${r.kind}-menu-${r.id}` : "") display="flex" flex-direction="column" flex=1 min-width=0
-              SheetRow(alert=r.alert, rounded=(r.kind == "space"), picture=r.picture, logo=r.logo, name=r.name, unread=r.unread, noun=r.noun, chosen=r.selected,
+              SheetRow(alert=r.alert, rounded=(r.kind == "space"), picture=(r.kind == "label" ? labelIcon(labelRowIcon(settings, r.id)) : r.picture),
+                color=(r.kind == "label" ? labelColor(labelRowColor(settings, r.id)) : "-exact-label"), logo=r.logo, name=r.name, unread=r.unread, noun=r.noun, chosen=r.selected,
                 value=r.id, kind=r.kind, choose=pick, largeText=largeText, identifier=filterRowIdentifier(r))
             if r.kind == "label" or r.kind == "space"
               button popovertarget=`${r.kind}-menu-${r.id}` width=44 height=44 aria-label=`Options for ${r.name}` testId=`${r.kind}-menu-button-${r.id}`

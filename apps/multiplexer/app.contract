@@ -12,7 +12,7 @@ use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, Fil
 use Room, rowUnread, BarItem, barItem, BottomBar, PinnedGrid, PinnedChat, TitleMenu, InboxHeader, ChooseMark, SelectTitle, SelectBar, emptyTitle, emptyMessage, listTitle, listEmptyTitle, listEmptyMessage, deleteMessage, deleteChatsTitle, deleteChatsMessage from "./inbox.contract"
 use NetworkBadge, NetworkBadges, networkName from "./network.contract"
 use InboxSheet, InboxOverride, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
-use LabelEditor, LabelPicker from "./labels.contract"
+use LabelEditor, LabelPicker, LabelLookPicker, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
@@ -371,6 +371,7 @@ routes nav
     newConversation "/conversations/new"
     inboxes "/inboxes"
     labelEdit "/labels/edit"
+    labelLook "/labels/appearance"
     labelPick "/labels/pick"
     settings "/settings"
       mediaStorage "/settings/storage"
@@ -804,7 +805,7 @@ component Multiplexer
   derive spaceId = match shownCommunity { case some(c) => c.id, case none => "" }
   // a label or community that was deleted leaves the slot empty, so hidden. until the labels load,
   // a kept label shows under a plain name.
-  derive slotItem = slotKind == "network" ? barItem(networkName(slotId), "", `assets/networks/${slotId}.png`, 0) : (slotKind == "community" ? (match first(roomList.communities.filter(c => c.id == slotId)) { case some(c) => barItem(c.name, "symbol:people", c.avatar, 6), case none => barItem("", "", "", 0) }) : (slotKind == "label" ? (match first(labelsShown.filter(l => l.id == slotId)) { case some(l) => barItem(l.name.trim() != "" ? l.name.trim() : "Label", "symbol:icon.tag", "", 0), case none => barItem(labelsLoaded ? "" : "Label", "symbol:icon.tag", "", 0) }) : barItem("", "", "", 0)))
+  derive slotItem = slotKind == "network" ? barItem(networkName(slotId), "", `assets/networks/${slotId}.png`, 0) : (slotKind == "community" ? (match first(roomList.communities.filter(c => c.id == slotId)) { case some(c) => barItem(c.name, "symbol:people", c.avatar, 6), case none => barItem("", "", "", 0) }) : (slotKind == "label" ? (match first(labelsShown.filter(l => l.id == slotId)) { case some(l) => BarItem(name=(l.name.trim() != "" ? l.name.trim() : "Label"), symbol=labelIcon(labelRowIcon(labelRowSettings, slotId)), picture="", radius=0, color=labelColor(labelRowColor(labelRowSettings, slotId))), case none => barItem(labelsLoaded ? "" : "Label", "symbol:icon.tag", "", 0) }) : barItem("", "", "", 0)))
   // a label, network or community kept by an older version, which had no slot, becomes the slot's.
   task adoptScope when session.userId != "" and slotKind == "" and (network != "" or community != "" or labelFilter != "")
     after(1, keepScope)
@@ -2477,6 +2478,10 @@ component Multiplexer
         if e.name == "labelEdit"
           LabelEditor(appearance=appearance, route=`${e.id}`, editing=(labelEditing != ""), draft=labelDraft, problem=labelEditError,
             saving=pending(labelEdited), typeName=typeLabelName, save=saveLabel, close=closeLabelEditor)
+        if e.name == "labelLook"
+          LabelLookPicker(route=`${e.id}`, name=labelLookName, icon=labelIconShown, color=labelColorShown,
+            problem=labelLookError, saving=pending(labelLookSaved), canSave=labelLookDirty, pickIcon=chooseLabelIcon, pickColor=chooseLabelColor,
+            save=saveLabelLook, close=closeLabelLook)
         if e.name == "labelPick"
           LabelPicker(route=`${e.id}`, labels=labelsShown, rooms=labelRooms, chatCount=labelChatCount, loaded=(labelList.owner == session.userId),
             loadFailed=(failed(labelList) and not pending(labelList)), retry=retryLabels,
@@ -2623,7 +2628,7 @@ component Multiplexer
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
             InboxSheet(scopeProblem=scopeProblem, overrides=roomList.inboxOverrides, changeScope=changeScope, labels=labelsShown, settings=labelRowSettings, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
-              renameLabel=renameLabel, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=community, chooseCommunity=chooseCommunity,
+              renameLabel=renameLabel, editLabelLook=editLabelLook, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=community, chooseCommunity=chooseCommunity,
               requests=requestsShown.length, openRequests=openRequests, openSettings=showSettings, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=network, choose=chooseNetwork,
               chooseList=chooseList, reminders=roomList.reminders, scheduled=scheduledShown.length, openScheduled=chooseSendLater, openBookmarks=chooseBookmarks,

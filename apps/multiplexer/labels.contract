@@ -21,6 +21,40 @@ shape LabelRowSettings
 
 fn settingsForRow(rows: LabelRowSettings[], kind: string, id: string): option<LabelRowSettings> = first(rows.filter(r => r.kind == kind and r.id == id))
 
+shape LabelLookChoice
+  id: string
+  name: string
+  value: string
+
+fn labelIcons(): LabelLookChoice[] = [
+  LabelLookChoice(id="tag", name="Tag", value="symbol:icon.tag"),
+  LabelLookChoice(id="star", name="Star", value="symbol:star"),
+  LabelLookChoice(id="heart", name="Heart", value="symbol:heart"),
+  LabelLookChoice(id="book", name="Book", value="symbol:book"),
+  LabelLookChoice(id="bookmark", name="Bookmark", value="symbol:bookmark"),
+  LabelLookChoice(id="folder", name="Folder", value="symbol:icon.folder"),
+  LabelLookChoice(id="people", name="People", value="symbol:people"),
+  LabelLookChoice(id="calendar", name="Calendar", value="symbol:calendar"),
+  LabelLookChoice(id="bolt", name="Lightning", value="symbol:icon.bolt"),
+  LabelLookChoice(id="bell", name="Bell", value="symbol:notifications"),
+  LabelLookChoice(id="house", name="House", value="symbol:home"),
+  LabelLookChoice(id="sparkles", name="Sparkles", value="symbol:sparkles")]
+
+fn labelColors(): LabelLookChoice[] = [
+  LabelLookChoice(id="red", name="Red", value="label.red"),
+  LabelLookChoice(id="orange", name="Orange", value="label.orange"),
+  LabelLookChoice(id="yellow", name="Yellow", value="label.yellow"),
+  LabelLookChoice(id="green", name="Green", value="label.green"),
+  LabelLookChoice(id="teal", name="Teal", value="label.teal"),
+  LabelLookChoice(id="blue", name="Blue", value="label.blue"),
+  LabelLookChoice(id="purple", name="Purple", value="label.purple"),
+  LabelLookChoice(id="pink", name="Pink", value="label.pink")]
+
+fn labelIcon(value: string): string = match first(labelIcons().filter(c => c.id == value)) { case some(c) => c.value, case none => "symbol:icon.tag" }
+fn labelColor(value: string): string = match first(labelColors().filter(c => c.id == value)) { case some(c) => c.value, case none => "-exact-label" }
+fn labelRowIcon(rows: LabelRowSettings[], id: string): string = match settingsForRow(rows, "label", id) { case some(s) => s.icon, case none => "" }
+fn labelRowColor(rows: LabelRowSettings[], id: string): string = match settingsForRow(rows, "label", id) { case some(s) => s.color, case none => "" }
+
 shape LabelWrite
   ok: bool
   // the label written (a new one's, after a create), or "" when refused.
@@ -55,6 +89,59 @@ component LabelEditor
           footer
             text (problem != "" ? problem : (draft.trim() == "" ? "Enter a name to save." : "Only you see your labels. They sync across your devices."))
               color=(problem != "" ? "-exact-system-red" : "-exact-secondary-label") testId="label-note"
+
+component LabelLookPicker
+  props
+    route: string
+    name: string
+    icon: string
+    color: string
+    problem: string
+    saving: bool
+    canSave: bool
+    pickIcon: action
+    pickColor: action
+    save: action
+    close: action
+  derive icons = labelIcons()
+  derive colors = [LabelLookChoice(id="", name="Default", value="-exact-label")].concat(labelColors())
+  view
+    column navigationKey=route navigationPresentation="modal" navigationScroll="label-look" position="absolute" inset=0
+      display="flex" flex-direction="column" testId="label-look"
+      header
+        button id="back" press=close disabled=saving testId="label-look-cancel"
+          text "Cancel"
+        text "Label Appearance" role="heading" aria-level=1
+        button press=save disabled=(saving or not canSave) testId="label-look-save"
+          text (saving ? "Saving…" : "Save")
+      scroll id="label-look" flex=1 min-height=0 overflow-x="hidden"
+        column padding="16px 20px" gap=20
+          row gap=12 align-items="center"
+            image labelIcon(icon) color=labelColor(color) font="-exact-title2" aria-hidden=true flex-shrink=0
+            text name font="-exact-title3" flex=1 min-width=0
+          column gap=8
+            text "Icon" font="-exact-headline" role="heading" aria-level=2
+            row flex-wrap="wrap" gap=6 role="radiogroup" aria-label="Icon"
+              for c in icons key=c.id
+                button appearance="none" role="radio" aria-label=c.name aria-checked=(c.id == (icon == "" ? "tag" : icon)) title=c.name
+                  press=pickIcon(c.id == "tag" ? "" : c.id) disabled=saving testId=`label-icon-${c.id}`
+                  width=44 height=44 border-radius=12 display="flex" align-items="center" justify-content="center"
+                  background-color=(c.id == (icon == "" ? "tag" : icon) ? "-exact-secondary-fill" : "transparent")
+                  image c.value color="-exact-label" font-size=22 aria-hidden=true
+          column gap=8
+            text "Colour" font="-exact-headline" role="heading" aria-level=2
+            row flex-wrap="wrap" gap=6 role="radiogroup" aria-label="Colour"
+              for c in colors key=c.name
+                button appearance="none" role="radio" aria-label=c.name aria-checked=(c.id == color) title=c.name
+                  press=pickColor(c.id) disabled=saving testId=`label-color-${c.id == "" ? "default" : c.id}`
+                  width=44 height=44 border-radius=12 display="flex" align-items="center" justify-content="center"
+                  background-color=(c.id == color ? "-exact-secondary-fill" : "transparent")
+                  if c.id == color
+                    image "symbol:checkmark" color=c.value font-size=22 aria-hidden=true
+                  else
+                    view width=18 height=18 border-radius=9 background-color=c.value aria-hidden=true
+          if problem != ""
+            text problem font="-exact-footnote" color="-exact-system-red" role="alert" testId="label-look-error"
 
 component LabelPicker
   props
