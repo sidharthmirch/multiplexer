@@ -12,6 +12,12 @@ members Multiplexer
   // refresh lands; labelSent is the one in flight.
   state labelWritten: string[] = []
   state labelSent = ""
+  // a New Label from the picker ("pick"): the chats get it once it exists, only in the same account
+  // and editor visit. labelRetry: that new label until its chats have it, so a tap adds, never removes.
+  state labelForPick = false
+  state labelEditOwner = ""
+  state labelEditVisit = ""
+  state labelRetry = ""
   resource labelList = loadLabels(session.userId) as shape LabelList else empty()
   mutation labelEdited as shape LabelWrite refreshes labelList, roomList then afterLabelEdit
   mutation labelAssigned as shape LabelWrite refreshes labelList, roomList then afterLabelAssign
@@ -23,8 +29,13 @@ members Multiplexer
   derive labelFilter = network == "" and community == "" and labelOwner == session.userId and (not labelsLoaded or labelsShown.filter(l => l.id == activeLabel).length > 0) ? activeLabel : ""
   derive activeLabelName = match first(labelsShown.filter(l => l.id == activeLabel)) { case some(l) => l.name, case none => "Label" }
   derive labelEditError = pending(labelEdited) ? "" : (failed(labelEdited) ? "Couldn’t save the label. Check your connection and try again." : (match labelEdited { case some(r) => r.error, case none => "" }))
-  derive labelAssignError = pending(labelAssigned) ? "" : (failed(labelAssigned) ? "Couldn’t update every chat’s labels. Some may have changed. Try again." : (match labelAssigned { case some(r) => r.error, case none => "" }))
+  derive labelAssignError = pending(labelAssigned) ? "" : (failed(labelAssigned) ? (labelRetry != "" and labelSent == `+${labelRetry}` ? (labelChatCount == 1 ? "Couldn’t add the chat to the new label. Tap the label to try again." : "Couldn’t add every chat to the new label. Tap the label to try again.") : "Couldn’t update every chat’s labels. Some may have changed. Try again.") : (match labelAssigned { case some(r) => r.error, case none => "" }))
   derive labelDeleteError = pending(labelDeleted) ? "" : (failed(labelDeleted) ? "Couldn’t delete the label. Try again." : (match labelDeleted { case some(r) => r.error, case none => "" }))
+
+  // chat info's labels: a merged chat's every room, a label on only some of them marked so.
+  derive openLabelRooms = match openMerge { case some(m) => m.mergeRooms.map(t => t.id), case none => [openRoom] }
+  derive openLabelNames = labelsShown.filter(l => openLabelRooms.filter(r => l.rooms.includes(r)).length > 0).map(l => openLabelRooms.filter(r => l.rooms.includes(r)).length == openLabelRooms.length ? l.name : `${l.name} (some chats)`).join(", ")
+  derive openLabelStatus = failed(labelList) and not pending(labelList) ? "Unavailable" : (labelsLoaded ? "" : "Loading…")
 
   action selectLabel(id: string)
     activeLabel = id
@@ -44,11 +55,13 @@ members Multiplexer
   action retryLabels
     refresh labelList
   action newLabel(v: string)
+    labelForPick = v == "pick"
     labelEditing = ""
     labelDraft = ""
     labelEdited = none
     nav = push(nav, path("labelEdit"))
   action renameLabel(id: string)
+    labelForPick = false
     labelEditing = id
     labelDraft = match first(labelsShown.filter(l => l.id == id)) { case some(l) => l.name, case none => "" }
     labelEdited = none
@@ -57,20 +70,33 @@ members Multiplexer
     labelDraft = v
   action saveLabel
     if labelDraft.trim() != "" and not pending(labelEdited)
+      labelEditOwner = session.userId
+      labelEditVisit = `${top(nav).id}`
       observe("label.save.requested")
       send labelEdited = editLabel(labelEditing, labelDraft.trim())
   action afterLabelEdit
-    if match labelEdited { case some(r) => r.ok, case none => false }
-      nav = back(nav)
-      haptic("success")
+    let made = match labelEdited { case some(r) => r.ok ? r.id : "", case none => "" }
+    if made != ""
+      if not labelForPick
+        nav = back(nav)
+        haptic("success")
+      else if labelEditOwner == session.userId and `${top(nav).id}` == labelEditVisit
+        nav = back(nav)
+        labelRetry = made
+        sendLabel(made, true)
   action closeLabelEditor
     if not pending(labelEdited)
       nav = back(nav)
   action labelAimed
+    pickLabels(match first(roomList.rooms.filter(r => r.id == aimed)) { case some(r) => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id], case none => [aimed] })
+  action labelOpen
+    pickLabels(openLabelRooms)
+  action pickLabels(rooms: string[])
     labelChatCount = 1
-    labelRooms = match first(roomList.rooms.filter(r => r.id == aimed)) { case some(r) => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id], case none => [aimed] }
+    labelRooms = rooms
     labelAssigned = none
     labelWritten = []
+    labelRetry = ""
     nav = push(nav, path("labelPick"))
   action labelSelected
     if chosenIds.length > 0
@@ -78,6 +104,7 @@ members Multiplexer
       labelRooms = chosenRooms.map(r => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id]).flat()
       labelAssigned = none
       labelWritten = []
+      labelRetry = ""
       nav = push(nav, path("labelPick"))
   action toggleLabel(id: string)
     if not pending(labelAssigned) and not failed(labelList)
@@ -85,15 +112,21 @@ members Multiplexer
       let listed = labelRooms.filter(r => members.includes(r)).length != labelRooms.length
       // while the list is still behind, a second tap undoes the answered change instead of repeating it.
       let included = pending(labelList) and labelWritten.includes(`+${id}`) ? false : (pending(labelList) and labelWritten.includes(`-${id}`) ? true : listed)
-      labelSent = `${included ? "+" : "-"}${id}`
-      // A settled list supersedes every earlier answer, even for labels other than this one.
-      if not pending(labelList)
-        labelWritten = []
-      observe("label.assign.requested")
-      send labelAssigned = assignLabel(id, labelRooms, included)
+      sendLabel(id, id == labelRetry or included)
+  action sendLabel(id: string, included: bool)
+    labelSent = `${included ? "+" : "-"}${id}`
+    // A settled list supersedes every earlier answer, even for labels other than this one.
+    if not pending(labelList)
+      labelWritten = []
+    observe("label.assign.requested")
+    send labelAssigned = assignLabel(id, labelRooms, included)
   action afterLabelAssign
     if match labelAssigned { case some(r) => r.ok, case none => false }
       labelWritten = labelWritten.filter(w => w.slice(1) != labelSent.slice(1)).concat([labelSent])
+      // the new label's chats have it: the create is done.
+      if labelRetry != "" and labelSent == `+${labelRetry}`
+        labelRetry = ""
+        haptic("success")
   action closeLabelPicker
     if not pending(labelAssigned)
       nav = back(nav)

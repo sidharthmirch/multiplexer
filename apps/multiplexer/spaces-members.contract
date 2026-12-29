@@ -15,12 +15,19 @@ members Multiplexer
   state spaceVisit = ""
   state spaceRoom = ""
   state spaceAddAsked = false
+  // the space last added to; and a New Space from Add to Space ("chat"): its account, and its id
+  // until the chat is in it.
+  state spaceLastAdd = ""
+  state spaceForChat = false
+  state spaceNewOwner = ""
+  state spaceNewId = ""
   mutation spaceCreated as shape SpaceCreated refreshes roomList then newSpaceDone
-  resource spaceChoices = loadSpaceChoices(top(nav).name == "addSpace" ? spaceRoom : "") as shape SpaceChoices else empty()
-  mutation spaceAdded as shape SpaceAdded refreshes roomList, spaceChoices
+  resource spaceChoices = loadSpaceChoices(stack(nav).filter(x => x.name == "addSpace").length > 0 ? spaceRoom : "") as shape SpaceChoices else empty()
+  mutation spaceAdded as shape SpaceAdded refreshes roomList, spaceChoices then spaceAddDone
   derive spaceChoicesFailed = failed(spaceChoices) and not pending(spaceChoices)
   derive spacePicture = match first(spacePictures) { case some(p) => p.path, case none => "" }
   action openNewSpace(v: string)
+    spaceForChat = v == "chat"
     spaceName = ""
     spacePictures = []
     spaceAsked = false
@@ -35,26 +42,43 @@ members Multiplexer
     if spaceName.trim() != "" and not pending(spaceCreated)
       spaceAsked = true
       spaceVisit = `${top(nav).id}`
+      spaceNewOwner = session.userId
       observe("space.create.requested")
       send spaceCreated = createSpace(spaceName.trim(), spacePictures)
   action newSpaceDone
     if top(nav).name == "newSpace" and `${top(nav).id}` == spaceVisit
-      activeLabel = ""
-      community = match spaceCreated { case some(s) => s.id, case none => "" }
-      network = ""
-      chatList = "inbox"
-      nav = go(nav, path("home"))
-      haptic("success")
+      let made = match spaceCreated { case some(s) => s.id, case none => "" }
+      if not spaceForChat
+        activeLabel = ""
+        community = made
+        network = ""
+        chatList = "inbox"
+        nav = go(nav, path("home"))
+        haptic("success")
+      else if spaceNewOwner == session.userId
+        // back to Add to Space, which still has its chat.
+        nav = back(nav)
+        spaceNewId = made
+        addChatToSpace(made)
   action openAddToSpace(id: string)
     spaceRoom = id
     spaceAddAsked = false
+    spaceNewId = ""
     nav = go(nav, path("addSpace"))
   action retrySpaceChoices
-    refresh spaceChoices
+    if spaceAddAsked and failed(spaceAdded) and not spaceChoicesFailed
+      addChatToSpace(spaceLastAdd)
+    else
+      refresh spaceChoices
   action addChatToSpace(id: string)
     spaceAddAsked = true
+    spaceLastAdd = id
     observe("space.add_chat.requested")
     send spaceAdded = addToSpace(spaceRoom, id)
+  action spaceAddDone
+    if spaceNewId != "" and spaceLastAdd == spaceNewId and (match spaceAdded { case some(r) => r.ok, case none => false })
+      spaceNewId = ""
+      haptic("success")
   action openSpaceEdit(id: string, picture: bool)
     managedSpace = id
     let selectedName = match first(roomList.communities.filter(c => c.id == id)) { case some(c) => c.name, case none => "" }

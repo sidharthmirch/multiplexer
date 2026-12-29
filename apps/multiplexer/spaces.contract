@@ -84,6 +84,10 @@ component AddToSpaceSheet
         if refused
           section
             text "Couldn’t add the chat. Try again." color="-exact-system-red" role="alert" testId="add-space-refused"
+            // a new space may not be listed yet, or be listed as added: retry adds to it again.
+            if not loadFailed
+              button press=retry testId="add-space-add-retry"
+                text "Try Again"
         if loadFailed
           section
             text "Couldn’t load spaces. Check your connection and try again." color="-exact-system-red" role="alert" testId="add-space-load-error"
@@ -102,7 +106,7 @@ component AddToSpaceSheet
                 if s.added
                   image "symbol:checkmark" aria-label="Added"
           section
-            button press=create("new") disabled=saving testId="add-space-new"
+            button press=create("chat") disabled=saving testId="add-space-new"
               image "symbol:add"
               text "New Space"
 

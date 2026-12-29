@@ -231,6 +231,11 @@ component InfoPage
     editNumber: action
     addMember: action
     addToSpace: action
+    // the chat's labels by name ("" for none), why they cannot be shown ("" when they can), and
+    // the picker that changes them.
+    labelNames: string
+    labelStatus: string
+    labelChat: action
     seeMembers: action
     seeMedia: action
     open: action
@@ -258,6 +263,7 @@ component InfoPage
     reduced: bool
   slot
   derive canEditGroup = not info.isOneToOne and (info.canRename or info.canChangePicture)
+  derive labelDetail = labelStatus != "" ? labelStatus : labelNames
   view
     column navigationKey=route navigationPresentation="fullscreen" navigationSource="chat-title"
       navigationScroll=(searching ? "chat-search-results" : "info")
@@ -388,6 +394,14 @@ component InfoPage
             button press=addToSpace testId="info-add-space"
               image "symbol:people"
               text "Add to Space"
+            button press=labelChat testId="info-labels" aria-label=(labelDetail == "" ? "Add to Label" : `Labels, ${labelDetail}`)
+              image "symbol:icon.tag"
+              view display="flex" flex=1 min-width=0 gap=4 flex-direction=(largeText ? "column" : "row")
+                text (labelDetail == "" ? "Add to Label" : "Labels") flex-shrink=0
+                if labelDetail != ""
+                  text labelDetail flex=(largeText ? "0 1 auto" : "1 1 0") min-width=0 text-align=(largeText ? "start" : "end")
+                    color="-exact-secondary-label" overflow-wrap="break-word" testId="info-label-names"
+              image "symbol:forward-chevron" aria-hidden=true
             button press=bookmarks testId="info-bookmarks" aria-label=(bookmarkCount > 0 ? `Bookmarks, ${bookmarkCount}` : "Bookmarks")
               image "symbol:bookmark"
               text "Bookmarks" flex=1
