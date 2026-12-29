@@ -226,6 +226,80 @@ final class ReadClearTests: XCTestCase {
         try await expect(account, [0, 0, 1])
     }
 
+    /// The clear of an earlier read can be slow: the mark shows at once, and it stays once the clear is in.
+    func testAMarkShowsBeforeASlowClearEnds() async throws {
+        let (account, room, read, gate) = try await clearing()
+        let told = Told()
+        account.onChange { change in if case .rooms = change { told.count += 1 } }
+        let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+        try await waitFor(2, "the list to hear of the mark") { told.count > 0 }
+        try await expect(account, [0, 0, 1], "the mark waits for the clear")
+        XCTAssertEqual(room.writes, [], "the mark was written before the clear ended")
+        gate.finish()
+        try await read.value
+        try await mark.value
+        XCTAssertEqual(room.writes, [false, true])
+        try await expect(account, [0, 0, 1])
+    }
+
+    /// The clear's failure is not the mark's, and the mark's own takes only the mark back.
+    func testARefusedFlagWriteTakesBackOnlyItsOwnChange() async throws {
+        for refused in [false, true] {
+            for status in [403, 429, 500] {
+                let (account, room, read, gate) = try await clearing()
+                let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+                try await waitFor(2, "the mark") { !account.chats.canClearMark(1, of: "!a") }
+                room.refuses = { $0 == refused ? FakeReceiptRefused(status: status) : nil }
+                // the mark waits here once the clear has ended.
+                let writing = AsyncStream<Void>.makeStream()
+                room.marking = { for await _ in writing.stream {} }
+                gate.finish()
+                let cleared = await read.result
+                try await waitFor(2, "the mark's write") { room.marks == 1 }
+                try await expect(account, [0, 0, 1], "the clear's end took the mark: \(status)")
+                writing.continuation.finish()
+                let marked = await mark.result
+                XCTAssertEqual([cleared, marked].map { (try? $0.get()) == nil }, [!refused, refused], "\(status)")
+                XCTAssertEqual(room.writes, [refused ? false : true])
+                try await expect(account, [0, 0, refused ? 0 : 1], "\(status)")
+            }
+        }
+    }
+
+    /// A read after the mark shows at once too, and a mark refused only then does not bring anything back.
+    func testAReadAfterAWaitingMarkWinsOverTheMarksFailure() async throws {
+        let (account, room, first, gate) = try await clearing()
+        room.refuses = { $0 ? FakeReceiptRefused(status: 500) : nil }
+        let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+        try await waitFor(2, "the mark") { !account.chats.canClearMark(1, of: "!a") }
+        try await expect(account, [0, 0, 1])
+        let second = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(2)
+        try await expect(account, [0, 0, 0])
+        room.answer(2, nil)
+        try await waitFor(2, "the second read's answer") { !account.chats.hidesMark("!a") }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        try await expect(account, [0, 0, 0], "the newer read waits for the older writes")
+        gate.finish()
+        try await first.value
+        _ = await mark.result
+        try await second.value
+        XCTAssertEqual(room.writes, [false, false])
+        try await expect(account, [0, 0, 0])
+    }
+
+    /// A marked chat that was read, while the clear of its mark waits for the gate.
+    private func clearing() async throws -> (MatrixAccount, ReadRoom, Task<Void, Error>, AsyncStream<Void>.Continuation) {
+        let (account, room) = try account(unread: 1, marked: true)
+        let gate = AsyncStream<Void>.makeStream()
+        room.clearing = { for await _ in gate.stream {} }
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        room.answer(1, nil)
+        try await waitFor(2, "the clear to start") { room.unmarked == 1 }
+        return (account, room, read, gate.continuation)
+    }
+
     private func account(unread: UInt64, mentions: UInt64 = 0, marked: Bool = false, client: FakeClient = FakeClient()) throws -> (MatrixAccount, ReadRoom) {
         FakeHomeserverState.shared.reset()
         let room = ReadRoom("!a")
@@ -255,6 +329,11 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var marked = false
     @FakeLocked var unmarked = 0
     @FakeLocked var clearing: (() async -> Void)?
+    /// The writes of the mark begun, what holds them up, the failure of a write, and the writes that went through.
+    @FakeLocked var marks = 0
+    @FakeLocked var marking: (() async -> Void)?
+    @FakeLocked var refuses: ((Bool) -> Error?)?
+    @FakeLocked var writes: [Bool] = []
     @FakeLocked private var newest: UInt64 = 10
     @FakeLocked private var receipt = "$before"
     @FakeLocked private var asks: [CheckedContinuation<Void, Error>] = []
@@ -275,7 +354,9 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
         try await withCheckedThrowingContinuation { asks.append($0) }
     }
     override func setUnreadFlag(newValue: Bool) async throws {
-        if !newValue { unmarked += 1; await clearing?() }
+        if newValue { marks += 1; await marking?() } else { unmarked += 1; await clearing?() }
+        if let failure = refuses?(newValue) { throw failure }
+        writes.append(newValue)
         marked = newValue
     }
 

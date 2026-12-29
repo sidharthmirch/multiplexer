@@ -25,6 +25,15 @@ final class AddressBookTests: XCTestCase {
         cache.finishFetch(BridgePeople(people: [], refreshed: [], known: [], complete: true))
         XCTAssertEqual(cache.snapshot()?.people, [])
     }
+    // a read that fails later keeps the book, so what the person no longer shares must go before it.
+    func testTheBookGoesOnceFewerContactsAreShared() {
+        for (before, now, changed, goes) in [(ContactsAccess.full, ContactsAccess.limited, false, true), (.full, .limited, true, true),
+                                             (.limited, .limited, true, true), (.limited, .none, false, true), (.full, .none, false, true),
+                                             (.limited, .limited, false, false), (.limited, .full, true, false),
+                                             (.full, .full, true, false), (.full, .full, false, false)] {
+            XCTAssertEqual(before.mustForgetBook(now: now, contactsChanged: changed), goes, "\(before) to \(now), changed \(changed)")
+        }
+    }
     func testNumbersDoNotMergeDifferentCountriesOrShortSuffixes() {
         XCTAssertTrue(PhoneNumber.same("+1 (415) 555-0101", "4155550101"))
         XCTAssertTrue(PhoneNumber.same("00441555550101", "+441555550101"))
@@ -135,6 +144,39 @@ final class AddressBookTests: XCTestCase {
         }
     }
 
+    func testTwoCardsWithOneNameAcrossRecordsNameTheChatInEitherOrder() {
+        let room = directChat("!test", counterpart: "@whatsapp_lid-123:example.org")
+        let first = bridgePerson(room, account: "a", phones: ["+14155550101"])
+        let second = bridgePerson(room, account: "b", phones: ["+14155550102"])
+        let book = [BookContact(id: "a", name: "Alex", phones: first.phones),
+                    BookContact(id: "b", name: "Alex", phones: second.phones)]
+
+        for (people, cards) in [([first, second], book), ([second, first], book.reversed())] {
+            let link = ContactBook.link([room], book: cards, people: people)[room.id]
+            XCTAssertEqual(link?.name, "Alex")
+            XCTAssertEqual(link?.phones, first.phones)
+        }
+        // a card with no visible name agrees with none.
+        let blank = [book[0], BookContact(id: "b", name: "\u{200E}", phones: second.phones)]
+        for people in [[first, second], [second, first]] {
+            XCTAssertEqual(ContactBook.link([room], book: blank, people: people)[room.id]?.name, "Profile Name")
+        }
+    }
+
+    func testTheBridgeNameIsTheSameInAnyOrderAndNeverBlank() {
+        let room = directChat("!test", counterpart: "@whatsapp_lid-123:example.org")
+        let records = [bridgePerson(room, account: "a", exact: true, phones: [], name: " "),
+                       bridgePerson(room, account: "b", exact: true, phones: ["+14155550102"], name: "Blair"),
+                       bridgePerson(room, account: "c", exact: true, phones: ["+14155550103"], name: "Casey"),
+                       bridgePerson(room, account: "0", phones: ["+14155550104"], name: "Not of this chat")]
+
+        for start in records.indices {
+            let link = ContactBook.link([room], book: [], people: Array(records[start...] + records[..<start]))[room.id]
+            XCTAssertEqual(link?.name, "Blair")
+            XCTAssertEqual(link?.phones, ["+14155550102"])
+        }
+    }
+
     func testExactDirectChatsKeepTheirOwnMatches() {
         let firstRoom = directChat("!first", counterpart: "@whatsapp_lid-14155550101:example.org")
         let secondRoom = directChat("!second", counterpart: firstRoom.counterpart)
@@ -206,7 +248,7 @@ final class AddressBookTests: XCTestCase {
                     BookContact(id: "b", name: "Blair", phones: ["+14155550102"])]
 
         for people in [[first, second], [second, first]] {
-            XCTAssertEqual(ContactBook.link([room], book: book, people: people)[room.id]?.name, people[0].name)
+            XCTAssertEqual(ContactBook.link([room], book: book, people: people)[room.id]?.name, first.name)
         }
     }
 

@@ -63,6 +63,8 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The sdk's queues send from the first look at them, before a watch can hear: they are held until it does.
     private enum SendQueues { case untouched, held, started }
     private var sendQueues = SendQueues.untouched
+    /// How long a chat or the sync waits for the sdk to hold the queues, listen to them or start them.
+    var sendQueuePatience: Duration = .seconds(5)
     private struct SendRetry {
         let transaction: String
         let delay: Duration
@@ -72,9 +74,9 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The events the server made of this launch's sends, by transaction. A timeline can show one later, or without its transaction.
     private var sentEvents = SentEvents()
     func sentEvent(_ transaction: String) -> String? { lock.withLock { sentEvents[transaction] } }
-    /// An edit waits for this transaction's message: its event is kept until `foundSentEvent`.
+    /// An edit waits for this transaction's message: its event is kept until `stopSeekingSentEvent`.
     func seekSentEvent(_ transaction: String) { lock.withLock { sentEvents.seek(transaction) } }
-    func foundSentEvent(_ transaction: String) { lock.withLock { sentEvents.found(transaction) } }
+    func stopSeekingSentEvent(_ transaction: String) { lock.withLock { sentEvents.stopSeeking(transaction) } }
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
@@ -557,6 +559,12 @@ public final class MatrixAccount: @unchecked Sendable {
             Task { _ = try? await timeline?.abortSend(itemId: item, target: change) }
         }
         let handle = await timeline.addListener(listener: items)
+        // with no watch, a queue that a failed send stopped stays so, and a chat opened later shows that message as
+        // still sending: it is tried again now that the chat hears of a failure.
+        lock.withLock {
+            guard sendQueueWatch == nil, sendQueues == .started, !loginEnded, !signingOut else { return }
+            target.enableSendQueue(enable: true)
+        }
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
         // a bridge's delivery reports come as room events of their own, while the chat is open.
         live.statusHandle = watchDeliveries(target, roomId: roomId)
@@ -980,16 +988,36 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// Sends what the queues hold, once the watch hears of it. A watch that failed holds no message back.
     private func startSendQueues() async {
+        let deadline = ContinuousClock.now + sendQueuePatience
         try? await watchSendQueue()
         let starts = lock.withLock {
             guard !loginEnded, !signingOut else { return false }
             sendQueues = .started
             return true
         }
-        if starts { await client.enableAllSendQueues(enable: true) }
+        if starts { await switchSendQueues(on: true, until: deadline) }
     }
 
-    /// Wait at most five seconds for the first subscription. The SDK can still
+    /// Asks the sdk to start or hold every queue, and waits for it until the deadline only. The call itself always
+    /// runs to its end, and a hold that ends after the queues had to start starts them again.
+    private func switchSendQueues(on: Bool, until deadline: ContinuousClock.Instant) async {
+        let (done, signal) = AsyncStream<Void>.makeStream()
+        Task { [weak self, client] in
+            await client.enableAllSendQueues(enable: on)
+            signal.finish()
+            if !on, self?.queuesMayRun == true { await client.enableAllSendQueues(enable: true) }
+        }
+        let timer = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            signal.finish()
+        }
+        defer { timer.cancel() }
+        for await _ in done {}
+    }
+
+    private var queuesMayRun: Bool { lock.withLock { sendQueues == .started && !loginEnded && !signingOut } }
+
+    /// Waits at most `sendQueuePatience` for the hold and the first subscription. The SDK can still
     /// deliver a useful watch after the queues have had to start without it.
     func watchSendQueue() async throws {
         let start: Task<Void, Error>? = lock.withLock {
@@ -998,9 +1026,10 @@ public final class MatrixAccount: @unchecked Sendable {
             let hold = sendQueues == .untouched
             if hold { sendQueues = .held }
             let (ready, signal) = AsyncThrowingStream<Void, Error>.makeStream()
+            let deadline = ContinuousClock.now + sendQueuePatience
             let task = Task { [weak self, client] in
                 // Subscribing starts each room's queue before it listens.
-                if hold { await client.enableAllSendQueues(enable: false) }
+                if hold { await self?.switchSendQueues(on: false, until: deadline) }
                 try Task.checkCancellation()
                 let observer = SendQueueObserver { [weak self] room, update in
                     self?.sendQueueUpdated(room, update: update)
@@ -1008,21 +1037,27 @@ public final class MatrixAccount: @unchecked Sendable {
                 Task { [weak self] in
                     do {
                         let watch = try await client.subscribeToSendQueueUpdates(listener: observer)
-                        if self?.installSendQueueWatch(watch) != true { watch.cancel() }
+                        let missedFailures = self?.installSendQueueWatch(watch)
                         signal.finish()
+                        switch missedFailures {
+                        case nil: watch.cancel()
+                        // a send that failed for now before anything listened stopped its chat's queue.
+                        case true?: await client.enableAllSendQueues(enable: true)
+                        case false?: break
+                        }
                     } catch {
-                        await self?.releaseHeldQueues(failed: true)
+                        await self?.releaseHeldQueues(failed: true, until: deadline)
                         signal.finish(throwing: error)
                     }
                 }
                 let timer = Task {
-                    try await Task.sleep(for: .seconds(5))
+                    try await Task.sleep(until: deadline, clock: .continuous)
                     signal.finish()
                 }
                 defer { timer.cancel() }
                 for try await _ in ready {}
                 try Task.checkCancellation()
-                await self?.releaseHeldQueues(failed: false)
+                await self?.releaseHeldQueues(failed: false, until: deadline)
             }
             sendQueueWatchStart = task
             return task
@@ -1030,23 +1065,24 @@ public final class MatrixAccount: @unchecked Sendable {
         try await start?.value
     }
 
-    private func installSendQueueWatch(_ watch: TaskHandle) -> Bool {
+    /// Whether the queues ran before this watch, so it can have missed a failure; nil when the login is over.
+    private func installSendQueueWatch(_ watch: TaskHandle) -> Bool? {
         lock.withLock {
             sendQueueWatchStart = nil
-            guard !loginEnded, !signingOut else { return false }
+            guard !loginEnded, !signingOut else { return nil }
             sendQueueWatch = watch
-            return true
+            return sendQueues == .started
         }
     }
 
-    private func releaseHeldQueues(failed: Bool) async {
+    private func releaseHeldQueues(failed: Bool, until deadline: ContinuousClock.Instant) async {
         let release = lock.withLock {
             if failed { sendQueueWatchStart = nil }
             guard sendQueueWatch == nil, sendQueues == .held, !loginEnded, !signingOut else { return false }
             sendQueues = .started
             return true
         }
-        if release { await client.enableAllSendQueues(enable: true) }
+        if release { await switchSendQueues(on: true, until: deadline) }
     }
 
     private func stopSendQueueWatch() {
@@ -1100,11 +1136,12 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 }
 
-/// The events of the last sends, by transaction. One that an edit still looks for is not counted, and stays.
+/// The events of the last sends, by transaction. One that an edit looks for is not counted, and stays.
 struct SentEvents {
     static let limit = 1000
     private var events: [String: String] = [:]
-    private var sought: Set<String> = []
+    /// How many looks for each transaction are under way.
+    private var sought: [String: Int] = [:]
     /// The transactions that may go, oldest first.
     private var order: [String] = []
 
@@ -1112,16 +1149,19 @@ struct SentEvents {
 
     mutating func sent(_ transaction: String, _ eventId: String) {
         let isNew = events.updateValue(eventId, forKey: transaction) == nil
-        if isNew, !sought.contains(transaction) { expire(after: transaction) }
+        if isNew, sought[transaction] == nil { expire(after: transaction) }
     }
 
     mutating func seek(_ transaction: String) {
-        if sought.insert(transaction).inserted { order.removeAll { $0 == transaction } }
+        sought[transaction, default: 0] += 1
+        if sought[transaction] == 1 { order.removeAll { $0 == transaction } }
     }
 
-    /// The edit has its event, or its message is gone. It can ask again before it saves the event, so this one goes last.
-    mutating func found(_ transaction: String) {
-        if sought.remove(transaction) != nil, events[transaction] != nil { expire(after: transaction) }
+    /// A look ended, whatever it found. The edit can ask again, so after its last look this one goes last.
+    mutating func stopSeeking(_ transaction: String) {
+        guard let looks = sought[transaction] else { return }
+        sought[transaction] = looks > 1 ? looks - 1 : nil
+        if looks == 1, events[transaction] != nil { expire(after: transaction) }
     }
 
     private mutating func expire(after transaction: String) {

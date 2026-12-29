@@ -30,6 +30,120 @@ final class SendQueueTests: XCTestCase {
         try await account.signOut()
     }
 
+    // Nothing hears a send fail while the watch is late, so nothing would start the chat's queue again.
+    func testASendThatFailedBeforeALateWatchGoesOnceTheWatchArrives() async throws {
+        let (client, room, gate) = stalledWatch()
+        defer { gate.finish() }
+        let account = try fakeAccount(client, in: self)
+        account.sendQueuePatience = .milliseconds(300)
+        account.setForeground(true)
+        try await waitFor(5, "the failed send") { room.refusals > 0 }
+        room.busy = false
+        gate.finish()
+        try await waitFor(2, "the message's next try") { room.server == ["old"] }
+        XCTAssertNotNil(client.queueListener)
+        try await account.signOut()
+    }
+
+    // The timeline of a chat opened later calls such a message "sending": with no watch, opening the chat tries it again.
+    func testOpeningAChatTriesASendThatFailedWithNoWatchAgain() async throws {
+        let (client, room, gate) = stalledWatch()
+        defer { gate.finish() }
+        room.timelineFake = QueueTimeline(room, [FakeItem("old", own: true)])
+        let account = try fakeAccount(client, in: self)
+        account.sendQueuePatience = .milliseconds(300)
+        account.setForeground(true)
+        try await waitFor(5, "the failed send") { room.refusals > 0 }
+        room.busy = false
+        _ = try await account.messages(roomId: "!a", limit: 1)
+        XCTAssertEqual(room.server, ["old"], "the message waits with no sign that it failed")
+        XCTAssertNil(client.queueListener)
+        try await account.signOut()
+    }
+
+    // The sdk's switch of the queues can hang too: a chat opens and sends anyway, and a hold that ends late leaves no queue off.
+    func testAHoldThatHangsDelaysNoChatAndLeavesNoQueueOffWhenItEnds() async throws {
+        let (account, client, room, gate) = try stalledSwitch(of: false)
+        defer { gate.wrappedValue = true }
+        let sent = FakeLocked(wrappedValue: 0)
+        for text in ["one", "two"] {
+            Task { _ = try await account.send(roomId: "!a", text: text); sent.wrappedValue += 1 }
+        }
+        try await waitFor(4, "sends during the hold") { sent.wrappedValue == 2 }
+        XCTAssertEqual(room.server.count, 2)
+        try await waitFor(2, "the watch") { client.queueListener != nil }
+        gate.wrappedValue = true
+        try await waitFor(2, "the late hold") { client.switches.contains(false) }
+        try await waitFor(2, "the queues' start after it") { client.sendQueuesEnabled && room.running }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(client.sendQueuesEnabled && room.running)
+        XCTAssertEqual(client.switches.last, true)
+        try await account.signOut()
+    }
+
+    func testAStartThatHangsDelaysNoChatAndStillTakesEffect() async throws {
+        let (account, client, room, gate) = try stalledSwitch(of: true)
+        defer { gate.wrappedValue = true }
+        let sent = FakeLocked(wrappedValue: false)
+        Task { _ = try await account.send(roomId: "!a", text: "one"); sent.wrappedValue = true }
+        try await waitFor(4, "a send during the start") { sent.wrappedValue }
+        XCTAssertEqual(room.server, ["send 1"])
+        XCTAssertFalse(client.sendQueuesEnabled)
+        // back to the front meanwhile: another start, and the late ones do no harm.
+        account.setForeground(true)
+        gate.wrappedValue = true
+        try await waitFor(2, "the late start") { client.sendQueuesEnabled }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(client.switches.first, false)
+        XCTAssertFalse(client.switches.dropFirst().contains(false))
+        try await account.signOut()
+    }
+
+    func testSignOutDoesNotWaitForAHoldAndItsLateEndStartsNothing() async throws {
+        let (account, client, _, gate) = try stalledSwitch(of: false)
+        defer { gate.wrappedValue = true }
+        client.services = [FakeSyncService(.ready)]
+        let asked = FakeLocked(wrappedValue: false), ended = FakeLocked(wrappedValue: false)
+        account.sendQueuePatience = .seconds(5)
+        client.whileBuilding = { asked.wrappedValue = true }
+        let start = Task { try await account.startSync(timeout: 10) }
+        try await waitFor(2, "the sync's start") { asked.wrappedValue }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let logout = Task { try await account.signOut(); ended.wrappedValue = true }
+        try await waitFor(1, "sign-out during the hold") { ended.wrappedValue }
+        gate.wrappedValue = true
+        try await logout.value
+        _ = await start.result
+        try await waitFor(2, "the late hold") { client.switches == [false] }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(client.switches, [false], "a signed-out account's queues started")
+    }
+
+    /// An account whose queues switch on, or off, only once the gate opens.
+    private func stalledSwitch(of stalled: Bool) throws -> (MatrixAccount, FakeClient, QueueRoom, FakeLocked<Bool>) {
+        let client = FakeClient(), room = QueueRoom(), gate = FakeLocked(wrappedValue: false)
+        room.timelineFake = QueueTimeline(room, [FakeItem("m", eventId: "$m")])
+        client.knownRooms = [room]
+        client.whileSwitching = { on in
+            while on == stalled, !gate.wrappedValue { try? await Task.sleep(nanoseconds: 5_000_000) }
+            client.switches.append(on)
+            room.enableSendQueue(enable: on)
+        }
+        let account = try fakeAccount(client, in: self)
+        account.sendQueuePatience = .milliseconds(300)
+        return (account, client, room, gate)
+    }
+
+    /// A subscription that waits for the gate, and a busy server for the message an earlier launch left.
+    private func stalledWatch() -> (FakeClient, QueueRoom, AsyncStream<Void>.Continuation) {
+        let client = FakeClient(), room = QueueRoom(), gate = AsyncStream<Void>.makeStream()
+        (room.waiting, room.busy) = (["old"], true)
+        client.knownRooms = [room]
+        client.whileSwitching = { room.enableSendQueue(enable: $0) }
+        client.whileSubscribing = { for await _ in gate.stream {} }
+        return (client, room, gate.continuation)
+    }
+
     func testSignOutDoesNotWaitForAStuckSubscription() async throws {
         let client = FakeClient(), gate = AsyncStream<Void>.makeStream()
         defer { gate.continuation.finish() }
@@ -141,6 +255,8 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var waiting: [String] = []
     @FakeLocked var server: [String] = []
     @FakeLocked var sends = 0
+    /// How many sends a busy server turned away.
+    @FakeLocked var refusals = 0
     init(_ id: String = "!a", running: Bool = false) {
         super.init(id)
         self.running = running
@@ -155,7 +271,7 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     }
     private func flush() {
         while running, let next = waiting.first {
-            if busy { running = false; return }
+            if busy { running = false; refusals += 1; return }
             server.append(next)
             waiting.removeFirst()
         }

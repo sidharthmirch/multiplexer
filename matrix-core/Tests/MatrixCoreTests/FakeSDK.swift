@@ -384,7 +384,7 @@ final class FakeClient: Client, @unchecked Sendable {
     /// What an earlier launch left in the queues, as transaction: the event the server makes of it.
     @FakeLocked var unsent: [String: String] = [:]
     /// The sdk's queues start enabled.
-    @FakeLocked private var sendQueuesEnabled = true
+    @FakeLocked private(set) var sendQueuesEnabled = true
     @FakeLocked var whileSubscribing: (() async throws -> Void)?
     /// As the sdk does: it starts the queues, tells what they still hold, and only then hears of a send.
     override func subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener) async throws -> TaskHandle {
@@ -394,7 +394,12 @@ final class FakeClient: Client, @unchecked Sendable {
         queueListener = listener
         return FakeTaskHandle()
     }
+    /// Runs before a switch of all the queues takes effect: a test holds it up here, or passes it on to its room.
+    @FakeLocked var whileSwitching: ((Bool) async -> Void)?
+    /// The switches that took effect, in order, as `whileSwitching` tells them.
+    @FakeLocked var switches: [Bool] = []
     override func enableAllSendQueues(enable: Bool) async {
+        await whileSwitching?(enable)
         sendQueuesEnabled = enable
         sendUnsent()
         if enable { sendQueueStarts += 1 }
