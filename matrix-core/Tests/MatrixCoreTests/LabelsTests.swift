@@ -243,6 +243,7 @@ final class LabelsTests: XCTestCase {
         let types = try XCTUnwrap((filter["account_data"] as? [String: Any])?["types"] as? [String])
         XCTAssertTrue(types.contains(LabelStore.type))
         XCTAssertTrue(types.contains(LabelStore.prefix + "*"), "all current records must be discoverable without an index")
+        XCTAssertTrue(types.contains(LabelStore.rowPrefix + "*"), "row settings must be discoverable with the label snapshot")
     }
 
     func testLegacyLabelsRemainReadableAndFieldRecordsOverrideOnlyTheirField() throws {

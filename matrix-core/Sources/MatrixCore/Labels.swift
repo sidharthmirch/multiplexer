@@ -13,21 +13,36 @@ public struct ChatLabel: Codable, Equatable, Sendable {
 }
 
 public enum LabelError: Error, LocalizedError, Equatable {
-    case emptyName, duplicateName, notFound
+    case emptyName, duplicateName, notFound, invalidRowSetting
 
     public var errorDescription: String? {
         switch self {
         case .emptyName: return "Enter a name for the label."
         case .duplicateName: return "A label with that name already exists."
         case .notFound: return "That label was deleted on another device."
+        case .invalidRowSetting: return "That setting isn’t available for this row."
         }
     }
+}
+
+public enum LabelRowKind: String, Codable, Sendable {
+    case label, space, network, list
+}
+
+public struct LabelRowSettings: Equatable, Sendable {
+    public let kind: LabelRowKind
+    public let id: String
+    public internal(set) var icon = ""
+    public internal(set) var color = ""
+    public internal(set) var order = ""
+    public internal(set) var hidden = false
 }
 
 enum LabelStore {
     static let type = "com.ramimaalouf.multiplexer.labels"
     static let prefix = type + ".v2."
     static let markerType = type + ".changed"
+    static let rowPrefix = "com.sidmux.spaces.v1."
 
     struct Marker: Codable, Sendable {
         var revision = UUID().uuidString
@@ -73,16 +88,64 @@ enum LabelStore {
                 (name == nil && roomId == nil && included == nil && deleted == true))
         }
 
-        private static func digest(_ parts: [String]) -> String {
+        static func digest(_ parts: [String]) -> String {
             // length framing avoids ambiguous pairs, and hashing bounds event types even for long ids.
             let framed = parts.map { "\($0.utf8.count):\($0)" }.joined()
             return SHA256.hash(data: Data(framed.utf8)).map { String(format: "%02x", $0) }.joined()
         }
     }
 
+    // A row's settings live in separate records, even when the user sets both look fields.
+    struct RowField: Codable, Equatable, Sendable {
+        static let icons: Set<String> = ["tag", "star", "heart", "book", "bookmark", "folder", "people", "calendar", "bolt", "bell", "house", "sparkles"]
+        static let colors: Set<String> = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"]
+
+        var kind: LabelRowKind
+        var id: String
+        var icon: String?
+        var color: String?
+        var order: String?
+        var hidden: Bool?
+
+        var rowKey: String { Field.digest([kind.rawValue, id]) }
+
+        var type: String {
+            let field = icon != nil ? "icon" : color != nil ? "color" : order != nil ? "order" : "hidden"
+            return rowPrefix + field + "." + rowKey
+        }
+
+        var isValid: Bool {
+            guard !id.isEmpty, !(kind == .list && id == "inbox"),
+                  [icon != nil, color != nil, order != nil, hidden != nil].filter({ $0 }).count == 1 else { return false }
+            if let icon { return kind == .label && (icon.isEmpty || Self.icons.contains(icon)) }
+            if let color { return kind == .label && (color.isEmpty || Self.colors.contains(color)) }
+            if let order {
+                return order.isEmpty || (order.utf8.count <= 64 && order.last != "a" && order.utf8.allSatisfy { (97...122).contains($0) })
+            }
+            return true
+        }
+
+        func apply(to row: inout LabelRowSettings) {
+            if let icon { row.icon = icon }
+            if let color { row.color = color }
+            if let order { row.order = order }
+            if let hidden { row.hidden = hidden }
+        }
+    }
+
     struct Snapshot: Equatable, Sendable {
         var legacy = Content(labels: [], revision: nil)
         var fields: [String: Field] = [:]
+        var rowFields: [String: RowField] = [:]
+
+        var rows: [LabelRowSettings] {
+            var byKey: [String: LabelRowSettings] = [:]
+            for field in rowFields.values {
+                // Row records may arrive before their label, network or space is listed.
+                field.apply(to: &byKey[field.rowKey, default: LabelRowSettings(kind: field.kind, id: field.id)])
+            }
+            return byKey.keys.sorted().compactMap { byKey[$0] }
+        }
 
         var labels: [ChatLabel] {
             var byId: [String: ChatLabel] = [:]
@@ -124,6 +187,14 @@ enum LabelStore {
                   let events = accountData["events"] as? [[String: Any]] else { throw URLError(.badServerResponse) }
             for event in events {
                 guard let eventType = event["type"] as? String else { throw URLError(.badServerResponse) }
+                if eventType.hasPrefix(rowPrefix) {
+                    guard let content = event["content"] as? [String: Any], content.count == 3,
+                          let data = try? JSONSerialization.data(withJSONObject: content),
+                          let field = try? JSONDecoder().decode(RowField.self, from: data),
+                          field.isValid, field.type == eventType else { continue }
+                    snapshot.rowFields[eventType] = field
+                    continue
+                }
                 let isField = ["name.", "deleted.", "room."].contains { eventType.hasPrefix(prefix + $0) }
                 guard eventType == type || isField else { continue }
                 guard let content = event["content"] as? [String: Any] else { throw URLError(.badServerResponse) }
@@ -185,9 +256,14 @@ final class LabelStates: @unchecked Sendable {
 
     func labels(fetch: @escaping @Sendable () async throws -> LabelStore.Snapshot,
                 changed: @escaping @Sendable () -> Void = {}) async throws -> [ChatLabel] {
+        try await read(fetch: fetch, changed: changed).labels
+    }
+
+    func read(fetch: @escaping @Sendable () async throws -> LabelStore.Snapshot,
+              changed: @escaping @Sendable () -> Void) async throws -> LabelStore.Snapshot {
         try await serially {
             let (cached, generation, loaded) = self.lock.withLock { (self.snapshot, self.generation, self.loadedGeneration) }
-            if let cached, loaded == generation { return cached.labels }
+            if let cached, loaded == generation { return cached }
             let snapshot = try await fetch()
             let invalidatedDuringRead = self.lock.withLock {
                 self.snapshot = snapshot
@@ -197,7 +273,7 @@ final class LabelStates: @unchecked Sendable {
             // a consumer may have coalesced the marker's notification into its pending read.
             // deliver it again after this read, and leave the cache dirty for its next read.
             if invalidatedDuringRead { changed() }
-            return snapshot.labels
+            return snapshot
         }
     }
 
@@ -206,14 +282,43 @@ final class LabelStates: @unchecked Sendable {
                 write: @escaping @Sendable (LabelStore.Field) async throws -> Void,
                 mark: @escaping @Sendable () async throws -> Void,
                 changed: @escaping @Sendable () -> Void) async throws {
+        try await change(fetch: fetch, write: write, mark: mark, changed: changed,
+                         prepare: { try mutation.fields(in: $0) }) { snapshot, fields in
+            for field in fields { snapshot.fields[field.type] = field }
+        }
+    }
+
+    func changeRows(_ fields: [LabelStore.RowField],
+                    fetch: @escaping @Sendable () async throws -> LabelStore.Snapshot,
+                    write: @escaping @Sendable (LabelStore.RowField) async throws -> Void,
+                    mark: @escaping @Sendable () async throws -> Void,
+                    changed: @escaping @Sendable () -> Void) async throws {
+        guard !fields.isEmpty, fields.allSatisfy(\.isValid) else { throw LabelError.invalidRowSetting }
+        try await change(fetch: fetch, write: write, mark: mark, changed: changed, prepare: { snapshot in
+            let labels = snapshot.labels
+            guard fields.allSatisfy({ field in field.kind != .label || labels.contains(where: { $0.id == field.id }) }) else {
+                throw LabelError.notFound
+            }
+            return fields
+        }) { snapshot, fields in
+            for field in fields { snapshot.rowFields[field.type] = field }
+        }
+    }
+
+    private func change<Field: Sendable>(fetch: @escaping @Sendable () async throws -> LabelStore.Snapshot,
+                                         write: @escaping @Sendable (Field) async throws -> Void,
+                                         mark: @escaping @Sendable () async throws -> Void,
+                                         changed: @escaping @Sendable () -> Void,
+                                         prepare: @escaping @Sendable (LabelStore.Snapshot) throws -> [Field],
+                                         apply: @escaping @Sendable (inout LabelStore.Snapshot, [Field]) -> Void) async throws {
         try await serially {
             let generation = self.lock.withLock { self.generation }
             var snapshot = try await fetch()
             self.publish(snapshot, generation: generation, changed: changed)
-            let fields = try mutation.fields(in: snapshot)
+            let fields = try prepare(snapshot)
             do {
                 try await Self.write(fields, write)
-                for field in fields { snapshot.fields[field.type] = field }
+                apply(&snapshot, fields)
                 // the marker is an invalidation, not an index. the last of overlapping markers
                 // follows every successful writer's fields, so one discovery sees all of them.
                 // return success only after it is accepted; a crash or failure before it leaves
@@ -234,8 +339,8 @@ final class LabelStates: @unchecked Sendable {
 
     // Each field has its own key, so arrival order does not matter. After a failure none start, but running
     // ones finish, so no write lands after the error, the first failed field's, is reported.
-    private static func write(_ fields: [LabelStore.Field],
-                              _ write: @escaping @Sendable (LabelStore.Field) async throws -> Void) async throws {
+    private static func write<Field: Sendable>(_ fields: [Field],
+                                               _ write: @escaping @Sendable (Field) async throws -> Void) async throws {
         let failure = await withTaskGroup(of: (Int, Error)?.self) { group in
             var failure: (index: Int, error: Error)?
             for (index, field) in fields.enumerated() {
@@ -255,7 +360,7 @@ final class LabelStates: @unchecked Sendable {
 
     private func publish(_ snapshot: LabelStore.Snapshot, generation: UInt64, changed: @Sendable () -> Void) {
         let differs = lock.withLock {
-            let differs = self.snapshot?.labels != snapshot.labels
+            let differs = self.snapshot?.labels != snapshot.labels || self.snapshot?.rows != snapshot.rows
             self.snapshot = snapshot
             self.loadedGeneration = generation
             return differs
@@ -280,6 +385,35 @@ extension MatrixAccount {
         try await startSync(timeout: 30)
         return try await labelStates.labels(fetch: { try await labelSnapshotOnServer(session: self.savedSession()) },
                                             changed: { self.notify(.rooms) })
+    }
+
+    public func labelsWithRows() async throws -> (labels: [ChatLabel], rows: [LabelRowSettings]) {
+        try await startSync(timeout: 30)
+        let snapshot = try await labelStates.read(fetch: { try await labelSnapshotOnServer(session: self.savedSession()) },
+                                                 changed: { self.notify(.rooms) })
+        return (snapshot.labels, snapshot.rows)
+    }
+
+    public func setLabelLook(id: String, icon: String?, color: String?) async throws {
+        let fields = [icon.map { LabelStore.RowField(kind: .label, id: id, icon: $0) },
+                      color.map { LabelStore.RowField(kind: .label, id: id, color: $0) }].compactMap { $0 }
+        try await changeLabelRows(fields)
+    }
+
+    public func setLabelRowOrder(kind: LabelRowKind, id: String, order: String) async throws {
+        try await changeLabelRows([.init(kind: kind, id: id, order: order)])
+    }
+
+    public func setLabelRowHidden(kind: LabelRowKind, id: String, hidden: Bool) async throws {
+        try await changeLabelRows([.init(kind: kind, id: id, hidden: hidden)])
+    }
+
+    private func changeLabelRows(_ fields: [LabelStore.RowField]) async throws {
+        try await startSync(timeout: 30)
+        try await labelStates.changeRows(fields, fetch: { try await labelSnapshotOnServer(session: self.savedSession()) },
+            write: { try await self.client.setAccountData(eventType: $0.type, content: LabelStore.json($0)) },
+            mark: { try await self.publishLabelChange() },
+            changed: { self.notify(.rooms) })
     }
 
     // names are trimmed and checked against the observed snapshot. matrix has no atomic name
@@ -356,7 +490,7 @@ func labelSnapshotRequest(session: SavedSession) throws -> URLRequest {
     // unused type makes this filter fresh without advancing a second device cursor. it adds no
     // stored record and does not change which label fields match the wildcard.
     let discovery = LabelStore.type + ".discovery." + UUID().uuidString
-    let filter: [String: Any] = ["account_data": ["types": [LabelStore.type, LabelStore.prefix + "*", discovery]],
+    let filter: [String: Any] = ["account_data": ["types": [LabelStore.type, LabelStore.prefix + "*", LabelStore.rowPrefix + "*", discovery]],
                                 "presence": ["types": []], "room": ["rooms": []]]
     let encoded = String(decoding: try JSONSerialization.data(withJSONObject: filter, options: [.sortedKeys]), as: UTF8.self)
     url.queryItems = [URLQueryItem(name: "filter", value: encoded), URLQueryItem(name: "timeout", value: "0")]

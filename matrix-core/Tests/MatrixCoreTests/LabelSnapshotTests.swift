@@ -50,6 +50,85 @@ final class LabelSnapshotTests: XCTestCase {
         XCTAssertEqual(found[0], ChatLabel(id: "x", name: "Last", roomIds: ["a", "b", "c"]))
     }
 
+    private func event<T: Encodable>(_ type: String, _ content: T) throws -> [String: Any] {
+        ["type": type, "content": try JSONSerialization.jsonObject(with: Data(LabelStore.json(content).utf8))]
+    }
+
+    private func snapshot(_ events: [[String: Any]]) throws -> LabelStore.Snapshot {
+        try LabelStore.Snapshot.readSync(JSONSerialization.data(withJSONObject: ["next_batch": "test", "account_data": ["events": events]]))
+    }
+
+    func testRowFieldsAreIndependentOfV2RenameAndUnknownRowsAreRetained() throws {
+        let name = LabelStore.Field(id: "one", name: "First")
+        let member = room("one", "!chat:x")
+        let core = try [event(name.type, name), event(member.type, member)]
+        let fields: [LabelStore.RowField] = [
+            .init(kind: .label, id: "one", icon: "star"), .init(kind: .label, id: "one", color: "blue"),
+            .init(kind: .label, id: "one", order: "bq"), .init(kind: .label, id: "one", hidden: true),
+            .init(kind: .space, id: "one", order: "jq"), .init(kind: .network, id: "signal", hidden: true),
+        ]
+        XCTAssertEqual(Set(fields.map(\.type)).count, fields.count)
+        let rowEvents = try fields.map { try event($0.type, $0) }
+        let loaded = try snapshot(core + rowEvents)
+        XCTAssertEqual(loaded.labels, try snapshot(core).labels)
+        XCTAssertEqual(loaded.rows.count, 3)
+        let rename = try XCTUnwrap(LabelStore.Mutation.rename("one", "Second").fields(in: snapshot(core)).first)
+        XCTAssertEqual(rename.type, name.type)
+        let renamed = try snapshot([event(rename.type, rename), event(member.type, member)] + rowEvents)
+        XCTAssertEqual(renamed.labels, [.init(id: "one", name: "Second", roomIds: ["!chat:x"])])
+        XCTAssertEqual(renamed.rows, loaded.rows)
+        let look = try XCTUnwrap(renamed.rows.first { $0.kind == .label })
+        XCTAssertEqual(look, .init(kind: .label, id: "one", icon: "star", color: "blue", order: "bq", hidden: true))
+        XCTAssertEqual(renamed.rows.first { $0.kind == .space }?.order, "jq")
+    }
+
+    func testMalformedAndUnknownRowFieldsDoNotFailLabelDiscovery() throws {
+        let name = LabelStore.Field(id: "one", name: "First")
+        let valid = LabelStore.RowField(kind: .label, id: "one", color: "purple")
+        let invalid: [LabelStore.RowField] = [
+            .init(kind: .label, id: "one", icon: "unknown"), .init(kind: .label, id: "one", color: "#ffffff"),
+            .init(kind: .label, id: "one", icon: "star", color: "red"), .init(kind: .network, id: "signal", icon: "star"),
+            .init(kind: .list, id: "inbox", hidden: true), .init(kind: .list, id: "inbox", order: "b"),
+            .init(kind: .label, id: "", hidden: true),
+        ] + ["cA", "ba", "👋", "b\n", String(repeating: "b", count: 65)].map { .init(kind: .label, id: "one", order: $0) }
+        XCTAssertTrue(invalid.allSatisfy { !$0.isValid })
+        let malformed: [[String: Any]] = [
+            ["type": valid.type, "content": "{broken"],
+            ["type": valid.type, "content": ["kind": "future", "id": "one", "color": "purple"]],
+            ["type": valid.type, "content": ["kind": "label", "id": "two", "color": "purple"]],
+            ["type": valid.type, "content": ["kind": "label", "id": "one", "color": "purple", "extra": true]],
+            ["type": LabelStore.rowPrefix + "unknown." + valid.rowKey, "content": ["kind": "label", "id": "one", "unknown": true]],
+        ]
+        let result = try snapshot([event(name.type, name), event(valid.type, valid)] + invalid.map { try event($0.type, $0) } + malformed)
+        XCTAssertEqual(result.labels, [.init(id: "one", name: "First", roomIds: [])])
+        XCTAssertEqual(result.rows, [.init(kind: .label, id: "one", color: "purple")])
+    }
+
+    func testClearingAStringFieldWritesAnEmptyValueAtTheSameKey() throws {
+        let icon = LabelStore.RowField(kind: .label, id: "one", icon: "star")
+        let clear = LabelStore.RowField(kind: .label, id: "one", icon: "")
+        let color = LabelStore.RowField(kind: .label, id: "one", color: "purple")
+        let order = LabelStore.RowField(kind: .label, id: "one", order: String(repeating: "b", count: 64))
+        let show = LabelStore.RowField(kind: .label, id: "one", hidden: false)
+        XCTAssertEqual(clear.type, icon.type)
+        XCTAssertEqual(try LabelStore.json(clear), #"{"icon":"","id":"one","kind":"label"}"#)
+        let result = try snapshot([icon, clear, color, order, show].map { try event($0.type, $0) })
+        XCTAssertEqual(result.rows, [.init(kind: .label, id: "one", color: "purple", order: String(repeating: "b", count: 64))])
+    }
+
+    func testASettingsOnlyWritePublishesAfterTheMarkerWithNoLabels() async throws {
+        let state = LabelStates()
+        let field = LabelStore.RowField(kind: .network, id: "signal", hidden: true)
+        let events = ChangeLog()
+        _ = try await state.labels(fetch: { .init() })
+        try await state.changeRows([field], fetch: { .init() }, write: { events.add($0.type) },
+                                   mark: { events.add("marker") }, changed: { events.add("changed") })
+        XCTAssertEqual(events.values, [field.type, "marker", "changed"])
+        let cached = try await state.read(fetch: { throw URLError(.badServerResponse) }, changed: {})
+        XCTAssertEqual(cached.labels, [])
+        XCTAssertEqual(cached.rows, [.init(kind: .network, id: "signal", hidden: true)])
+    }
+
     // mark: writing many rooms
 
     private func add(_ rooms: [String], to state: LabelStates, _ server: SlowLabelServer) async throws {
@@ -90,6 +169,13 @@ final class LabelSnapshotTests: XCTestCase {
         let after = await server.snapshot.labels[0].roomIds
         XCTAssertEqual(after, rooms)
     }
+}
+
+private final class ChangeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+    var values: [String] { lock.withLock { entries } }
+    func add(_ entry: String) { lock.withLock { entries.append(entry) } }
 }
 
 private actor SlowLabelServer {
