@@ -266,7 +266,7 @@ bridgev2 (v0.32.0, under mautrix-whatsapp v0.2610.0) can turn `m.tag` into a Wha
 
 | Action | Kept as | Reaches WhatsApp |
 |---|---|---|
-| Mark as Unread | `m.marked_unread` (`Room.setUnreadFlag`); `markRead` clears it, which the sdk's read receipt does not | no |
+| Mark as Unread | `m.marked_unread` (`Room.setUnreadFlag`); `markRead` clears it. The sdk's unthreaded read receipt clears it too, in a write of its own (`send_single_receipt`, seen at 26.10.27) that is not in our queue, so a mark made meanwhile is written again after it | no |
 | Mark as Read | a read receipt (`markRead`) | yes: the chat turns read there (double puppeting) |
 | Mute | push rules: the sdk's room mute (an override rule with no actions), and a rule of ours before it that highlights a mention without a notification | no |
 | Low Priority | `m.lowpriority` (`Room.setIsLowPriority`); the sdk removes `m.favourite`, so a pinned chat unpins | no |

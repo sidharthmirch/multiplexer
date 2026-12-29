@@ -247,6 +247,8 @@ final class ReadClearTests: XCTestCase {
         for refused in [false, true] {
             for status in [403, 429, 500] {
                 let (account, room, read, gate) = try await clearing()
+                // the receipt cleared the flag itself, and a sync brought that.
+                if !refused { room.marked = false }
                 let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
                 try await waitFor(2, "the mark") { !account.chats.canClearMark(1, of: "!a") }
                 room.refuses = { $0 == refused ? refusal(status) : nil }
@@ -344,7 +346,7 @@ final class ReadClearTests: XCTestCase {
         try await account.markRead(roomId: "!a")
         for status in [429, 500] {
             try await account.setMarkedUnread(roomId: "!a", false)
-            server.events["m.marked_unread"] = nil
+            server.events["!a/m.marked_unread"] = nil
             server.foreign = (status, #"{"retry_after_ms":10}"#)
             let reads = server.reads
             let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
@@ -361,6 +363,151 @@ final class ReadClearTests: XCTestCase {
         } catch {}
         server.foreign = nil
         try await expect(account, [0, 0, 0], "a refused mark still shows")
+    }
+
+    /// The sdk's receipt clears the flag itself, and that clear can reach the server after a newer mark.
+    func testAMarkMadeWhileTheReceiptClearsTheFlagIsKept() async throws {
+        for fails in [false, true] {
+            let (account, room, client) = try flagged(true)
+            let (read, gate) = try await clearingByReceipt(account, room)
+            // the answer is lost, and the clear lands.
+            if fails { room.receiptFails = URLError(.timedOut) }
+            try await account.setMarkedUnread(roomId: "!a", true)
+            XCTAssertEqual(room.onServer, true, "the mark waits for the receipt")
+            gate.finish()
+            let result = await read.result
+            XCTAssertEqual((try? result.get()) == nil, fails)
+            XCTAssertEqual(room.onServer, true, "the receipt's clear took the mark")
+            room.sync()
+            try await expect(account, [0, 0, 1])
+            try await expect(try fakeAccount(client, in: self), [0, 0, 1], "after a relaunch")
+        }
+    }
+
+    /// What was asked for last wins, whatever comes before it while the receipt is on its way.
+    func testAMarkTakenAwayAgainWhileTheReceiptIsOnItsWayStaysAway() async throws {
+        let (account, room, client) = try flagged(true)
+        let (read, gate) = try await clearingByReceipt(account, room)
+        try await account.setMarkedUnread(roomId: "!a", true)
+        try await account.setMarkedUnread(roomId: "!a", false)
+        gate.finish()
+        try await read.value
+        XCTAssertEqual(room.onServer, false)
+        room.sync()
+        try await expect(try fakeAccount(client, in: self), [0, 0, 0], "after a relaunch")
+    }
+
+    /// The other order: the mark is on its way when the chat is read.
+    func testAReadWhileTheMarkIsOnItsWayTakesIt() async throws {
+        let (account, room, client) = try flagged(false)
+        let gate = AsyncStream<Void>.makeStream()
+        room.marking = { for await _ in gate.stream {} }
+        let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+        try await waitFor(2, "the mark's write") { room.marks == 1 }
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await waitFor(2, "the receipt") { room.receipts == 1 }
+        gate.continuation.finish()
+        try await mark.value
+        try await read.value
+        XCTAssertEqual(room.onServer, false)
+        room.sync()
+        try await expect(account, [0, 0, 0])
+        try await expect(try fakeAccount(client, in: self), [0, 0, 0], "after a relaunch")
+    }
+
+    /// The server refuses the receipt's clear: the chat keeps its mark, also one made meanwhile.
+    func testARefusedClearByTheReceiptKeepsTheMark() async throws {
+        for (status, again) in [(403, false), (403, true), (500, false), (500, true)] {
+            let (account, room, client) = try flagged(true)
+            FakeHomeserverState.shared.events["!a/m.marked_unread"] = #"{"unread":true}"#
+            let (read, gate) = try await clearingByReceipt(account, room)
+            room.receiptFails = refusal(status)
+            if again { try await account.setMarkedUnread(roomId: "!a", true) }
+            gate.finish()
+            let result = await read.result
+            XCTAssertNil(try? result.get(), "the refusal was lost: \(status)")
+            XCTAssertEqual(room.onServer, true, "\(status) \(again)")
+            room.sync()
+            try await expect(account, [0, 0, 1], "\(status) \(again)")
+            try await expect(try fakeAccount(client, in: self), [0, 0, 1], "after a relaunch: \(status) \(again)")
+        }
+    }
+
+    /// A merged chat's rooms are marked together: a slow one does not put off the others past a later read.
+    func testAMergedChatMarkedAgainWhileOneOfItsRoomsIsClearedIsKept() async throws {
+        let (account, a, client) = try flagged(true)
+        let b = FlagRoom("!b")
+        client.knownRooms.append(b)
+        let merge = ChatMerge(id: "pair", name: "", rooms: ["!a", "!b"], defaultRoom: "!a")
+        client.store[MergeStore.type] = MergeStore.json([merge])
+        let (read, gate) = try await clearingByReceipt(account, a)
+        try await account.change(chatIds: [merge.chatId], .unread)
+        gate.finish()
+        try await read.value
+        XCTAssertEqual([a.onServer, b.onServer], [true, true])
+        a.sync()
+        b.sync()
+        var row = try await MergeStore.fold(account.storedRooms(), [merge]).first { $0.id == merge.chatId }
+        XCTAssertEqual(row?.isMarkedUnread, true)
+
+        // one room's mark is slow, and the other room is read meanwhile.
+        try await account.change(chatIds: [merge.chatId], .read)
+        a.sync()
+        b.sync()
+        let slow = AsyncStream<Void>.makeStream()
+        a.marking = { for await _ in slow.stream {} }
+        let mark = Task { try await account.change(chatIds: [merge.chatId], .unread) }
+        try await waitFor(2, "the slow mark") { a.marks > 0 }
+        try await waitFor(2, "the other room's mark") { b.onServer == true }
+        try await account.markRead(roomId: "!b")
+        slow.continuation.finish()
+        try await mark.value
+        XCTAssertEqual([a.onServer, b.onServer], [true, false], "the later read of one room was lost")
+
+        // and marked unread while a merged chat's rooms are being read one after the other.
+        for room in [a, b] { try await account.setMarkedUnread(roomId: room.roomId, true) }
+        a.sync()
+        b.sync()
+        let clears = AsyncStream<Void>.makeStream(), before = a.receipts
+        a.receiving = { for await _ in clears.stream {} }
+        let reading = Task { try await account.change(chatIds: [merge.chatId], .read) }
+        try await waitFor(2, "the first receipt") { a.receipts > before }
+        try await account.change(chatIds: [merge.chatId], .unread)
+        clears.continuation.finish()
+        try await reading.value
+        XCTAssertEqual([a.onServer, b.onServer], [true, true], "the rooms read later lost the newer mark")
+        a.sync()
+        b.sync()
+        row = try await MergeStore.fold(fakeAccount(client, in: self).storedRooms(), [merge]).first { $0.id == merge.chatId }
+        XCTAssertEqual(row?.isMarkedUnread, true, "after a relaunch")
+    }
+
+    /// A mark waits for as long as the clear before it takes: its own patience starts with its write.
+    func testAMarkWaitingBehindASlowClearDoesNotExpire() async throws {
+        let (account, room, read, gate) = try await clearing()
+        account.chats.patience = 0.2
+        let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+        try await waitFor(2, "the mark") { !account.chats.canClearMark(1, of: "!a") }
+        // the clear is in, and a sync brought it, but its answer is late.
+        room.marked = false
+        for _ in 0..<3 {
+            try await Task.sleep(nanoseconds: 150_000_000)
+            try await expect(account, [0, 0, 1], "the waiting mark expired")
+        }
+        gate.finish()
+        try await read.value
+        try await mark.value
+        XCTAssertEqual(room.writes, [false, true])
+        try await expect(account, [0, 0, 1])
+    }
+
+    /// A marked chat whose receipt is in, while the sdk's own clear of the flag waits for the gate.
+    private func clearingByReceipt(_ account: MatrixAccount, _ room: FlagRoom) async throws -> (Task<Void, Error>, AsyncStream<Void>.Continuation) {
+        let gate = AsyncStream<Void>.makeStream()
+        room.receiving = { for await _ in gate.stream {} }
+        let read = Task { try await account.markRead(roomId: room.roomId) }
+        try await waitFor(2, "the receipt") { room.receipts == 1 }
+        return (read, gate.continuation)
     }
 
     private func flagged(_ marked: Bool) throws -> (MatrixAccount, FlagRoom, FakeClient) {
@@ -457,19 +604,37 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     }
 }
 
-/// A room with the sdk's flag: one its store has already is not sent, and only a sync changes the store.
+/// A room with the sdk's flag: one its store has already is not sent, and only a sync changes the store. Its
+/// receipt clears the flag too, as `Room::send_single_receipt` does.
 private final class FlagRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var marked = false
+    @FakeLocked var marks = 0
+    @FakeLocked var marking: (() async -> Void)?
+    /// The receipts begun, what holds up the clear that comes with one, and its failure.
+    @FakeLocked var receipts = 0
+    @FakeLocked var receiving: (() async -> Void)?
+    @FakeLocked var receiptFails: Error?
+    private var key: String { roomId + "/m.marked_unread" }
     /// The flag on the server; nil when none was written.
-    var onServer: Bool? { FakeHomeserverState.shared.events["m.marked_unread"].map { $0.contains("true") } }
+    var onServer: Bool? { FakeHomeserverState.shared.events[key].map { $0.contains("true") } }
     func sync() { marked = onServer ?? marked }
     override func roomInfo() async throws -> RoomInfo {
         var info = fakeRoomInfo(roomId)
         info.isMarkedUnread = marked
         return info
     }
-    override func markAsRead(receiptType: ReceiptType) async throws {}
-    override func setUnreadFlag(newValue: Bool) async throws {
-        if marked != newValue { FakeHomeserverState.shared.events["m.marked_unread"] = #"{"unread":\#(newValue)}"# }
+    override func markAsRead(receiptType: ReceiptType) async throws {
+        let clears = marked
+        receipts += 1
+        await receiving?()
+        if let refused = receiptFails as? ClientError { throw refused }
+        if clears { write(false) }
+        if let receiptFails { throw receiptFails }
     }
+    override func setUnreadFlag(newValue: Bool) async throws {
+        let sends = marked != newValue
+        if newValue { marks += 1; await marking?() }
+        if sends { write(newValue) }
+    }
+    private func write(_ unread: Bool) { FakeHomeserverState.shared.events[key] = #"{"unread":\#(unread)}"# }
 }
