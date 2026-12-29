@@ -39,6 +39,9 @@ public struct Message: Equatable, Sendable {
     public var id: String
     /// the caller's transient identity (else the sdk's transaction), retained from local enqueue through acknowledgement.
     public var presentationId: String = ""
+    /// The sdk's transaction of a message this launch has seen unsent, kept once it is sent; "" otherwise.
+    /// It also names the message after a relaunch, while it stays unsent.
+    public var transactionId: String = ""
     /// Its event id once the server has it ("" before): what a bookmark keeps.
     public var eventId: String = ""
     public var sender: String

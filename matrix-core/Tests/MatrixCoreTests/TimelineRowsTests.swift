@@ -41,9 +41,11 @@ private final class FakeTimeline: Timeline, @unchecked Sendable {
     /// What the listener hears when it is added.
     var opening: [TimelineDiff] = []
     var sending: () -> Void = {}
+    var listener: TimelineListener?
     init() { super.init(noHandle: .init()) }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
     override func addListener(listener: TimelineListener) async -> TaskHandle {
+        self.listener = listener
         listener.onUpdate(diff: opening)
         return FakeTaskHandle()
     }
@@ -119,6 +121,7 @@ private struct Reference {
                 if !message.isOwn, channel.contains(event.sender) { message.senderName = ""; message.senderPicture = "" }
                 message.isDelivered = message.isOwn && !message.eventId.isEmpty && deliveries.contains(message.eventId)
                 message.presentationId = transactions[item.name] ?? ""
+                message.transactionId = transactions[item.name] ?? ""
                 messages.append(message)
                 ids.append(item.name)
                 receipts.append(event.readReceipts.filter { $0.key != me && $0.key != event.sender && isReading($0.key, $0.value) })
@@ -429,6 +432,45 @@ final class TimelineRowsTests: XCTestCase {
         XCTAssert(items.refusedEdit == RefusedEdit(messageId: "$2", text: "**new**") && withdrawn.isEmpty, "a refused edit lost its text")
         items.onUpdate(diff: [.set(index: 1, value: message("2", "old", nil))])
         XCTAssertNil(items.refusedEdit, "an edit taken back is told again")
+    }
+
+    // A kept edit of an unsent message is found by its transaction, however far back, and the shown page stays.
+    func testAnUnsentEditTargetIsFoundBehindTheShownMessages() async throws {
+        let client = FakeClient(), room = FakeRoom("!a"), timeline = FakeTimeline()
+        func queued(_ n: Int) -> Item {
+            Item("\(n)", event(.transactionId(transactionId: "t\(n)"), sender: me, isOwn: true, isRemote: false, isEditable: true,
+                               content: like(.message(content: content(text("queued \(n)"), body: "queued \(n)"))),
+                               timestamp: UInt64(n + 1), localSendState: .notSentYet(progress: nil)))
+        }
+        timeline.opening = [.reset(values: (0..<25).map(queued))]
+        room.timelineFake = timeline
+        room.queued = (0..<25).map { "t\($0)" } + ["late", "never"]
+        client.knownRooms = [room]
+        let account = try fakeAccount(client, in: self)
+        let before = try await account.messages(roomId: "!a", limit: 20)
+        XCTAssertEqual([before.count, before.last?.body == "queued 24" ? 1 : 0], [20, 1])
+        let found = try await account.editTarget(roomId: "!a", eventId: "", transaction: "t0", timeout: 1)
+        XCTAssertEqual(found.messages.map(\.body), ["queued 0"])
+        XCTAssertEqual(found.messages.map(\.transactionId), ["t0"])
+        // neither shown nor queued: gone. An edit with no transaction names none.
+        for transaction in ["gone", ""] {
+            let gone = try await account.editTarget(roomId: "!a", eventId: "", transaction: transaction, timeout: 1)
+            XCTAssertEqual(gone.messages, [])
+        }
+        // queued and not shown is not gone.
+        do {
+            _ = try await account.editTarget(roomId: "!a", eventId: "", transaction: "never", timeout: 0.2)
+            XCTFail("a queued message was told as gone")
+        } catch { XCTAssertEqual(error as? MatrixCoreError, .timedOut("the unsent message")) }
+        let after = try await account.messages(roomId: "!a", limit: 20)
+        XCTAssertEqual(after.map(\.id), before.map(\.id))
+        // the timeline shows it while it is looked for.
+        async let late = account.editTarget(roomId: "!a", eventId: "", transaction: "late", timeout: 5)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        timeline.listener?.onUpdate(diff: [.pushBack(value: Item("late", event(.transactionId(transactionId: "late"), sender: me, isOwn: true, isRemote: false,
+            isEditable: true, content: like(.message(content: content(text("late"), body: "late"))), timestamp: 99, localSendState: .notSentYet(progress: nil))))])
+        let shown = try await late
+        XCTAssertEqual(shown.messages.map(\.body), ["late"])
     }
 
     // Delay the forward's echo until the next send is waiting for its own.

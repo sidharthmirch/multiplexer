@@ -8,9 +8,12 @@ import MatrixRustSDK
 extension MatrixAccount {
     /// Read a kept edit without paging or repositioning the open chat. A focused timeline
     /// applies the SDK's decryption, edits and redactions just like the live one.
-    public func editTarget(roomId: String, eventId: String, timeout: TimeInterval = 15) async throws -> ChatOpening {
-        // A local send may have been kept before it acquired an event id.
-        if eventId.isEmpty { return ChatOpening(messages: [], firstUnread: nil, atStart: false, settling: false) }
+    public func editTarget(roomId: String, eventId: String, transaction: String = "", timeout: TimeInterval = 15) async throws -> ChatOpening {
+        // A local send may have been kept before it acquired an event id: its transaction names it.
+        if eventId.isEmpty {
+            let message = transaction.isEmpty ? nil : try await unsentTarget(roomId, transaction, timeout: timeout)
+            return ChatOpening(messages: message.map { [$0] } ?? [], firstUnread: nil, atStart: false, settling: false, limits: roomKinds.limits(roomId))
+        }
         let message: Message?
         if let loaded = readyTimeline(roomId)?.items.rows().all.first(where: { $0.eventId == eventId }) {
             message = loaded.message
@@ -20,6 +23,26 @@ extension MatrixAccount {
         }
         guard let message, message.isEditable || message.isDeleted else { throw MatrixCoreError.notEditable(eventId) }
         return ChatOpening(messages: [message], firstUnread: nil, atStart: false, settling: false, limits: roomKinds.limits(roomId))
+    }
+
+    /// The unsent message of a transaction, from all the live chat's messages, shown or not; nil once it is gone. The
+    /// timeline shows the queue's messages a moment after it opens, so the queue itself says which are gone. One it
+    /// holds and the chat does not show in time throws, and is looked for again.
+    private func unsentTarget(_ roomId: String, _ transaction: String, timeout: TimeInterval) async throws -> Message? {
+        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+        func shown() -> Message? { live.items.messages().first { $0.transactionId == transaction } }
+        if let message = shown() { return message }
+        let queue = QueuedTransactions()
+        // the listener hears of every queued message before this returns.
+        let handle = try await room(roomId, timeout: timeout).subscribeToSendQueueUpdates(listener: queue)
+        defer { handle.cancel() }
+        let start = Date()
+        while queue.holds(transaction) {
+            if let message = shown() { return message }
+            guard Date().timeIntervalSince(start) < timeout else { throw MatrixCoreError.timedOut("the unsent message") }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return shown()
     }
 
     /// Changes the text of your own text message (`Message.isEditable`). Everyone in the chat sees
@@ -344,4 +367,22 @@ private func shareName(_ name: String, fallback: String) -> String {
     let last = name.split(separator: "/").last.map(String.init) ?? ""
     let trimmed = last.trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
     return trimmed.isEmpty ? fallback : trimmed
+}
+
+/// The transactions a room's send queue holds.
+private final class QueuedTransactions: SendQueueListener, @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: Set<String> = []
+
+    func holds(_ transaction: String) -> Bool { lock.withLock { held.contains(transaction) } }
+
+    func onUpdate(update: RoomSendQueueUpdate) {
+        lock.withLock {
+            switch update {
+            case .newLocalEvent(let transaction): held.insert(transaction)
+            case .cancelledLocalEvent(let transaction), .sentEvent(let transaction, _): held.remove(transaction)
+            default: break
+            }
+        }
+    }
 }

@@ -72,4 +72,8 @@ struct SendEchoes {
     func presentationId(item: String, event: String) -> String {
         items[item] ?? events[event] ?? ""
     }
+
+    func transactionId(presentationId: String) -> String {
+        transactions.first { $0.value == presentationId }?.key ?? ""
+    }
 }

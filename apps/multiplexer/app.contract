@@ -145,6 +145,8 @@ shape Message
   isEdited: bool
   isDeleted: bool
   isEditable: bool
+  // the sdk's transaction of a message this launch has seen unsent, also once it is sent; "" otherwise.
+  transaction: string
   editText: string
   editLosesFormatting: bool
   editUntil: number
@@ -319,6 +321,8 @@ shape KeptEdit
   room: string
   message: string
   local: string
+  // the sdk's transaction, which names an unsent message after a restart too: `local` can then be another send's.
+  transaction: string
   old: string
   text: string
 
@@ -461,12 +465,15 @@ component Multiplexer
   state editing = ""
   state editText = ""
   state editOld = ""
+  // the transaction of the message being edited.
+  state editTransaction = ""
   // the edit on its way to the send queue.
   state savingEdit: option<SavingEdit> = none
   // unfinished edits, on disk with what is `unsent`. Each comes back when its chat is open; only a save in the send queue, Cancel or Discard ends it.
   state edits: KeptEdit[] = []
-  // the kept edit whose message was looked for further back, in this visit.
+  // the visit that looked further back for a kept edit's message, and which edit that was: each gets one lookup a visit.
   state editSought = ""
+  state editSoughtFor = ""
   state refusedEditText = ""
   state tellingRefusedEdit = false
   // the edit in the send queue that the alert tells ("" for one the queue never took), and the visit to its chat.
@@ -719,11 +726,13 @@ component Multiplexer
   derive editTarget = editedEvent != "" ? editedEvent : editing
   // tells one unsent message's edit from another's: both have no event.
   derive editLocal = match editedMessage { case some(m) => m.presentationId, case none => editing }
-  derive otherEdits = edits.filter(e => e.room != openRoom or not ((editedEvent != "" and e.message == editedEvent) or (editLocal != "" and e.local == editLocal)))
+  derive otherEdits = edits.filter(e => e.room != openRoom or not ((editedEvent != "" and e.message == editedEvent) or (editTransaction != "" and e.transaction == editTransaction) or (editTransaction == "" and e.transaction == "" and editLocal != "" and e.local == editLocal)))
   derive keptEdit = first(edits.filter(e => e.room == openRoom))
   derive keptEvent = match keptEdit { case some(e) => e.message, case none => "" }
   derive keptLocal = match keptEdit { case some(e) => e.local, case none => "" }
-  derive keptEditMessage = first(editRows.filter(m => keptEvent != "" ? m.event == keptEvent : isMessage(m, keptLocal)))
+  derive keptTransaction = match keptEdit { case some(e) => e.transaction, case none => "" }
+  derive keptKey = `${keptEvent}/${keptTransaction}/${keptLocal}`
+  derive keptEditMessage = first(editRows.filter(m => keptEvent != "" ? m.event == keptEvent : keptTransaction != "" and m.transaction == keptTransaction))
   // a refused edit is told first: its alert's answer frees the field.
   derive editReturns = keptEdit != none and editing == "" and liveChat and composerReady and recording == "idle" and savingEdit == none and thread.refusedEdit.message == "" and not tellingRefusedEdit and not pending(withdrawnEdit)
   // the message being edited was deleted, or says something else than when the edit began.
@@ -853,7 +862,7 @@ component Multiplexer
   // never under a person's fingers: what they type next would go into the edit.
   task returnEdit when editReturns and keptEditMessage != none and not composerFocus and not panel
     after(1, returnEditNow)
-  task findEdit when editReturns and keptEditMessage == none and not thread.settling and not pending(thread) and editSought != roomVisit
+  task findEdit when editReturns and keptEditMessage == none and not thread.settling and not pending(thread) and (editSought != roomVisit or editSoughtFor != keptKey)
     after(1, findEditNow)
   task stopFindingEdit when pending(editFound) key=editSought
     after(15000, forgetLookup)
@@ -1220,7 +1229,7 @@ component Multiplexer
         else
           if changed
             observe("message.edit.requested")
-            let edit = KeptEdit(room=openRoom, message=editedEvent, local=editLocal, old=editOld, text=editText)
+            let edit = KeptEdit(room=openRoom, message=editedEvent, local=editLocal, transaction=editTransaction, old=editOld, text=editText)
             savingEdit = some(SavingEdit(message=editTarget, draft=composer.text, kept=edit))
             send edited = editMessage(openRoom, editTarget, editText.trim())
             // kept until the queue has it (editQueued).
@@ -1649,6 +1658,7 @@ component Multiplexer
       editing = match heldMessage { case some(m) => m.id, case none => "" }
       editText = heldEditText
       editOld = heldEditText
+      editTransaction = match heldMessage { case some(m) => m.transaction, case none => "" }
       revealing = held
       held = ""
       panel = false
@@ -1671,6 +1681,7 @@ component Multiplexer
         tellingRefusedEdit = true
         if openRoom == s.kept.room and editing == "" and composer.text == s.draft
           editing = s.message
+          editTransaction = s.kept.transaction
           editOld = s.kept.old
           editText = s.kept.text
         haptic("error")
@@ -1710,11 +1721,12 @@ component Multiplexer
       withdrawnEdit = none
   action cancelEdit
     editing = ""
+    editTransaction = ""
     editText = ""
   action keepEditNow
     if editing != ""
       editing = editTarget
-      edits = editText == editOld ? otherEdits : otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, local=editLocal, old=editOld, text=editText)])
+      edits = editText == editOld ? otherEdits : otherEdits.concat([KeptEdit(room=openRoom, message=editedEvent, local=editLocal, transaction=editTransaction, old=editOld, text=editText)])
       unsentChanged = true
   // the edit ends: saved, cancelled or discarded.
   action dropEdit
@@ -1737,6 +1749,7 @@ component Multiplexer
               unsentChanged = true
             else
               editing = e.message != "" ? e.message : m.id
+              editTransaction = e.transaction
               editOld = e.old != "" ? e.old : m.editText
               editText = e.text
           case none
@@ -1747,7 +1760,8 @@ component Multiplexer
     editFound = none
   action findEditNow
     editSought = roomVisit
-    send editFound = findMessage(openRoom, keptEvent, openNetwork)
+    editSoughtFor = keptKey
+    send editFound = findMessage(openRoom, keptEvent, openNetwork, keptTransaction)
   action editLooked
     // the chat was left, or the app hid, as it was looked for: it is looked for again.
     if editSought == roomVisit and not editReturns
@@ -1777,7 +1791,7 @@ component Multiplexer
       sendViaProblem = `${why} Your text comes back to the message field once that is empty.`
       haptic("error")
       showModal("edit-overtaken")
-    edits = editing != "" ? otherEdits : edits.filter(e => e.room != openRoom or e.message != keptEvent or (keptEvent == "" and e.local != keptLocal))
+    edits = editing != "" ? otherEdits : edits.filter(e => e.room != openRoom or e.message != keptEvent or (keptEvent == "" and (e.local != keptLocal or e.transaction != keptTransaction)))
     unsentChanged = true
   // Delete asks first: it deletes the message for everyone.
   action askDeleteMessage
