@@ -36,6 +36,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The newest message of a chat the sdk has no latest event for, from the server (NewestMessages.swift).
     let newestMessages: NewestMessages
     let previewNames = PreviewNames()
+    let outgoing = OutgoingSends()
     /// What each bridged chat the member count leaves open is, from its bridge (RoomKinds.swift).
     let roomKinds: RoomKinds
     let whoamiPoller: WhoamiPoller
@@ -679,19 +680,21 @@ public final class MatrixAccount: @unchecked Sendable {
     @discardableResult
     public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "",
                      timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
-        let live = try await sendingTimeline(roomId, timeout: timeout)
-        let id = try await live.items.enqueue(.text, body: text, presentationId: presentationId) {
-            let content = try typedContent(text)
-            if let eventId = live.items.replyEventId(replyTo) {
-                _ = try await live.timeline.sendReply(msg: content, eventId: eventId)
-            } else {
-                _ = try await live.timeline.send(msg: content)
+        try await sending(roomId) {
+            let live = try await sendingTimeline(roomId, timeout: timeout)
+            let id = try await live.items.enqueue(.text, body: text, presentationId: presentationId) {
+                let content = try typedContent(text)
+                if let eventId = live.items.replyEventId(replyTo) {
+                    _ = try await live.timeline.sendReply(msg: content, eventId: eventId)
+                } else {
+                    _ = try await live.timeline.send(msg: content)
+                }
             }
+            if !keepDraft {
+                try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)
+            }
+            return id
         }
-        if !keepDraft {
-            try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)
-        }
-        return id
     }
 
     /// Adds this account's reaction `key` (an emoji) to a message, or takes it back when it
@@ -850,6 +853,7 @@ public final class MatrixAccount: @unchecked Sendable {
             changeHandler = nil
             return syncStart
         }
+        outgoing.stop()
         // Drain startup before tearing down any observers it may be installing.
         start?.cancel()
         _ = await start?.result
@@ -956,6 +960,7 @@ public final class MatrixAccount: @unchecked Sendable {
             updateBridgeHealthPoller()
             return self.sync
         }
+        outgoing.stop()
         sync?.connection.cancel()
         stopSendQueueWatch()
         await sync?.keeper.stop()
@@ -1141,6 +1146,7 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     private func sendQueueUpdated(_ room: String, update: RoomSendQueueUpdate) {
+        outgoing.updated(room, update)
         lock.withLock {
             guard !loginEnded, !signingOut else { return }
             if case .sentEvent(let transaction, let eventId) = update {
@@ -1667,6 +1673,8 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
 
     init(me: String) { self.me = me }
 
+    /// The transaction of a message this device sent, by its id in the chat; "" for none.
+    func transaction(of messageId: String) -> String { lock.withLock { echoes.transactionId(presentationId: messageId) } }
     func isMessage(transaction: String) -> Bool { lock.withLock { echoes.isMessage(transaction: transaction) } }
 
     var resetCount: Int { lock.withLock { resets } }

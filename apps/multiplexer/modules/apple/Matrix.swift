@@ -1287,7 +1287,13 @@ final class Matrix: ExactModule {
         #if os(macOS)
         account.setForeground(NSApp.isActive)
         #else
-        account.setForeground(UIApplication.shared.applicationState != .background)
+        let app = UIApplication.shared
+        account.setForeground(app.applicationState != .background)
+        account.useBackgroundTime { expired in
+            let task = app.beginBackgroundTask(withName: "Send", expirationHandler: expired)
+            guard task != .invalid else { return nil }
+            return { app.endBackgroundTask(task) }
+        }
         #endif
         account.onChange { [weak self] change in
             Task { @MainActor in self?.changed(change) }

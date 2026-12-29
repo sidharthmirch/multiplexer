@@ -322,8 +322,12 @@ final class FakeTimelineEvent: TimelineEvent, @unchecked Sendable {
 }
 
 func textContent(_ text: String) -> TimelineItemContent {
+    messageContent(text, .text(content: TextMessageContent(body: text, formatted: nil)))
+}
+
+func messageContent(_ body: String, _ type: MessageType) -> TimelineItemContent {
     .msgLike(content: MsgLikeContent(kind: .message(content: MessageContent(
-        msgType: .text(content: TextMessageContent(body: text, formatted: nil)), body: text, isEdited: false, mentions: nil)),
+        msgType: type, body: body, isEdited: false, mentions: nil)),
         inReplyTo: nil, threadRoot: nil, threadSummary: nil))
 }
 
@@ -429,12 +433,13 @@ final class FakeItem: TimelineItem, @unchecked Sendable {
     let id: String
     private let event: EventTimelineItem
     @FakeLocked var reads = 0
-    init(_ id: String, eventId: String? = nil, own: Bool = false, timestamp: UInt64 = 1) {
+    init(_ id: String, eventId: String? = nil, own: Bool = false, timestamp: UInt64 = 1,
+         type: MessageType = .text(content: TextMessageContent(body: "hi", formatted: nil))) {
         self.id = id
         event = EventTimelineItem(
             isRemote: eventId != nil, eventOrTransactionId: eventId.map { .eventId(eventId: $0) } ?? .transactionId(transactionId: id),
             sender: own ? "@a:home.test" : "@b:x", senderProfile: .pending, forwarder: nil, forwarderProfile: nil, isOwn: own,
-            isEditable: false, content: textContent("hi"),
+            isEditable: false, content: messageContent("hi", type),
             reactions: [], eventTypeRaw: nil, timestamp: timestamp, localSendState: nil, editSendState: nil, redactionSendState: nil,
             localCreatedAt: nil, readReceipts: [:], origin: nil, canBeRepliedTo: true,
             lazyProvider: LazyTimelineItemProvider(noHandle: .init()))
