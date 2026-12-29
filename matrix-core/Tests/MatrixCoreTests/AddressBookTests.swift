@@ -38,10 +38,23 @@ final class AddressBookTests: XCTestCase {
         XCTAssertEqual(found.count, 1)
         XCTAssertEqual(found.first?.phones, ["+14155550202"])
     }
-    func testAmbiguousContactsDoNotRenameAChat() {
-        let book = BookIndex([BookContact(id: "a", name: "Alex", phones: ["+14155550101"]),
-                              BookContact(id: "b", name: "Blair", phones: ["+14155550101"])])
-        XCTAssertNil(book.contact("+14155550101"))
+    func testDuplicateCardsWithTheSameVisibleNameRenameAChat() {
+        let room = directChat("!test", counterpart: "@whatsapp_lid-14155550101:example.org")
+        let person = bridgePerson(room, account: "a", exact: true, phones: ["+14155550101"])
+        let book = [BookContact(id: "a", name: "Alex", phones: ["+14155550101"]),
+                    BookContact(id: "b", name: "Alex", phones: ["(415) 555-0101"])]
+
+        XCTAssertEqual(ContactBook.link([room], book: book, people: [person])[room.id]?.name, "Alex")
+    }
+
+    func testDuplicateCardsWithDifferentNamesKeepTheBridgeName() {
+        let room = directChat("!test", counterpart: "@whatsapp_lid-14155550101:example.org")
+        let person = bridgePerson(room, account: "a", exact: true, phones: ["+14155550101"])
+        let book = [BookContact(id: "a", name: "Alex", phones: ["+14155550101"]),
+                    BookContact(id: "b", name: "Blair", phones: ["(415) 555-0101"])]
+
+        XCTAssertNil(BookIndex(book).contact("+14155550101"))
+        XCTAssertEqual(ContactBook.link([room], book: book, people: [person])[room.id]?.name, "Profile Name")
     }
     func testFindsContactsWithoutChatsByNameOrFormattedNumber() {
         let book = [BookContact(id: "a", name: "Amélie Test", phones: ["+1 (415) 555-0101"])]

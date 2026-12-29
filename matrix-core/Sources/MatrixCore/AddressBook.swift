@@ -241,10 +241,13 @@ struct BookIndex {
 
     init(_ book: [BookContact]) { byPhone = PhoneIndex(book.map { ($0.phones, $0) }) }
 
-    /// the contact with `phone`, when exactly one person has it.
+    /// the contact with `phone`, when one card has it or the cards agree on a visible name.
     func contact(_ phone: String) -> BookContact? {
         let matches = byPhone.matches(phone)
-        return Set(matches.map(\.id)).count == 1 ? matches.first : nil
+        guard let first = matches.first else { return nil }
+        if matches.allSatisfy({ $0.id == first.id }) { return first }
+        guard let name = RoomName.visible(first.name), matches.allSatisfy({ $0.name == name }) else { return nil }
+        return first
     }
 }
 
