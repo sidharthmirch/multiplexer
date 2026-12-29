@@ -539,7 +539,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private func openTimeline(_ roomId: String, _ chat: OpenChat, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
         let target = try await room(roomId, timeout: timeout)
         // a timeline starts its chat's queue, and one opened while the queues are held would leave it stopped.
-        if lock.withLock({ sendQueues != .started }) { await startSendQueues() }
+        await prepareTimelineQueues()
         let timeline = try await target.timeline()
         let items = TimelineItems(me: (try? client.userId()) ?? "")
         items.deliveries = deliveries
@@ -787,6 +787,7 @@ public final class MatrixAccount: @unchecked Sendable {
         await avatars.stop()
         let start = lock.withLock {
             signingOut = true
+            sendQueueWatchStart?.cancel()
             updateBridgeHealthPoller()
             changeHandler = nil
             return syncStart
@@ -869,6 +870,7 @@ public final class MatrixAccount: @unchecked Sendable {
             if kept == nil {
                 try Task.checkCancellation()
                 try await watchSendQueue()
+                try Task.checkCancellation()
                 await service.start()
             }
             try await installSync(service, state: state, timeout: timeout)
@@ -891,6 +893,7 @@ public final class MatrixAccount: @unchecked Sendable {
     func stopSync() async {
         let sync = lock.withLock {
             loginEnded = true
+            sendQueueWatchStart?.cancel()
             updateBridgeHealthPoller()
             return self.sync
         }
@@ -971,6 +974,10 @@ public final class MatrixAccount: @unchecked Sendable {
         return found
     }
 
+    func prepareTimelineQueues() async {
+        if lock.withLock({ sendQueues != .started }) { await startSendQueues() }
+    }
+
     /// Sends what the queues hold, once the watch hears of it. A watch that failed holds no message back.
     private func startSendQueues() async {
         try? await watchSendQueue()
@@ -982,45 +989,64 @@ public final class MatrixAccount: @unchecked Sendable {
         if starts { await client.enableAllSendQueues(enable: true) }
     }
 
-    /// Returns once the account hears of every send. Call before anything that starts a queue or opens a timeline.
+    /// Wait at most five seconds for the first subscription. The SDK can still
+    /// deliver a useful watch after the queues have had to start without it.
     func watchSendQueue() async throws {
         let start: Task<Void, Error>? = lock.withLock {
             guard sendQueueWatch == nil, !loginEnded, !signingOut else { return nil }
             if let sendQueueWatchStart { return sendQueueWatchStart }
             let hold = sendQueues == .untouched
             if hold { sendQueues = .held }
-            let task = Task { try await self.installSendQueueWatch(hold: hold) }
+            let (ready, signal) = AsyncThrowingStream<Void, Error>.makeStream()
+            let task = Task { [weak self, client] in
+                // Subscribing starts each room's queue before it listens.
+                if hold { await client.enableAllSendQueues(enable: false) }
+                try Task.checkCancellation()
+                let observer = SendQueueObserver { [weak self] room, update in
+                    self?.sendQueueUpdated(room, update: update)
+                }
+                Task { [weak self] in
+                    do {
+                        let watch = try await client.subscribeToSendQueueUpdates(listener: observer)
+                        if self?.installSendQueueWatch(watch) != true { watch.cancel() }
+                        signal.finish()
+                    } catch {
+                        await self?.releaseHeldQueues(failed: true)
+                        signal.finish(throwing: error)
+                    }
+                }
+                let timer = Task {
+                    try await Task.sleep(for: .seconds(5))
+                    signal.finish()
+                }
+                defer { timer.cancel() }
+                for try await _ in ready {}
+                try Task.checkCancellation()
+                await self?.releaseHeldQueues(failed: false)
+            }
             sendQueueWatchStart = task
             return task
         }
         try await start?.value
     }
 
-    private func installSendQueueWatch(hold: Bool) async throws {
-        let observer = SendQueueObserver { [weak self] room, update in
-            self?.sendQueueUpdated(room, update: update)
+    private func installSendQueueWatch(_ watch: TaskHandle) -> Bool {
+        lock.withLock {
+            sendQueueWatchStart = nil
+            guard !loginEnded, !signingOut else { return false }
+            sendQueueWatch = watch
+            return true
         }
-        // subscribing starts each room's queue before it listens, so a message could go unheard.
-        if hold { await client.enableAllSendQueues(enable: false) }
-        do {
-            let watch = try await client.subscribeToSendQueueUpdates(listener: observer)
-            let installed = lock.withLock {
-                sendQueueWatchStart = nil
-                guard !loginEnded, !signingOut else { return false }
-                sendQueueWatch = watch
-                return true
-            }
-            if !installed { watch.cancel() }
-        } catch {
-            let release = lock.withLock {
-                sendQueueWatchStart = nil
-                guard sendQueues == .held, !loginEnded, !signingOut else { return false }
-                sendQueues = .started
-                return true
-            }
-            if release { await client.enableAllSendQueues(enable: true) }
-            throw error
+    }
+
+    private func releaseHeldQueues(failed: Bool) async {
+        let release = lock.withLock {
+            if failed { sendQueueWatchStart = nil }
+            guard sendQueueWatch == nil, sendQueues == .held, !loginEnded, !signingOut else { return false }
+            sendQueues = .started
+            return true
         }
+        if release { await client.enableAllSendQueues(enable: true) }
     }
 
     private func stopSendQueueWatch() {

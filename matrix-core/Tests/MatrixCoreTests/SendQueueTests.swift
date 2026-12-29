@@ -6,6 +6,53 @@ import XCTest
 /// A message's content is the sdk's opaque object, so these say nothing about the text or formatting
 /// sent: the fake names each send by its place in its chat ("send 1").
 final class SendQueueTests: XCTestCase {
+    func testAStalledWatchDoesNotBlockOpeningOrSendingAndCanStillArrive() async throws {
+        let client = FakeClient(), room = QueueRoom(), gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        room.timelineFake = QueueTimeline(room, [FakeItem("m", eventId: "$m")])
+        client.knownRooms = [room]
+        client.unsent = ["old": "$old"]
+        client.whileSubscribing = { for await _ in gate.stream {} }
+        let account = try fakeAccount(client, in: self)
+        let send = Task {
+            _ = try await account.messages(roomId: "!a", limit: 1)
+            _ = try await account.send(roomId: "!a", text: "new")
+        }
+        try await waitFor(7, "a send before the watch returns") { room.server == ["send 1"] }
+        XCTAssertTrue(client.unsent.isEmpty)
+        XCTAssertNotNil(account.readyTimeline("!a"))
+        XCTAssertNil(client.queueListener)
+        gate.continuation.finish()
+        try await send.value
+        try await waitFor(2, "the late watch") { client.queueListener != nil }
+        client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "late", eventId: "$late"))
+        XCTAssertEqual(account.sentEvent("late"), "$late")
+        try await account.signOut()
+    }
+
+    func testSignOutDoesNotWaitForAStuckSubscription() async throws {
+        let client = FakeClient(), gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let entered = FakeLocked(wrappedValue: false), ended = FakeLocked(wrappedValue: false)
+        client.services = [FakeSyncService(.ready)]
+        client.whileSubscribing = {
+            entered.wrappedValue = true
+            for await _ in gate.stream {}
+        }
+        let account = try fakeAccount(client, in: self)
+        let start = Task { try await account.startSync(timeout: 10) }
+        try await waitFor(2, "subscription") { entered.wrappedValue }
+        let logout = Task {
+            try await account.signOut()
+            ended.wrappedValue = true
+        }
+        try await waitFor(1, "sign-out before the watch returns") { ended.wrappedValue }
+        gate.continuation.finish()
+        try await logout.value
+        _ = await start.result
+        try await client.assertSendQueueStarts(0)
+    }
+
     func testANewMessageGoesAfterOneThatFailedForNowStoppedTheQueue() async throws {
         let room = QueueRoom(running: true)
         let account = try account(room, QueueTimeline(room))
