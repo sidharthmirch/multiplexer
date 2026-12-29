@@ -5,6 +5,7 @@ import Foundation
 @MainActor final class PhoneContacts {
     private let store = CNContactStore()
     private var book: [BookContact]?
+    private var bookAccess = ContactsAccess.none
     private var dirty = true
     private var revision = 0
     private var preferenceRevision = 0
@@ -14,12 +15,13 @@ import Foundation
 
     init() {
         observers.append(NotificationCenter.default.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.invalidate() }
+            MainActor.assumeIsolated { self?.invalidate(contactsChanged: true) }
         })
     }
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-    func invalidate() {
-        invalidateBook(clear: !canRead)
+    // the change of a limited selection comes as a change of the contacts.
+    func invalidate(contactsChanged: Bool = false) {
+        invalidateBook(clear: !canRead || mustForgetBook(contactsChanged: contactsChanged))
         changed?()
     }
     private func invalidateBook(clear: Bool) {
@@ -38,9 +40,13 @@ import Foundation
         #endif
         return false
     }
-    private var allowed: Bool {
+    private var access: ContactsAccess {
         let status = CNContactStore.authorizationStatus(for: .contacts)
-        return status == .authorized || Self.isLimited(status)
+        return status == .authorized ? .full : Self.isLimited(status) ? .limited : .none
+    }
+    private var allowed: Bool { access != .none }
+    private func mustForgetBook(contactsChanged: Bool = false) -> Bool {
+        book != nil && bookAccess.mustForgetBook(now: access, contactsChanged: contactsChanged)
     }
     private var canRead: Bool { UserDefaults.standard.bool(forKey: key) && allowed }
 
@@ -55,14 +61,16 @@ import Foundation
             }
             let canEnable = enabled && allowed
             UserDefaults.standard.set(canEnable, forKey: key)
-            invalidateBook(clear: !canEnable)
+            invalidateBook(clear: !canEnable || mustForgetBook())
             guard canEnable else { return }
         } else if !canRead {
             invalidateBook(clear: true)
             return
+        } else if mustForgetBook() {
+            invalidateBook(clear: true)
         }
         guard dirty else { return }
-        let readingRevision = revision
+        let readingRevision = revision, readingAccess = access
         let read = await Task.detached {
             var values: [BookContact] = []
             let request = CNContactFetchRequest(keysToFetch: [CNContactIdentifierKey as CNKeyDescriptor,
@@ -76,13 +84,15 @@ import Foundation
         }.result
         guard canRead else { invalidateBook(clear: true); return }
         guard revision == readingRevision else { return }
+        guard !readingAccess.mustForgetBook(now: access, contactsChanged: false) else { invalidateBook(clear: true); return }
         book = try read.get()
+        bookAccess = readingAccess
         dirty = false
     }
     private weak var applied: MatrixAccount?
     private var appliedBook: [BookContact]?
     func apply(_ account: MatrixAccount) {
-        if book != nil, !canRead { invalidateBook(clear: true) }
+        if book != nil, !canRead || mustForgetBook() { invalidateBook(clear: true) }
         if applied !== account || appliedBook != book {
             account.setAddressBook(book)
             applied = account

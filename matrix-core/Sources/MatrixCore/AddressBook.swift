@@ -20,6 +20,17 @@ public struct BookContact: Equatable, Sendable {
     }
 }
 
+/// how much of the phone's address book the app may read.
+public enum ContactsAccess: Sendable {
+    case none, limited, full
+
+    /// whether a book read with this access must go before the next read, which can fail: the person now shares
+    /// fewer cards, or changed which ones. with full access a change takes no card out of reach.
+    public func mustForgetBook(now: ContactsAccess, contactsChanged: Bool) -> Bool {
+        now == .none || (now == .limited && (self == .full || contactsChanged))
+    }
+}
+
 /// a person the search found who has no chat in the list: from the address book, from a
 /// bridge's contact list, or the phone number typed. choosing one starts a chat
 /// through the app's existing network chooser.
