@@ -38,22 +38,27 @@ component Balloon
     dimmed: bool
     identifier: string
   view
-    BalloonBox(appearance=appearance, outgoing=outgoing, dimmed=dimmed, card=false, identifier=identifier)
+    BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=false, identifier=identifier)
       text body aria-label=label position="relative" color=(outgoing ? appearance.onFill : "-exact-label") white-space="pre-wrap" overflow-wrap="break-word" line-height=1.25 min-width=0
 
-// a bubble's fill around what it holds: a text (Balloon), or a text with links (details.contract's RichBalloon).
+// a bubble's fill around what it holds: a text (Balloon), a text with links (details.contract's RichBalloon),
+// or a line in a message's place ("Message deleted"). its font size is always written out (appearance's
+// bubbleText): where the reader's text size makes the body 16 points, Exact measures a text that only inherits
+// it at 16 and draws it at iOS's 17, so its lines outgrow the bubble.
 component BalloonBox
   props
     appearance: Appearance
     outgoing: bool
+    // the system's grey on either side: no message is here to colour.
+    notice: bool
     dimmed: bool
     // a link's card (details.contract's LinkBalloon): a narrow inset, so its picture spans the bubble.
     card: bool
     identifier: string
   slot
-  derive fill = outgoing ? appearance.bubble : "bubble.incoming"
+  derive fill = notice ? "-exact-fill" : (outgoing ? appearance.bubble : "bubble.incoming")
   view
-    box id=identifier testId=identifier position="relative" min-width=44 max-width="100%" box-sizing="border-box"
+    box id=identifier testId=identifier position="relative" min-width=44 max-width="100%" box-sizing="border-box" font-size=appearance.bubbleText
       padding=(card ? "4px 4px 10px" : "10px 12px") border-radius=20 background-color=fill opacity=(dimmed and not outgoing ? 0.6 : 1)
       children
 

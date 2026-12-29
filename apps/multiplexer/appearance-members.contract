@@ -3,7 +3,15 @@ use Appearance from "./appearance.contract"
 members Multiplexer
   // local to this installation, restored before first paint; never account data.
   state accentColor = "#007aff" persist
-  resource appearance = loadAppearance(accentColor) as shape Appearance
+  resource accent = loadAppearance(accentColor) as shape Appearance
+  // a bubble's words follow the reader's text size, but never go below 17 points, as Beeper's: at iOS's sizes
+  // under the default the rest of the app shrinks and they stay. Exact has no `max()` for a font size, so the
+  // root's hidden 1rem box says when the text size is below 17. The Mac's own text is 13 points: it keeps that.
+  state smallText = false persist
+  derive appearance = Appearance(accent, bubbleText=(smallText and not composerSurface.desktop ? "17px" : "1rem"))
+  action textSized(width: number, height: number)
+    if height > 0
+      smallText = height < 16.9
   action chooseAccent(color: string)
     observe("settings.accent.selected")
     accentColor = color
