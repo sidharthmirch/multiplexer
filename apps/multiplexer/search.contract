@@ -211,35 +211,37 @@ component ChatResult
     // the inbox row's scale, here and in the rows below. Beside a face the text is written first and
     // the picture shown before it, so a list's line starts at the text. No padding on a button that
     // is the list's cell: it would take the place of the cell's side margins.
-    button appearance="none" press=open(chat.open) aria-label=chatLabel(chat) testId=`found-chat-${chat.id}`
-      display="flex" flex-direction="row-reverse" align-items="center" width="100%" text-align="start"
-      column flex=1 min-width=0 gap=2 padding="8px 0"
-        row flex-wrap="wrap" column-gap=6 align-items="baseline"
-          row flex="1 1 10rem" min-width=0 gap=4 align-items="baseline"
-            text chat.name font="-exact-headline" font-weight=(chat.loud ? 700 : 600) color="-exact-label" line-clamp=(largeText ? 2 : 1)
+    // the button is in a row: one that is itself the cell gets the cell's own insets too, and a taller row.
+    row width="100%"
+      button appearance="none" press=open(chat.open) aria-label=chatLabel(chat) testId=`found-chat-${chat.id}`
+        display="flex" flex-direction="row-reverse" align-items="center" flex=1 min-width=0 text-align="start"
+        column flex=1 min-width=0 gap=2 padding="8px 0"
+          row flex-wrap="wrap" column-gap=6 align-items="baseline"
+            row flex="1 1 10rem" min-width=0 gap=4 align-items="baseline"
+              text chat.name font="-exact-headline" font-weight=(chat.loud ? 700 : 600) color="-exact-label" line-clamp=(largeText ? 2 : 1)
+                overflow-wrap="break-word"
+                min-width=0
+              if chat.muted
+                image "symbol:icon.bell-slash" font="-exact-headline" width="0.8em" height="0.8em" flex-shrink=0
+                  color="-exact-secondary-label" aria-label="Muted"
+            if chat.lastTime > 0
+              text formatDay(chat.lastTime, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
+          row gap=8 align-items="flex-start"
+            text chat.preview font="-exact-subheadline" color="-exact-secondary-label" line-clamp=2 min-height="2.667em" flex=1 min-width=0
               overflow-wrap="break-word"
-              min-width=0
-            if chat.muted
-              image "symbol:icon.bell-slash" font="-exact-headline" width="0.8em" height="0.8em" flex-shrink=0
-                color="-exact-secondary-label" aria-label="Muted"
-          if chat.lastTime > 0
-            text formatDay(chat.lastTime, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
-        row gap=8 align-items="flex-start"
-          text chat.preview font="-exact-subheadline" color="-exact-secondary-label" line-clamp=2 min-height="2.667em" flex=1 min-width=0
-            overflow-wrap="break-word"
-          if chat.mentions > 0
-            view flex-shrink=0
-              AccentBadge(appearance=appearance, label=`@ ${countText(max(chat.unread, chat.mentions))}`, muted=false)
-          else if chat.unread > 0
-            view flex-shrink=0
-              AccentBadge(appearance=appearance, label=countText(chat.unread), muted=chat.muted)
-          else if chat.markedUnread
-            view width=12 height=12 border-radius=6 margin="4px 4px 0" aria-label="Unread"
-              background-color=(chat.muted ? "-exact-tertiary-label" : "AccentColor")
-      view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
-        Face(picture=chat.avatar, initials=chat.initials, size=46)
-        if chat.network != "matrix"
-          NetworkBadge(network=chat.network, identifier=`found-network-${chat.id}`)
+            if chat.mentions > 0
+              view flex-shrink=0
+                AccentBadge(appearance=appearance, label=`@ ${countText(max(chat.unread, chat.mentions))}`, muted=false)
+            else if chat.unread > 0
+              view flex-shrink=0
+                AccentBadge(appearance=appearance, label=countText(chat.unread), muted=chat.muted)
+            else if chat.markedUnread
+              view width=12 height=12 border-radius=6 margin="4px 4px 0" aria-label="Unread"
+                background-color=(chat.muted ? "-exact-tertiary-label" : "AccentColor")
+        view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
+          Face(picture=chat.avatar, initials=chat.initials, size=46)
+          if chat.network != "matrix"
+            NetworkBadge(network=chat.network, identifier=`found-network-${chat.id}`)
 
 // a found message: its chat's picture, the chat's name and the message's time, then who sent it
 // and its text with the words in bold. A link's row shows its link in the accent first, and a
