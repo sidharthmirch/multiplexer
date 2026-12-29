@@ -56,3 +56,29 @@ test('the reaction bar and its full size targets fit a 375 point phone', () => {
     }
   }
 });
+
+test('only a sent message the server has can be swiped or offered Reply, and none while editing', () => {
+  const canReply = contract().read('canReply') as (m: object, open: boolean) => boolean;
+  const sent = { event: '$e', state: 'sent', isDeleted: false };
+  expect(canReply(sent, true)).toBe(true);
+  expect(canReply(sent, false)).toBe(false);
+  for (const not of [{ event: '' }, { state: 'sending' }, { state: 'failed' }, { isDeleted: true }])
+    expect(canReply({ ...sent, ...not }, true)).toBe(false);
+  expect(contract({ editing: '', composerReady: true }).read('replyOpen')).toBe(true);
+  expect(contract({ editing: '$e', composerReady: true }).read('replyOpen')).toBe(false);
+  expect(contract({ editing: '', composerReady: false }).read('replyOpen')).toBe(false);
+});
+
+test('every swipe and its arrow are gated, and Reply is apart from Bookmark', async () => {
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  expect(app.match(/SwipeReply\(/g)).toHaveLength(app.match(/SwipeReply\(armed=canReply\(m, replyOpen\)/g)!.length);
+  expect(app.match(/swiperight=/g)).toHaveLength(2);
+  expect(app.match(/touch-action=\(canReply\(m, replyOpen\) \? "pan-y" : "auto"\)/g)).toHaveLength(2);
+  expect(app.match(/if canReply\(m, replyOpen\)\n +view swipeIndicator=true/g)).toHaveLength(2);
+  const swipe = view('details.contract', 'button appearance="none" press=open contextmenu=hold swiperight=reply');
+  expect(attr(swipe, 'touch-action')).toBe('(armed ? "pan-y" : "auto")');
+  expect(swipe.children[0]!.code).toBe('if armed');
+  const menu = view('menu.contract', 'scroll pointer-events="auto"');
+  const gate = (row: string) => menu.children.find(c => c.children.some(r => r.code.includes(`identifier="${row}"`)))?.code;
+  expect([gate('menu-reply'), gate('menu-bookmark')]).toEqual(['if canReply', 'if hasEvent']);
+});

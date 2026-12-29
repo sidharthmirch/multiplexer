@@ -252,7 +252,9 @@ component LinkBalloon
 // swipe right answers it, as a text's bubble (it follows the finger and springs back, and the
 // reply arrow grows in at its left). The three are on this one node: a press below a swipe keeps
 // the touch, so a swipe from a picture that was its own button never began. Its children only
-// draw. identifier: its id, which the viewer's zoom and the held copy find it by.
+// draw. identifier: its id, which the viewer's zoom and the held copy find it by. armed: it can be
+// answered. Disarmed, the horizontal pan stays the platform's (touch-action="auto"), so a finger's
+// swipe never begins, and there is no arrow.
 component SwipeReply
   props
     reply: action
@@ -260,15 +262,17 @@ component SwipeReply
     hold: action
     label: string
     identifier: string
+    armed: bool
   slot
   view
     button appearance="none" press=open contextmenu=hold swiperight=reply id=identifier testId=identifier aria-label=label
-      position="relative" display="flex" max-width="100%" user-select="none" touch-action="pan-y" text-align="start"
+      position="relative" display="flex" max-width="100%" user-select="none" touch-action=(armed ? "pan-y" : "auto") text-align="start"
       transition="translate -exact-spring(300, 30, 1)"
-      view swipeIndicator=true position="absolute" right="calc(100% + 14px)" top=0 bottom=0
-        display="flex" align-items="center" opacity=0 scale=0.4 aria-hidden=true
-        transition="opacity -exact-spring(900, 60, 1), scale -exact-spring(900, 60, 1)"
-        image "symbol:icon.arrowshape-turn-up-left" font-size="min(-exact-body, 28px)" color="-exact-secondary-label"
+      if armed
+        view swipeIndicator=true position="absolute" right="calc(100% + 14px)" top=0 bottom=0
+          display="flex" align-items="center" opacity=0 scale=0.4 aria-hidden=true
+          transition="opacity -exact-spring(900, 60, 1), scale -exact-spring(900, 60, 1)"
+          image "symbol:icon.arrowshape-turn-up-left" font-size="min(-exact-body, 28px)" color="-exact-secondary-label"
       children
 
 // a sticker: its picture at its ratio, with no bubble (in a SwipeReply, which holds it).
