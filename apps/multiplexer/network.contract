@@ -13,9 +13,9 @@ component NetworkBadge
     network: string
     identifier: string
   view
-    view position="absolute" right=-2 bottom=-2 padding=1.5 border-radius=5 background-color="-exact-background" display="flex"
+    view position="absolute" right=-1 bottom=-1 padding=2 border-radius=6 background-color="-exact-background" display="flex"
       testId=identifier
-      image `assets/networks/${network}.png` width=15 height=15 aria-label=networkName(network)
+      image `assets/networks/${network}.png` width=16 height=16 aria-label=networkName(network)
 
 // a merged chat's networks (Merge Chats): each one's logo side by side, at the picture's corner.
 component NetworkBadges
@@ -23,7 +23,7 @@ component NetworkBadges
     networks: string[]
     identifier: string
   view
-    row position="absolute" right=-6 bottom=-2 gap=1 padding=1.5 border-radius=5 background-color="-exact-background"
+    row position="absolute" right=-5 bottom=-1 gap=1 padding=2 border-radius=6 background-color="-exact-background"
       testId=identifier
       for n in networks key=n
-        image `assets/networks/${n}.png` width=15 height=15 aria-label=networkName(n)
+        image `assets/networks/${n}.png` width=16 height=16 aria-label=networkName(n)
