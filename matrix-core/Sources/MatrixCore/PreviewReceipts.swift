@@ -23,7 +23,7 @@ extension MatrixAccount {
     func previewStatus(_ room: Room, info: RoomInfo?, timestamp: UInt64, text: String) async -> String {
         guard let info else { return "sent" }
         let me = (try? client.userId()) ?? ""
-        let others = await receipts.others(of: room, info: info, me: me)
+        let others = await receipts.others(of: room, info: info, me: me, fetches: readsMembers)
         for user in others {
             guard let receipt = try? await room.loadUserReceipt(receiptType: .read, thread: .unthreaded, userId: user),
                   let read = await receipts.event(receipt.eventId, in: room) else { continue }
@@ -46,8 +46,8 @@ final class PreviewReceipts: @unchecked Sendable {
     static let memberLimit: UInt32 = 25
 
     /// The room's joined members other than `me` and the bridge's service members: its heroes, else
-    /// the store's members, else the server's (once a room, then kept).
-    func others(of room: Room, info: RoomInfo, me: String) async -> [String] {
+    /// the store's members, else, when it `fetches`, the server's (once a room, then kept).
+    func others(of room: Room, info: RoomInfo, me: String, fetches: Bool) async -> [String] {
         let id = room.id()
         if let known = lock.withLock({ members[id] }), Date().timeIntervalSince(known.at) < 600 { return known.ids }
         let keep = { (ids: [String]) in Array(ids.filter { $0 != me && !info.serviceMembers.contains($0) }.prefix(Int(Self.memberLimit))) }
@@ -55,6 +55,8 @@ final class PreviewReceipts: @unchecked Sendable {
         if ids.isEmpty, let stored = try? await room.membersNoSync() {
             ids = keep((stored.nextChunk(chunkSize: Self.memberLimit * 2) ?? []).filter { $0.membership == .join }.map(\.userId))
         }
+        // not kept: the watch looks again, and may ask the server by then.
+        if ids.isEmpty, !fetches { return [] }
         if ids.isEmpty, let fetched = try? await room.members() {
             ids = keep((fetched.nextChunk(chunkSize: Self.memberLimit * 2) ?? []).filter { $0.membership == .join }.map(\.userId))
         }

@@ -203,9 +203,9 @@ extension MatrixAccount {
             default: continue
             }
             let sender = event.senderId()
-            let name = (try? await room.memberDisplayName(userId: sender)) ?? nil
+            let name = await room.storedMemberName(sender)
             return NewestMessages.Found(eventId: id, timestamp: event.timestamp(), sender: sender,
-                                        senderName: name.flatMap { $0.isEmpty ? nil : $0 } ?? sender,
+                                        senderName: name ?? sender,
                                         isOwn: sender == me, preview: text, kind: kind)
         }
         return nil
