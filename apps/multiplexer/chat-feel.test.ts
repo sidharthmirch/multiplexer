@@ -191,7 +191,7 @@ test('a group picture is 35 points, and everything beside it starts past the sam
   const bubble = await Bun.file(new URL('./bubble.contract', import.meta.url)).text();
   expect(app).toContain('Face(picture=m.senderPicture, initials=m.senderInitials, size=35)');
   expect(app).not.toMatch(/group and not (m\.isOwn|heldOwn) \? 36/);
-  expect(app).toContain('padding-left=(thread.group ? 12 + senderGutter() + replyInset(m) : 12)');
+  expect(app).toContain('padding-left=(thread.group ? 12 + senderGutter() + replyInset(m, thread.group) : 12)');
   expect(bubble).toContain('margin-left=(group and not outgoing ? senderGutter() : 0)');
 });
 

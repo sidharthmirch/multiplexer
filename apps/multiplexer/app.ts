@@ -501,7 +501,8 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   // a run is one sender's messages in a row; its last bubble has the tail and the sender's picture.
   const continues = after && after.sender === m.sender && sameMessageGroup(m.time, after.time, utcOffset);
   const readBreak = m === lastRead && !!continues;
-  const endsRun = !continues || readBreak || !!after?.reply.event;
+  // a one-to-one reply's quote breaks the run before it; a group's sits above its own bubble.
+  const endsRun = !continues || readBreak || (!group && !!after?.reply.event);
   // a group chat names the sender above the first message of each run.
   const showName = group && !m.isOwn && m.senderName !== '' && (startsGroup || before.sender !== m.sender);
   const isVideo = m.video.duration !== undefined;
@@ -1379,7 +1380,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     outgoing.startsGroup = !sameGroup;
     messages = messages.map((m, i) => i === messages.length - 1
       ? { ...m, ...(m.ticks ? {} : { status: '', statusTime: 0 }), readBreak: !thread.group && m.ticks === 3 && !!sameGroup,
-          endsRun: !!raw.reply.event || (!thread.group && m.ticks === 3) || !(sameGroup && m.sender === sender) } : m);
+          endsRun: (!thread.group && !!raw.reply.event) || (!thread.group && m.ticks === 3) || !(sameGroup && m.sender === sender) } : m);
     messages = [...messages, outgoing];
   }
   return messages === thread.messages ? undefined : { ...thread, messages: focusReceipts(withReplyThreads(messages), thread.group) };
