@@ -82,3 +82,18 @@ test('every swipe and its arrow are gated, and Reply is apart from Bookmark', as
   const gate = (row: string) => menu.children.find(c => c.children.some(r => r.code.includes(`identifier="${row}"`)))?.code;
   expect([gate('menu-reply'), gate('menu-bookmark')]).toEqual(['if canReply', 'if hasEvent']);
 });
+
+// these fire before the server answers, so they are the tap's own tick, not a success.
+test('a row or chat action taps lightly at once, and buzzes an error only if it fails', () => {
+  for (const [action, ...args] of [['swipeChat', '!a', 'archive'], ['swipeChat', '!a', 'mute'], ['togglePin'], ['togglePinOpen'],
+    ['toggleMuteOpen'], ['markUnreadOpen'], ['lowPriorityOpen'], ['readOpen']] as const) {
+    const app = contract({ aimed: '!a', aimedPinned: false, openPinned: false, openMuted: false, openLowPriority: false,
+      openChatUnread: 1, openRoom: '!a', openChatId: '!a', waitingRows: [], waitingChanges: [], session: { userId: '@me:s' }, prepareNavigation: () => {} });
+    app.act(action, ...args);
+    expect([action, app.calls.filter(c => c[0] === 'haptic')]).toEqual([action, [['haptic', 'impact-light']]]);
+  }
+  const app = contract({ waitingRows: [], waitingChanges: [] });
+  app.act('swipeChat', '!a', 'mute');
+  app.answer('changedChat', { ok: false, change: 'mute' });
+  expect(app.calls.filter(c => c[0] === 'haptic').map(c => c[1])).toEqual(['impact-light', 'error']);
+});

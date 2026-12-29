@@ -2007,7 +2007,7 @@ component Multiplexer
   action togglePin
     observe("inbox.pin_change.requested")
     send pinned = setPinned(aimed, not aimedPinned)
-    haptic("success")
+    haptic("impact-light")
   // the held chat's other actions (app.ts's changeChat and archiveChat).
   action changeAimed(change: string)
     swipeChat(aimed, change)
@@ -2022,7 +2022,7 @@ component Multiplexer
         send changedRow = archiveChat(id, change, session.userId)
       else
         send changedChat = changeChat(id, change)
-      haptic("success")
+      haptic("impact-light")
   action rowChanged
     match changedRow
       case some(r)
@@ -2058,11 +2058,11 @@ component Multiplexer
   action togglePinOpen
     observe("inbox.pin_change.requested")
     send pinned = setPinned(openChatId, not openPinned)
-    haptic("success")
+    haptic("impact-light")
   action toggleMuteOpen
     observe("inbox.chat_change.requested")
     send changedChat = changeChat(openChatId, openMuted ? "unmute" : "mute")
-    haptic("success")
+    haptic("impact-light")
   // the chat is marked unread and left: staying, it would read itself again a second later. Unlike
   // back, leaving does not mark it read.
   action markUnreadOpen
@@ -2071,7 +2071,7 @@ component Multiplexer
     prepareNavigation()
     nav = back(nav)
     peeking = false
-    haptic("success")
+    haptic("impact-light")
 
   view
     main accent-color=appearance.tint testId="root" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow notificationclick=openReminder interactive-widget=(top(nav).name == "room" or top(nav).name == "sampleRoom" ? "overlays-content" : "resizes-content")
