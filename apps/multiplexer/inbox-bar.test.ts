@@ -11,7 +11,7 @@ const rooms = [room('signal'), room('whatsapp', { networks: ['whatsapp'] }), roo
 const list = (communities = [{ id: '!s', name: 'Climbers', avatar: '' }]) => ({ owner: me, rooms, pinned: [], communities });
 const labels = (of = [{ id: 'friends', name: 'Friends', rooms: ['whatsapp', 'old'] }]) => ({ owner: me, labels: of });
 const launch = (kept: Record<string, unknown> = {}) =>
-  contract({ session: { userId: me }, roomList: list(), labelList: labels(), ...kept }, {}, ['session']);
+  contract({ session: { userId: me }, roomList: list(), labelList: labels(), viewport: { width: 375 }, ...kept }, {}, ['session']);
 type App = ReturnType<typeof launch>;
 
 // the bar as the view draws it, from the props app.contract hands it.
@@ -19,7 +19,7 @@ function bar(app: App, desktop = false) {
   const call = view('app.contract', 'BottomBar(');
   const component = view('inbox.contract', 'component BottomBar');
   const locals: Record<string, unknown> = {};
-  for (const name of ['list', 'scoped', 'item']) locals[name] = app.eval(attr(call, name)!);
+  for (const name of ['list', 'scoped', 'archiveName', 'narrow', 'item']) locals[name] = app.eval(attr(call, name)!);
   for (const name of ['top', 'archive', 'reopen', 'sheet']) locals[name] = () => app.act(attr(call, name)!);
   Object.assign(locals, { desktop, filter: 'all', largeText: false, compact: false, dark: false });
   for (const line of component.children) {
@@ -50,7 +50,8 @@ const sheet = (app: App, action: string, value: string) => { app.act('openInboxe
 const picks = {
   network: { pick: (app: App) => sheet(app, 'chooseNetwork', 'whatsapp'), name: 'WhatsApp', rows: ['whatsapp'], scope: ['inbox', 'whatsapp', '', ''] },
   community: { pick: (app: App) => sheet(app, 'chooseCommunity', '!s'), name: 'Climbers', rows: ['team'], scope: ['inbox', '', '!s', ''] },
-  label: { pick: (app: App) => sheet(app, 'selectLabel', 'friends'), name: 'Friends', rows: ['whatsapp'], scope: ['inbox', '', '', 'friends'] },
+  // a label's chats include its archived ones.
+  label: { pick: (app: App) => sheet(app, 'selectLabel', 'friends'), name: 'Friends', rows: ['whatsapp', 'old'], scope: ['inbox', '', '', 'friends'] },
 };
 
 test('the slot is hidden until something is picked', () => {
@@ -60,7 +61,7 @@ test('the slot is hidden until something is picked', () => {
 });
 
 for (const [kind, { pick, name, rows, scope: picked }] of Object.entries(picks)) {
-  test(`a ${kind} from the sheet opens its normal chats, even from Archive, and fills the slot`, () => {
+  test(`a ${kind} from the sheet opens its chats, even from Archive, and fills the slot`, () => {
     const app = launch();
     app.act('toArchive');
     pick(app);
@@ -71,7 +72,7 @@ for (const [kind, { pick, name, rows, scope: picked }] of Object.entries(picks))
     expect(bar(app).label('bar-item')).toBe(name);
   });
 
-  test(`Inbox and Archive leave the ${kind} for every chat, and one tap on the slot returns to it`, () => {
+  test(`Inbox leaves the ${kind} for every chat, and one tap on the slot returns to it`, () => {
     const app = launch();
     pick(app);
     bar(app).press('inbox');
@@ -81,15 +82,71 @@ for (const [kind, { pick, name, rows, scope: picked }] of Object.entries(picks))
     expect(bar(app).label('bar-item')).toBe(name);
     bar(app).press('archive');
     expect(scope(app)).toEqual(['archive', '', '', '']);
-    // every archived chat: no archive of one network, community or label.
     expect(listed(app)).toEqual(['old', 'old-signal', 'old-team']);
     expect(bar(app).selected).toEqual(['archive']);
+    expect(bar(app).label('archive')).toBe('Archive');
     bar(app).press('bar-item');
     expect(scope(app)).toEqual(picked);
     expect(listed(app)).toEqual(rows);
     expect(bar(app).selected).toEqual(['bar-item']);
   });
 }
+
+for (const [kind, archived, title] of [['network', ['old'], 'WhatsApp Archive'], ['community', ['old-team'], 'Climbers Archive']] as const) {
+  const { pick, rows, scope: picked } = picks[kind];
+  const open = () => {
+    const app = launch();
+    pick(app);
+    bar(app).press('archive');
+    return app;
+  };
+
+  test(`Archive keeps the open ${kind}: only its archived chats, named by the title and VoiceOver`, () => {
+    const app = open();
+    expect(scope(app)).toEqual(['archive', picked[1], picked[2], '']);
+    expect(listed(app)).toEqual([...archived]);
+    for (const desktop of [false, true]) {
+      expect(bar(app, desktop).selected).toEqual(['archive']);
+      expect(bar(app, desktop).label('archive')).toBe(title);
+    }
+    expect(app.eval('listTitle(chatList, scopeName)')).toBe(title);
+    const before = scrolls(app);
+    bar(app).press('archive');
+    expect(scrolls(app)).toBe(before + 1);
+    expect(listed(app)).toEqual([...archived]);
+    bar(app).press('bar-item');
+    expect(scope(app)).toEqual(picked);
+    expect(listed(app)).toEqual(rows);
+  });
+
+  test(`from the ${kind}\u2019s Archive, Inbox, the sheet\u2019s Archive and Show Every Network reach every chat`, () => {
+    const inbox = open();
+    bar(inbox).press('inbox');
+    expect(scope(inbox)).toEqual(['inbox', '', '', '']);
+    bar(inbox).press('archive');
+    const row = open();
+    sheet(row, 'chooseList', 'archive');
+    const button = open();
+    const every = view('app.contract', 'button press=chooseNetwork("")');
+    expect(attr(every, 'testId')).toBe('"show-every-network"');
+    button.act('chooseNetwork', '');
+    for (const app of [inbox, row, button]) {
+      expect(scope(app)).toEqual(['archive', '', '', '']);
+      expect(listed(app)).toEqual(['old', 'old-signal', 'old-team']);
+      expect(bar(app).selected).toEqual(['archive']);
+      expect(bar(app).label('bar-item')).toBe(picks[kind].name);
+    }
+  });
+}
+
+test('Archive from a label shows every archived chat', () => {
+  const app = launch();
+  picks.label.pick(app);
+  bar(app).press('archive');
+  expect(scope(app)).toEqual(['archive', '', '', '']);
+  expect(listed(app)).toEqual(['old', 'old-signal', 'old-team']);
+  expect(bar(app).label('archive')).toBe('Archive');
+});
 
 test('a press on the list shown scrolls it to the top and stays', () => {
   const app = launch();
@@ -218,10 +275,9 @@ test.each([['signOut'], ['afterSignIn']])('%s clears the slot', (action) => {
 
 test.each([
   ['a network kept by an older version', { network: 'whatsapp' }, 'WhatsApp'],
-  ['a network kept over the Archive', { network: 'whatsapp', chatList: 'archive' }, 'WhatsApp'],
-  ['a community kept over Low Priority', { community: '!s', chatList: 'lowPriority' }, 'Climbers'],
+  ['a community kept by an older version', { community: '!s' }, 'Climbers'],
   ['a label kept by an older version', { activeLabel: 'friends', labelOwner: me }, 'Friends'],
-])('%s becomes the slot\u2019s, in its normal chats', (_, kept, name) => {
+])('%s becomes the slot\u2019s', (_, kept, name) => {
   const app = launch(kept);
   app.set({});
   app.pass(10);
@@ -230,30 +286,43 @@ test.each([
   expect(bar(app).label('bar-item')).toBe(name);
 });
 
-test('at 375 points the four segments and both circles fit, and each target is 44 points or more', () => {
+test('a network kept over the Archive stays there and becomes the slot\u2019s', () => {
+  const app = launch({ network: 'whatsapp', chatList: 'archive' });
+  app.set({});
+  app.pass(10);
+  expect(app.read('chatList')).toBe('archive');
+  expect(listed(app)).toEqual(['old']);
+  expect(bar(app).selected).toEqual(['archive']);
+  expect(bar(app).label('bar-item')).toBe('WhatsApp');
+});
+
+// the phone bar's widths on a screen of \`screen\` points.
+function measure(app: App, screen: number) {
+  app.set({ viewport: { width: screen } });
+  const shown = bar(app);
+  const size = (d: Drawn, name: string) => Number(shown.value(d, name));
+  const node = (id: string) => shown.drawn.find(d => shown.value(d, 'testId') === id)!;
+  const capsule = node('bar-capsule');
+  const inCapsule = shown.ids.slice(1, -1).map(id => shown.button(id)!);
+  const targets = inCapsule.map(d => size(d, 'min-width') || size(d, 'width'));
+  const circles = ['filter', 'search'].map(id => size(shown.button(id)!, 'width'));
+  for (const d of inCapsule) expect(size(d, 'height')).toBeGreaterThanOrEqual(44);
+  for (const side of [...targets, ...circles]) expect(side).toBeGreaterThanOrEqual(44);
+  const margin = parseInt((shown.value(node('bottom-bar'), 'padding') as string).split(' ')[1]!);
+  const width = 2 * size(capsule, 'padding') + (inCapsule.length - 1) * size(capsule, 'gap') + targets.reduce((a, b) => a + b, 0);
+  // the margin, the capsule, and the space left on each side of it.
+  return { margin, width, space: (screen - 2 * margin - circles[0]! - circles[1]! - width) / 2 };
+}
+
+// glassGroup=12 merges glass shapes closer than 12 points.
+test.each([
+  [375, { margin: 16, width: 188, space: 29.5 }, { margin: 16, width: 210, space: 18.5 }],
+  [320, { margin: 6, width: 140, space: 36 }, { margin: 6, width: 186, space: 13 }],
+])('at %i points the segments and both circles fit, with 44-point targets', (screen, without, withSlot) => {
   const app = launch();
-  const phone = view('inbox.contract', 'component BottomBar');
-  const measure = () => {
-    const shown = bar(app);
-    const size = (d: Drawn, name: string) => Number(shown.value(d, name));
-    const capsule = shown.drawn.find(d => shown.value(d, 'testId') === 'bar-capsule')!;
-    const inCapsule = shown.ids.slice(1, -1).map(id => shown.button(id)!);
-    for (const d of inCapsule) {
-      expect(size(d, 'height')).toBeGreaterThanOrEqual(44);
-      expect(size(d, 'min-width') || size(d, 'width')).toBeGreaterThanOrEqual(44);
-    }
-    const circles = ['filter', 'search'].map(id => size(shown.button(id)!, 'width'));
-    for (const c of circles) expect(c).toBeGreaterThanOrEqual(44);
-    const width = 2 * size(capsule, 'padding') + (inCapsule.length - 1) * size(capsule, 'gap')
-      + inCapsule.reduce((sum, d) => sum + (size(d, 'min-width') || size(d, 'width')), 0);
-    // the row's two 16-point margins, and the space left on each side of the capsule.
-    return { width, space: (375 - 32 - circles[0]! - circles[1]! - width) / 2 };
-  };
-  expect(phone.children.length).toBeGreaterThan(0);
-  expect(measure()).toEqual({ width: 188, space: 29.5 });
+  expect(measure(app, screen)).toEqual(without);
   app.act('chooseNetwork', 'whatsapp');
-  // more than the 12 points at which the glass of neighbours merges (glassGroup=12).
-  expect(measure()).toEqual({ width: 210, space: 18.5 });
+  expect(measure(app, screen)).toEqual(withSlot);
 });
 
 test('the bar draws no text, so the largest text sizes change no width', () => {
@@ -261,6 +330,6 @@ test('the bar draws no text, so the largest text sizes change no width', () => {
   app.act('chooseNetwork', 'whatsapp');
   const component = view('inbox.contract', 'component BottomBar');
   const widths = component.children.filter(c => c.code.startsWith('derive segment'));
-  expect(widths.map(c => c.code)).toEqual(['derive segment = item.name == "" ? 68 : 52']);
+  expect(widths.map(c => c.code)).toEqual(['derive segment = narrow ? 44 : (item.name == "" ? 68 : 52)']);
   expect(bar(app).drawn.filter(d => d.node.code.startsWith('text ') && !d.locals.f)).toEqual([]);
 });
