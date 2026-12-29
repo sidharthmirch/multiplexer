@@ -583,10 +583,42 @@ final class TimelineRowsTests: XCTestCase {
         send("a")
         XCTAssertEqual([sent["old"], sent["kept"], sent["later"], sent["a0"]], [nil, "$kept", "$later", "$a0"])
         // found: it stays for a while, then goes as any other.
-        sent.found("kept")
+        sent.stopSeeking("kept")
         XCTAssertEqual([sent["kept"], sent["a0"], sent["a1"]], ["$kept", nil, "$a1"])
+        // one of two looks at once ends: the other still needs it.
+        sent.seek("later")
+        sent.stopSeeking("later")
         send("b")
         XCTAssertEqual([sent["kept"], sent["later"]], [nil, "$later"])
+        sent.stopSeeking("later")
+        send("c")
+        XCTAssertNil(sent["later"])
+    }
+
+    // A look given up, for a message that failed to load or one not sent yet, keeps no event for good.
+    func testAnEditLookGivenUpKeepsNoEvent() async throws {
+        let client = FakeClient(), room = FakeRoom("!a"), service = FakeSyncService(.ready)
+        (room.timelineFake, room.eventTimelineFake) = (FakeTimeline(), FakeTimeline())
+        room.queued = ["waiting"]
+        (client.knownRooms, client.services) = ([room], [service])
+        let account = try fakeAccount(client, in: self)
+        try await account.startSync(timeout: 5)
+        func sent(_ transaction: String) {
+            client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: transaction, eventId: "$" + transaction))
+        }
+        sent("unreadable")
+        for transaction in ["unreadable", "waiting"] {
+            do {
+                _ = try await account.editTarget(roomId: "!a", eventId: "", transaction: transaction, timeout: 0.2)
+                XCTFail("found \(transaction)")
+            } catch {}
+        }
+        sent("waiting")
+        // still there for the edit's next look.
+        XCTAssertEqual(["unreadable", "waiting"].map(account.sentEvent), ["$unreadable", "$waiting"])
+        for n in 0..<SentEvents.limit { sent("later\(n)") }
+        XCTAssertEqual(["unreadable", "waiting", "later0"].map(account.sentEvent), [nil, nil, "$later0"])
+        await service.stop()
     }
 
     // Delay the forward's echo until the next send is waiting for its own.
