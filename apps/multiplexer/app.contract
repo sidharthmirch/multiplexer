@@ -3148,7 +3148,10 @@ component Multiplexer
                   padding-left=(thread.group and not heldOwn ? 36 : 0)
                   top=max(76, min(heldY - 64, viewport.height - heldShown - min(heldMenuHeight, heldMenuRoom) - 120))
                   // Beeper's six, then "+" for every emoji.
+                  // In a group, another's bar starts past the sender's picture, where a 375 point phone has no
+                  // room for it (332 points): it starts left of there, to keep the 12 point right inset.
                   row pointer-events="auto" gap=2 padding=6 border-radius=28 backgroundMaterial="glass" testId="quick-reactions"
+                    margin-left=(thread.group and not heldOwn ? max(-36, min(0, viewport.width - 392)) : 0)
                     transform-origin=(heldOwn ? "100% 100%" : "0% 100%") animation=menuPopMotion
                     for k in quickReactions key=k
                       // fixed as Beeper's, a little larger at the largest text sizes, so the bar fits the screen.
