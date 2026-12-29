@@ -59,6 +59,8 @@ component ChatBar
     close: action
     // a merged chat's rooms (none for any other chat), the one shown, and a tap on another.
     tabs: MergeTab[]
+    // the rooms whose tabs have an unread dot.
+    unreadTabs: string[]
     shown: string
     switchTo: action
     // the reader chose one of the accessibility text sizes.
@@ -87,9 +89,11 @@ component ChatBar
         if tabs.length > 1
           row role="tablist" aria-label="Network" gap=6 padding="0 16px 10px" flex-wrap="wrap" testId="merge-tabs"
             for t in tabs key=t.id
-              button role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=(t.numberLabel != "" ? t.numberLabel : networkName(t.network))
+              button role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=`${t.numberLabel != "" ? t.numberLabel : networkName(t.network)}${unreadTabs.includes(t.id) ? ", unread" : ""}`
                 testId=`merge-tab-${t.numberLabel != "" or tabs.filter(tab => tab.network == t.network).length > 1 ? t.id : t.network}` min-height=28
                 text (t.numberLabel != "" ? t.numberLabel : networkName(t.network))
+                if unreadTabs.includes(t.id)
+                  view width=8 height=8 border-radius=4 flex-shrink=0 margin-left=6 background-color="AccentColor" aria-hidden=true testId=`merge-unread-${t.id}`
         SendViaToast(sendViaToast=sendViaToast)
     else
       // the route's top sits under the status bar (host pad); top=-62 pulls the soft edge into
@@ -161,7 +165,7 @@ component ChatBar
             row role="tablist" aria-label="Network" gap=4 padding=3 border-radius=25 backgroundMaterial="glass"
               pointer-events="auto" justify-content="center" max-width="100%" box-sizing="border-box" testId="merge-tabs"
               for t in tabs key=t.id
-                button appearance="none" role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=(t.numberLabel != "" ? t.numberLabel : networkName(t.network))
+                button appearance="none" role="tab" aria-selected=(t.id == shown) press=switchTo(t.id) aria-label=`${t.numberLabel != "" ? t.numberLabel : networkName(t.network)}${unreadTabs.includes(t.id) ? ", unread" : ""}`
                   testId=`merge-tab-${t.numberLabel != "" or tabs.filter(tab => tab.network == t.network).length > 1 ? t.id : t.network}`
                   display="flex" flex-direction="row" align-items="center" justify-content="center" gap=5 min-height=44 min-width=44 padding="4px 8px" border-radius=22
                   background-color=(t.id == shown ? "-exact-tertiary-fill" : "transparent")
@@ -170,6 +174,8 @@ component ChatBar
                   if not largeText or t.numberLabel != ""
                     text (t.numberLabel != "" ? t.numberLabel : networkName(t.network)) font="-exact-footnote" font-size="min(-exact-footnote, 17px)" font-weight=(t.id == shown ? 600 : 400)
                       line-clamp=1 min-width=0 color="-exact-label"
+                  if unreadTabs.includes(t.id)
+                    view width=8 height=8 border-radius=4 flex-shrink=0 background-color="AccentColor" aria-hidden=true testId=`merge-unread-${t.id}`
         SendViaToast(sendViaToast=sendViaToast)
     // the inbox's actions that suit an open chat, in Beeper's order; the chat's info page adds the rest.
     column id="chat-actions" popover="auto" role="menu" pointer-events="auto"

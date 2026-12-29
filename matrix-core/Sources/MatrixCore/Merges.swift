@@ -118,7 +118,13 @@ enum MergeStore {
             row.mergeDefault = present.contains(merge.defaultRoom) ? merge.defaultRoom : ""
             row.mergeAlways = merge.alwaysReplyOnDefault
             let ids = Set(active.map(\.id))
-            row.opens = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (ids.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
+            let usual = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (ids.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
+            // what waits to be read opens first, its newest if on several networks; then a chat marked
+            // unread by hand, unless the usual one is marked too.
+            let unread = active.filter { $0.unreadCount > 0 }
+            let marked = active.filter(\.isMarkedUnread)
+            let waiting = unread.isEmpty && !marked.contains { $0.id == usual } ? marked : unread
+            row.opens = waiting.max { $0.lastTimestamp < $1.lastTimestamp }?.id ?? usual
             for i in members { out[i].foldedInto = merge.id }
             out.insert(row, at: members.filter { ids.contains(out[$0].id) }.min()!)
         }

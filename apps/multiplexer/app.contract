@@ -501,6 +501,8 @@ component Multiplexer
   state away = false
   // what the open chat last asked to have read (readKey), so a refused receipt is not asked in a loop.
   state readAsked = ""
+  // the visit (roomVisit) whose opening read the chat, or found nothing to read.
+  state openedVisit = ""
   state atTranscriptEnd = true
   // a message sent with no flight, until the chat has scrolled to its row (endAfterSend).
   state sentAway = ""
@@ -664,6 +666,8 @@ component Multiplexer
   // Merge Chats: the merged chat the open room is in, and the chat its actions act on (the merged
   // chat's id, else the room's) with its row.
   derive openMerge = first(roomList.rooms.filter(r => r.mergeRooms.map(m => m.id).includes(openRoom)))
+  // the merged chat's rooms with unread messages, or marked unread, but the one shown: their tabs have a dot.
+  derive unreadTabs = match openMerge { case some(m) => roomList.rooms.filter(r => r.id != openRoom and (r.unread > 0 or r.markedUnread) and m.mergeRooms.map(t => t.id).includes(r.id)).map(r => r.id), case none => [] }
   derive openChatId = match openMerge { case some(m) => m.id, case none => openRoom }
   derive openChatInfo = first(roomList.rooms.filter(r => r.id == openChatId))
   derive openName = match openChatInfo { case some(r) => r.name, case none => "" }
@@ -860,6 +864,12 @@ component Multiplexer
   // The badge clears as the receipt goes and comes back if it is refused (MatrixCore): the same unread
   // messages are then asked again only as the chat is left or on the next visit, not over and over.
   derive readKey = `${openRoom}/${lastId}/${openUnread}/${match openRoomInfo { case some(r) => r.lastTime, case none => 0 }}`
+  // Opening a chat reads it, though it opens at its "New" line or on a message taller than the screen.
+  // Once a visit, and only what the live answer shows in front: what comes below the reader later is read
+  // as it is seen (markSeen). The list says first what is unread, a mark set by hand too.
+  derive notOpened = liveChat and not replying and openedVisit != roomVisit
+  task markOpened when notOpened and newLineRoom == openRoom and openRoomInfo != none and not roomList.cached key=roomVisit
+    after(1, readOpened)
   task markSeen when reading and not away and openUnread > 0 and newLineRoom == openRoom and readAsked != readKey key=readKey
     after(1000, readNow)
   task endAfterSend when sentAway != "" and flightRoom == openRoom and flightMessage != none key=sentAway
@@ -1000,6 +1010,7 @@ component Multiplexer
     // a chat opens at its newest message.
     away = false
     readAsked = ""
+    openedVisit = ""
     atTranscriptEnd = true
     sentAway = ""
   action requestBack
@@ -1007,9 +1018,17 @@ component Multiplexer
       showModal("discard-edit")
     else
       back()
-  action back
-    if reading and not away and openUnread > 0
+  // the chat is left: what its reader saw is read, and a chat left before its opening could read it.
+  action readLeaving
+    if (notOpened or (reading and not away)) and openUnread > 0
       send markedRead = markRead(openRoom)
+  // a merged chat's tab: the one left is read as a chat left by Back is, and the one shown as it opens.
+  action switchTab(id: string)
+    if id != openRoom
+      readLeaving()
+      switchMerged(id)
+  action back
+    readLeaving()
     // closing what is open over the chat keeps an edit; leaving the chat ends it.
     if top(nav).name == "room"
       prepareNavigation()
@@ -1018,6 +1037,11 @@ component Multiplexer
       dismissComposerControls()
     nav = back(nav)
     peeking = false
+  action readOpened
+    openedVisit = roomVisit
+    if openUnread > 0 or newLine != ""
+      readAsked = readKey
+      send markedRead = markRead(openRoom)
   action readNow
     readAsked = readKey
     send markedRead = markRead(openRoom)
@@ -2243,8 +2267,8 @@ component Multiplexer
                                 link href=path("room", r.open) hover=desktopHover(r.id) contextmenu=aim(r.id) contextPopover="chat-menu"
                                   id=`room-${r.id}` testId=`room-${r.id}` width="100%" min-width=0 padding="0 12px" box-sizing="border-box"
                                   inert=waitingRows.includes(r.id) opacity=(waitingRows.includes(r.id) ? 0.5 : 1)
-                                  aria-current=(openRoom == r.open ? "page" : "false")
-                                  background-color=(openRoom == r.open ? "-exact-secondary-fill" : (hoveredRoom == r.id ? "-exact-tertiary-fill" : "transparent"))
+                                  aria-current=(openChatId == r.id ? "page" : "false")
+                                  background-color=(openChatId == r.id ? "-exact-secondary-fill" : (hoveredRoom == r.id ? "-exact-tertiary-fill" : "transparent"))
                                   RoomFace(appearance=appearance, r=r, now=shown, offset=time.utcOffset, picture=true, largeText=viewport.accessibilityTextSize, desktop=true)
                               else
                                 // a swipe shows the row's actions, as Beeper and Messages do (UIKit's own on iOS): left, Archive and
@@ -2525,7 +2549,7 @@ component Multiplexer
                         image "symbol:send" font-size="min(-exact-body, 22px)" color=appearance.onFill opacity=(sampleBody.trim() == "" ? 0.45 : 1)
                 ChatBar(sendViaToast="", desktop=composerSurface.desktop, name=r.name, numberLabel=r.numberLabel, picture=r.avatar, initials=r.initials, network=r.network,
                   unread=sampleOthers, back=back, pinned=samplePins.includes(r.id), pin=pinExample(r.id), muted=r.muted, mute=muteExample,
-                  markUnread=unreadExample, info=explainSample, covered=false, focused=false, close=letGo, tabs=[], shown=r.id, switchTo=openExample,
+                  markUnread=unreadExample, info=explainSample, covered=false, focused=false, close=letGo, tabs=[], unreadTabs=[], shown=r.id, switchTo=openExample,
                   largeText=viewport.accessibilityTextSize, solid=viewport.prefersReducedTransparency, dark=(viewport.prefersColorScheme == "dark"))
               case none
                 button press=back buttonStyle="bordered" testId="sample-return"
@@ -3162,7 +3186,7 @@ component Multiplexer
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=requestBack, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
               markUnread=markUnreadOpen, info=openInfo, covered=(held != ""), focused=replying, close=cancelReply,
-              tabs=(match openMerge { case some(m) => m.mergeRooms, case none => [] }), shown=openRoom, switchTo=switchMerged,
+              tabs=(match openMerge { case some(m) => m.mergeRooms, case none => [] }), unreadTabs=unreadTabs, shown=openRoom, switchTo=switchTab,
               largeText=viewport.accessibilityTextSize, solid=viewport.prefersReducedTransparency,
               dark=(viewport.prefersColorScheme == "dark"))
             // the chat's one player of voice messages: no box of its own; each bubble is its button.
