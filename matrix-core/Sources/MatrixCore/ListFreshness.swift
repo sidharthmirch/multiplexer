@@ -28,7 +28,8 @@ final class LatestMessages: @unchecked Sendable {
         shown = data.flatMap { try? JSONDecoder().decode([String: Shown].self, from: $0) } ?? [:]
     }
 
-    func hasShown(_ roomId: String) -> Bool { lock.withLock { shown[roomId] != nil } }
+    /// The time of the message the list showed last.
+    func time(_ roomId: String) -> UInt64? { lock.withLock { shown[roomId]?.timestamp } }
 
     /// Fills a summary whose newest message is on the server: "Message deleted" when the newest
     /// message shown before is newer than it, else that message is the one shown. The time stays

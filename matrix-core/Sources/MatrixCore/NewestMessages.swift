@@ -68,6 +68,19 @@ final class NewestMessages: @unchecked Sendable {
         }
     }
 
+    /// The server took this device's new message `eventId` at about `at`, by this device's clock. The sdk's latest
+    /// event tells neither its id nor that it is no edit: without this, the row held the time of the message
+    /// before until the lookup under way ended.
+    func sent(_ eventId: String, at: UInt64, by me: String, in roomId: String) {
+        lock.withLock {
+            guard !stopped else { return }
+            if let known = found[roomId], known.eventId == eventId || known.timestamp >= at { return }
+            // no raw time is its own, so it is still looked up; an answer to an earlier ask does not replace it.
+            found[roomId] = Found(eventId: eventId, timestamp: at, sender: me, senderName: me, isOwn: true, preview: "", seen: max(at, 1_001) - 1_000)
+            changed = true
+        }
+    }
+
     /// The chat has a latest event.
     func hasLatest(_ roomId: String) {
         lock.withLock {

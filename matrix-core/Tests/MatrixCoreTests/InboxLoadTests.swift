@@ -188,8 +188,11 @@ final class InboxRoom: NewestRoom, @unchecked Sendable {
         memberReads += 1
         return try serverName.get()
     }
+    /// The server takes its time for an event.
+    @FakeLocked var holds = false
     override func loadOrFetchEvent(eventId: String) async throws -> TimelineEvent {
         loads += 1
+        while holds, !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
         return try await super.loadOrFetchEvent(eventId: eventId)
     }
 }
