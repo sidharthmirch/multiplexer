@@ -7,6 +7,7 @@ import Foundation
     private var book: [BookContact]?
     private var dirty = true
     private var revision = 0
+    private var preferenceRevision = 0
     private var observers: [NSObjectProtocol] = []
     private let key = "phone-contacts-enabled"
     var changed: (() -> Void)?
@@ -17,7 +18,20 @@ import Foundation
         })
     }
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-    func invalidate() { revision += 1; dirty = true; changed?() }
+    func invalidate() {
+        invalidateBook(clear: !canRead)
+        changed?()
+    }
+    private func invalidateBook(clear: Bool) {
+        revision += 1
+        dirty = true
+        guard clear else { return }
+        book = nil
+        if appliedBook != nil {
+            applied?.setAddressBook(nil)
+            appliedBook = nil
+        }
+    }
     private static func isLimited(_ status: CNAuthorizationStatus) -> Bool {
         #if os(iOS)
         if #available(iOS 18, *) { return status == .limited }
@@ -28,20 +42,28 @@ import Foundation
         let status = CNContactStore.authorizationStatus(for: .contacts)
         return status == .authorized || Self.isLimited(status)
     }
+    private var canRead: Bool { UserDefaults.standard.bool(forKey: key) && allowed }
+
     func update(_ enabled: Bool?) async throws {
         if let enabled {
-            revision += 1
+            preferenceRevision += 1
+            let choice = preferenceRevision
             if enabled && CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+                invalidateBook(clear: true)
                 _ = try await store.requestAccess(for: .contacts)
+                guard preferenceRevision == choice else { return }
             }
-            UserDefaults.standard.set(enabled && allowed, forKey: key)
-            dirty = true
+            let canEnable = enabled && allowed
+            UserDefaults.standard.set(canEnable, forKey: key)
+            invalidateBook(clear: !canEnable)
+            guard canEnable else { return }
+        } else if !canRead {
+            invalidateBook(clear: true)
+            return
         }
-        guard UserDefaults.standard.bool(forKey: key), allowed else { book = nil; return }
         guard dirty else { return }
         let readingRevision = revision
-        book = nil
-        let values = try await Task.detached {
+        let read = await Task.detached {
             var values: [BookContact] = []
             let request = CNContactFetchRequest(keysToFetch: [CNContactIdentifierKey as CNKeyDescriptor,
                 CNContactFormatter.descriptorForRequiredKeys(for: .fullName), CNContactPhoneNumbersKey as CNKeyDescriptor])
@@ -51,14 +73,16 @@ import Foundation
                 if !name.isEmpty { values.append(BookContact(id: contact.identifier, name: name, phones: phones)) }
             }
             return values
-        }.value
+        }.result
+        guard canRead else { invalidateBook(clear: true); return }
         guard revision == readingRevision else { return }
-        book = values
+        book = try read.get()
         dirty = false
     }
     private weak var applied: MatrixAccount?
     private var appliedBook: [BookContact]?
     func apply(_ account: MatrixAccount) {
+        if book != nil, !canRead { invalidateBook(clear: true) }
         if applied !== account || appliedBook != book {
             account.setAddressBook(book)
             applied = account
