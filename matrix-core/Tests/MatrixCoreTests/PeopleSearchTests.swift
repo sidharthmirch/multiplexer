@@ -134,7 +134,7 @@ final class PeopleSearchTests: XCTestCase {
     }
 
     func testAContactIsFoundByNumberOnlyWhenOnePersonHasIt() {
-        let index = BookIndex([contact("a", ["+14155550101", "4155550101"]), contact("b", ["+14155550102"]), contact("c", ["4155550102"])])
+        let index = BookIndex([contact("a", ["+14155550101", "4155550101"]), contact("b", ["+14155550102"]), contact("c", ["4155550102"], name: "Alexa")])
         XCTAssertEqual(index.contact("4155550101")?.id, "a")
         XCTAssertNil(index.contact("+14155550102"))
         XCTAssertNil(index.contact("+445550101"))
