@@ -748,10 +748,10 @@ const sources: Sources = {
     return result;
   },
   loadLabels: async ([userId], _store, _storage, native): Promise<Result<'loadLabels'>> => {
-    if (userId === '' || !native?.available) return { owner: userId, labels: [] };
+    if (userId === '' || !native?.available) return { owner: userId, labels: [], rows: [] };
     native.watch('rooms');
-    const result = await native.later({ op: 'labels' }) as { labels: Result<'loadLabels'>['labels'] };
-    return { owner: userId, labels: result.labels };
+    const result = await native.later({ op: 'labels' }) as Omit<Result<'loadLabels'>, 'owner'>;
+    return { owner: userId, labels: result.labels, rows: result.rows ?? [] };
   },
   // Merge Chats' suggestions, read only while its sheet is open; any failure is no suggestion.
   loadMergeSuggestions: async ([userId, active], _store, _storage, native): Promise<Result<'loadMergeSuggestions'>> => {

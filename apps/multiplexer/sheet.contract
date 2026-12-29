@@ -5,7 +5,7 @@
 // show them (a muted chat counts only with a mention). The rows that do nothing yet come with
 // their tasks (see InboxSheet).
 use networkName from "./network.contract"
-use ChatLabel from "./labels.contract"
+use ChatLabel, LabelRowSettings, settingsForRow from "./labels.contract"
 
 // a network the account has chats on, and how many of them are unread.
 shape NetworkCount
@@ -22,6 +22,30 @@ shape CommunityCount
   avatar: string
   unread: number
 
+shape FilterDestination
+  kind: string
+  id: string
+  name: string
+  picture: string
+  unread: number
+  noun: string
+  group: string
+  selected: bool
+  logo: bool
+  alert: bool
+
+fn listDestination(id: string, name: string, picture: string, count: number, noun: string, group: string, selected: bool): FilterDestination = FilterDestination(kind="list", id=id, name=name, picture=picture, unread=count, noun=noun, group=group, selected=selected, logo=false, alert=false)
+fn labelDestination(label: ChatLabel, active: string): FilterDestination = FilterDestination(kind="label", id=label.id, name=label.name, picture="symbol:icon.tag", unread=label.unread, noun="unread", group="c", selected=(active == label.id), logo=false, alert=false)
+fn spaceDestination(space: CommunityCount, active: string): FilterDestination = FilterDestination(kind="space", id=space.id, name=space.name, picture=(space.avatar != "" ? space.avatar : "symbol:people"), unread=space.unread, noun="unread", group=(space.isMine ? "c" : "j"), selected=(active == space.id), logo=(space.avatar != ""), alert=false)
+fn networkDestination(network: NetworkCount, active: string): FilterDestination = FilterDestination(kind="network", id=network.network, name=networkName(network.network), picture=`assets/networks/${network.network}.png`, unread=network.unread, noun="unread", group="i", selected=(active == network.network), logo=true, alert=network.disconnected)
+
+fn filterRank(row: FilterDestination, settings: LabelRowSettings[]): string = row.group == "a" ? "a" : (match settingsForRow(settings, row.kind, row.id) { case some(s) => s.order == "" ? row.group : s.order, case none => row.group })
+fn filterVisible(row: FilterDestination, settings: LabelRowSettings[]): bool = row.group == "a" or (match settingsForRow(settings, row.kind, row.id) { case some(s) => not s.hidden, case none => true })
+// The shared group uses a case-insensitive name and a stable ID tie-breaker. Other groups keep their incoming order.
+fn filterDestinations(builtIn: FilterDestination[], shared: FilterDestination[], others: FilterDestination[], settings: LabelRowSettings[]): FilterDestination[] = sortBy(
+  builtIn.concat(sortBy(sortBy(shared, r => `${r.kind}:${r.id}`), r => r.name.toLowerCase())).concat(others).filter(r => filterVisible(r, settings)), r => filterRank(r, settings))
+fn filterRowIdentifier(row: FilterDestination): string = row.kind == "label" ? `label-filter-${row.id}` : (row.kind == "space" ? `inboxes-community-${row.id}` : (row.id == "scheduled" ? "inboxes-send-later" : (row.id == "lowPriority" ? "inboxes-low-priority" : `inboxes-${row.id}`)))
+
 // one row: a symbol or a network's logo, a name, and the unread chats (none when 0). The row
 // chosen sits on a light pill, as Beeper shows it. choose(value) chooses it.
 component SheetRow
@@ -37,6 +61,7 @@ component SheetRow
     noun: string
     chosen: bool
     value: string
+    kind: string
     choose: action
     // the reader chose one of the accessibility text sizes: the picture grows with the name.
     largeText: bool
@@ -47,7 +72,7 @@ component SheetRow
   derive symbolSize = largeText ? 30 : 22
   view
     // 46 points tall: UIKit draws the half-height sheet a little smaller, and a row stays 44 there.
-    button appearance="none" press=choose(value) aria-selected=chosen
+    button appearance="none" press=choose(kind, value) aria-selected=chosen
       aria-label=(alert ? `${description}, disconnected` : description) testId=identifier
       display="flex" flex-direction="row" align-items="center" gap=12 min-height=46 padding="6px 14px" margin="0 10px"
       box-sizing="border-box" border-radius=16 background-color=(chosen ? "-exact-tertiary-fill" : "transparent") text-align="start"
@@ -80,13 +105,11 @@ component SheetRow
           text unread.toString() font="-exact-body" color="-exact-secondary-label" font-variant-numeric="tabular-nums"
             testId=`${identifier}-unread`
 
-// the sheet's rows, in Beeper's order. list: the list shown (inbox, archive, lowPriority or
-// reminders); chosen: the network it shows ("" for every network); community: the community it
-// shows ("" for none). A list's row shows that list on every network (chooseList); a network's or
-// a community's row shows its normal chats (choose, chooseCommunity).
+// A list's row shows every network. Networks, labels and communities choose their own chats.
 component InboxSheet
   props
     labels: ChatLabel[]
+    settings: LabelRowSettings[]
     activeLabel: string
     chooseLabel: action
     createLabel: action
@@ -121,6 +144,35 @@ component InboxSheet
     // the saved messages (Bookmarks).
     openBookmarks: action
     largeText: bool
+  derive builtIn = [
+    listDestination("inbox", "Inbox", "symbol:icon.tray", unread, "unread", "a", list == "inbox" and chosen == "" and community == ""),
+    listDestination("archive", "Archive", "symbol:icon.archive", archiveUnread, "unread", "b", list == "archive"),
+    listDestination("reminders", "Reminders", "symbol:icon.alarm", reminders, "chats", "d", list == "reminders"),
+    listDestination("scheduled", "Send Later", "symbol:icon.clock", scheduled, "scheduled", "e", false),
+    listDestination("bookmarks", "Bookmarks", "symbol:bookmark", 0, "", "f", false),
+    listDestination("requests", "Requests", "symbol:icon.person-badge-plus", requests, "waiting", "g", false),
+    listDestination("lowPriority", "Low Priority", "symbol:icon.arrow-down-circle", lowPriorityUnread, "unread", "h", list == "lowPriority"),
+    FilterDestination(kind="create", id="create-label", name="Create Label", picture="symbol:add", unread=0, noun="", group="hz", selected=false, logo=false, alert=false)]
+  derive shared = labels.map(l => labelDestination(l, activeLabel)).concat(communities.filter(c => c.isMine).map(c => spaceDestination(c, community)))
+  derive others = networks.map(n => networkDestination(n, chosen)).concat(communities.filter(c => not c.isMine).map(c => spaceDestination(c, community)))
+  derive destinations = filterDestinations(builtIn, shared, others, settings)
+  action pick(kind: string, id: string)
+    if kind == "label"
+      chooseLabel(id)
+    else if kind == "network"
+      choose(id)
+    else if kind == "space"
+      chooseCommunity(id)
+    else if kind == "create"
+      createLabel("")
+    else if id == "scheduled"
+      openScheduled(id)
+    else if id == "bookmarks"
+      openBookmarks(id)
+    else if id == "requests"
+      openRequests(id)
+    else
+      chooseList(id)
   view
     for c in communities key=c.id
       column id=`space-menu-${c.id}` popover="auto" role="menu"
@@ -149,44 +201,14 @@ component InboxSheet
       column padding="14px 0" gap=4
         if scopeProblem != ""
           text scopeProblem color="-exact-system-red" padding="0 16px" role="alert"
-        SheetRow(alert=false, rounded=false, picture="symbol:icon.tray", logo=false, name="Inbox", unread=unread, noun="unread", chosen=(list == "inbox" and chosen == "" and community == ""),
-          value="inbox", choose=chooseList, largeText=largeText, identifier="inboxes-inbox")
-        SheetRow(alert=false, rounded=false, picture="symbol:icon.archive", logo=false, name="Archive", unread=archiveUnread, noun="unread", chosen=(list == "archive"),
-          value="archive", choose=chooseList, largeText=largeText, identifier="inboxes-archive")
-        for l in labels key=l.id
+        for r in destinations key=`${r.kind}:${r.id}`
           row align-items="center"
-            view contextPopover=`label-menu-${l.id}` display="flex" flex-direction="column" flex=1 min-width=0
-              SheetRow(alert=false, rounded=false, picture="symbol:icon.tag", logo=false, name=l.name, unread=l.unread, noun="unread", chosen=(activeLabel == l.id),
-                value=l.id, choose=chooseLabel, largeText=largeText, identifier=`label-filter-${l.id}`)
-            button popovertarget=`label-menu-${l.id}` width=44 height=44 aria-label=`Options for ${l.name}` testId=`label-menu-button-${l.id}`
-              image "symbol:ellipsis"
-        SheetRow(alert=false, rounded=false, picture="symbol:icon.alarm", logo=false, name="Reminders", unread=reminders, noun="chats", chosen=(list == "reminders"),
-          value="reminders", choose=chooseList, largeText=largeText, identifier="inboxes-reminders")
-        SheetRow(alert=false, rounded=false, picture="symbol:icon.clock", logo=false, name="Send Later", unread=scheduled, noun="scheduled", chosen=false,
-          value="scheduled", choose=openScheduled, largeText=largeText, identifier="inboxes-send-later")
-        // no count: the sheet's numbers are for what waits (unread chats, scheduled messages).
-        SheetRow(alert=false, rounded=false, picture="symbol:bookmark", logo=false, name="Bookmarks", unread=0, noun="", chosen=false,
-          value="bookmarks", choose=openBookmarks, largeText=largeText, identifier="inboxes-bookmarks")
-        SheetRow(alert=false, rounded=false, picture="symbol:icon.person-badge-plus", logo=false, name="Requests", unread=requests, noun="waiting",
-          chosen=false, value="requests", choose=openRequests, largeText=largeText, identifier="inboxes-requests")
-        SheetRow(alert=false, rounded=false, picture="symbol:icon.arrow-down-circle", logo=false, name="Low Priority", unread=lowPriorityUnread, noun="unread",
-          chosen=(list == "lowPriority"), value="lowPriority", choose=chooseList, largeText=largeText, identifier="inboxes-low-priority")
-        SheetRow(alert=false, rounded=false, picture="symbol:add", logo=false, name="Create Label", unread=0, noun="", chosen=false,
-          value="", choose=createLabel, largeText=largeText, identifier="inboxes-create-label")
-        for n in networks key=n.network
-          view contextPopover=`network-menu-${n.network}` display="flex" flex-direction="column" width="100%"
-            SheetRow(alert=n.disconnected, rounded=false, picture=`assets/networks/${n.network}.png`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
-              chosen=(chosen == n.network), value=n.network, choose=choose, largeText=largeText, identifier=`inboxes-${n.network}`)
-        // the communities after the networks, by name, as Beeper lists WhatsApp's; one with no
-        // picture shows the people symbol.
-        for c in communities key=c.id
-          row align-items="center"
-            column flex=1 min-width=0
-              SheetRow(alert=false, picture=(c.avatar != "" ? c.avatar : "symbol:people"), logo=(c.avatar != ""), rounded=true, name=c.name,
-                unread=c.unread, noun="unread", chosen=(community == c.id), value=c.id, choose=chooseCommunity, largeText=largeText,
-                identifier=`inboxes-community-${c.id}`)
-            button popovertarget=`space-menu-${c.id}` width=44 height=44 aria-label=`Options for ${c.name}` testId=`space-menu-button-${c.id}`
-              image "symbol:ellipsis"
+            view contextPopover=(r.kind == "label" or r.kind == "network" ? `${r.kind}-menu-${r.id}` : "") display="flex" flex-direction="column" flex=1 min-width=0
+              SheetRow(alert=r.alert, rounded=(r.kind == "space"), picture=r.picture, logo=r.logo, name=r.name, unread=r.unread, noun=r.noun, chosen=r.selected,
+                value=r.id, kind=r.kind, choose=pick, largeText=largeText, identifier=filterRowIdentifier(r))
+            if r.kind == "label" or r.kind == "space"
+              button popovertarget=`${r.kind}-menu-${r.id}` width=44 height=44 aria-label=`Options for ${r.name}` testId=`${r.kind}-menu-button-${r.id}`
+                image "symbol:ellipsis"
     row flex-shrink=0 flex-direction=(largeText ? "column" : "row") gap=4 padding="4px 10px"
       border-top="1px solid -exact-separator" padding-bottom="calc(4px + env(safe-area-inset-bottom))"
       button appearance="none" press=openSettings aria-label="Settings" testId="inboxes-settings"

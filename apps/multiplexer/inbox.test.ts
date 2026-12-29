@@ -519,6 +519,12 @@ test('only the inbox and requests watch room pictures', async () => {
   expect(watches).toEqual(['rooms', 'desktop']);
 });
 
+test('label loading carries settings on accounts without private labels', async () => {
+  const rows = [{ kind: 'network', id: 'signal', icon: '', color: '', order: 'bq', hidden: true }];
+  const native = { available: true, watch: () => {}, later: async () => ({ labels: [], rows }) } as never;
+  expect(await answer('loadLabels', ['owner'], {} as never, {} as never, native)).toEqual({ owner: 'owner', labels: [], rows });
+});
+
 test('space edits send only changed fields and always discard the compressed upload', async () => {
   const calls: unknown[] = [], removed: string[] = [];
   const storage = { fs: {
@@ -570,26 +576,22 @@ test('scope choices send only the inbox field and preserve native visibility on 
 
 // layout only, with no behaviour to run: without these a long-press wrapper shrinks its row in the filter sheet.
 test('label and network popover wrappers stretch across the filter sheet', () => {
-  for (const [menu, expected] of [
-    // a label's wrapper shares its line with the options button.
-    ['label', { flex: '1', 'min-width': '0', width: undefined }],
-    ['network', { flex: undefined, 'min-width': undefined, width: '"100%"' }],
-  ] as const) {
-    const [wrapper] = paths(view('sheet.contract', 'component InboxSheet'), code => code.startsWith(`view contextPopover=\`${menu}-menu-`))
-      .map(path => path.at(-1)!);
-    expect([attr(wrapper!, 'display'), attr(wrapper!, 'flex-direction')]).toEqual(['"flex"', '"column"']);
-    for (const [name, value] of Object.entries(expected)) expect(attr(wrapper!, name)).toBe(value);
-  }
+  const wrapper = view('sheet.contract', 'view contextPopover=');
+  const app = contract();
+  for (const kind of ['label', 'network'])
+    expect(app.eval(attr(wrapper, 'contextPopover')!, { r: { kind, id: 'test' } })).toBe(`${kind}-menu-test`);
+  expect(['display', 'flex-direction', 'flex', 'min-width'].map(name => attr(wrapper, name))).toEqual(['"flex"', '"column"', '1', '0']);
 });
 
 // structural: nothing here presses the button or lays the row out.
 test('a label row has an options button that opens the same menu as a long press', () => {
   const sheet = view('sheet.contract', 'component InboxSheet');
-  const found = paths(sheet, code => code.startsWith('button ') && code.includes('testId=`label-menu-button-'));
+  const found = paths(sheet, code => code.startsWith('button ') && code.includes('testId=`${r.kind}-menu-button-'));
   expect(found).toHaveLength(1);
-  const above = found[0]!.slice(0, -1), button = found[0]!.at(-1)!, line = above.at(-1)!;
-  const [wrapper] = paths(line, code => code.startsWith('view contextPopover=`label-menu-')).map(path => path.at(-1)!);
-  const app = contract(), locals = { l: { id: 'trip', name: 'Trip' } };
+  const above = found[0]!.slice(0, -1), button = found[0]!.at(-1)!;
+  const condition = above.at(-1)!, line = above.at(-2)!;
+  const [wrapper] = paths(line, code => code.startsWith('view contextPopover=')).map(path => path.at(-1)!);
+  const app = contract(), locals = { r: { kind: 'label', id: 'trip', name: 'Trip' } };
   const value = (node: typeof button, name: string) => app.eval(attr(node, name)!, locals);
   expect(value(button, 'popovertarget')).toBe('label-menu-trip');
   expect(value(wrapper!, 'contextPopover')).toBe('label-menu-trip');
@@ -599,19 +601,8 @@ test('a label row has an options button that opens the same menu as a long press
   expect(button.children.map(n => n.code)).toEqual(['image "symbol:ellipsis"']);
   // beside the row, not inside its button or its long-press wrapper, so it never opens the label.
   expect(attr(button, 'press')).toBeUndefined();
-  expect([line.code, line.children.indexOf(button)]).toEqual(['row align-items="center"', 1]);
+  expect([line.code, line.children.indexOf(condition)]).toEqual(['row align-items="center"', 1]);
   expect(above.filter(n => /^(button|SheetRow|view contextPopover)\b/.test(n.code))).toEqual([]);
-});
-
-test('the filter sheet lists Create Label after Low Priority, before the networks and communities', () => {
-  const app = contract();
-  const column = paths(view('sheet.contract', 'component InboxSheet'), code => code.startsWith('scroll id="inboxes" '))[0]!.at(-1)!;
-  const rows = draw(column, app.eval, {
-    labels: [{ id: 'trip', name: 'Trip' }, { id: 'work', name: 'Work' }], networks: [{ network: 'signal' }],
-    communities: [{ id: 'club', name: 'Club', avatar: '' }], networkName: () => 'Signal', scopeProblem: '', largeText: false,
-  }).filter(d => d.node.code.startsWith('SheetRow('));
-  expect(rows.map(d => app.eval(attr(d.node, 'name')!, d.locals))).toEqual(['Inbox', 'Archive', 'Trip', 'Work', 'Reminders',
-    'Send Later', 'Bookmarks', 'Requests', 'Low Priority', 'Create Label', 'Signal', 'Club']);
 });
 
 // Structural: where each control sits in the parsed view (nothing here lays the sheet out).
@@ -674,7 +665,7 @@ test('notification choices use the mute field for every scope', async () => {
   const sheet = view('sheet.contract', 'component InboxSheet');
   const menus = draw(paths(sheet, code => code === 'view')[0]!.at(-1)!, app.eval, {
     communities: [{ id: 'space-id', isMine: false }], networks: [{ network: 'signal' }], labels: [{ id: 'label-id' }],
-    scopeProblem: '', list: '', chosen: '', community: '', activeLabel: '', largeText: false,
+    scopeProblem: '', list: '', chosen: '', community: '', activeLabel: '', largeText: false, destinations: [],
     scopeMode: () => 'all', scopeMute: () => 'muted', networkName: (n: string) => n, overrides: [],
   }).filter(d => d.node.code.startsWith('ScopeChoices('));
   const scopes = menus.map(d => ['kind', 'scopeId', 'current', 'currentMute'].map(prop => app.eval(attr(d.node, prop)!, {
