@@ -107,3 +107,20 @@ test('a long chain needs no recursion', () => {
   expect(rows[0].replyCount).toBe(messages.length - 1);
   expect(rows.at(-1)).toMatchObject({ replyRoot: '0', replyCount: 0 });
 });
+
+test('a loaded original with no text is named by what it is, when its quote is not fetched', () => {
+  for (const [media, line] of [
+    [{ isImage: true }, 'Photo'], [{ isVideo: true }, 'Video'], [{ isSticker: true }, 'Sticker'],
+    [{ isAudio: true, fileName: 'note.ogg' }, 'Voice message'], [{ fileName: 'plan.pdf' }, 'plan.pdf'],
+  ] as const) {
+    const parent = { ...message('a'), body: '', ...media };
+    const child = { ...message('b', 'a'), hasReply: false, replyName: '', replyBody: '' };
+    const rows = withReplyThreads([parent, child]);
+    expect(rows[1]).toMatchObject({ hasReply: true, replyBody: line });
+    expect(withReplyThreads(rows)).toEqual(rows);
+  }
+  // a fetched quote and a caption keep their own words.
+  const captioned = { ...message('a'), body: 'Look', isImage: true };
+  expect(withReplyThreads([captioned, { ...message('b', 'a'), hasReply: false, replyBody: '' }])[1].replyBody).toBe('Look');
+  expect(withReplyThreads([{ ...message('a'), body: '', isImage: true }, message('b', 'a')])[1].replyBody).toBe('Yes');
+});
