@@ -78,6 +78,11 @@ public final class MatrixAccount: @unchecked Sendable {
     /// An edit waits for this transaction's message: its event is kept until `stopSeekingSentEvent`.
     func seekSentEvent(_ transaction: String) { lock.withLock { sentEvents.seek(transaction) } }
     func stopSeekingSentEvent(_ transaction: String) { lock.withLock { sentEvents.stopSeeking(transaction) } }
+    /// The last sends the server took, by chat, until the list has their times.
+    private struct AcceptedSend {
+        let transaction: String, eventId: String, at: UInt64
+    }
+    private var acceptedSends: [String: [AcceptedSend]] = [:]
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
@@ -307,6 +312,7 @@ public final class MatrixAccount: @unchecked Sendable {
             summary.name = RoomName.display(room.displayName(), roomId: summary.id, oneToOne: summary.isOneToOne,
                                             counterpart: summary.counterpart, canonicalAlias: info?.canonicalAlias)
             let newest = await room.latestEvent()
+            placeAcceptedSends(summary.id, me: me)
             if case .none = newest {} else { newestMessages.hasLatest(summary.id) }
             switch newest {
             case .remote(let timestamp, let sender, let isOwn, let profile, let content):
@@ -346,14 +352,18 @@ public final class MatrixAccount: @unchecked Sendable {
                 if summary.lastIsOwn, !summary.lastMessage.isEmpty, summary.lastMessage != "Message deleted" {
                     summary.lastStatus = await previewStatus(room, info: info, timestamp: summary.lastTimestamp, text: summary.lastMessage)
                 }
-            case .local(let timestamp, let sender, let profile, let content, _):
+            case .local(let timestamp, let sender, let profile, let content, let state):
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: true, profile: profile, content: content)
+                // a message that was not sent does not move its chat.
+                if state == .cannotBeSent {
+                    summary.lastTimestamp = newestMessages.newest(summary.id)?.timestamp ?? latest.time(summary.id) ?? timestamp
+                }
             case .none:
                 // A previously visible event may have been deleted.
                 if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 {
                     found.fill(&summary)
                     await fillPreviewName(&summary, sender: found.sender, room: room, unnamed: &unnamed)
-                } else if newestMessages.isBlank(summary.id, showed: latest.hasShown(summary.id), due: { [weak self] in self?.notify(.rooms) }) {
+                } else if newestMessages.isBlank(summary.id, showed: latest.time(summary.id) != nil, due: { [weak self] in self?.notify(.rooms) }) {
                     unknown.append(.init(id: summary.id, raw: 0))
                 }
             case .remoteInvite:
@@ -405,6 +415,20 @@ public final class MatrixAccount: @unchecked Sendable {
         lock.withLock { lastRooms = rooms }
         if reconcile { scheduleGroupMutes() }
         return rooms
+    }
+
+    /// Gives the list the time of the chat's last accepted new message. Only the chat's own timeline knows by the
+    /// transaction that a send was one, and it can tell after the queue did: the others are kept for a later list.
+    private func placeAcceptedSends(_ roomId: String, me: String) {
+        guard lock.withLock({ acceptedSends[roomId] != nil }), let live = readyTimeline(roomId) else { return }
+        let messages = lock.withLock { () -> [AcceptedSend] in
+            let sends = acceptedSends[roomId] ?? []
+            let messages = sends.filter { live.items.isMessage(transaction: $0.transaction) }
+            let others = sends.filter { send in !messages.contains { $0.transaction == send.transaction } }
+            acceptedSends[roomId] = others.isEmpty ? nil : others
+            return messages
+        }
+        if let last = messages.last { newestMessages.sent(last.eventId, at: last.at, by: me, in: roomId) }
     }
 
     /// Whether a row may read a chat's members from the server: that read is slow, and one per chat held the
@@ -1155,7 +1179,11 @@ public final class MatrixAccount: @unchecked Sendable {
     private func sendQueueUpdated(_ room: String, update: RoomSendQueueUpdate) {
         lock.withLock {
             guard !loginEnded, !signingOut else { return }
-            if case .sentEvent(let transaction, let eventId) = update { sentEvents.sent(transaction, eventId) }
+            if case .sentEvent(let transaction, let eventId) = update {
+                sentEvents.sent(transaction, eventId)
+                let send = AcceptedSend(transaction: transaction, eventId: eventId, at: UInt64(Date().timeIntervalSince1970 * 1000))
+                acceptedSends[room] = (acceptedSends[room] ?? []).suffix(9) + [send]
+            }
             switch update {
             case .sendError(let transaction, _, true):
                 let previous = sendRetries[room]
@@ -1180,6 +1208,8 @@ public final class MatrixAccount: @unchecked Sendable {
             default: break
             }
         }
+        // the list can have been read between the sdk's latest event and this.
+        if case .sentEvent(let transaction, _) = update, readyTimeline(room)?.items.isMessage(transaction: transaction) == true { notify(.rooms) }
     }
 
     // Re-enable the SDK queue in place. It keeps the request's position and transaction ID.
@@ -1672,6 +1702,8 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     init(me: String) { self.me = me }
+
+    func isMessage(transaction: String) -> Bool { lock.withLock { echoes.isMessage(transaction: transaction) } }
 
     var resetCount: Int { lock.withLock { resets } }
 
