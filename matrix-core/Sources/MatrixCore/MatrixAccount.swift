@@ -557,6 +557,12 @@ public final class MatrixAccount: @unchecked Sendable {
             Task { _ = try? await timeline?.abortSend(itemId: item, target: change) }
         }
         let handle = await timeline.addListener(listener: items)
+        // with no watch, a queue that a failed send stopped stays so, and a chat opened later shows that message as
+        // still sending: it is tried again now that the chat hears of a failure.
+        lock.withLock {
+            guard sendQueueWatch == nil, sendQueues == .started, !loginEnded, !signingOut else { return }
+            target.enableSendQueue(enable: true)
+        }
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
         // a bridge's delivery reports come as room events of their own, while the chat is open.
         live.statusHandle = watchDeliveries(target, roomId: roomId)
@@ -1008,8 +1014,14 @@ public final class MatrixAccount: @unchecked Sendable {
                 Task { [weak self] in
                     do {
                         let watch = try await client.subscribeToSendQueueUpdates(listener: observer)
-                        if self?.installSendQueueWatch(watch) != true { watch.cancel() }
+                        let missedFailures = self?.installSendQueueWatch(watch)
                         signal.finish()
+                        switch missedFailures {
+                        case nil: watch.cancel()
+                        // a send that failed for now before anything listened stopped its chat's queue.
+                        case true?: await client.enableAllSendQueues(enable: true)
+                        case false?: break
+                        }
                     } catch {
                         await self?.releaseHeldQueues(failed: true)
                         signal.finish(throwing: error)
@@ -1030,12 +1042,13 @@ public final class MatrixAccount: @unchecked Sendable {
         try await start?.value
     }
 
-    private func installSendQueueWatch(_ watch: TaskHandle) -> Bool {
+    /// Whether the queues ran before this watch, so it can have missed a failure; nil when the login is over.
+    private func installSendQueueWatch(_ watch: TaskHandle) -> Bool? {
         lock.withLock {
             sendQueueWatchStart = nil
-            guard !loginEnded, !signingOut else { return false }
+            guard !loginEnded, !signingOut else { return nil }
             sendQueueWatch = watch
-            return true
+            return sendQueues == .started
         }
     }
 

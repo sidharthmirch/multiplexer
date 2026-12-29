@@ -394,7 +394,10 @@ final class FakeClient: Client, @unchecked Sendable {
         queueListener = listener
         return FakeTaskHandle()
     }
+    /// Runs before a switch of all the queues takes effect: a test holds it up here, or passes it on to its room.
+    @FakeLocked var whileSwitching: ((Bool) async -> Void)?
     override func enableAllSendQueues(enable: Bool) async {
+        await whileSwitching?(enable)
         sendQueuesEnabled = enable
         sendUnsent()
         if enable { sendQueueStarts += 1 }

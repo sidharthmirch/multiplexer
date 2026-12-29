@@ -30,6 +30,45 @@ final class SendQueueTests: XCTestCase {
         try await account.signOut()
     }
 
+    // Nothing hears a send fail while the watch is late, so nothing would start the chat's queue again.
+    func testASendThatFailedBeforeALateWatchGoesOnceTheWatchArrives() async throws {
+        let (client, room, gate) = stalledWatch()
+        defer { gate.finish() }
+        let account = try fakeAccount(client, in: self)
+        account.setForeground(true)
+        try await waitFor(7, "the failed send") { room.refusals > 0 }
+        room.busy = false
+        gate.finish()
+        try await waitFor(2, "the message's next try") { room.server == ["old"] }
+        XCTAssertNotNil(client.queueListener)
+        try await account.signOut()
+    }
+
+    // The timeline of a chat opened later calls such a message "sending": with no watch, opening the chat tries it again.
+    func testOpeningAChatTriesASendThatFailedWithNoWatchAgain() async throws {
+        let (client, room, gate) = stalledWatch()
+        defer { gate.finish() }
+        room.timelineFake = QueueTimeline(room, [FakeItem("old", own: true)])
+        let account = try fakeAccount(client, in: self)
+        account.setForeground(true)
+        try await waitFor(7, "the failed send") { room.refusals > 0 }
+        room.busy = false
+        _ = try await account.messages(roomId: "!a", limit: 1)
+        XCTAssertEqual(room.server, ["old"], "the message waits with no sign that it failed")
+        XCTAssertNil(client.queueListener)
+        try await account.signOut()
+    }
+
+    /// A subscription that waits for the gate, and a busy server for the message an earlier launch left.
+    private func stalledWatch() -> (FakeClient, QueueRoom, AsyncStream<Void>.Continuation) {
+        let client = FakeClient(), room = QueueRoom(), gate = AsyncStream<Void>.makeStream()
+        (room.waiting, room.busy) = (["old"], true)
+        client.knownRooms = [room]
+        client.whileSwitching = { room.enableSendQueue(enable: $0) }
+        client.whileSubscribing = { for await _ in gate.stream {} }
+        return (client, room, gate.continuation)
+    }
+
     func testSignOutDoesNotWaitForAStuckSubscription() async throws {
         let client = FakeClient(), gate = AsyncStream<Void>.makeStream()
         defer { gate.continuation.finish() }
@@ -141,6 +180,8 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var waiting: [String] = []
     @FakeLocked var server: [String] = []
     @FakeLocked var sends = 0
+    /// How many sends a busy server turned away.
+    @FakeLocked var refusals = 0
     init(_ id: String = "!a", running: Bool = false) {
         super.init(id)
         self.running = running
@@ -155,7 +196,7 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     }
     private func flush() {
         while running, let next = waiting.first {
-            if busy { running = false; return }
+            if busy { running = false; refusals += 1; return }
             server.append(next)
             waiting.removeFirst()
         }
