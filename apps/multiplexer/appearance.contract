@@ -31,7 +31,10 @@ component AccentBadge
     muted: bool
   view
     row flex-shrink=0 align-items="center"
-      row background-color=(muted ? "-exact-tertiary-fill" : appearance.bubble) border="1px solid -exact-separator"
-        border-radius=12 padding="2px 7px" min-width=20 box-sizing="border-box"
+      // 18.5 points each way at least: a circle for one digit, a capsule for more. The paddings are
+      // in the count's own ems (0.5em is 6 points at the default size), so both keep their shape.
+      row background-color=(muted ? "-exact-tertiary-fill" : appearance.bubble) font="-exact-caption1"
+        border-radius=999 min-width=18.5 min-height=18.5 padding=(label.length > 1 ? "0 0.5em" : "0 0.28em")
+        align-items="center" justify-content="center" box-sizing="border-box"
         text label font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" white-space="nowrap"
           color=(muted ? "-exact-label" : appearance.onFill)

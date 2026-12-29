@@ -36,3 +36,22 @@ test('a phone inbox row is at least 80 points from the text in the face, not fro
   expect(cells.length).toBe(4);
   for (const cell of cells) expect(cell.code).toMatch(/padding="0 1[26]px"/);
 });
+
+test('the unread pill is 18.5 points at least each way, with no border, and grows with its count and text', () => {
+  const [pill] = all('appearance.contract', 'component AccentBadge', /^row background-color=/);
+  expect(attr(pill!, 'border')).toBeUndefined();
+  expect(attr(pill!, 'min-height')).toBe('18.5');
+  expect(attr(pill!, 'min-width')).toBe('18.5');
+  // minimums only, so large text and long counts are never clipped.
+  expect(attr(pill!, 'height')).toBeUndefined();
+  expect(attr(pill!, 'width')).toBeUndefined();
+  expect(attr(pill!, 'box-sizing')).toBe('"border-box"');
+  expect(attr(pill!, 'border-radius')).toBe('999');
+  expect(attr(pill!, 'align-items')).toBe('"center"');
+  expect(attr(pill!, 'justify-content')).toBe('"center"');
+  // the paddings are in the pill's own ems, so it needs the count's font.
+  expect(attr(pill!, 'font')).toBe('"-exact-caption1"');
+  expect(pill!.code).toContain('padding=(label.length > 1 ? "0 0.5em" : "0 0.28em")');
+  // the fills stay: muted grey, else the accent.
+  expect(pill!.code).toContain('background-color=(muted ? "-exact-tertiary-fill" : appearance.bubble)');
+});
