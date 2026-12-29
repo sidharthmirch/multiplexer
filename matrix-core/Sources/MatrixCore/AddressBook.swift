@@ -131,8 +131,8 @@ final class ContactBook: @unchecked Sendable {
         }
         var linked: [String: (name: String, phones: [String])] = [:]
         for room in rooms where room.isOneToOne || byRoom[room.id] != nil {
-            let exact = byRoom[room.id] ?? []
-            let counterpart = room.counterpart.isEmpty ? [] : byUser[room.counterpart] ?? []
+            let exact = inFixedOrder(byRoom[room.id] ?? [])
+            let counterpart = room.counterpart.isEmpty ? [] : inFixedOrder(byUser[room.counterpart] ?? [])
             let exactMatches = matches(exact)
             var candidates = exactMatches.isEmpty ? matches(counterpart) : exactMatches
             if candidates.isEmpty {
@@ -144,15 +144,24 @@ final class ContactBook: @unchecked Sendable {
                 let exactNameMatches = matches(exact, fromName: true)
                 candidates = exactNameMatches.isEmpty ? matches(counterpart, fromName: true) : exactNameMatches
             }
-            if let first = candidates.first,
-               candidates.allSatisfy({ $0.contact.id == first.contact.id }),
-               let name = RoomName.visible(first.contact.name) {
+            // two cards can be one person's: their names decide.
+            if let first = candidates.first, let name = RoomName.visible(first.contact.name),
+               candidates.allSatisfy({ $0.contact.name == name }) {
                 linked[room.id] = (name, first.phones)
-            } else if let person = exact.first ?? counterpart.first, let name = RoomName.visible(person.name) {
-                linked[room.id] = (name, person.phones)
+            } else if let person = (exact + counterpart).first(where: { RoomName.visible($0.name) != nil }) {
+                linked[room.id] = (person.name, person.phones)
             }
         }
         return linked
+    }
+
+    /// one chat's records by their bridge login: the logins answer in any order, and the chat keeps its name.
+    private static func inFixedOrder(_ records: [BridgePerson]) -> [BridgePerson] {
+        guard records.count > 1 else { return records }
+        func key(_ person: BridgePerson) -> [String] {
+            [person.accountId, person.userId, person.identifier, person.name, person.room] + person.phones
+        }
+        return records.sorted { key($0).lexicographicallyPrecedes(key($1)) }
     }
 
     private static func internationalNumberName(_ person: BridgePerson) -> String? {
