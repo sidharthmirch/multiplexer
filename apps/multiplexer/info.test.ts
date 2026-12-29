@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { attr, contract, view } from './contract-harness.ts';
 import { infoSources } from './info';
 
 test('a profile requests its selected sender independently of the member preview', async () => {
@@ -138,9 +139,23 @@ test('chat info offers Search, Mute, Archive and More to every chat, pinned or n
   expect(actionRow).not.toContain('if pinned');
   expect(actionRow).toContain('label=(muted ? "Unmute" : "Mute"), symbol=(muted ? "symbol:notifications" : "symbol:icon.bell-slash"), press=mute');
   expect(actionRow).toContain('label=(archived ? "Unarchive" : "Archive"), symbol=(archived ? "symbol:icon.unarchive" : "symbol:icon.archive"), press=archive');
-  expect(actionRow).toContain('InfoCircle(label="More"');
+  // plain dots: `symbol:more` draws them in a circle of its own.
+  expect(actionRow).toContain('InfoCircle(label="More", symbol="symbol:ellipsis"');
   expect(actionRow).toContain('flex-wrap=(largeText ? "wrap" : "nowrap")');
-  expect(actionRow).toContain('flex=(largeText ? "1 1 40%" : "1 1 0")');
+  expect(actionRow).toContain('flex=(largeText ? "1 1 40%" : "0 1 74px")');
+});
+
+test('the circles are 78 points apart, two by two at the largest text sizes, in the label colour unless disabled', () => {
+  const row = view('info.contract', 'row gap=(largeText ? 8 : 4) width="100%" justify-content="center"');
+  const action = view('info.contract', 'button appearance="none" press=press disabled=disabled id=identifier testId=identifier flex=(largeText ? "1 1 40%" : "0');
+  const { eval: read } = contract();
+  const width = Number(/^0 1 (\d+)px$/.exec(read(attr(action, 'flex')!, { largeText: false }) as string)![1]);
+  expect(width + (read(attr(row, 'gap')!, { largeText: false }) as number)).toBe(78);
+  expect([read(attr(action, 'flex')!, { largeText: true }), read(attr(row, 'gap')!, { largeText: true }), read(attr(row, 'flex-wrap')!, { largeText: true })])
+    .toEqual(['1 1 40%', 8, 'wrap']);
+  const [circle, label] = view('info.contract', 'column align-items="center" gap=6 padding="4px 0"').children;
+  for (const node of [circle!.children[0]!, label!])
+    expect([false, true].map(disabled => read(attr(node, 'color')!, { disabled }))).toEqual(['-exact-label', '-exact-tertiary-label']);
 });
 
 // the menu's entries and separators as they show, for one state of the chat.

@@ -168,8 +168,8 @@ component InfoCircle
   view
     column align-items="center" gap=6 padding="4px 0" max-width="100%"
       view width=52 height=52 border-radius=26 flex-shrink=0 backgroundMaterial="glass" display="flex" align-items="center" justify-content="center"
-        image symbol font-size="min(-exact-title3, 24px)" color=(disabled ? "-exact-tertiary-label" : "AccentColor") aria-hidden=true
-      text label font="-exact-caption2" font-size="min(-exact-caption2, 20px)" color=(disabled ? "-exact-tertiary-label" : "-exact-secondary-label")
+        image symbol font-size="min(-exact-title3, 24px)" color=(disabled ? "-exact-tertiary-label" : "-exact-label") aria-hidden=true
+      text label font="-exact-caption2" font-size="min(-exact-caption2, 20px)" color=(disabled ? "-exact-tertiary-label" : "-exact-label")
         text-align="center"
 
 // one of chat info's round buttons under the name.
@@ -183,7 +183,7 @@ component InfoAction
     // two by two at the accessibility text sizes, else four in a row.
     largeText: bool
   view
-    button appearance="none" press=press disabled=disabled id=identifier testId=identifier flex=(largeText ? "1 1 40%" : "1 1 0") min-width=0
+    button appearance="none" press=press disabled=disabled id=identifier testId=identifier flex=(largeText ? "1 1 40%" : "0 1 74px") min-width=0
       display="flex" flex-direction="column" align-items="center"
       InfoCircle(label=label, symbol=symbol, disabled=disabled)
 
@@ -357,15 +357,16 @@ component InfoPage
                   testId="info-room-name"
           // the same four for every chat, pinned or not; Pin and Low Priority are in More.
           section background-color="transparent"
-            row gap=8 width="100%" flex-wrap=(largeText ? "wrap" : "nowrap")
+            // the circles' centres are 78 points apart, a little less on a phone too narrow for that.
+            row gap=(largeText ? 8 : 4) width="100%" justify-content="center" flex-wrap=(largeText ? "wrap" : "nowrap")
               InfoAction(label="Search", symbol="symbol:search", press=search, disabled=false, identifier="info-search", largeText=largeText)
               InfoAction(label=(muted ? "Unmute" : "Mute"), symbol=(muted ? "symbol:notifications" : "symbol:icon.bell-slash"), press=mute,
                 disabled=false, identifier="info-mute", largeText=largeText)
               InfoAction(label=(archived ? "Unarchive" : "Archive"), symbol=(archived ? "symbol:icon.unarchive" : "symbol:icon.archive"), press=archive,
                 disabled=false, identifier="info-archive", largeText=largeText)
-              button appearance="none" popovertarget="info-more" testId="info-more" aria-label="More" flex=(largeText ? "1 1 40%" : "1 1 0") min-width=0
+              button appearance="none" popovertarget="info-more" testId="info-more" aria-label="More" flex=(largeText ? "1 1 40%" : "0 1 74px") min-width=0
                 display="flex" flex-direction="column" align-items="center"
-                InfoCircle(label="More", symbol="symbol:more", disabled=false)
+                InfoCircle(label="More", symbol="symbol:ellipsis", disabled=false)
           if info.topic != ""
             section
               header
