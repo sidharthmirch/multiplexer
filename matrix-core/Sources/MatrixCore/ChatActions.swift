@@ -15,7 +15,6 @@ extension MatrixAccount {
     }
 
     /// Shows the mark at once, also while an earlier write of this chat's flag is still under way.
-
     func writeMark(_ target: Room, _ unread: Bool, afterRead read: Int? = nil) async throws {
         let roomId = target.id()
         guard let asked = chats.askMark(roomId, unread, afterRead: read) else { return }
@@ -27,21 +26,32 @@ extension MatrixAccount {
         }
     }
 
+    /// The sdk's receipt takes the chat's mark away too, outside `flagWrites`: a mark made by hand while it was on
+    /// its way is written again once it has ended, whatever its end was, unless something newer was asked for.
+    func keepMark(_ target: Room, madeAfter read: Int) async throws {
+        let roomId = target.id()
+        guard chats.isMarked(roomId, after: read) else { return }
+        try await chats.serially(\.flagWrites[roomId]) {
+            guard let asked = self.chats.askMarkAgain(roomId, after: read) else { return }
+            try await self.fulfilling(.markedUnread, roomId, asked) { try await self.saveFlag(target, true) }
+        }
+    }
+
     /// The sdk sends no flag that its store has already, and the store has a write only after a sync: a chat read
     /// and marked unread again at once was left read on the server. That flag goes without the sdk.
     private func saveFlag(_ target: Room, _ unread: Bool) async throws {
         let roomId = target.id(), stored = (try? await target.roomInfo())?.isMarkedUnread
-        let before = chats.savingFlag(roomId, unread)
+        let (before, receipts) = chats.savingFlag(roomId, unread)
         do {
             if stored == unread, before.contains(!unread) { try await putFlag(roomId, unread) } else { try await target.setUnreadFlag(newValue: unread) }
         } catch {
             // the server said no: it still has what it had.
             var refused = (error as? MarksNotSaved)?.mayLand == false
             if case ClientError.MatrixApi = error { refused = true }
-            if refused { chats.savedFlag(roomId, before) }
+            if refused { chats.savedFlag(roomId, before, since: receipts) }
             throw error
         }
-        chats.savedFlag(roomId, [unread])
+        chats.savedFlag(roomId, [unread], since: receipts)
     }
 
     private func putFlag(_ roomId: String, _ unread: Bool) async throws {
@@ -251,9 +261,24 @@ extension MatrixAccount {
         case .unarchive:
             for id in ids { _ = try await room(id, timeout: timeout) }
             try await changeMarks { marks in for id in ids { marks.archived[id] = nil } }
+        case .unread:
+            // all at once: behind a slow one, a mark would be asked for after a later read of its chat.
+            let failures = await withTaskGroup(of: (Int, Error?).self) { group in
+                for (i, id) in ids.enumerated() {
+                    group.addTask {
+                        do { try await self.setMarkedUnread(roomId: id, true, timeout: timeout) } catch { return (i, error) }
+                        return (i, nil)
+                    }
+                }
+                return await group.reduce(into: [Int: Error]()) { $0[$1.0] = $1.1 }
+            }
+            if let first = failures.min(by: { $0.key < $1.key }) { throw first.value }
         default:
             var failure: Error?
+            let start = chats.lastChange
             for id in ids {
+                // marked unread by hand while the chats before it were read: the mark is newer.
+                if change == .read, !chats.canClearMark(start + 1, of: id) { continue }
                 do { try await self.change(roomId: id, change, timeout: timeout) } catch { failure = failure ?? error }
             }
             if let failure { throw failure }
@@ -727,14 +752,15 @@ final class ChatStates: @unchecked Sendable {
     enum Field: Hashable { case markedUnread, muted, lowPriority }
 
     /// An answer the server never gives (another device changed it back) is forgotten after this.
-    private static let patience: TimeInterval = 30
+    var patience: TimeInterval = 30
     private let lock = NSLock()
     /// A change asked for here. The server can say the same before it is written, from an earlier change.
     private struct Asked {
         let number: Int, value: Bool
-        var since = Date()
+        /// When its write started; nil while it waits for an earlier one, however long that takes.
+        var since: Date?
         var isWritten = false
-        var isOld: Bool { Date().timeIntervalSince(since) > ChatStates.patience }
+        func isOld(_ patience: TimeInterval) -> Bool { since.map { Date().timeIntervalSince($0) > patience } ?? false }
     }
     /// Each chat's changes, oldest first: the last one shows.
     private var expected: [Field: [String: [Asked]]] = [:]
@@ -758,33 +784,51 @@ final class ChatStates: @unchecked Sendable {
     /// The number of the last read, or of the last mark by hand, whichever came last; and each chat's last mark.
     private var lastRead = 0
     private var lastMark: [String: Int] = [:]
+    /// The chats whose last change of the mark set it, by that change's number.
+    private var marked: [String: Int] = [:]
     fileprivate var flagWrites: [String: Task<Void, Error>] = [:]
     /// The unread flags the server can have from this device's writes, whatever the store says.
     private var flags: [String: Set<Bool>] = [:]
     /// How long a read stands with no answer, and then with no sync that brings it back.
     var readPatience: TimeInterval = 30
 
-    /// A write of the flag starts, and the server can have it from now on. Returns what it could have before.
-    func savingFlag(_ roomId: String, _ unread: Bool) -> Set<Bool> {
+    /// Each chat's receipts on their way, and how many have ended: the sdk clears the flag with each of them.
+    private var receipts: [String: (sending: Int, ended: Int)] = [:]
+
+    /// A write of the flag starts, and the server can have it from now on. Returns what it could have before, and
+    /// the receipts ended by then, for `savedFlag`.
+    func savingFlag(_ roomId: String, _ unread: Bool) -> (before: Set<Bool>, receipts: Int) {
         lock.withLock {
-            let before = flags[roomId] ?? []
+            let before = flags[roomId] ?? [], known = receipts[roomId] ?? (0, 0)
             flags[roomId] = before.union([unread])
-            return before
+            return (known.sending > 0 ? before.union([false]) : before, known.ended)
         }
     }
-    func savedFlag(_ roomId: String, _ values: Set<Bool>) { lock.withLock { flags[roomId] = values } }
+    /// A receipt that ended meanwhile can have cleared the flag after this write.
+    func savedFlag(_ roomId: String, _ values: Set<Bool>, since ended: Int) {
+        lock.withLock { flags[roomId] = receipts[roomId]?.ended ?? 0 == ended ? values : values.union([false]) }
+    }
+
+    func sendingReceipt(_ roomId: String) { lock.withLock { receipts[roomId, default: (0, 0)].sending += 1 } }
+    func endedReceipt(_ roomId: String) {
+        lock.withLock {
+            receipts[roomId, default: (0, 0)].sending -= 1
+            receipts[roomId]!.ended += 1
+            flags[roomId, default: []].insert(false)
+        }
+    }
 
     /// The value to show: as asked here, until the server says the same.
     func value(_ field: Field, of roomId: String, onServer: Bool) -> Bool {
         lock.withLock {
             guard var asked = expected[field]?[roomId] else { return onServer }
-            asked.removeAll { $0.isWritten && $0.isOld }
+            asked.removeAll { $0.isWritten && $0.isOld(patience) }
             if let last = asked.last, last.isWritten {
                 // the store can have the value from before the changes: then it still goes through the others.
                 if last.value != onServer { asked = [last] } else if !asked.contains(where: { $0.value != onServer }) { asked = [] }
             }
             expected[field]?[roomId] = asked.isEmpty ? nil : asked
-            return asked.last { !$0.isOld }?.value ?? onServer
+            return asked.last { !$0.isOld(patience) }?.value ?? onServer
         }
     }
 
@@ -810,7 +854,10 @@ final class ChatStates: @unchecked Sendable {
 
     /// The server refused the change, or a newer one took its place.
     func forget(_ field: Field, _ roomId: String, _ number: Int) {
-        lock.withLock { expected[field]?[roomId]?.removeAll { $0.number == number } }
+        lock.withLock {
+            expected[field]?[roomId]?.removeAll { $0.number == number }
+            if field == .markedUnread, marked[roomId] == number { marked[roomId] = nil }
+        }
     }
 
     /// The chat is read as it is now. Returns the read's number, for its answer.
@@ -848,9 +895,28 @@ final class ChatStates: @unchecked Sendable {
                 lastRead += 1
                 lastMark[roomId] = lastRead
             }
-            return ask(.markedUnread, roomId, unread)
+            let number = ask(.markedUnread, roomId, unread)
+            marked[roomId] = unread ? number : nil
+            return number
         }
     }
+
+    /// Whether the chat was marked unread by hand after the read, and nothing took that back.
+    func isMarked(_ roomId: String, after read: Int) -> Bool { lock.withLock { stands(roomId, after: read) } }
+    private func stands(_ roomId: String, after read: Int) -> Bool { marked[roomId] != nil && lastMark[roomId] ?? 0 > read }
+
+    /// Asks for such a mark once more; nil when it is gone.
+    func askMarkAgain(_ roomId: String, after read: Int) -> Int? {
+        lock.withLock {
+            guard stands(roomId, after: read) else { return nil }
+            let number = ask(.markedUnread, roomId, true)
+            marked[roomId] = number
+            return number
+        }
+    }
+
+    /// The number of the last read or mark, to tell later whether a chat was marked since.
+    var lastChange: Int { lock.withLock { lastRead } }
 
     func canClearMark(_ number: Int, of roomId: String) -> Bool {
         lock.withLock { number > lastMark[roomId] ?? 0 }
@@ -880,7 +946,7 @@ final class ChatStates: @unchecked Sendable {
     func marks(stored: ChatMarks) -> ChatMarks {
         lock.withLock {
             guard let written else { return stored }
-            if written.marks == stored || Date().timeIntervalSince(written.since) > Self.patience {
+            if written.marks == stored || Date().timeIntervalSince(written.since) > patience {
                 self.written = nil
                 return stored
             }

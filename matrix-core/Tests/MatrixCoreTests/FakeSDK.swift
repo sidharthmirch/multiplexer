@@ -214,7 +214,10 @@ final class FakeHomeserver: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "home.test" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let server = FakeHomeserverState.shared, type = request.url!.lastPathComponent
+        let server = FakeHomeserverState.shared, path = request.url!.pathComponents
+        // a room's own account data is kept by its room: "<room id>/<type>".
+        let room = path.suffix(4)
+        let type = (room.first == "rooms" && path.suffix(2).first == "account_data" ? room.dropFirst().first! + "/" : "") + path.last!
         // the archive and delete marks are written without the sdk.
         if request.httpMethod == "PUT", let stream = request.httpBodyStream {
             stream.open()
