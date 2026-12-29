@@ -2,7 +2,7 @@ use Appearance from "./appearance.contract"
 // a chat's details beside its bubbles, as Beeper shows them: the day and time between messages,
 // the "New" line, who has seen the newest message, the jump to it, large emoji, stickers, links
 // and videos. Their state and actions are the chat screen's (details-members.contract).
-use BalloonBox from "./bubble.contract"
+use BalloonBox, SenderName from "./bubble.contract"
 
 // a piece of a message's text: a link (href, the page it opens) or plain text (href "").
 shape Run
@@ -178,9 +178,14 @@ component RichBalloon
     open: action
     shift: number
     shiftMotion: string
+    // a group sender's name inside the bubble ("" for none) and its colour.
+    sender: string
+    senderColor: string
   derive ink = outgoing ? appearance.onFill : "-exact-label"
   view
     BalloonBox(appearance=appearance, outgoing=outgoing, dimmed=dimmed, card=false, identifier=identifier)
+      if sender != ""
+        SenderName(name=sender, color=senderColor, card=false, identifier=identifier)
       // the paragraph has the runs' ink too: a run's colour is its own, and `check` reads the paragraph's.
       text id=`${identifier}-text` aria-label=label translate=`${shift}px 0px` transition=shiftMotion position="relative" color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0
         for r in runs key=r.id
@@ -222,11 +227,15 @@ component LinkBalloon
     dimmed: bool
     identifier: string
     open: action
+    sender: string
+    senderColor: string
   derive ink = outgoing ? appearance.onFill : "-exact-label"
   derive soft = outgoing ? appearance.onFill : "-exact-secondary-label"
   derive ratio = preview.width > 0 and preview.height > 0 ? `${preview.width} / ${preview.height}` : "1.91 / 1"
   view
     BalloonBox(appearance=appearance, outgoing=outgoing, dimmed=dimmed, card=true, identifier=identifier)
+      if sender != ""
+        SenderName(name=sender, color=senderColor, card=true, identifier=identifier)
       column position="relative" gap=6 width="15.5rem" max-width="100%"
         if not linkOnly
           text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0 padding="6px 8px 0"
@@ -252,7 +261,9 @@ component LinkBalloon
 // swipe right answers it, as a text's bubble (it follows the finger and springs back, and the
 // reply arrow grows in at its left). The three are on this one node: a press below a swipe keeps
 // the touch, so a swipe from a picture that was its own button never began. Its children only
-// draw. identifier: its id, which the viewer's zoom and the held copy find it by.
+// draw. identifier: its id, which the viewer's zoom and the held copy find it by. armed: it can be
+// answered. Disarmed, the horizontal pan stays the platform's (touch-action="auto"), so a finger's
+// swipe never begins, and there is no arrow.
 component SwipeReply
   props
     reply: action
@@ -260,15 +271,17 @@ component SwipeReply
     hold: action
     label: string
     identifier: string
+    armed: bool
   slot
   view
     button appearance="none" press=open contextmenu=hold swiperight=reply id=identifier testId=identifier aria-label=label
-      position="relative" display="flex" max-width="100%" user-select="none" touch-action="pan-y" text-align="start"
+      position="relative" display="flex" max-width="100%" user-select="none" touch-action=(armed ? "pan-y" : "auto") text-align="start"
       transition="translate -exact-spring(300, 30, 1)"
-      view swipeIndicator=true position="absolute" right="calc(100% + 14px)" top=0 bottom=0
-        display="flex" align-items="center" opacity=0 scale=0.4 aria-hidden=true
-        transition="opacity -exact-spring(900, 60, 1), scale -exact-spring(900, 60, 1)"
-        image "symbol:icon.arrowshape-turn-up-left" font-size="min(-exact-body, 28px)" color="-exact-secondary-label"
+      if armed
+        view swipeIndicator=true position="absolute" right="calc(100% + 14px)" top=0 bottom=0
+          display="flex" align-items="center" opacity=0 scale=0.4 aria-hidden=true
+          transition="opacity -exact-spring(900, 60, 1), scale -exact-spring(900, 60, 1)"
+          image "symbol:icon.arrowshape-turn-up-left" font-size="min(-exact-body, 28px)" color="-exact-secondary-label"
       children
 
 // a sticker: its picture at its ratio, with no bubble (in a SwipeReply, which holds it).

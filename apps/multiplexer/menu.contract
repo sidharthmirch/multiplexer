@@ -34,7 +34,8 @@ component MenuRow
       image symbol color=(destructive ? "-exact-system-red" : "-exact-label") aria-hidden=true
 
 // Beeper's order: Reply, Share, Forward, Copy, Mark as Unread, Bookmark; then Edit and Delete on
-// your own messages, apart. Forward and Bookmark need a message the server has; Copy, a text or a
+// your own messages, apart. Forward and Bookmark need a message the server has; Reply, a sent one
+// while the composer is free (not editing); Copy, a text or a
 // caption; a sticker has neither Share nor Forward. A saved message offers Remove Bookmark.
 component MessageActions
   props
@@ -50,6 +51,7 @@ component MessageActions
     canTranscribe: bool
     canEdit: bool
     canDelete: bool
+    canReply: bool
     hasEvent: bool
     bookmarked: bool
     reply: action
@@ -64,7 +66,7 @@ component MessageActions
   view
     scroll pointer-events="auto" width="14.5rem" max-width="100%" max-height=maxHeight padding="6px 0" border-radius=22 backgroundMaterial="material" role="menu"
       testId="message-actions" transform-origin=origin animation=motion
-      if hasEvent
+      if canReply
         MenuRow(label="Reply", symbol="symbol:icon.arrowshape-turn-up-left", press=reply, destructive=false, identifier="menu-reply")
       if canShare
         MenuRow(label="Share", symbol="symbol:share", press=share, destructive=false, identifier="menu-share")
