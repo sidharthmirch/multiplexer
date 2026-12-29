@@ -11,10 +11,11 @@ extension MatrixAccount {
     public func editTarget(roomId: String, eventId: String, transaction: String = "", timeout: TimeInterval = 15) async throws -> ChatOpening {
         // A local send may have been kept before it acquired an event id: its transaction names it.
         if eventId.isEmpty {
+            // its event is kept while this looks: one still unsent, or that this throws for, can be looked for again,
+            // but an edit given up must not keep it for good.
             if !transaction.isEmpty { seekSentEvent(transaction) }
+            defer { if !transaction.isEmpty { stopSeekingSentEvent(transaction) } }
             let message = transaction.isEmpty ? nil : try await unsentTarget(roomId, transaction, timeout: timeout)
-            // a message still unsent is looked for again by its transaction, and so is one this throws for.
-            if message?.eventId != "" { foundSentEvent(transaction) }
             return ChatOpening(messages: message.map { [$0] } ?? [], firstUnread: nil, atStart: false, settling: false, limits: roomKinds.limits(roomId))
         }
         let message: Message?

@@ -72,9 +72,9 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The events the server made of this launch's sends, by transaction. A timeline can show one later, or without its transaction.
     private var sentEvents = SentEvents()
     func sentEvent(_ transaction: String) -> String? { lock.withLock { sentEvents[transaction] } }
-    /// An edit waits for this transaction's message: its event is kept until `foundSentEvent`.
+    /// An edit waits for this transaction's message: its event is kept until `stopSeekingSentEvent`.
     func seekSentEvent(_ transaction: String) { lock.withLock { sentEvents.seek(transaction) } }
-    func foundSentEvent(_ transaction: String) { lock.withLock { sentEvents.found(transaction) } }
+    func stopSeekingSentEvent(_ transaction: String) { lock.withLock { sentEvents.stopSeeking(transaction) } }
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
@@ -1100,11 +1100,12 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 }
 
-/// The events of the last sends, by transaction. One that an edit still looks for is not counted, and stays.
+/// The events of the last sends, by transaction. One that an edit looks for is not counted, and stays.
 struct SentEvents {
     static let limit = 1000
     private var events: [String: String] = [:]
-    private var sought: Set<String> = []
+    /// How many looks for each transaction are under way.
+    private var sought: [String: Int] = [:]
     /// The transactions that may go, oldest first.
     private var order: [String] = []
 
@@ -1112,16 +1113,19 @@ struct SentEvents {
 
     mutating func sent(_ transaction: String, _ eventId: String) {
         let isNew = events.updateValue(eventId, forKey: transaction) == nil
-        if isNew, !sought.contains(transaction) { expire(after: transaction) }
+        if isNew, sought[transaction] == nil { expire(after: transaction) }
     }
 
     mutating func seek(_ transaction: String) {
-        if sought.insert(transaction).inserted { order.removeAll { $0 == transaction } }
+        sought[transaction, default: 0] += 1
+        if sought[transaction] == 1 { order.removeAll { $0 == transaction } }
     }
 
-    /// The edit has its event, or its message is gone. It can ask again before it saves the event, so this one goes last.
-    mutating func found(_ transaction: String) {
-        if sought.remove(transaction) != nil, events[transaction] != nil { expire(after: transaction) }
+    /// A look ended, whatever it found. The edit can ask again, so after its last look this one goes last.
+    mutating func stopSeeking(_ transaction: String) {
+        guard let looks = sought[transaction] else { return }
+        sought[transaction] = looks > 1 ? looks - 1 : nil
+        if looks == 1, events[transaction] != nil { expire(after: transaction) }
     }
 
     private mutating func expire(after transaction: String) {
