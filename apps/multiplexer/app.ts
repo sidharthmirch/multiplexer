@@ -78,7 +78,8 @@ async function readUnsent(owner: string, storage: Storage): Promise<SavedList | 
   const present = (drafts: UnsentDrafts['items']) => drafts.map((d) => ({ ...d, attachments: d.attachments.filter((a) => files.includes(a.file.path)) }));
   // a list from an earlier version has only the items.
   return { owner, pending: present(saved.pending ?? []), items: present(saved.items).filter((d) => d.text.trim() !== '' || d.attachments.length > 0),
-    edits: (saved.edits ?? []).map((e) => ({ ...e, local: e.local ?? '' })), returned: present(saved.returned ?? []).filter((d) => d.attachments.length > 0) };
+    // an edit kept before transactions were has it as `local`, or a `send-` id, which a later launch can give to another send.
+    edits: (saved.edits ?? []).map((e) => ({ ...e, local: e.local ?? '', transaction: e.transaction ?? (e.message || !e.local || e.local.startsWith('send-') ? '' : e.local) })), returned: present(saved.returned ?? []).filter((d) => d.attachments.length > 0) };
 }
 
 async function clearUnsent(storage: Storage) {
@@ -191,6 +192,8 @@ type MessagesAnswer = {
     isEdited: boolean; senderPicture: string;
     // deleted for everyone (body ""); your own text message, which an edit can change.
     isDeleted: boolean; isEditable: boolean;
+    // the sdk's transaction of a message seen unsent; absent in an older kept copy.
+    transaction?: string;
     // what an edit starts from (a formatted message's Markdown), and whether that leaves formatting out.
     editText?: string; editLosesFormatting?: boolean;
     // empty when the message answers none.
@@ -524,7 +527,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
     ...link, card: cards.get(link.previewUrl) ?? noCard,
     waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
-    isDeleted: m.isDeleted, isEditable: m.isEditable, editText: m.editText ?? m.body, editLosesFormatting: m.editLosesFormatting ?? false,
+    isDeleted: m.isDeleted, isEditable: m.isEditable, transaction: m.transaction ?? '', editText: m.editText ?? m.body, editLosesFormatting: m.editLosesFormatting ?? false,
     editUntil: editUntil(network, m.time, limits?.edit), deleteUntil: deleteUntil(network, m.time, limits?.delete),
     replyOwn: m.reply.isOwn ?? false,
     hasReply: (m.reply.body ?? '') !== '',
@@ -962,8 +965,8 @@ const sources: Sources = {
     }
   },
   // Keep the edit's row separate from the screen and its cached page.
-  findMessage: async ([roomId, eventId, network], _store, _storage, native): Promise<Result<'findMessage'>> => {
-    const target = await native!.later({ op: 'editTarget', roomId, eventId }) as MessagesAnswer;
+  findMessage: async ([roomId, eventId, network, transaction], _store, _storage, native): Promise<Result<'findMessage'>> => {
+    const target = await native!.later({ op: 'editTarget', roomId, eventId, transaction }) as MessagesAnswer;
     return threadOf(target, roomId, true, '', 0, network, false);
   },
   // the messages of a day go together in the reader's zone (utcOffset, in minutes); the chat's
