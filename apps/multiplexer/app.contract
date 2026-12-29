@@ -5,7 +5,7 @@ use notificationclick, requestNotificationPermission, notificationStatus, Notifi
 use EmptyState from "exact:content"
 use Appearance, AccentBadge from "./appearance.contract"
 use Balloon, BalloonBox, Face, Quote, ReplyCount, senderColor, senderGutter, ComposerNote from "./bubble.contract"
-use GroupQuote from "./group-reply.contract"
+use GroupQuote, GroupReplies from "./group-reply.contract"
 use ReplyBackdrop, ReplyFocus from "./reply-focus.contract"
 use TypingBubble from "./typing.contract"
 use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail from "./attach.contract"
@@ -2870,7 +2870,11 @@ component Multiplexer
                                           text `${x.count}` font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums"
                                             color=(x.isMine ? "AccentColor" : "-exact-secondary-label")
                           if m.replyCount > 0 and m.event != "" and (m.replyCount > 1 or (match transcriptRows.at(i + 1) { case some(n) => not n.replyAdjacent or n.startsGroup, case none => true }))
-                            ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
+                            if thread.group
+                              GroupReplies(count=m.replyCount, outgoing=m.isOwn, tucked=(m.balloon and not m.isEdited and m.reactions.length == 0),
+                                press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
+                            else
+                              ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
                           if m.state == "failed"
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red" testId=`failed-${m.id}`
