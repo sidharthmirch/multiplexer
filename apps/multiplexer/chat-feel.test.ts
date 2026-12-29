@@ -118,3 +118,57 @@ test('Edited and 1 Reply line up with the receipt on yours and the bubble text o
   expect(app.eval(margin, { outgoing: false, indent: 0 })).toBe('-12px 0px -12px 12px');
   expect(app.eval(attr(count, 'justify-content')!, { outgoing: true })).toBe('flex-end');
 });
+
+// the sum and range the contracts have and the harness leaves to the test.
+const hashing = { sum: (xs: number[]) => xs.reduce((a, b) => a + b, 0), range: (n: number) => [...Array(n).keys()] };
+
+test('a group sender keeps one colour, and senders spread over the palette', () => {
+  const app = contract(hashing);
+  const color = app.read('senderColor') as (id: string) => string;
+  const palette = app.eval('senderColors()') as string[];
+  const ids = [...Array(64).keys()].map(i => `@whatsapp_4479${100000 + i * 7919}:example.org`);
+  for (const id of ids) {
+    expect(palette).toContain(color(id));
+    expect(color(id)).toBe(color(id));
+  }
+  expect(new Set(ids.map(color)).size).toBe(palette.length);
+  expect(palette).toContain(color(''));
+});
+
+test('every sender colour is readable on the page and on others\' bubble, light and dark', async () => {
+  const theme = await Bun.file(new URL('./app.tamber', import.meta.url)).text();
+  const [, lightBubble, darkBubble] = /bubble\.incoming = light-dark\((#\w{6}), (#\w{6})\)/.exec(theme)!;
+  const luminance = (hex: string) => [1, 3, 5].reduce((sum, i, at) => {
+    const n = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return sum + [0.2126, 0.7152, 0.0722][at]! * (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const contrast = (a: string, b: string) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+  const palette = contract(hashing).eval('senderColors()') as string[];
+  for (const pair of palette) {
+    const [, light, dark] = /^light-dark\((#\w{6}), (#\w{6})\)$/.exec(pair)!;
+    for (const [ink, grounds] of [[light!, ['#ffffff', lightBubble!]], [dark!, ['#000000', darkBubble!]]] as const)
+      for (const ground of grounds) expect([pair, ground, contrast(ink, ground) >= 4.5]).toEqual([pair, ground, true]);
+  }
+});
+
+test('the name is inside a text bubble that starts a run, and above anything else', async () => {
+  const named = contract().read('namedInside') as (m: object) => boolean;
+  const text = { showName: true, balloon: true, isImage: false, isVideo: false, isSticker: false, isFile: false, isAudio: false };
+  expect(named(text)).toBe(true);
+  for (const not of [{ showName: false }, { balloon: false }, { isImage: true }, { isVideo: true }, { isSticker: true }, { isFile: true }, { isAudio: true }])
+    expect(named({ ...text, ...not })).toBe(false);
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  expect(app).toContain('if m.showName and not namedInside(m)');
+  const details = await Bun.file(new URL('./details.contract', import.meta.url)).text();
+  expect(details.match(/SenderName\(name=sender, color=senderColor/g)).toHaveLength(2);
+});
+
+test('a group picture is 35 points, and everything beside it starts past the same gutter', async () => {
+  expect(contract().eval('senderGutter()')).toBe(42);
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  const bubble = await Bun.file(new URL('./bubble.contract', import.meta.url)).text();
+  expect(app).toContain('Face(picture=m.senderPicture, initials=m.senderInitials, size=35)');
+  expect(app).not.toMatch(/group and not (m\.isOwn|heldOwn) \? 36/);
+  expect(app).toContain('padding-left=(thread.group ? 12 + senderGutter() + replyInset(m) : 12)');
+  expect(bubble).toContain('margin-left=(group and not outgoing ? senderGutter() : 0)');
+});

@@ -2,6 +2,28 @@ use Appearance from "./appearance.contract"
 // a chat's bubble and a sender's picture, after Exact's Messages app (apps/messages/bubble.contract),
 // in the platform's roles: the accent for yours, the app's bubble.incoming token for others'.
 
+// a group sender's name colour: the same for one sender every time, from their id's characters
+// (weighted by place). Each pair is 4.5:1 or better on the page and on others' bubble, light and dark.
+fn senderColors(): string[] = ["light-dark(#b3261e, #ff8a80)", "light-dark(#8f4300, #ffb05c)", "light-dark(#1d6b2f, #6fdc8c)",
+  "light-dark(#00606f, #5fd4e3)", "light-dark(#0055b8, #7ab8ff)", "light-dark(#4a43b5, #aba6ff)", "light-dark(#8a2da5, #e29bf5)",
+  "light-dark(#a8155a, #ff8fbf)"]
+fn senderSlot(id: string): number = sum(range(id.length).map(i => ("abcdefghijklmnopqrstuvwxyz0123456789._=-/+".indexOf(id.slice(i, i + 1)) + 1) * (i + 1))) % senderColors().length
+fn senderColor(id: string): string = senderColors().slice(senderSlot(id), senderSlot(id) + 1).join("")
+// the room left of another's bubble in a group: the sender's 35 point picture and its gap.
+fn senderGutter(): number = 42
+
+// a sender's name, the first line of the first bubble of their run. Hidden from VoiceOver: the
+// bubble's own label already says who sent it.
+component SenderName
+  props
+    name: string
+    color: string
+    card: bool
+    identifier: string
+  view
+    text name display="block" font="-exact-caption1" font-weight=600 color=color line-clamp=1 overflow-wrap="break-word"
+      min-width=0 max-width="100%" margin-bottom=2 padding=(card ? "6px 8px 0" : "0") aria-hidden=true testId=`sender-${identifier}`
+
 // a text on the bubble's fill. The text's own box paints the fill, so `check` judges the
 // accent's ink on it as it judges a filled button's label.
 component Balloon
@@ -63,7 +85,7 @@ component Quote
       aria-label=(name != "" ? `Show replies to ${name}: ${body}` : `Show replies: ${body}`)
       display="flex" flex-direction="column" align-items=(outgoing ? "flex-end" : "flex-start")
       align-self=(outgoing ? "flex-end" : "flex-start") max-width="78%" min-width=44 min-height=44
-      margin-left=(group and not outgoing ? 36 : 0) margin-bottom=(sameSide ? -32 : -40) text-align="start"
+      margin-left=(group and not outgoing ? senderGutter() : 0) margin-bottom=(sameSide ? -32 : -40) text-align="start"
       if not adjacent
         column position="relative" max-width="100%" min-width=38 gap=1 box-sizing="border-box"
           padding="5px 11px" border-radius=15 border="1px solid -exact-separator" margin-bottom=4
