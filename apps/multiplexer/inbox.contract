@@ -91,12 +91,24 @@ fn deleteChatsTitle(n: number): string = n == 1 ? "Delete 1 Chat?" : `Delete ${n
 fn deleteChatsMessage(n: number): string = `${n == 1 ? "It leaves" : "They leave"} Mux on all your devices, but ${n == 1 ? "stays" : "stay"} on ${n == 1 ? "its" : "their"} network. A new message brings ${n == 1 ? "it" : "each"} back.`
 fn selectedTitle(n: number): string = n == 0 ? "Select Chats" : `${n} Selected`
 
+// the bar's own slot: the last label, network or community picked from the filter sheet. name: ""
+// while there is none, and the slot is hidden. picture: an image ("" draws the symbol), its corners
+// rounded by radius. color: the symbol's. a picked icon and colour go through here.
+shape BarItem
+  name: string
+  symbol: string
+  picture: string
+  radius: number
+  color: string
+
+fn barItem(name: string, symbol: string, picture: string, radius: number): BarItem = BarItem(name=name, symbol=symbol, picture=picture, radius=radius, color="-exact-label")
+
 // the floating bar over the chat list: a round filter button on the left (filled with the accent
-// while a filter is on), a capsule in the middle: Inbox (the active label's tag, or the chosen network's logo when the
-// filter sheet chose one), Archive, the list shown selected, then the up-down button that opens
-// the filter sheet; and a round search button on the right, which turns into the search's field
-// (search.contract's SearchBar). a press on the list shown goes back to its top. glass that comes
-// close merges, as the platform's does.
+// while a filter is on), a capsule in the middle: Inbox, Archive, the slot of the last label,
+// network or community, then the up-down button that opens the filter sheet; and a round search
+// button on the right, which turns into the search's field (search.contract's SearchBar). the list
+// shown is selected (none in Reminders or Low Priority), and a press on it goes back to its top.
+// glass that comes close merges, as the platform's does.
 component BottomBar
   props
     compact: bool
@@ -107,26 +119,23 @@ component BottomBar
     choose: action
     top: action
     archive: action
-    // the list shown (inbox, archive, lowPriority, reminders or label), the filter sheet's
-    // network ("": every network), and what opens the sheet.
+    // the list shown (inbox, archive, lowPriority, reminders or label), whether a network or a
+    // community narrows it, the slot and what reopens it, and what opens the filter sheet.
     list: string
-    network: string
-    // the active label's name ("" when none).
-    labelName: string
-    // the filter sheet's community instead of a network: its name ("" for none) and its picture.
-    communityName: string
-    communityPicture: string
+    scoped: bool
+    item: BarItem
+    reopen: action
     sheet: action
     search: action
     // the reader chose one of the accessibility text sizes.
     largeText: bool
     // dark mode: the dark material and a black tint, as the chat's composer edge.
     dark: bool
-  derive inArchive = list == "archive"
-  derive inInbox = list == "inbox"
-  derive inLabel = list == "label"
-  derive inboxSelected = inInbox or list == "label"
-  derive inboxLabel = inLabel ? (labelName.trim() != "" ? labelName.trim() : "Label") : (communityName != "" ? communityName : (network == "" ? "Inbox" : networkName(network)))
+  derive inArchive = list == "archive" and not scoped
+  derive inInbox = list == "inbox" and not scoped
+  derive inItem = list == "label" or (list == "inbox" and scoped)
+  // with the slot, the lists' segments narrow, so the capsule and both circles fit 375 points.
+  derive segment = item.name == "" ? 68 : 52
   derive filtered = filter != "all"
   // the symbols grow a little at the accessibility text sizes, and stay inside their glass.
   derive symbolSize = largeText ? 24 : 20
@@ -138,22 +147,21 @@ component BottomBar
           aria-label=(filtered ? `Filter, ${filterName(filter)}` : "Filter") aria-pressed=filtered title="Filter" testId="filter"
           image "symbol:filter" font-size="min(-exact-title3, 24px)" color="-exact-label"
         button appearance="none" press=top flex=1 min-width=0 height=34 border-radius=6
-          display="flex" align-items="center" justify-content="center" background-color=(inboxSelected ? "-exact-secondary-fill" : "transparent")
-          aria-label=inboxLabel aria-selected=inboxSelected title=(inLabel ? inboxLabel : "Inbox") testId="inbox"
-          if communityName != "" and communityPicture != ""
-            image communityPicture width=19 height=19 border-radius=4 object-fit="cover" aria-hidden=true
-          else if communityName != ""
-            image "symbol:people" font-size="min(-exact-title3, 24px)" color="-exact-label"
-          else if list == "label"
-            image "symbol:icon.tag" font-size="min(-exact-title3, 24px)" color="-exact-label"
-          else if network == ""
-            image "symbol:icon.tray" font-size="min(-exact-title3, 24px)" color="-exact-label"
-          else
-            image `assets/networks/${network}.png` width=19 height=19 aria-hidden=true
+          display="flex" align-items="center" justify-content="center" background-color=(inInbox ? "-exact-secondary-fill" : "transparent")
+          aria-label="Inbox" aria-selected=inInbox title="Inbox" testId="inbox"
+          image "symbol:icon.tray" font-size="min(-exact-title3, 24px)" color="-exact-label"
         button appearance="none" press=archive flex=1 min-width=0 height=34 border-radius=6
           display="flex" align-items="center" justify-content="center" background-color=(inArchive ? "-exact-secondary-fill" : "transparent")
           aria-label="Archive" aria-selected=inArchive title="Archive" testId="archive"
           image "symbol:icon.archive" font-size="min(-exact-title3, 24px)" color="-exact-label"
+        if item.name != ""
+          button appearance="none" press=reopen flex=1 min-width=0 height=34 border-radius=6
+            display="flex" align-items="center" justify-content="center" background-color=(inItem ? "-exact-secondary-fill" : "transparent")
+            aria-label=item.name aria-selected=inItem title=item.name testId="bar-item"
+            if item.picture != ""
+              image item.picture width=19 height=19 border-radius=item.radius object-fit="cover" aria-hidden=true
+            else
+              image item.symbol font-size="min(-exact-title3, 24px)" color=item.color
         button appearance="none" press=sheet flex=1 min-width=0 height=34
           display="flex" align-items="center" justify-content="center" aria-label="Inboxes" title="Inboxes" testId="inboxes-button"
           image "symbol:chooser" font-size="min(-exact-title3, 24px)" color="-exact-label"
@@ -183,23 +191,22 @@ component BottomBar
               aria-label=(filtered ? `Filter, ${filterName(filter)}` : "Filter") testId="filter"
               image "symbol:filter" font-size=symbolSize color=(filtered ? onTint : "-exact-label")
           row backgroundMaterial="glass" border-radius=24 padding=2 gap=2 pointer-events="auto" testId="bar-capsule"
-            button appearance="none" press=top aria-label=inboxLabel aria-selected=inboxSelected
-              testId="inbox" min-width=68 height=44 border-radius=22 background-color=(inboxSelected ? "-exact-tertiary-fill" : "transparent")
+            button appearance="none" press=top aria-label="Inbox" aria-selected=inInbox
+              testId="inbox" min-width=segment height=44 border-radius=22 background-color=(inInbox ? "-exact-tertiary-fill" : "transparent")
               display="flex" align-items="center" justify-content="center"
-              if communityName != "" and communityPicture != ""
-                image communityPicture width=(symbolSize + 4) height=(symbolSize + 4) border-radius=6 object-fit="cover" aria-hidden=true
-              else if communityName != ""
-                image "symbol:people" font-size=symbolSize color="-exact-label"
-              else if list == "label"
-                image "symbol:icon.tag" font-size=symbolSize color="-exact-label"
-              else if network == ""
-                image "symbol:icon.tray" font-size=symbolSize color="-exact-label"
-              else
-                image `assets/networks/${network}.png` width=(symbolSize + 4) height=(symbolSize + 4) aria-hidden=true
+              image "symbol:icon.tray" font-size=symbolSize color="-exact-label"
             button appearance="none" press=archive aria-label="Archive" aria-selected=inArchive testId="archive"
-              min-width=68 height=44 border-radius=22 background-color=(inArchive ? "-exact-tertiary-fill" : "transparent")
+              min-width=segment height=44 border-radius=22 background-color=(inArchive ? "-exact-tertiary-fill" : "transparent")
               display="flex" align-items="center" justify-content="center"
               image "symbol:icon.archive" font-size=symbolSize color="-exact-label"
+            if item.name != ""
+              button appearance="none" press=reopen aria-label=item.name aria-selected=inItem testId="bar-item"
+                min-width=segment height=44 border-radius=22 background-color=(inItem ? "-exact-tertiary-fill" : "transparent")
+                display="flex" align-items="center" justify-content="center"
+                if item.picture != ""
+                  image item.picture width=(symbolSize + 4) height=(symbolSize + 4) border-radius=item.radius object-fit="cover" aria-hidden=true
+                else
+                  image item.symbol font-size=symbolSize color=item.color
             button appearance="none" press=sheet aria-label="Inboxes" testId="inboxes-button"
               width=44 height=44 border-radius=22 display="flex" align-items="center" justify-content="center"
               image "symbol:chooser" font-size=symbolSize color="-exact-label"

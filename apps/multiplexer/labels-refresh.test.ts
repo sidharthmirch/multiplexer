@@ -130,9 +130,9 @@ const fromArchive = () => {
   });
   app.act('chooseList', 'archive');
   app.act('selectLabel', 'friends');
-  // the label shows its archived chats beside the others, and no other archived chat.
+  // the label shows its normal chats, and no archived one.
   expect(app.read('labelFilter')).toBe('friends');
-  expect((app.read('listedRooms') as { id: string }[]).map(r => r.id)).toEqual(['new', 'old']);
+  expect((app.read('listedRooms') as { id: string }[]).map(r => r.id)).toEqual(['new']);
   return app;
 };
 const inInbox = (app: ReturnType<typeof fromArchive>) => {

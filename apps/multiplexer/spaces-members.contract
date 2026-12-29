@@ -53,6 +53,9 @@ members Multiplexer
         community = made
         network = ""
         chatList = "inbox"
+        if made != ""
+          slotKind = "community"
+          slotId = made
         nav = go(nav, path("home"))
         haptic("success")
       else if spaceNewOwner == session.userId
