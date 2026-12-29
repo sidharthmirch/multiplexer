@@ -27,9 +27,14 @@ extension MatrixAccount {
     /// new device's first diff holds only the newest message, which showed alone, then jumped up.
     public func opening(roomId: String, limit: Int, early: Bool = true, timeout: TimeInterval = 30) async throws -> ChatOpening {
         // a kept kind or edit window can be old: read it again on this session's first opening.
+        let kind = roomKinds.kind(roomId)
         roomKinds.ask([roomId], limits: [roomId], refresh: true,
                       fetch: { [weak self] id in await self?.openingFeatures(roomId: id) },
-                      done: { [weak self] in self?.notify(.room(roomId)) })
+                      done: { [weak self] in
+                          // the layout follows the row's kind: the list reads it again when it changes.
+                          if self?.roomKinds.kind(roomId) != kind { self?.notify(.rooms) }
+                          self?.notify(.room(roomId))
+                      })
         let live = try await liveTimeline(roomId, limit: limit, timeout: timeout)
         // a timeline reset (a sync with a gap, as a new device's first sync or a return after a long
         // time away has) leaves only the newest messages: the chat fills its first screen again.

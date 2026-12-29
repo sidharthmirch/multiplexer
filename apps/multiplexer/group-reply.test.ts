@@ -162,7 +162,9 @@ test('a bridged one-to-one chat keeps its layout when the sender is named unlike
 test('a two-person group is a group, even when its one sender has the chat\'s name', () => {
   expect(thread([native('a')], 'Trip', false, 'group').group).toBe(true);
   expect(thread([native('a')], 'Ana', false, 'group').group).toBe(true);
-  expect(thread([native('a')], 'Trip', true, 'group').group).toBe(false);
+  // three people marked direct: the known kind wins over the mark.
+  expect(thread([native('a')], 'Trip', true, 'group').group).toBe(true);
+  expect(thread([native('a')], 'Trip', true).group).toBe(false);
 });
 
 test('a kind that arrives late replaces the name comparison', () => {
@@ -176,7 +178,21 @@ test('a kind that arrives late replaces the name comparison', () => {
 test('the open room, not its merged chat, gives the kind the thread loads with', async () => {
   const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
   expect(app).toContain('derive openKind = match openRoomInfo { case some(r) => r.chatKind, case none => "" }');
-  expect(app).toContain('derive aimedKind = match aimedRoom { case some(r) => r.chatKind, case none => "" }');
+  expect(app).toContain('derive aimedKind = match aimedShown { case some(r) => r.chatKind, case none => "" }');
   expect(app).toContain('time.utcOffset, openNetwork, "thread", openKind)');
   expect(app).toContain('"peek", (peeking ? aimedKind : ""))');
+});
+
+test('a merged chat\'s preview is laid out as the room it opens', () => {
+  const row = (id: string, chatKind: string, open = id) => ({ id, open, chatKind, isDirect: chatKind === 'person', roomName: id, network: id });
+  const wrapper = row('merge:1', 'person', '!member');
+  const preview = (rooms: object[]) => {
+    const app = contract({ roomList: { rooms }, aimed: 'merge:1' });
+    return ['aimedKind', 'aimedIsDirect', 'aimedRoomName', 'peekNetwork'].map(name => app.read(name));
+  };
+  const shown = preview([wrapper, row('!member', 'group')]);
+  expect(shown).toEqual(['group', false, '!member', '!member']);
+  expect(thread([native('a')], shown[2] as string, shown[1] as boolean, shown[0] as string).messages[0]!.showName).toBe(true);
+  // a member not in the list yet leaves the wrapper's own row.
+  expect(preview([wrapper])).toEqual(['person', true, 'merge:1', 'merge:1']);
 });

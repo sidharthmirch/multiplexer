@@ -820,9 +820,6 @@ component Multiplexer
   // chat screen marks a chat read.
   derive aimedRoom = first(roomList.rooms.filter(r => r.id == aimed))
   derive aimedName = match aimedRoom { case some(r) => r.name, case none => "" }
-  derive aimedRoomName = match aimedRoom { case some(r) => r.roomName, case none => "" }
-  derive aimedIsDirect = match aimedRoom { case some(r) => r.isDirect, case none => false }
-  derive aimedKind = match aimedRoom { case some(r) => r.chatKind, case none => "" }
   derive aimedPinned = allPinnedIds.includes(aimed)
   derive aimedUnread = match aimedRoom { case some(r) => r.unread > 0 or r.markedUnread, case none => false }
   derive aimedMuted = match aimedRoom { case some(r) => r.muted, case none => false }
@@ -831,8 +828,13 @@ component Multiplexer
   derive aimedNetwork = match aimedRoom { case some(r) => r.network, case none => "matrix" }
   // a merged chat's preview is the room it opens.
   derive aimedOpen = match aimedRoom { case some(r) => r.open, case none => aimed }
+  derive aimedShown = match first(roomList.rooms.filter(r => r.id == aimedOpen)) { case some(r) => some(r), case none => aimedRoom }
+  derive aimedRoomName = match aimedShown { case some(r) => r.roomName, case none => "" }
+  derive aimedIsDirect = match aimedShown { case some(r) => r.isDirect, case none => false }
+  derive aimedKind = match aimedShown { case some(r) => r.chatKind, case none => "" }
+  derive peekNetwork = match aimedShown { case some(r) => r.network, case none => "matrix" }
   derive peekRoom = peeking ? aimedOpen : ""
-  resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? aimedNetwork : "matrix"), "peek", (peeking ? aimedKind : "")) as shape Thread else empty()
+  resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? peekNetwork : "matrix"), "peek", (peeking ? aimedKind : "")) as shape Thread else empty()
   derive peekShown = peek.room == peekRoom and peekRoom != ""
   // a preview shown from the chat's kept copy asks for the live answer at once, as the chat does.
   task freshenPeek when peekShown and peek.cached key=peekRoom

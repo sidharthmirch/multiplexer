@@ -484,8 +484,8 @@ const noEdit = { message: '', text: '' };
 function threadMeta(answer: MessagesAnswer, isDirect: boolean, roomName: string, chatKind: string) {
   // a bridged one-to-one chat is often not marked direct: its kind says what it is. until the bridge has
   // said (""), it is named after the other person.
-  const group = !isDirect && (chatKind === 'group' || (chatKind === '' &&
-    answer.messages.some((m) => !m.isOwn && m.senderName !== '' && m.senderName !== roomName)));
+  const group = chatKind === 'group' || (chatKind === '' && !isDirect &&
+    answer.messages.some((m) => !m.isOwn && m.senderName !== '' && m.senderName !== roomName));
   // a reply from someone else or an upload in progress doesn't supersede an outgoing receipt.
   const confirmed = answer.messages.findLast(m => m.isOwn && m.state === 'sent');
   // the read marker stays at the last message the other person has seen.
