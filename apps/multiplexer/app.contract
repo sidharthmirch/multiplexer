@@ -2552,7 +2552,7 @@ component Multiplexer
                           ComposerNetwork(network=r.network)
                         textarea id="sample-composer" value=sampleBody input=writeExample rows=1 field-sizing="content" max-height=140
                           placeholder="Try a reply" aria-label="Sample reply" testId="sample-composer" flex=1 min-width=0 padding="13px 0"
-                          border="none" background-color="transparent" line-height=1.25
+                          border="none" background-color="transparent" font-size="-exact-body" line-height=1.25
                       button appearance="none" press=postExample disabled=(sampleBody.trim() == "") backgroundMaterial="glass" -exact-tint-color=appearance.bubble
                         position="absolute" right=2 bottom=2 border-radius=22 width=44 height=44 retainFocus=true aria-label="Send sample reply" testId="sample-send"
                         display="flex" align-items="center" justify-content="center"
@@ -3129,17 +3129,17 @@ component Multiplexer
                     if showingSentText
                       // its end shows, as the field's own does.
                       column aria-hidden=true pointer-events="none" justify-content="flex-end" width="100%" margin-right="-100%" padding="13px 0" max-height=(viewport.accessibilityTextSize ? 240 : 140) overflow="hidden"
-                        text flightDraft white-space="pre-wrap" overflow-wrap="break-word" flex-shrink=0 line-height=1.25
+                        text flightDraft white-space="pre-wrap" overflow-wrap="break-word" flex-shrink=0 font-size="-exact-body" line-height=1.25
                     if composerSurface.desktop
                       textarea id="composer" key=composeKey paste=composerPaste appearance="none" outline="none" disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
                         placeholder=(showingSentText ? "" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
                         aria-label=replyPlaceholder(sendNetwork) testId="composer" flex=1 min-width=0 padding="13px 0"
-                        border="none" background-color="transparent" line-height=1.25
+                        border="none" background-color="transparent" font-size="-exact-body" line-height=1.25
                     else
                       textarea id="composer" key=composeKey paste=composerPaste disabled=(not composerReady) value=(editing != "" ? editText : composer.text) input=editDraft focus=composerFocused blur=composerBlurred rows=1 field-sizing="content" max-height=(viewport.accessibilityTextSize ? 240 : 140)
                         placeholder=(replying and composer.attachments.length == 0 ? "Reply" : composerPlaceholder(sendNetwork, composer.attachments.length > 0, viewport.accessibilityTextSize))
                         aria-label=(replying ? (thread.group ? `Replying to ${composer.replyName}` : "Reply") : replyPlaceholder(sendNetwork)) testId="composer" flex=1 min-width=0 padding="13px 0"
-                        border="none" background-color="transparent" line-height=1.25
+                        border="none" background-color="transparent" font-size="-exact-body" line-height=1.25
                         ::placeholder
                           color=(showingSentText ? "transparent" : "-exact-tertiary-label")
                   // Send (or an edit's checkmark): the accent's liquid glass (a tinted glass view), a 32
