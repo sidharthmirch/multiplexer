@@ -102,4 +102,8 @@ test('the quote and its chip are spoken, and a tap opens the replies', () => {
   // with nothing to quote, a chip: never "Original message".
   expect(call.code).toContain('body=(m.hasReply ? m.replyBody : "")');
   expect(call.code).not.toContain('Original message');
+  const note = /note=(\(.*?\)), outgoing/.exec(call.code)![1]!;
+  for (const replyNote of ['', 'Message deleted', 'Encrypted message'])
+    expect(app.eval(note, { m: { replyNote } })).toBe(replyNote || 'Reply');
+  expect(app.eval(label, { body: '', name: '', note: 'Message deleted' })).toBe('Show replies: Message deleted');
 });

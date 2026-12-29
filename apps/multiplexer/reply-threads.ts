@@ -8,6 +8,8 @@ type ReplyMessage = {
 
 type ReplyNode = {
   key: string; target: string; message: ReplyMessage; hidden: boolean; parent?: ReplyNode;
+  // why a reply to it cannot quote it, or "".
+  note: '' | 'Message deleted' | 'Encrypted message';
   remaining: number; count: number; root: string;
 };
 
@@ -28,7 +30,7 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
     const index = m.event ? events : pending;
     let node = index.get(key);
     if (!node) {
-      node = { key, target: m.replyEvent, message: m, hidden: false, remaining: 0, count: 0, root: '' };
+      node = { key, target: m.replyEvent, message: m, hidden: false, note: '', remaining: 0, count: 0, root: '' };
       if (key) index.set(key, node);
       nodes.push(node);
     }
@@ -38,6 +40,8 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
       locals.set(m.id, conflict ? undefined : node);
     }
     if (m.isDeleted || m.waitingForKey) node.hidden = true;
+    if (m.isDeleted) node.note = 'Message deleted';
+    else if (m.waitingForKey) node.note ||= 'Encrypted message';
     return node;
   });
   for (const node of nodes) {
@@ -80,6 +84,7 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
       replyBody: hide ? '' : fallback || m.replyBody,
       replyName: hide ? '' : (original?.isOwn ? 'You' : original?.senderName || m.replyName),
       replyOwn: original?.isOwn ?? m.replyOwn ?? false,
+      replyNote: parent?.note ?? '',
       replyRoot: node.root, replyCount: node.count,
       replyAdjacent: parent !== undefined && parent === rows[i - 1],
     };
