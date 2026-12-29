@@ -11,15 +11,19 @@ extension MatrixAccount {
     /// (`markRead`) takes it away too.
     public func setMarkedUnread(roomId: String, _ unread: Bool, timeout: TimeInterval = 30) async throws {
         let target = try await room(roomId, timeout: timeout)
-        if unread { chats.keepMark(roomId) }
         try await writeMark(target, unread)
     }
 
+    /// Shows the mark at once, also while an earlier write of this chat's flag is still under way.
+
     func writeMark(_ target: Room, _ unread: Bool, afterRead read: Int? = nil) async throws {
         let roomId = target.id()
+        guard let asked = chats.askMark(roomId, unread, afterRead: read) else { return }
+        notify(.rooms)
         try await chats.serially(\.flagWrites[roomId]) {
-            if let read, !self.chats.canClearMark(read, of: roomId) { return }
-            try await self.expecting(.markedUnread, roomId, unread) { try await target.setUnreadFlag(newValue: unread) }
+            // marked unread by hand while it waited: the mark stays.
+            if let read, !self.chats.canClearMark(read, of: roomId) { return self.chats.forget(.markedUnread, roomId, asked) }
+            try await self.fulfilling(.markedUnread, roomId, asked) { try await target.setUnreadFlag(newValue: unread) }
         }
     }
 
@@ -303,15 +307,22 @@ extension MatrixAccount {
     /// Shows `value` at once, writes it, and forgets it again if the server refused.
     private func expecting(_ field: ChatStates.Field, _ roomId: String, _ value: Bool,
                            _ write: @escaping () async throws -> Void) async throws {
-        chats.expect(field, roomId, value)
+        let asked = chats.expect(field, roomId, value)
         notify(.rooms)
+        try await fulfilling(field, roomId, asked, write)
+    }
+
+    /// Writes what the list already shows. A refusal takes back only this change, not one asked for before or after it.
+    private func fulfilling(_ field: ChatStates.Field, _ roomId: String, _ asked: Int, _ write: () async throws -> Void) async throws {
+        chats.writing(field, roomId, asked)
         do {
             try await write()
         } catch {
-            chats.expect(field, roomId, nil)
+            chats.forget(field, roomId, asked)
             notify(.rooms)
             throw error
         }
+        chats.wrote(field, roomId, asked)
     }
 
     /// Changes the marks one at a time from the server's, dropping those of chats that came back.
@@ -677,7 +688,16 @@ final class ChatStates: @unchecked Sendable {
     /// An answer the server never gives (another device changed it back) is forgotten after this.
     private static let patience: TimeInterval = 30
     private let lock = NSLock()
-    private var expected: [Field: [String: (value: Bool, since: Date)]] = [:]
+    /// A change asked for here. The server can say the same before it is written, from an earlier change.
+    private struct Asked {
+        let number: Int, value: Bool
+        var since = Date()
+        var isWritten = false
+        var isOld: Bool { Date().timeIntervalSince(since) > ChatStates.patience }
+    }
+    /// Each chat's changes, oldest first: the last one shows.
+    private var expected: [Field: [String: [Asked]]] = [:]
+    private var lastAsked = 0
     /// The marks this device last wrote, until the store has them.
     private var written: (marks: ChatMarks, since: Date)?
     /// The change of push rules under way: the next one waits for it.
@@ -704,18 +724,37 @@ final class ChatStates: @unchecked Sendable {
     /// The value to show: as asked here, until the server says the same.
     func value(_ field: Field, of roomId: String, onServer: Bool) -> Bool {
         lock.withLock {
-            guard let wanted = expected[field]?[roomId] else { return onServer }
-            if wanted.value == onServer || Date().timeIntervalSince(wanted.since) > Self.patience {
-                expected[field]?[roomId] = nil
-                return onServer
-            }
-            return wanted.value
+            guard var asked = expected[field]?[roomId] else { return onServer }
+            asked.removeAll { $0.isWritten && $0.isOld }
+            if let last = asked.last, last.isWritten, last.value == onServer { asked = [] }
+            expected[field]?[roomId] = asked.isEmpty ? nil : asked
+            return asked.last { !$0.isOld }?.value ?? onServer
         }
     }
 
-    /// Records a change asked for here; nil forgets it (the server refused it).
-    func expect(_ field: Field, _ roomId: String, _ value: Bool?) {
-        lock.withLock { expected[field, default: [:]][roomId] = value.map { ($0, Date()) } }
+    /// Records a change asked for here. Returns its number, for its answer.
+    func expect(_ field: Field, _ roomId: String, _ value: Bool) -> Int { lock.withLock { ask(field, roomId, value) } }
+
+    private func ask(_ field: Field, _ roomId: String, _ value: Bool) -> Int {
+        lastAsked += 1
+        expected[field, default: [:]][roomId, default: []].append(Asked(number: lastAsked, value: value))
+        return lastAsked
+    }
+
+    /// The change is on its way: its patience starts now, not when it was asked for.
+    func writing(_ field: Field, _ roomId: String, _ number: Int) { change(field, roomId, number) { $0.since = Date() } }
+    func wrote(_ field: Field, _ roomId: String, _ number: Int) { change(field, roomId, number) { $0.isWritten = true } }
+
+    private func change(_ field: Field, _ roomId: String, _ number: Int, _ change: (inout Asked) -> Void) {
+        lock.withLock {
+            guard let i = expected[field]?[roomId]?.firstIndex(where: { $0.number == number }) else { return }
+            change(&expected[field]![roomId]![i])
+        }
+    }
+
+    /// The server refused the change, or a newer one took its place.
+    func forget(_ field: Field, _ roomId: String, _ number: Int) {
+        lock.withLock { expected[field]?[roomId]?.removeAll { $0.number == number } }
     }
 
     /// The chat is read as it is now. Returns the read's number, for its answer.
@@ -744,11 +783,16 @@ final class ChatStates: @unchecked Sendable {
         }
     }
 
-    /// Marked unread by hand: the reads under way leave the mark.
-    func keepMark(_ roomId: String) {
+    /// Records a chat marked unread by hand, whose mark the reads under way leave, or its mark taken away. Returns
+    /// the change's number; nil for a read (`afterRead`) older than the last mark.
+    func askMark(_ roomId: String, _ unread: Bool, afterRead read: Int?) -> Int? {
         lock.withLock {
-            lastRead += 1
-            lastMark[roomId] = lastRead
+            if let read, read <= lastMark[roomId] ?? 0 { return nil }
+            if unread {
+                lastRead += 1
+                lastMark[roomId] = lastRead
+            }
+            return ask(.markedUnread, roomId, unread)
         }
     }
 
