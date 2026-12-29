@@ -2338,8 +2338,10 @@ component Multiplexer
                               stacked=viewport.accessibilityTextSize, label=bubbleLabel(m.isOwn ? "You" : m.senderName, `Voice message, ${lengthText(m.seconds)}`, m.state),
                               identifier=`peek-voice-${m.id}`)
                         if m.waitingForKey
-                          text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) padding="10px 12px" border-radius=20 line-height=1.25 font-style="italic"
-                            background-color="-exact-fill" color="-exact-secondary-label"
+                          view max-width="78.4%"
+                            BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`peek-${m.id}`)
+                              text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) color="-exact-secondary-label"
+                                font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                         else if m.balloon or m.bigEmoji
                           view max-width="78.4%"
                             Balloon(appearance=appearance, body=m.body, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`peek-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state))
@@ -2985,8 +2987,9 @@ component Multiplexer
                                 testId=`show-in-chat-${m.id}` aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.isDeleted ? "Message deleted" : (m.waitingForKey ? "Waiting for this message" : messageLine(m))}, show in chat`, m.state) max-width="100%" min-width=0
                                 display="flex" flex-direction="column" align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2 text-align="start"
                                 if m.waitingForKey or m.isDeleted
-                                  text (m.isDeleted ? "Message deleted" : "Waiting for this message") padding="10px 12px" border-radius=20 line-height=1.25
-                                    font-style="italic" background-color="-exact-fill" color="-exact-secondary-label"
+                                  BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`focused-text-${m.id}`)
+                                    text (m.isDeleted ? "Message deleted" : "Waiting for this message") color="-exact-secondary-label"
+                                      font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                                 else if m.bigEmoji
                                   BigEmoji(body=m.body, dimmed=false, identifier=`focused-emoji-${m.id}`, label=m.body)
                                 else
