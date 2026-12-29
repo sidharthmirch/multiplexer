@@ -14,6 +14,13 @@ extension MatrixAccount {
     @discardableResult
     public func sendAttachment(roomId: String, attachment: Attachment, caption: String? = nil, replyTo: String? = nil,
                                timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
+        try await sending(roomId) {
+            try await queueAttachment(roomId: roomId, attachment: attachment, caption: caption, replyTo: replyTo, timeout: timeout, keepDraft: keepDraft)
+        }
+    }
+
+    private func queueAttachment(roomId: String, attachment: Attachment, caption: String?, replyTo: String?,
+                                 timeout: TimeInterval, keepDraft: Bool) async throws -> String? {
         let live = try await sendingTimeline(roomId, timeout: timeout)
         let inReplyTo = live.items.replyEventId(replyTo)
         // the sdk names the media after the file's last path component, so a file whose name is
