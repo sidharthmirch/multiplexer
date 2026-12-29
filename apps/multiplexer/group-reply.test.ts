@@ -66,7 +66,9 @@ test('the strip wraps inside the bubble row\'s own width, and a long quote cuts 
   const row = view('app.contract', 'row position="relative" max-width="78.4%"');
   expect(attr(button, 'max-width')).toBe(attr(row, 'max-width'));
   expect(attr(button, 'box-sizing')).toBe('"border-box"');
-  expect(button.code).toContain('padding-left=(outgoing ? 0 : senderGutter()) padding-bottom=5');
+  // another's strip starts past the gutter, with its own width inside the same limit.
+  expect(button.code).toContain('padding-bottom=5');
+  expect(view('group-reply.contract', 'column width=senderGutter()').code).toContain('flex-shrink=0');
   const file = await Bun.file(new URL('./group-reply.contract', import.meta.url)).text();
   expect(file).toContain('text name font-size="0.75rem" line-height=1.25');
   expect(file).toContain('line-clamp=1');
@@ -131,4 +133,23 @@ test('the pill is a 44 point target that reaches less far up under Edited or rea
   expect(app.eval(margin, { tucked: false, outgoing: true })).toBe('-12px 4px -12px 0px');
   expect(app.eval(attr(button, 'aria-label')!, { count: 1 })).toBe('1 Reply');
   expect(app.eval(attr(button, 'aria-label')!, { count: 3 })).toBe('3 Replies');
+});
+
+test('the quoted sender\'s small face stands in the gutter of another\'s reply, when the app has it', () => {
+  const parent = native('first', { sender: '@bo:s', senderName: 'Bo Li', senderPicture: '/bo.jpg' });
+  const answered = native('second', { reply: { event: '$first', body: 'Hello', senderName: 'Bo Li' } });
+  expect(thread([parent, answered]).messages[1]).toMatchObject({ replyPicture: '/bo.jpg', replyInitials: 'BL' });
+  // unloaded: the quote's name gives initials, and no name gives neither.
+  expect(thread([answered]).messages[0]).toMatchObject({ replyPicture: '', replyInitials: 'BL' });
+  expect(thread([native('a', { reply: { event: '$gone' } })]).messages[0]).toMatchObject({ replyPicture: '', replyInitials: '' });
+  expect(thread([native('first', { isDeleted: true, body: '', senderPicture: '/bo.jpg' }), answered]).messages[1])
+    .toMatchObject({ replyPicture: '', replyInitials: '' });
+  const gutter = view('group-reply.contract', 'column width=senderGutter()');
+  expect([attr(gutter, 'width'), attr(gutter, 'aria-hidden')]).toEqual(['senderGutter()', 'true']);
+  const shown = gutter.children[0]!.code.slice(3);
+  const app = contract();
+  expect(app.eval(shown, { body: 'Hello', picture: '', initials: 'BL' })).toBe(true);
+  expect(app.eval(shown, { body: 'Hello', picture: '', initials: '' })).toBe(false);
+  expect(app.eval(shown, { body: '', picture: '', initials: 'BL' })).toBe(false);
+  expect(gutter.children[0]!.children[0]!.code).toBe('Face(picture=picture, initials=initials, size=25)');
 });

@@ -534,6 +534,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     hasReply: (m.reply.body ?? '') !== '',
     replyName: m.reply.isOwn ? 'You' : (m.reply.senderName ?? ''),
     replyBody: m.reply.body ?? '',
+    replyInitials: initials(m.reply.senderName ?? ''),
     replyEvent: m.reply.event ?? '',
     isFile: m.file.name !== undefined, fileName: m.file.name ?? '', fileSize: m.file.size ?? 0, progress: m.progress,
     photoWidth: width > 0 && height > 0 ? Math.min(side, (tall * width) / height) : side,
