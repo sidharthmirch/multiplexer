@@ -15,7 +15,11 @@ test('native inbox lists read rooms only for populated results and surface bookm
 ${source('Labels.swift')}
 ${source('Bookmarks.swift')}
 struct ExactNativeRefusal: Error { init(_ reason: String) {} }
-struct LabelError: Error {}
+enum LabelError: Error { case invalidRowSetting }
+enum LabelRowKind: String { case network }
+struct LabelRow {
+    let kind = LabelRowKind.network, id = "signal", icon = "", color = "", order = "bq", hidden = true
+}
 enum MatrixCoreError: Error { case offline, scheduleEncrypted, scheduleGone, scheduleRefused(String) }
 func moduleLog(_ line: String) {}
 struct Room {
@@ -45,7 +49,7 @@ struct ScheduledMessage {
         try await startSync(timeout: 30)
         return [Room()]
     }
-    func labels() async throws -> [Label] { populated ? [Label()] : [] }
+    func labelsWithRows() async throws -> (labels: [Label], rows: [LabelRow]) { (populated ? [Label()] : [], [LabelRow()]) }
     func bookmarks() async -> [Bookmark] { populated && !offline ? [Bookmark()] : [] }
     func scheduledMessages() async throws -> [ScheduledMessage] { populated ? [ScheduledMessage()] : [] }
 
@@ -54,6 +58,9 @@ struct ScheduledMessage {
     func renameLabel(id: String, name: String) async throws { fatalError() }
     func deleteLabel(id: String) async throws { fatalError() }
     func setLabel(id: String, roomIds: [String], included: Bool) async throws { fatalError() }
+    func setLabelLook(id: String, icon: String?, color: String?) async throws { fatalError() }
+    func setLabelRowOrder(kind: LabelRowKind, id: String, order: String) async throws { fatalError() }
+    func setLabelRowHidden(kind: LabelRowKind, id: String, hidden: Bool) async throws { fatalError() }
     func bookmark(roomId: String, messageId: String) async throws { fatalError() }
     func removeBookmark(roomId: String, eventId: String) async throws { fatalError() }
     func avatarFile(roomId: String, directory: URL) async throws { fatalError() }
@@ -79,11 +86,15 @@ ${sendLater}
         for count in [0, 1] {
             account.populated = count == 1
             func check(_ result: [String: Any], _ key: String) {
-                precondition(result.count == 1 && (result[key] as? [[String: Any]])?.count == count, key + " response")
+                precondition((result[key] as? [[String: Any]])?.count == count, key + " response")
                 precondition(account.reads == count, key + " room reads")
                 account.reads = 0
             }
-            check(try await matrix.labelRequest(["op": "labels"]), "labels")
+            let labels = try await matrix.labelRequest(["op": "labels"])
+            check(labels, "labels")
+            let rows = labels["rows"] as? [[String: Any]]
+            precondition(rows?.first?["id"] as? String == "signal" && rows?.first?["order"] as? String == "bq"
+                && rows?.first?["hidden"] as? Bool == true, "row settings survive an empty label list")
             check(try await matrix.bookmarks(["op": "bookmarks"]), "bookmarks")
             check(try await matrix.sendLater("scheduled", [:]), "messages")
         }
