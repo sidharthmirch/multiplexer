@@ -152,7 +152,7 @@ members Multiplexer
         flightReach = x - frame("send-flight").x - slide
         flightNarrow = flier.x - x + slide
         let words = frame("flying-message-text")
-        flightShift = x + 14 - slide - (words.unavailable ? flier.x + 14 : words.x)
+        flightShift = x + 14 - slide - (words.unavailable ? flier.x + 12 : words.x)
         if expandingReply
           flightRowHeight = max(1, draftHeight - 48)
         flightPhase = 2
