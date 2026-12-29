@@ -1841,6 +1841,8 @@ component Multiplexer
     match handing
       case some(h)
         edits = edits.filter(e => e != h)
+        // or the same edit, kept again, would be taken for this lost one.
+        lost = lost.filter(x => x != h)
         unsentChanged = true
       case none
         handing = none

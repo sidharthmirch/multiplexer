@@ -61,7 +61,9 @@ export function js(src: string): string {
     } else if (/^[=!]=/.test(src.slice(i))) { out += src[i] + '=='; i += 2; }
     else out += src[i++];
   }
-  // a contract compares lists by value: each operand is a whole dotted name, spaced or not.
+  // a contract compares records by value: a lambda's one-letter operands (`x == e`) are records, or strings.
+  out = out.replace(/(?<![\w.])([exh]) ([!=])== ([exh])(?![\w.(])/g, (_, a, op, b) => `${op === '!' ? '!' : ''}Bun.deepEquals(${a}, ${b}, true)`);
+  // and lists: each operand is a whole dotted name, spaced or not.
   return out.replace(/(?<![\w.])([A-Za-z_][\w.]*\.attachments)\s*===\s*([A-Za-z_][\w.]*)/g, 'Bun.deepEquals($1, $2, true)');
 }
 // named arguments go last, as one record.

@@ -685,3 +685,29 @@ test('a recovered text survives a draft save that is refused or never answers', 
     expect([end, composerText(again)]).toEqual([end, 'alpha DRAFTA']);
   }
 });
+
+test('once the draft has a lost edit\'s text, the same edit can be kept and come back again', async () => {
+  const app = await launch();
+  app.type('row1', 'Changed');
+  app.pass(700);
+  await app.save();
+  const next = await launch(app.store, { messages: [row(9, 'Newest')] });
+  next.answer('editFound', { room: '!a', messages: [] });
+  next.pass(2000);
+  expect([composerText(next), next.alerts()]).toEqual(['Changed', ['edit-overtaken']]);
+  await confirm(next);
+  expect([next.read('edits'), next.read('lost')]).toEqual([[], []]);
+  // the message turns up after all, and gets the very same edit.
+  next.act('editDraft', '');
+  next.set({ thread: thread([row(1, 'Original')]) });
+  next.type('row1', 'Changed');
+  next.act('composerBlurred');
+  next.act('follow', { name: 'room', params: ['!b'] });
+  next.set({ openRoom: '!b', roomVisit: 'other', thread: thread([row(2, 'Second')]) });
+  next.pass(10);
+  expect(next.field()).toEqual(['', '', '']);
+  next.act('follow', { name: 'room', params: ['!a'] });
+  next.set({ openRoom: '!a', roomVisit: 'again', thread: thread([row(1, 'Original')]) });
+  next.pass(10);
+  expect(next.field()).toEqual(['$1', 'Original', 'Changed']);
+});
