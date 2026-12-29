@@ -157,6 +157,9 @@ shape Message
   replyBody: string
   // a loaded original that cannot be quoted: "Message deleted" or "Encrypted message", else "".
   replyNote: string
+  // the quoted sender's picture ("" for none here) and initials ("" while their name is unknown).
+  replyPicture: string
+  replyInitials: string
   // the direct parent, its side and the oldest known ancestor of this conversation.
   replyEvent: string
   replyOwn: bool
@@ -2724,7 +2727,7 @@ component Multiplexer
                               margin-bottom=2 overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                           // a group's quote sits in the reply's own column, under an outside sender name (group-reply.contract).
                           if thread.group and quotes(m)
-                            GroupQuote(name=m.replyName, body=(m.hasReply ? m.replyBody : ""), note=(m.replyNote != "" ? m.replyNote : "Reply"), outgoing=m.isOwn,
+                            GroupQuote(name=m.replyName, body=(m.hasReply ? m.replyBody : ""), note=(m.replyNote != "" ? m.replyNote : "Reply"), outgoing=m.isOwn, picture=m.replyPicture, initials=m.replyInitials,
                               press=showReplies(m.replyEvent, m.replyName, m.replyBody), message=m.id)
                           // in a group, the sender's picture sits beside the last bubble of their run.
                           row position="relative" max-width="78.4%" min-width=0

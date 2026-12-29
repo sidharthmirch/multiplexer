@@ -4,6 +4,7 @@ type ReplyMessage = {
   body?: string; senderName?: string;
   isImage?: boolean; isVideo?: boolean; isSticker?: boolean; isAudio?: boolean; fileName?: string;
   hasReply: boolean; replyName: string; replyBody: string; replyOwn?: boolean;
+  senderPicture?: string; senderInitials?: string; replyPicture?: string; replyInitials?: string;
 };
 
 type ReplyNode = {
@@ -85,6 +86,9 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
       replyName: hide ? '' : (original?.isOwn ? 'You' : original?.senderName || m.replyName),
       replyOwn: original?.isOwn ?? m.replyOwn ?? false,
       replyNote: parent?.note ?? '',
+      // the quoted sender's face: the loaded original's, else the initials of the name the quote carries.
+      replyPicture: hide ? '' : original?.senderPicture ?? m.replyPicture ?? '',
+      replyInitials: hide ? '' : original?.senderInitials ?? m.replyInitials ?? '',
       replyRoot: node.root, replyCount: node.count,
       replyAdjacent: parent !== undefined && parent === rows[i - 1],
     };
