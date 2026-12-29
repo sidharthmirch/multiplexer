@@ -61,6 +61,15 @@ private final class FakeTimeline: Timeline, @unchecked Sendable {
     override func paginateBackwards(numEvents: UInt16) async throws -> Bool { true }
 }
 
+/// Its timeline looks at the send queues as it opens, as the sdk's does.
+private final class StartingRoom: FakeRoom, @unchecked Sendable {
+    weak var client: FakeClient?
+    override func timeline() async throws -> Timeline {
+        client?.sendUnsent()
+        return try await super.timeline()
+    }
+}
+
 private func source(_ url: String) -> MediaSource { try! MediaSource.fromUrl(url: url) }
 
 private func ready(_ name: String?, _ avatar: String?) -> ProfileDetails {
@@ -493,7 +502,7 @@ final class TimelineRowsTests: XCTestCase {
         try await account.startSync(timeout: 5)
         // sent while it is looked for.
         async let found = account.editTarget(roomId: "!a", eventId: "", transaction: "t1", timeout: 5)
-        try await waitFor(5, "the look at the queue") { room.queueListener != nil }
+        try await waitFor(5, "the look at the queue") { room.queueLooks == 1 }
         room.queueListener?.onUpdate(update: .sentEvent(transactionId: "t1", eventId: "$1"))
         // sent before the chat was opened: only the account's own watch heard.
         client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t2", eventId: "$2"))
@@ -509,12 +518,75 @@ final class TimelineRowsTests: XCTestCase {
             XCTFail("a sent message was told as gone: \(gone.messages)")
         } catch { XCTAssert(error is URLError, "\(error)") }
         // a cancelled one is gone.
+        let looks = room.queueLooks
         async let cancelled = account.editTarget(roomId: "!a", eventId: "", transaction: "t3", timeout: 5)
-        try await Task.sleep(nanoseconds: 150_000_000)
+        try await waitFor(5, "the look at the queue") { room.queueLooks > looks }
         room.queueListener?.onUpdate(update: .cancelledLocalEvent(transactionId: "t3"))
         let none = try await cancelled
         XCTAssertEqual(none.messages, [])
         await service.stop()
+    }
+
+    // An earlier launch's message goes as this one starts. The account hears of it whatever starts the queues first,
+    // the return to the front or an opened chat, or its kept edit is told as gone.
+    func testAMessageSentAsTheAppStartsIsFoundByItsEvent() async throws {
+        for opensFirst in [false, true] {
+            let client = FakeClient(), room = StartingRoom("!a"), server = FakeTimeline()
+            (room.client, room.timelineFake, room.eventTimelineFake) = (client, FakeTimeline(), server)
+            (client.knownRooms, client.unsent) = ([room], ["t1": "$1"])
+            server.events["$1"] = event(.eventId(eventId: "$1"), sender: me, isOwn: true, isEditable: true,
+                                        content: like(.message(content: content(text("sent"), body: "sent"))))
+            let account = try fakeAccount(client, in: self)
+            if opensFirst { _ = try await account.messages(roomId: "!a", limit: 20) }
+            account.setForeground(true)
+            try await waitFor(2, "the queues' sends") { client.unsent.isEmpty }
+            let found = try await account.editTarget(roomId: "!a", eventId: "", transaction: "t1", timeout: 1)
+            XCTAssertEqual(found.messages.map(\.eventId), ["$1"], "opens a chat first: \(opensFirst)")
+        }
+    }
+
+    // The queues wait for a slow watch. One that fails holds no message back, and one that signs out meanwhile sends none.
+    func testTheQueuesWaitForTheWatchAndSurviveItsFailure() async throws {
+        for outcome in ["slow", "failed", "ended"] {
+            let client = FakeClient(), gate = AsyncStream<Void>.makeStream(), watches = FakeLocked(wrappedValue: 0)
+            client.unsent = ["t1": "$1"]
+            client.whileSubscribing = {
+                watches.wrappedValue += 1
+                for await _ in gate.stream {}
+                if outcome == "failed" { throw URLError(.cannotOpenFile) }
+            }
+            let account = try fakeAccount(client, in: self)
+            account.setForeground(true)
+            try await waitFor(2, "the watch") { watches.wrappedValue == 1 }
+            // a second return to the front joins the watch.
+            account.setForeground(false)
+            account.setForeground(true)
+            XCTAssertEqual(client.unsent, ["t1": "$1"], "sent before the account could hear")
+            if outcome == "ended" { await account.stopSync() }
+            gate.continuation.finish()
+            if outcome == "ended" {
+                try await Task.sleep(nanoseconds: 100_000_000)
+                try await client.assertSendQueueStarts(0)
+            } else { try await waitFor(2, "the \(outcome) watch's queues") { client.unsent.isEmpty } }
+            if outcome != "failed" { XCTAssertEqual(watches.wrappedValue, 1, "the \(outcome) watch's subscriptions") }
+            XCTAssertEqual(account.sentEvent("t1"), outcome == "slow" ? "$1" : nil)
+        }
+    }
+
+    // The account keeps the last sends' events only, and each that an edit still looks for.
+    func testTheEventsOfOldSendsGoButNotOneAnEditLooksFor() {
+        var sent = SentEvents()
+        func send(_ prefix: String) { for n in 0..<SentEvents.limit { sent.sent("\(prefix)\(n)", "$\(prefix)\(n)") } }
+        sent.seek("later")
+        for transaction in ["old", "kept", "later"] { sent.sent(transaction, "$" + transaction) }
+        sent.seek("kept")
+        send("a")
+        XCTAssertEqual([sent["old"], sent["kept"], sent["later"], sent["a0"]], [nil, "$kept", "$later", "$a0"])
+        // found: it stays for a while, then goes as any other.
+        sent.found("kept")
+        XCTAssertEqual([sent["kept"], sent["a0"], sent["a1"]], ["$kept", nil, "$a1"])
+        send("b")
+        XCTAssertEqual([sent["kept"], sent["later"]], [nil, "$later"])
     }
 
     // Delay the forward's echo until the next send is waiting for its own.

@@ -58,6 +58,11 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Listens for the server ending this login.
     private var loginWatch: TaskHandle?
     private var sendQueueWatch: TaskHandle?
+    /// The watch being installed, shared by everything that waits for it.
+    private var sendQueueWatchStart: Task<Void, Error>?
+    /// The sdk's queues send from the first look at them, before a watch can hear: they are held until it does.
+    private enum SendQueues { case untouched, held, started }
+    private var sendQueues = SendQueues.untouched
     private struct SendRetry {
         let transaction: String
         let delay: Duration
@@ -65,8 +70,11 @@ public final class MatrixAccount: @unchecked Sendable {
     }
     private var sendRetries: [String: SendRetry] = [:]
     /// The events the server made of this launch's sends, by transaction. A timeline can show one later, or without its transaction.
-    private var sentEvents: [String: String] = [:]
+    private var sentEvents = SentEvents()
     func sentEvent(_ transaction: String) -> String? { lock.withLock { sentEvents[transaction] } }
+    /// An edit waits for this transaction's message: its event is kept until `foundSentEvent`.
+    func seekSentEvent(_ transaction: String) { lock.withLock { sentEvents.seek(transaction) } }
+    func foundSentEvent(_ transaction: String) { lock.withLock { sentEvents.found(transaction) } }
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
@@ -383,7 +391,7 @@ public final class MatrixAccount: @unchecked Sendable {
         lock.withLock {
             // A short outage can stop a send queue without changing the room list state.
             if foreground, !isForeground, !loginEnded, !signingOut {
-                Task { [weak self] in await self?.client.enableAllSendQueues(enable: true) }
+                Task { [weak self] in await self?.startSendQueues() }
             }
             isForeground = foreground
             updateBridgeHealthPoller()
@@ -529,6 +537,8 @@ public final class MatrixAccount: @unchecked Sendable {
 
     private func openTimeline(_ roomId: String, _ chat: OpenChat, limit: Int, timeout: TimeInterval) async throws -> LiveTimeline {
         let target = try await room(roomId, timeout: timeout)
+        // a timeline starts its chat's queue, and one opened while the queues are held would leave it stopped.
+        if lock.withLock({ sendQueues != .started }) { await startSendQueues() }
         let timeline = try await target.timeline()
         let items = TimelineItems(me: (try? client.userId()) ?? "")
         items.deliveries = deliveries
@@ -833,7 +843,7 @@ public final class MatrixAccount: @unchecked Sendable {
             keeper = SyncKeeper()
             // Resume queued sends when the first answer arrives or connectivity returns.
             state = RoomListState { [weak self] in
-                Task { await self?.client.enableAllSendQueues(enable: true) }
+                Task { await self?.startSendQueues() }
             }
             connection = service.roomListService().state(listener: state)
             lock.withLock { sync = (service, keeper, state, connection) }
@@ -946,18 +956,56 @@ public final class MatrixAccount: @unchecked Sendable {
         return found
     }
 
-    private func watchSendQueue() async throws {
-        guard lock.withLock({ sendQueueWatch == nil }) else { return }
+    /// Sends what the queues hold, once the watch hears of it. A watch that failed holds no message back.
+    private func startSendQueues() async {
+        try? await watchSendQueue()
+        let starts = lock.withLock {
+            guard !loginEnded, !signingOut else { return false }
+            sendQueues = .started
+            return true
+        }
+        if starts { await client.enableAllSendQueues(enable: true) }
+    }
+
+    /// Returns once the account hears of every send. Call before anything that starts a queue or opens a timeline.
+    func watchSendQueue() async throws {
+        let start: Task<Void, Error>? = lock.withLock {
+            guard sendQueueWatch == nil, !loginEnded, !signingOut else { return nil }
+            if let sendQueueWatchStart { return sendQueueWatchStart }
+            let hold = sendQueues == .untouched
+            if hold { sendQueues = .held }
+            let task = Task { try await self.installSendQueueWatch(hold: hold) }
+            sendQueueWatchStart = task
+            return task
+        }
+        try await start?.value
+    }
+
+    private func installSendQueueWatch(hold: Bool) async throws {
         let observer = SendQueueObserver { [weak self] room, update in
             self?.sendQueueUpdated(room, update: update)
         }
-        let watch = try await client.subscribeToSendQueueUpdates(listener: observer)
-        let installed = lock.withLock {
-            guard !loginEnded, !signingOut else { return false }
-            sendQueueWatch = watch
-            return true
+        // subscribing starts each room's queue before it listens, so a message could go unheard.
+        if hold { await client.enableAllSendQueues(enable: false) }
+        do {
+            let watch = try await client.subscribeToSendQueueUpdates(listener: observer)
+            let installed = lock.withLock {
+                sendQueueWatchStart = nil
+                guard !loginEnded, !signingOut else { return false }
+                sendQueueWatch = watch
+                return true
+            }
+            if !installed { watch.cancel() }
+        } catch {
+            let release = lock.withLock {
+                sendQueueWatchStart = nil
+                guard sendQueues == .held, !loginEnded, !signingOut else { return false }
+                sendQueues = .started
+                return true
+            }
+            if release { await client.enableAllSendQueues(enable: true) }
+            throw error
         }
-        if !installed { watch.cancel() }
     }
 
     private func stopSendQueueWatch() {
@@ -973,7 +1021,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private func sendQueueUpdated(_ room: String, update: RoomSendQueueUpdate) {
         lock.withLock {
             guard !loginEnded, !signingOut else { return }
-            if case .sentEvent(let transaction, let eventId) = update { sentEvents[transaction] = eventId }
+            if case .sentEvent(let transaction, let eventId) = update { sentEvents.sent(transaction, eventId) }
             switch update {
             case .sendError(let transaction, _, true):
                 let previous = sendRetries[room]
@@ -1008,6 +1056,36 @@ public final class MatrixAccount: @unchecked Sendable {
                 target.enableSendQueue(enable: true)
             }
         }
+    }
+}
+
+/// The events of the last sends, by transaction. One that an edit still looks for is not counted, and stays.
+struct SentEvents {
+    static let limit = 1000
+    private var events: [String: String] = [:]
+    private var sought: Set<String> = []
+    /// The transactions that may go, oldest first.
+    private var order: [String] = []
+
+    subscript(_ transaction: String) -> String? { events[transaction] }
+
+    mutating func sent(_ transaction: String, _ eventId: String) {
+        let isNew = events.updateValue(eventId, forKey: transaction) == nil
+        if isNew, !sought.contains(transaction) { expire(after: transaction) }
+    }
+
+    mutating func seek(_ transaction: String) {
+        if sought.insert(transaction).inserted { order.removeAll { $0 == transaction } }
+    }
+
+    /// The edit has its event, or its message is gone. It can ask again before it saves the event, so this one goes last.
+    mutating func found(_ transaction: String) {
+        if sought.remove(transaction) != nil, events[transaction] != nil { expire(after: transaction) }
+    }
+
+    private mutating func expire(after transaction: String) {
+        order.append(transaction)
+        if order.count > Self.limit { events[order.removeFirst()] = nil }
     }
 }
 

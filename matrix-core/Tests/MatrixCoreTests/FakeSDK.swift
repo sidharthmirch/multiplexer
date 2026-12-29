@@ -284,11 +284,15 @@ class FakeRoom: Room, @unchecked Sendable {
     /// The transactions its send queue holds.
     @FakeLocked var queued: [String] = []
     override func subscribeToSendQueueUpdates(listener: SendQueueListener) async throws -> TaskHandle {
-        queueListener = listener
         queued.forEach { listener.onUpdate(update: .newLocalEvent(transactionId: $0)) }
+        // only now: a test's update before the replay's end would be undone by it.
+        queueListener = listener
+        queueLooks += 1
         return FakeTaskHandle()
     }
     @FakeLocked var queueListener: SendQueueListener?
+    /// How many times the queue was subscribed to: a test waits for its own look, not an earlier one's listener.
+    @FakeLocked private(set) var queueLooks = 0
     /// One message's own timeline.
     @FakeLocked var eventTimelineFake: Timeline?
     override func timelineWithConfiguration(configuration: TimelineConfiguration) async throws -> Timeline { eventTimelineFake! }
@@ -372,11 +376,31 @@ final class FakeClient: Client, @unchecked Sendable {
         return FakeTaskHandle()
     }
     @FakeLocked var queueListener: SendQueueRoomUpdateListener?
+    /// What an earlier launch left in the queues, as transaction: the event the server makes of it.
+    @FakeLocked var unsent: [String: String] = [:]
+    /// The sdk's queues start enabled.
+    @FakeLocked private var sendQueuesEnabled = true
+    @FakeLocked var whileSubscribing: (() async throws -> Void)?
+    /// As the sdk does: it starts the queues, tells what they still hold, and only then hears of a send.
     override func subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener) async throws -> TaskHandle {
+        sendUnsent()
+        try await whileSubscribing?()
+        unsent.keys.forEach { listener.onUpdate(roomId: "!a", update: .newLocalEvent(transactionId: $0)) }
         queueListener = listener
         return FakeTaskHandle()
     }
-    override func enableAllSendQueues(enable: Bool) async { if enable { sendQueueStarts += 1 } }
+    override func enableAllSendQueues(enable: Bool) async {
+        sendQueuesEnabled = enable
+        sendUnsent()
+        if enable { sendQueueStarts += 1 }
+    }
+    /// A look at an enabled queue sends what it holds; only a listener there by then hears it.
+    func sendUnsent() {
+        guard sendQueuesEnabled else { return }
+        let sent = unsent
+        unsent = [:]
+        for (transaction, event) in sent { queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: transaction, eventId: event)) }
+    }
     func assertSendQueueStarts(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async throws {
         for _ in 0..<200 where sendQueueStarts < count { try await Task.sleep(nanoseconds: 5_000_000) }
         XCTAssertEqual(sendQueueStarts, count, "the chats' send queues did not start again", file: file, line: line)
