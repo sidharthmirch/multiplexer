@@ -3411,7 +3411,10 @@ component RoomFace
     // the text is written first and the picture shown before it: a list's line starts at a row's
     // first text in written order, so every row's line starts at the name, not at the initials.
     row flex-direction="row-reverse" align-items="center" flex=1 min-width=0
-      column flex=1 min-width=0 gap=2 padding=(desktop ? "7px 0" : "8px 0")
+      // a phone row is at least 80 points, so it keeps one pitch at the small text sizes; larger
+      // text grows it. A minimum on the text, not padding on the cell, which takes its side margin.
+      column flex=1 min-width=0 gap=2 padding=(desktop ? "7px 0" : "8px 0") justify-content="center" box-sizing="border-box"
+        min-height=(desktop ? "auto" : "80px")
         // at large text sizes the time wraps under the name instead of covering it.
         row flex-wrap=(desktop and not largeText ? "nowrap" : "wrap") column-gap=6 align-items="baseline"
           // a muted chat: a crossed bell after its name's last word, as beeper shows it.
