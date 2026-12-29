@@ -91,7 +91,9 @@ public final class MatrixAccount: @unchecked Sendable {
     private(set) var roomOrder: RoomEntries?
     /// How many rooms the server's list had when this sync started.
     var listedRooms = 0
-    /// Starts the search backfill once the chats after the newest are in.
+    /// How long the list must not change to count as settled, and how long it is waited for once it runs.
+    var listQuiet: TimeInterval = 2, listPatience: TimeInterval = 60
+    /// Starts the search backfill once the list has settled.
     private var backfillStart: Task<Void, Never>?
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
     private var openChats: [String: OpenChat] = [:]
@@ -948,15 +950,29 @@ public final class MatrixAccount: @unchecked Sendable {
             if case .loaded(let count) = listed { listedRooms = Int(count ?? 0) }
         }
         // the backfill pages back the chats it finds at its start: with the newest ones only, search would
-        // miss the others until the next launch.
+        // miss the others until the next launch. It also slows the sync that brings them.
         let backfill = Task { [weak self] in
-            while !Task.isCancelled, state.current != .running { try? await Task.sleep(nanoseconds: 100_000_000) }
+            await self?.listSettled(state, order)
             if !Task.isCancelled { self?.startSearchBackfill() }
         }
         lock.withLock { backfillStart = backfill }
         accountDataWatch.start(client, initial: initial) { [weak self] types in self?.accountDataChanged(types) }
         // another member's read receipt changes no room in the room list: the watch tells the list.
         receiptWatch.start(self) { [weak self] in self?.notify(.rooms) }
+    }
+
+    /// Waits until the server's list is whole here and quiet, or a while after its first pages: a list that
+    /// never rests, or lacks a chat the server counts, must not hold search back for ever.
+    private func listSettled(_ state: RoomListState, _ order: RoomEntries) async {
+        let step = 0.2
+        // counted in steps, so the time the app sleeps in the background is no time for the list.
+        var waited = 0.0
+        while !Task.isCancelled {
+            // `running` comes with the second page; the later ones follow at once.
+            waited = state.current == .running ? waited + step : 0
+            if waited > listPatience || (waited > 0 && order.quietFor > .seconds(listQuiet) && !isLoading(client.rooms())) { return }
+            try? await Task.sleep(for: .seconds(step))
+        }
     }
 
     func accountDataChanged(_ types: Set<String>) {
@@ -1236,16 +1252,20 @@ final class RoomEntries: RoomListEntriesListener, @unchecked Sendable {
     private let lock = NSLock()
     private var rooms: [String] = []
     private var known = false
+    private var lastChange = ContinuousClock.now
 
     init(_ changed: @escaping @Sendable () -> Void) { self.changed = changed }
 
     func ids() -> [String] { lock.withLock { rooms } }
     /// The list service told the order, of no rooms too.
     var isKnown: Bool { lock.withLock { known } }
+    /// How long ago the list last changed.
+    var quietFor: Duration { lock.withLock { ContinuousClock.now - lastChange } }
 
     func onUpdate(roomEntriesUpdate: [RoomListEntriesUpdate]) {
         lock.withLock {
             known = true
+            lastChange = .now
             for update in roomEntriesUpdate {
                 switch update {
                 case .append(let values): rooms += values.map { $0.id() }

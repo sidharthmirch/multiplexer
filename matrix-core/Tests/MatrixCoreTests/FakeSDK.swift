@@ -52,7 +52,7 @@ final class FakeRoomList: RoomList, @unchecked Sendable {
         return result
     }
     override func loadingState(listener: RoomListLoadingStateListener) throws -> RoomListLoadingStateResult {
-        RoomListLoadingStateResult(state: .loaded(maximumNumberOfRooms: 330), stateStream: FakeTaskHandle())
+        RoomListLoadingStateResult(state: .loaded(maximumNumberOfRooms: service.listed), stateStream: FakeTaskHandle())
     }
 }
 
@@ -92,6 +92,8 @@ final class FakeSyncService: SyncService, @unchecked Sendable {
     private weak var entries: AnyObject?
     private var _roomEntries: FakeRoomEntries?
     let started = AsyncStream<Void>.makeStream()
+    /// How many rooms the server says its list has.
+    @FakeLocked var listed: UInt32 = 330
 
     init(_ outcome: FakeSyncOutcome) {
         _outcome = outcome
