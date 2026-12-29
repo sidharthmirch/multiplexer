@@ -83,7 +83,7 @@ component LabelPicker
             progress aria-label="Loading labels"
           else if labels.length == 0
             text "No Labels Yet" font-weight=600 testId="labels-empty"
-            text "Create a label, then choose it here to group these chats." color="-exact-secondary-label"
+            text (chatCount == 1 ? "Create a label and this chat is added to it." : "Create a label and these chats are added to it.") color="-exact-secondary-label"
           for l in labels key=l.id
             LabelChoice(label=l, rooms=rooms, saving=(saving or loadFailed), choose=toggle)
           footer

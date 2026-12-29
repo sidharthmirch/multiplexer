@@ -29,6 +29,15 @@ test.each([
   expect(app.read('labelRooms')).toEqual(rooms);
 });
 
+test('Add to Space is drawn in the label colour, as Add to Label under it', () => {
+  expect(attr(view('info.contract', 'text "Add to Space"'), 'color')).toBe('"-exact-label"');
+});
+
+test.each([[1, 'Create a label and this chat is added to it.'], [2, 'Create a label and these chats are added to it.']])(
+  'the empty picker says what a new label does, for %d', (chatCount, says) => {
+    expect(contract().eval(content(view('labels.contract', 'text (chatCount == 1 ? "Create')), { chatCount })).toBe(says);
+  });
+
 test.each([
   { detail: '', title: 'Add to Label', largeText: false, direction: 'row' },
   { detail: 'Family', title: 'Labels', largeText: false, direction: 'row' },
