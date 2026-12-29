@@ -1,0 +1,203 @@
+@testable import MatrixCore
+import MatrixRustSDK
+import XCTest
+
+/// Reading a chat clears its unread badge on this device at once: a refused receipt brings it back, and
+/// a later message counts again.
+final class ReadClearTests: XCTestCase {
+    override class func setUp() { URLProtocol.registerClass(FakeHomeserver.self) }
+    override class func tearDown() { URLProtocol.unregisterClass(FakeHomeserver.self) }
+
+    func testTheBadgeClearsBeforeTheReceiptIsAnswered() async throws {
+        let (account, room) = try account(unread: 3, mentions: 1, marked: true)
+        let told = Told()
+        account.onChange { change in if case .rooms = change { told.count += 1 } }
+        try await expect(account, [3, 1, 1])
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        XCTAssertGreaterThan(told.count, 0, "the list is not told")
+        try await expect(account, [0, 0, 0])
+        room.answer(1, nil)
+        try await read.value
+        try await expect(account, [0, 0, 0], "the receipt was taken, and no sync brought it back yet")
+        room.synced(unread: 0, receipt: "$read")
+        try await expect(account, [0, 0, 0])
+        // the next message is new, whatever was read before it.
+        room.message(at: 20, unread: 1)
+        try await expect(account, [1, 0, 0])
+    }
+
+    func testARefusedReceiptBringsTheBadgeBack() async throws {
+        for failure in [FakeReceiptRefused(status: 403), FakeReceiptRefused(status: 429), FakeReceiptRefused(status: 500), URLError(.notConnectedToInternet)] as [Error] {
+            let (account, room) = try account(unread: 3, mentions: 1, marked: true)
+            let told = Told()
+            let read = Task { try await account.markRead(roomId: "!a") }
+            try await room.asked(1)
+            try await expect(account, [0, 0, 0], "\(failure)")
+            account.onChange { change in if case .rooms = change { told.count += 1 } }
+            room.answer(1, failure)
+            do { try await read.value; XCTFail("no failure told: \(failure)") } catch {}
+            XCTAssertGreaterThan(told.count, 0, "the list is not told: \(failure)")
+            try await expect(account, [3, 1, 1], "\(failure)")
+            XCTAssertEqual(room.unmarked, 0, "a chat that was not read lost its mark")
+            // the next try is a new one.
+            let again = Task { try await account.markRead(roomId: "!a") }
+            try await room.asked(2)
+            try await expect(account, [0, 0, 0], "\(failure)")
+            room.answer(2, nil)
+            try await again.value
+        }
+    }
+
+    func testAMessageAfterOpeningCountsAgain() async throws {
+        let (account, room) = try account(unread: 3)
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        // before the answer, on top of those just read.
+        room.message(at: 20, unread: 4)
+        try await expect(account, [1, 0, 0])
+        room.answer(1, nil)
+        try await read.value
+        try await expect(account, [1, 0, 0])
+        // the receipt is in: only the new one is left.
+        room.synced(unread: 1, receipt: "$read")
+        try await expect(account, [1, 0, 0])
+        room.message(at: 30, unread: 2)
+        try await expect(account, [2, 0, 0])
+    }
+
+    /// One sync brings the receipt and as many new messages as were read: the count is the same number.
+    func testAsManyNewMessagesAsWereReadStillCount() async throws {
+        let (account, room) = try account(unread: 2)
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        room.answer(1, nil)
+        try await read.value
+        try await expect(account, [0, 0, 0])
+        room.synced(unread: 2, receipt: "$read", newest: 30)
+        try await expect(account, [2, 0, 0])
+    }
+
+    /// Reading again while the first receipt is on its way: the first one's failure is not the second's.
+    func testTwoReadsAtOnceEachEndOnTheirOwn() async throws {
+        let (account, room) = try account(unread: 1)
+        let first = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        room.message(at: 20, unread: 2)
+        let second = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(2)
+        try await expect(account, [0, 0, 0])
+        room.answer(1, FakeReceiptRefused(status: 500))
+        _ = try? await first.value
+        try await expect(account, [0, 0, 0], "the second one is still on its way")
+        room.answer(2, FakeReceiptRefused(status: 500))
+        _ = try? await second.value
+        try await expect(account, [2, 0, 0])
+    }
+
+    /// No answer (offline, a request that hangs), or one that no sync follows: the store's count shows again.
+    func testAReadThatNothingConfirmsDoesNotHideTheBadgeForGood() async throws {
+        for answered in [false, true] {
+            let (account, room) = try account(unread: 3)
+            account.chats.readPatience = 0.5
+            let read = Task { try await account.markRead(roomId: "!a") }
+            try await room.asked(1)
+            if answered {
+                room.answer(1, nil)
+                try await read.value
+            }
+            try await expect(account, [0, 0, 0], "answered \(answered)")
+            let told = Told()
+            account.onChange { change in if case .rooms = change { told.count += 1 } }
+            try await waitFor(5, "the list to look again") { told.count > 0 }
+            try await expect(account, [3, 0, 0], "answered \(answered)")
+            if !answered { room.answer(1, URLError(.timedOut)) }
+            _ = try? await read.value
+        }
+    }
+
+    /// An answer written before the receipt is back is the newest message, and not unread.
+    func testYourOwnAnswerBringsNoBadge() {
+        let chats = ChatStates()
+        _ = chats.startRead("!a", unread: 3, mentions: 0, newest: 10, receipt: "$before")
+        for (own, left) in [(true, 0), (false, 1)] {
+            var row = RoomSummary(id: "!a", name: "", isDirect: true, lastMessage: "hi", lastSenderName: "", lastIsOwn: own, lastTimestamp: 20, unreadCount: 3)
+            row.fillReads(chats, receipt: "$before")
+            XCTAssertEqual(row.unreadCount, left, "own \(own)")
+        }
+    }
+
+    func testMarkedUnreadWhileItsReceiptIsOnItsWayStaysMarked() async throws {
+        let (account, room) = try account(unread: 1)
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        try await account.setMarkedUnread(roomId: "!a", true)
+        room.answer(1, nil)
+        try await read.value
+        try await expect(account, [0, 0, 1])
+        XCTAssertEqual(room.unmarked, 0)
+    }
+
+    private func account(unread: UInt64, mentions: UInt64 = 0, marked: Bool = false) throws -> (MatrixAccount, ReadRoom) {
+        FakeHomeserverState.shared.reset()
+        let client = FakeClient(), room = ReadRoom("!a")
+        (room.unread, room.mentions, room.marked) = (unread, mentions, marked)
+        client.knownRooms = [room]
+        return (try fakeAccount(client, in: self), room)
+    }
+
+    /// The chat's count, its mentions and its mark, as the list shows them.
+    private func expect(_ account: MatrixAccount, _ badge: [Int], _ message: String = "", file: StaticString = #filePath, line: UInt = #line) async throws {
+        let rooms = try await account.storedRooms()
+        let row = try XCTUnwrap(rooms.first, file: file, line: line)
+        XCTAssertEqual([row.unreadCount, row.unreadMentions, row.isMarkedUnread ? 1 : 0], badge, message, file: file, line: line)
+    }
+}
+
+private struct FakeReceiptRefused: Error { let status: Int }
+
+private final class Told: @unchecked Sendable {
+    @FakeLocked var count = 0
+}
+
+/// A room whose receipts the test answers, and whose counts change only with its syncs.
+private final class ReadRoom: FakeRoom, @unchecked Sendable {
+    @FakeLocked var unread: UInt64 = 0
+    @FakeLocked var mentions: UInt64 = 0
+    @FakeLocked var marked = false
+    @FakeLocked var unmarked = 0
+    @FakeLocked private var newest: UInt64 = 10
+    @FakeLocked private var receipt = "$before"
+    @FakeLocked private var asks: [CheckedContinuation<Void, Error>] = []
+
+    override func roomInfo() async throws -> RoomInfo {
+        var info = fakeRoomInfo(roomId)
+        (info.numUnreadMessages, info.numUnreadMentions, info.isMarkedUnread) = (unread, mentions, marked)
+        return info
+    }
+    override func latestEvent() async -> LatestEventValue {
+        .remote(timestamp: newest, sender: "@b:x", isOwn: false, profile: .pending, content: textContent("hi"))
+    }
+    override func loadUserReceipt(receiptType: ReceiptType, thread: ReceiptThread, userId: String) async throws -> UserReceipt? {
+        UserReceipt(eventId: receipt, receipt: Receipt(timestamp: 10))
+    }
+    override func markAsRead(receiptType: ReceiptType) async throws {
+        try await withCheckedThrowingContinuation { asks.append($0) }
+    }
+    override func setUnreadFlag(newValue: Bool) async throws {
+        if !newValue { unmarked += 1 }
+        marked = newValue
+    }
+
+    func asked(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await waitFor(5, "receipt \(count)", file: file, line: line) { self.asks.count >= count }
+    }
+    func answer(_ number: Int, _ failure: Error?) {
+        if let failure { asks[number - 1].resume(throwing: failure) } else { asks[number - 1].resume() }
+    }
+    func message(at time: UInt64, unread count: UInt64) { (newest, unread) = (time, count) }
+    func synced(unread count: UInt64, receipt event: String, newest time: UInt64? = nil) {
+        (unread, mentions, receipt) = (count, 0, event)
+        if let time { newest = time }
+    }
+}

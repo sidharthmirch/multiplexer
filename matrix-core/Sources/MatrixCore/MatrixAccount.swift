@@ -351,6 +351,7 @@ public final class MatrixAccount: @unchecked Sendable {
                    newest.timestamp == summary.lastTimestamp { summary.lastStatus = "delivered" }
             }
             if summary.lastMessage == "Message deleted" { summary.lastStatus = "" }
+            if chats.hasReads(summary.id) { summary.fillReads(chats, receipt: await ownReceipt(room)) }
             rooms.append(summary)
         }
         rooms = inMessageOrder(rooms) { $0.lastTimestamp }
@@ -729,9 +730,21 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// Sends a read receipt for the room's newest message. Others see it as read; a bridge
     /// with double puppeting passes it on (on WhatsApp, the chat turns read too). A chat marked
-    /// unread by hand loses its mark: the sdk's receipt leaves it.
+    /// unread by hand loses its mark: the sdk's receipt leaves it. The list shows the chat read at
+    /// once, and unread again if the server refuses the receipt (`ChatStates.reads`).
     public func markRead(roomId: String, timeout: TimeInterval = 30) async throws {
-        try await room(roomId, timeout: timeout).markAsRead(receiptType: .read)
+        let target = try await room(roomId, timeout: timeout)
+        let read = await showRead(target)
+        do {
+            try await target.markAsRead(receiptType: .read)
+        } catch {
+            chats.refusedRead(read, of: roomId)
+            notify(.rooms)
+            throw error
+        }
+        // marked unread again meanwhile: the mark stays.
+        guard chats.tookRead(read, of: roomId) else { return }
+        recheckRead(roomId)
         try await setMarkedUnread(roomId: roomId, false, timeout: timeout)
     }
 

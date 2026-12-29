@@ -499,6 +499,8 @@ component Multiplexer
   state emojiGroup = "frequent"
   // the reader scrolled the chat's newest message out of view.
   state away = false
+  // what the open chat last asked to have read (readKey), so a refused receipt is not asked in a loop.
+  state readAsked = ""
   state atTranscriptEnd = true
   // a message sent with no flight, until the chat has scrolled to its row (endAfterSend).
   state sentAway = ""
@@ -855,7 +857,10 @@ component Multiplexer
   // as Excord does, what the reader sees at the end is read a second after it shows; leaving
   // the end or the chat from there reads it at once (scrolled, back). Older messages read nothing.
   // Nothing is read before the "New" line is known: the read receipt says where it goes.
-  task markSeen when reading and not away and openUnread > 0 and newLineRoom == openRoom key=`${openRoom}/${lastId}`
+  // The badge clears as the receipt goes and comes back if it is refused (MatrixCore): the same unread
+  // messages are then asked again only as the chat is left or on the next visit, not over and over.
+  derive readKey = `${openRoom}/${lastId}/${openUnread}/${match openRoomInfo { case some(r) => r.lastTime, case none => 0 }}`
+  task markSeen when reading and not away and openUnread > 0 and newLineRoom == openRoom and readAsked != readKey key=readKey
     after(1000, readNow)
   task endAfterSend when sentAway != "" and flightRoom == openRoom and flightMessage != none key=sentAway
     after(1, toSent)
@@ -994,6 +999,7 @@ component Multiplexer
     mediaVisit = ""
     // a chat opens at its newest message.
     away = false
+    readAsked = ""
     atTranscriptEnd = true
     sentAway = ""
   action requestBack
@@ -1013,6 +1019,7 @@ component Multiplexer
     nav = back(nav)
     peeking = false
   action readNow
+    readAsked = readKey
     send markedRead = markRead(openRoom)
   action keepDraftNow
     if unsaved != "" and not needsBackup and composers.map(c => c.room).includes(unsaved)
