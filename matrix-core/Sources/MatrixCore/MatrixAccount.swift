@@ -93,6 +93,8 @@ public final class MatrixAccount: @unchecked Sendable {
     var listedRooms = 0
     /// How long the list must not change to count as settled, and how long it is waited for once it runs.
     var listQuiet: TimeInterval = 2, listPatience: TimeInterval = 60
+    /// The server's list was whole here and quiet since the launch.
+    private var listIsSettled = false
     /// Starts the search backfill once the list has settled.
     private var backfillStart: Task<Void, Never>?
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
@@ -119,6 +121,7 @@ public final class MatrixAccount: @unchecked Sendable {
         loginWatch = try? client.setDelegate(delegate: LoginEnded { [weak self] in
             Task { await self?.stopSync() }
         })
+        newestMessages.settled = { [weak self] in self?.isListSettled ?? true }
     }
 
     deinit {
@@ -301,7 +304,9 @@ public final class MatrixAccount: @unchecked Sendable {
             }
             summary.name = RoomName.display(room.displayName(), roomId: summary.id, oneToOne: summary.isOneToOne,
                                             counterpart: summary.counterpart, canonicalAlias: info?.canonicalAlias)
-            switch await room.latestEvent() {
+            let newest = await room.latestEvent()
+            if case .none = newest {} else { newestMessages.hasLatest(summary.id) }
+            switch newest {
             case .remote(let timestamp, let sender, let isOwn, let profile, let content):
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: isOwn, profile: profile, content: content)
                 // the latest event may have no profile even though the room member has a name.
@@ -344,7 +349,9 @@ public final class MatrixAccount: @unchecked Sendable {
             case .none:
                 // A previously visible event may have been deleted.
                 if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 { found.fill(&summary) }
-                else { unknown.append(.init(id: summary.id, raw: 0)) }
+                else if newestMessages.isBlank(summary.id, showed: latest.hasShown(summary.id), due: { [weak self] in self?.notify(.rooms) }) {
+                    unknown.append(.init(id: summary.id, raw: 0))
+                }
             case .remoteInvite:
                 break
             }
@@ -953,7 +960,9 @@ public final class MatrixAccount: @unchecked Sendable {
         // miss the others until the next launch. It also slows the sync that brings them.
         let backfill = Task { [weak self] in
             await self?.listSettled(state, order)
-            if !Task.isCancelled { self?.startSearchBackfill() }
+            guard !Task.isCancelled else { return }
+            self?.listHasSettled()
+            self?.startSearchBackfill()
         }
         lock.withLock { backfillStart = backfill }
         accountDataWatch.start(client, initial: initial) { [weak self] types in self?.accountDataChanged(types) }
@@ -974,6 +983,9 @@ public final class MatrixAccount: @unchecked Sendable {
             try? await Task.sleep(for: .seconds(step))
         }
     }
+
+    var isListSettled: Bool { lock.withLock { listIsSettled } }
+    func listHasSettled() { lock.withLock { listIsSettled = true } }
 
     func accountDataChanged(_ types: Set<String>) {
         if !types.isDisjoint(with: [LabelStore.type, LabelStore.markerType]) { labelStates.invalidate() }
