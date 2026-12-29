@@ -481,9 +481,11 @@ function focusReceipts(rows: Result<'loadMessages'>['messages'], group: boolean)
 const MESSAGE_BATCH = 40;
 const noEdit = { message: '', text: '' };
 
-function threadMeta(answer: MessagesAnswer, isDirect: boolean, roomName: string) {
-  // a bridged one-to-one chat is often not marked direct, but it is named after the other person.
-  const group = !isDirect && answer.messages.some((m) => !m.isOwn && m.senderName !== '' && m.senderName !== roomName);
+function threadMeta(answer: MessagesAnswer, isDirect: boolean, roomName: string, chatKind: string) {
+  // a bridged one-to-one chat is often not marked direct: its kind says what it is. until the bridge has
+  // said (""), it is named after the other person.
+  const group = !isDirect && (chatKind === 'group' || (chatKind === '' &&
+    answer.messages.some((m) => !m.isOwn && m.senderName !== '' && m.senderName !== roomName)));
   // a reply from someone else or an upload in progress doesn't supersede an outgoing receipt.
   const confirmed = answer.messages.findLast(m => m.isOwn && m.state === 'sent');
   // the read marker stays at the last message the other person has seen.
@@ -543,8 +545,8 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
 
 /** The chat's screen from the native side's answer (or its copy). */
 export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
-  cached: boolean, opening = false): Result<'loadMessages'> {
-  const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
+  cached: boolean, opening = false, chatKind = ''): Result<'loadMessages'> {
+  const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName, chatKind);
   const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
   return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
     openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages: focusReceipts(withReplyThreads(rows), group) };
@@ -552,11 +554,11 @@ export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boole
 
 /** Builds a large chat's rows across turns so long histories stay within the turn budget. */
 async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: boolean, roomName: string, utcOffset: number, network: string,
-  cached: boolean, opening: boolean, native: Native, store: string): Promise<Result<'loadMessages'>> {
+  cached: boolean, opening: boolean, native: Native, store: string, chatKind: string): Promise<Result<'loadMessages'>> {
   const turn = async () => { await breathe(); sameStore(native, store); };
   sameStore(native, store);
   await turn();
-  const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName);
+  const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName, chatKind);
   const rows: ReturnType<typeof messageRowOf>[] = [];
   for (let i = 0; i < answer.messages.length; i++) {
     if (i > 0 && i % MESSAGE_BATCH === 0) await turn();
@@ -682,6 +684,7 @@ const sources: Sources = {
           room.hasCustomNumberName = room.hasCustomNumberName === true;
           room.mergeDefault = typeof room.mergeDefault === 'string' ? room.mergeDefault : '';
           room.mergeAlways = room.mergeAlways === true;
+          room.chatKind = typeof room.chatKind === 'string' ? room.chatKind : '';
           room.lastKind = typeof room.lastKind === 'string' ? room.lastKind : '';
           room.lastSenderAvatar = typeof room.lastSenderAvatar === 'string' ? room.lastSenderAvatar : '';
         }
@@ -976,7 +979,7 @@ const sources: Sources = {
   // this session answers at once from its last answer (R04: no spinner while the native side
   // answers); that answer says `cached`, and the screen asks again at once for the live one.
   // screen: which screen asks ("thread" or "peek"); a change on the chat it shows asks live.
-  loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen], _store, _storage, native) => {
+  loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen, chatKind = ''], _store, _storage, native) => {
     if (roomId === '' || !native?.available) {
       if (native?.available) native.call({ op: 'threadShow', screen, roomId: '' });
       return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: noEdit, messages: [] };
@@ -991,7 +994,7 @@ const sources: Sources = {
     if (opening && copy) {
       // its "New" line is the live answer's to say; its start is the copy's (it shows the same first
       // message), so a chat that shows all of itself opens on "Start of the chat", not a spinner.
-      const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store);
+      const thread = await threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store, chatKind);
       return screen === 'peek' ? thread : withLinkPreviews(thread, native, store);
     }
     const { load, latest } = native.call({ op: 'threadLoad', screen, roomId, visit }) as { load: number; latest: boolean };
@@ -1005,7 +1008,7 @@ const sources: Sources = {
     const answer = await native.later({ op: 'messages', roomId, limit: MESSAGE_COUNT, early: !!copy }) as MessagesAnswer;
     sameStore(native, store);
     if (answer.settling && !answer.messages.length && copy) {
-      return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store);
+      return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store, chatKind);
     }
     const shown = withKeptOlder(answer, copy);
     if (now().newest && !(answer.settling && copy)) {
@@ -1015,7 +1018,7 @@ const sources: Sources = {
     }
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.
-    const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, native, store);
+    const thread = await threadOfAsync(shown, roomId, isDirect, roomName, utcOffset, network, false, opening, native, store, chatKind);
     return screen === 'peek' || !now().shown ? thread : withLinkPreviews(thread, native, store);
   },
   // readies the top chats' first screens one at a time, marking nothing read (ThreadWarming.swift).
@@ -1354,7 +1357,7 @@ export const answer: Answer = (source, args, store, storage, native) =>
 
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
   if (source !== 'loadMessages') return undefined;
-  const [roomId, isDirect, roomName, utcOffset, network] = args as Parameters<Sources['loadMessages']>[0];
+  const [roomId, isDirect, roomName, utcOffset, network, , chatKind = ''] = args as Parameters<Sources['loadMessages']>[0];
   const thread = answer as Result<'loadMessages'>;
   if (thread.atEnd === false) return undefined;
   let messages = thread.messages;
@@ -1375,7 +1378,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
       file: {}, progress: -1, reactions: [], isSticker: false, video: {}, poster: '', readers: [],
       audio: typeof content === 'string' ? {} : { isVoice: true, duration: content.duration, waveform: content.waveform },
     };
-    const outgoing = threadOf({ ...thread, messages: [raw] }, roomId, isDirect, roomName, utcOffset, network, false).messages[0];
+    const outgoing = threadOf({ ...thread, messages: [raw] }, roomId, isDirect, roomName, utcOffset, network, false, false, chatKind).messages[0];
     const previous = messages.at(-1);
     const sameGroup = previous && sameMessageGroup(previous.time, time, utcOffset);
     outgoing.startsGroup = !sameGroup;

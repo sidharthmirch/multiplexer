@@ -17,8 +17,8 @@ const native = (id: string, more: object = {}) => ({
   isImage: false, image: '', imageWidth: 0, imageHeight: 0, waitingForKey: false, isEdited: false, isDeleted: false, isEditable: false,
   isSticker: false, video: {}, poster: '', audio: {}, file: {}, reply: {}, readers: [], reactions: [], progress: -1, ...more,
 });
-const thread = (messages: object[], name = 'Trip', direct = false) => threadOf({ atStart: true, settling: false, firstUnread: '', messages } as never,
-  '!room', direct, name, 0, 'matrix', false);
+const thread = (messages: object[], name = 'Trip', direct = false, kind = '') => threadOf({ atStart: true, settling: false, firstUnread: '', messages } as never,
+  '!room', direct, name, 0, 'matrix', false, false, kind);
 
 test('a group reply keeps no inset, whoever wrote either message; a one-to-one same-side reply keeps its 54', () => {
   const inset = contract().read('replyInset') as (m: object, group: boolean) => number;
@@ -151,4 +151,32 @@ test('the quoted sender\'s small face stands in the gutter of another\'s reply, 
   expect(app.eval(shown, { body: 'Hello', picture: '', initials: '' })).toBe(false);
   expect(app.eval(shown, { body: '', picture: '', initials: 'BL' })).toBe(false);
   expect(gutter.children[0]!.children[0]!.code).toBe('Face(picture=picture, initials=initials, size=25)');
+});
+
+// a bridged one-to-one chat is often not marked direct, and its sender can be named unlike the chat.
+test('a bridged one-to-one chat keeps its layout when the sender is named unlike the chat', () => {
+  expect(thread([native('a')], 'Ana Silva', false, 'person').group).toBe(false);
+  expect(thread([native('a')], 'Ana Silva', false, 'person').messages[0]!.showName).toBe(false);
+});
+
+test('a two-person group is a group, even when its one sender has the chat\'s name', () => {
+  expect(thread([native('a')], 'Trip', false, 'group').group).toBe(true);
+  expect(thread([native('a')], 'Ana', false, 'group').group).toBe(true);
+  expect(thread([native('a')], 'Trip', true, 'group').group).toBe(false);
+});
+
+test('a kind that arrives late replaces the name comparison', () => {
+  const messages = [native('a')];
+  expect(thread(messages, 'Ana Silva').group).toBe(true);
+  expect(thread(messages, 'Ana Silva', false, 'person').group).toBe(false);
+  expect(thread(messages, 'Ana').group).toBe(false);
+  expect(thread(messages, 'Ana', false, 'group').group).toBe(true);
+});
+
+test('the open room, not its merged chat, gives the kind the thread loads with', async () => {
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  expect(app).toContain('derive openKind = match openRoomInfo { case some(r) => r.chatKind, case none => "" }');
+  expect(app).toContain('derive aimedKind = match aimedRoom { case some(r) => r.chatKind, case none => "" }');
+  expect(app).toContain('time.utcOffset, openNetwork, "thread", openKind)');
+  expect(app).toContain('"peek", (peeking ? aimedKind : ""))');
 });

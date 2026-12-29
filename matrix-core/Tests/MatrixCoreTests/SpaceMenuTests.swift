@@ -7,6 +7,26 @@ final class SpaceMenuTests: XCTestCase {
     override class func setUp() { URLProtocol.registerClass(FakeHomeserver.self) }
     override class func tearDown() { URLProtocol.unregisterClass(FakeHomeserver.self) }
 
+    // the chat's layout trusts `isOneToOne` only once it no longer waits on the bridge's word.
+    func testAChatsKindIsKnownOnceNothingWaitsOnItsBridge() {
+        var info = fakeRoomInfo("!a:x")
+        info.serviceMembers = ["@whatsappbot:x"]
+        info.activeMembersCount = 3
+        let kinds = RoomKinds(file: nil)
+        var chat = RoomSummary(id: "!a:x", name: "", isDirect: false, lastMessage: "", lastSenderName: "",
+                               lastIsOwn: false, lastTimestamp: 0)
+        XCTAssertTrue(chat.fillKind(info, pins: Pins(), kinds: kinds))
+        XCTAssertFalse(chat.isKindKnown, "the count's guess is not the bridge's word")
+        kinds.remember("!a:x", BridgedChat(kind: .group))
+        XCTAssertFalse(chat.fillKind(info, pins: Pins(), kinds: kinds))
+        XCTAssertTrue(chat.isKindKnown)
+        XCTAssertFalse(chat.isOneToOne)
+        // a plain room has no bridge to ask.
+        info.serviceMembers = []
+        chat.fillKind(info, pins: Pins(), kinds: RoomKinds(file: nil))
+        XCTAssertTrue(chat.isKindKnown)
+    }
+
     func testOnlyAnEditableSpaceThisAccountMadeIsItsOwn() async throws {
         FakeHomeserverState.shared.reset()
         let me = "@a:home.test"

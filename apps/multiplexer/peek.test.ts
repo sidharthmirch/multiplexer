@@ -199,7 +199,7 @@ test('closing peek leaves an open thread on the same room watching and skips sta
 
 test('the menu and the peek resource use the preview controls', async () => {
   const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
-  expect(app).toContain('resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? aimedNetwork : "matrix"), "peek")');
+  expect(app).toContain('resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? aimedNetwork : "matrix"), "peek", (peeking ? aimedKind : ""))');
   expect(app).toContain('column id="chat-menu" popover="auto" role="menu" toggle=chatMenuToggle');
 });
 

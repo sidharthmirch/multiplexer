@@ -17,6 +17,8 @@ shape Room
   numberLabel: string
   hasCustomNumberName: bool
   isDirect: bool
+  // "person" (one other person) or "group", as the chat list's filter counts it; "" while its bridge has not said.
+  chatKind: string
   lastMessage: string
   lastSender: string
   lastIsOwn: bool

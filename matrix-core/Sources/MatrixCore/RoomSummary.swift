@@ -39,6 +39,8 @@ public struct RoomSummary: Equatable, Sendable {
     public var isMarkedUnread: Bool = false
     /// A chat with one other person (`RoomFilter.people`); every other chat is a group.
     public var isOneToOne: Bool = false
+    /// False while `isOneToOne` is only the member count's guess: a bridged chat whose bridge is not asked yet.
+    public var isKindKnown: Bool = false
     // Native only. The UI gets just the masked or user-provided label.
     var receiver = ""
     public var numberLabel = ""

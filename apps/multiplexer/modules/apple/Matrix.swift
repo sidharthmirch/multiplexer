@@ -968,7 +968,7 @@ final class Matrix: ExactModule {
          "lastSenderAvatar": (!room.isOneToOne && !room.lastIsOwn && !room.lastSenderName.isEmpty && !room.lastSenderPicture.isEmpty)
             ? cached(avatarFileName(room.lastSenderPicture), topic: topic) { _ = try await account.pictureFile(url: room.lastSenderPicture, directory: self.media) } : "",
          "unread": room.unreadCount, "network": room.network, "markedUnread": room.isMarkedUnread,
-         "oneToOne": room.isOneToOne, "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",
+         "oneToOne": room.isOneToOne, "chatKind": room.isKindKnown ? (room.isOneToOne ? "person" : "group") : "", "listed": listed, "nameBeforeContacts": room.nameBeforeContacts ?? "",
          "muted": room.isMuted, "mentions": room.unreadMentions, "lowPriority": room.isLowPriority,
          "archived": room.isArchived, "reminder": Double(room.reminderAt ?? 0),
          // Merge Chats: every network, the room a merged chat opens, its merge (a folded room's too) and its rooms.

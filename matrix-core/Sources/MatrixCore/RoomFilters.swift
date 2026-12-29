@@ -90,7 +90,8 @@ extension RoomSummary {
         channelSenders = RoomNetwork.channelSenders(serviceMembers: info.serviceMembers, isDirect: isDirect, groupPortal: kind == .group)
         isOneToOne = Self.isOneToOne(people: people, isDirect: isDirect, bridged: service > 0, kind: kind)
         isPinned = pins.isPinned(id, onServer: info.isFavourite)
-        return kind == nil && Self.needsKind(people: people, isDirect: isDirect, bridged: service > 0)
+        isKindKnown = kind != nil || !Self.needsKind(people: people, isDirect: isDirect, bridged: service > 0)
+        return !isKindKnown
     }
 }
 
