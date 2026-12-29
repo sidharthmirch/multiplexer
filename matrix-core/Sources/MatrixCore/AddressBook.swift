@@ -110,18 +110,28 @@ final class ContactBook: @unchecked Sendable {
     /// the bridge's name for it, which whatsapp takes from the phone's own contacts.
     static func link(_ rooms: [RoomSummary], book: [BookContact], people: [BridgePerson]) -> [String: (name: String, phones: [String])] {
         let index = BookIndex(book)
-        let byRoom = Dictionary(people.filter { !$0.room.isEmpty }.map { ($0.room, $0) }, uniquingKeysWith: { first, _ in first })
-        let byUser = Dictionary(people.map { ($0.userId, $0) }, uniquingKeysWith: { first, _ in first })
+        let byRoom = Dictionary(grouping: people.filter { !$0.room.isEmpty }, by: \.room)
+        let byUser = Dictionary(grouping: people, by: \.userId)
+        func matches(_ records: [BridgePerson]) -> [(contact: BookContact, phones: [String])] {
+            records.flatMap { person in
+                person.phones.compactMap { phone in index.contact(phone).map { ($0, person.phones) } }
+            }
+        }
         var linked: [String: (name: String, phones: [String])] = [:]
         for room in rooms where room.isOneToOne || byRoom[room.id] != nil {
-            if let person = byRoom[room.id] ?? (room.counterpart.isEmpty ? nil : byUser[room.counterpart]) {
-                let contact = person.phones.lazy.compactMap(index.contact).first
-                if let name = RoomName.visible(contact?.name) ?? RoomName.visible(person.name) {
-                    linked[room.id] = (name, person.phones)
-                }
-            } else if let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
+            let exact = byRoom[room.id] ?? []
+            let counterpart = room.counterpart.isEmpty ? [] : byUser[room.counterpart] ?? []
+            let exactMatches = matches(exact)
+            let candidates = exactMatches.isEmpty ? matches(counterpart) : exactMatches
+            if let first = candidates.first,
+               candidates.allSatisfy({ $0.contact.id == first.contact.id }),
+               let name = RoomName.visible(first.contact.name) {
+                linked[room.id] = (name, first.phones)
+            } else if candidates.isEmpty, let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
                       let name = RoomName.visible(index.contact(number)?.name) {
                 linked[room.id] = (name, [number])
+            } else if let person = exact.first ?? counterpart.first, let name = RoomName.visible(person.name) {
+                linked[room.id] = (name, person.phones)
             }
         }
         return linked

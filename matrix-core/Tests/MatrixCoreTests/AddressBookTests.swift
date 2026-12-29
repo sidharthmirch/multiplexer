@@ -73,4 +73,90 @@ final class AddressBookTests: XCTestCase {
         XCTAssertEqual(choices.people.flatMap(\.phones), ["+14155550202"])
         XCTAssertEqual(ContactBook.find("Profile", book: [], people: [person], chats: [room]).chatIds, [room.id])
     }
+
+    func testCounterpartMatchesAcrossBridgeLoginsInEitherOrder() {
+        let room = directChat("!test", counterpart: "@whatsapp_lid-14155550101:example.org")
+        let unmatched = bridgePerson(room, account: "a", phones: ["+14155550199"])
+        let matched = bridgePerson(room, account: "b", phones: ["+14155550101"])
+        let book = [BookContact(id: "a", name: "Saved Name", phones: matched.phones)]
+
+        for people in [[unmatched, matched], [matched, unmatched]] {
+            let link = ContactBook.link([room], book: book, people: people)[room.id]
+            XCTAssertEqual(link?.name, "Saved Name")
+            XCTAssertEqual(link?.phones, matched.phones)
+        }
+    }
+
+    func testExactRoomMatchesAcrossBridgeLoginsInEitherOrder() {
+        let room = directChat("!test", counterpart: "@whatsapp_lid-14155550101:example.org")
+        let unmatched = bridgePerson(room, account: "a", exact: true, phones: [])
+        let matched = bridgePerson(room, account: "b", exact: true, phones: ["+14155550101"])
+        let book = [BookContact(id: "a", name: "Saved Name", phones: matched.phones)]
+
+        for people in [[unmatched, matched], [matched, unmatched]] {
+            let link = ContactBook.link([room], book: book, people: people)[room.id]
+            XCTAssertEqual(link?.name, "Saved Name")
+            XCTAssertEqual(link?.phones, matched.phones)
+        }
+    }
+
+    func testPhoneLessExactRecordFallsBackToNumericCounterpart() {
+        let room = directChat("!test", counterpart: "@whatsapp_14155550101:example.org")
+        let exact = bridgePerson(room, account: "a", exact: true, phones: [])
+        let book = [BookContact(id: "a", name: "Saved Name", phones: ["+14155550101"])]
+
+        let link = ContactBook.link([room], book: book, people: [exact])[room.id]
+        XCTAssertEqual(link?.name, "Saved Name")
+        XCTAssertEqual(link?.phones, book[0].phones)
+    }
+
+    func testConflictingCounterpartRecordsKeepTheBridgeNameInEitherOrder() {
+        let room = directChat("!test", counterpart: "@whatsapp_14155550101:example.org")
+        let first = bridgePerson(room, account: "a", phones: ["+14155550101"])
+        let second = bridgePerson(room, account: "b", phones: ["+14155550102"])
+        let book = [BookContact(id: "a", name: "Alex", phones: first.phones),
+                    BookContact(id: "b", name: "Blair", phones: second.phones)]
+
+        for people in [[first, second], [second, first]] {
+            XCTAssertEqual(ContactBook.link([room], book: book, people: people)[room.id]?.name, "Profile Name")
+        }
+    }
+
+    func testExactDirectChatsKeepTheirOwnMatches() {
+        let firstRoom = directChat("!first", counterpart: "@whatsapp_lid-14155550101:example.org")
+        let secondRoom = directChat("!second", counterpart: firstRoom.counterpart)
+        let first = bridgePerson(firstRoom, account: "a", exact: true, phones: ["+14155550101"])
+        let second = bridgePerson(secondRoom, account: "b", exact: true, phones: ["+14155550102"])
+        let book = [BookContact(id: "a", name: "Alex", phones: first.phones),
+                    BookContact(id: "b", name: "Blair", phones: second.phones)]
+
+        for people in [[first, second], [second, first]] {
+            let links = ContactBook.link([firstRoom, secondRoom], book: book, people: people)
+            XCTAssertEqual(links[firstRoom.id]?.name, "Alex")
+            XCTAssertEqual(links[secondRoom.id]?.name, "Blair")
+        }
+    }
+
+    func testLidDigitsAreNeverUsedAsPhoneNumbers() {
+        let room = directChat("!test", counterpart: "@whatsapp_lid-14155550101:example.org")
+        let exact = bridgePerson(room, account: "a", exact: true, phones: [])
+        let book = [BookContact(id: "a", name: "Saved Name", phones: ["+14155550101"])]
+
+        let link = ContactBook.link([room], book: book, people: [exact])[room.id]
+        XCTAssertEqual(link?.name, "Profile Name")
+        XCTAssertEqual(link?.phones, [])
+        XCTAssertNil(ContactBook.link([room], book: book, people: [])[room.id])
+    }
+
+    private func directChat(_ id: String, counterpart: String) -> RoomSummary {
+        var room = RoomSummary(id: id, name: "Profile Name", isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
+        room.isOneToOne = true
+        room.counterpart = counterpart
+        return room
+    }
+
+    private func bridgePerson(_ room: RoomSummary, account: String, exact: Bool = false, phones: [String]) -> BridgePerson {
+        BridgePerson(userId: room.counterpart, name: "Profile Name", network: "whatsapp", accountId: account,
+                     phones: phones, room: exact ? room.id : "")
+    }
 }
