@@ -25,6 +25,15 @@ final class AddressBookTests: XCTestCase {
         cache.finishFetch(BridgePeople(people: [], refreshed: [], known: [], complete: true))
         XCTAssertEqual(cache.snapshot()?.people, [])
     }
+    // a read that fails later keeps the book, so what the person no longer shares must go before it.
+    func testTheBookGoesOnceFewerContactsAreShared() {
+        for (before, now, changed, goes) in [(ContactsAccess.full, ContactsAccess.limited, false, true), (.full, .limited, true, true),
+                                             (.limited, .limited, true, true), (.limited, .none, false, true), (.full, .none, false, true),
+                                             (.limited, .limited, false, false), (.limited, .full, true, false),
+                                             (.full, .full, true, false), (.full, .full, false, false)] {
+            XCTAssertEqual(before.mustForgetBook(now: now, contactsChanged: changed), goes, "\(before) to \(now), changed \(changed)")
+        }
+    }
     func testNumbersDoNotMergeDifferentCountriesOrShortSuffixes() {
         XCTAssertTrue(PhoneNumber.same("+1 (415) 555-0101", "4155550101"))
         XCTAssertTrue(PhoneNumber.same("00441555550101", "+441555550101"))
