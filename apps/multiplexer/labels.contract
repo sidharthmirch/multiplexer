@@ -9,6 +9,17 @@ shape ChatLabel
 shape LabelList
   owner: string
   labels: ChatLabel[]
+  rows: LabelRowSettings[]
+
+shape LabelRowSettings
+  kind: string
+  id: string
+  icon: string
+  color: string
+  order: string
+  hidden: bool
+
+fn settingsForRow(rows: LabelRowSettings[], kind: string, id: string): option<LabelRowSettings> = first(rows.filter(r => r.kind == kind and r.id == id))
 
 shape LabelWrite
   ok: bool

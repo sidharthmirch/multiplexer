@@ -23,6 +23,7 @@ members Multiplexer
   mutation labelAssigned as shape LabelWrite refreshes labelList, roomList then afterLabelAssign
   mutation labelDeleted as shape LabelWrite refreshes labelList, roomList then afterLabelDelete
   derive labelsShown = labelList.owner == session.userId ? labelList.labels : []
+  derive labelRowSettings = labelList.owner == session.userId ? labelList.rows : []
   // keep the choice during loading; a label deleted on another device returns to the list.
   derive labelsLoaded = labelList.owner == session.userId
   // Older versions could save a label alongside a later network or space choice.

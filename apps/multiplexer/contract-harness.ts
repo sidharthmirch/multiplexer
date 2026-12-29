@@ -100,7 +100,7 @@ function statements(lines: string[]): string {
 
 // the contracts' functions of one expression, which can go on over deeper lines.
 for (const file of readdirSync(import.meta.dir).filter(f => f.endsWith('.contract')))
-  for (const m of readFileSync(`${import.meta.dir}/${file}`, 'utf8').matchAll(/^fn (\w+)\((.*?)\): [\w\[\]]+ = (.+(?:\n +\S.*)*)/gm))
+  for (const m of readFileSync(`${import.meta.dir}/${file}`, 'utf8').matchAll(/^fn (\w+)\((.*?)\): [\w\[\]<>]+ = (.+(?:\n +\S.*)*)/gm))
     fns[m[1]!] = { params: m[2]!.split(',').map(p => p.split(':')[0]!.trim()).filter(Boolean), expr: m[3]!.replace(/\n\s+/g, ' ') };
 for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => f.endsWith('-members.contract'))]) {
   const lines = readFileSync(`${import.meta.dir}/${file}`, 'utf8').split('\n');
@@ -145,7 +145,7 @@ export function view(file: string, head: string): Node {
     const code = line.trim(), indent = line.search(/\S/);
     if (!code || code.startsWith('//')) continue;
     // attributes and unfinished expressions go on over deeper lines.
-    const unfinished = /[,(]$/.test(last.code) || last.code.split('(').length > last.code.split(')').length;
+    const unfinished = /[,(\[]$/.test(last.code) || last.code.split('(').length > last.code.split(')').length;
     if (indent > open.at(-1)!.indent && (unfinished || /^([\w-]+=|[?:])/.test(code))) { last.code += ` ${code}`; continue; }
     while (indent <= open.at(-1)!.indent) open.pop();
     last = { code, children: [] };
@@ -206,6 +206,8 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
   values.nav = [{ id: entry++, name: 'home', params: [] }, { id: entry++, name: 'room', params: ['!a'] }];
   const known: Record<string, unknown> = {
     undefined, Math, Bun, none: undefined, some: (x: unknown) => x, first: (l: unknown[]) => l[0], ...Object.fromEntries(['floor', 'round', 'max', 'min'].map(n => [n, Math[n as 'max']])),
+    sortBy: (list: unknown[], key: (value: unknown) => string | number) =>
+      list.map(value => ({ value, key: key(value) })).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0).map(item => item.value),
     top: (nav: Entry[]) => nav.at(-1), stack: (nav: Entry[]) => nav, path: (name: string, ...params: string[]) => ({ name, params }),
     push: open, go: open, replace: (nav: Entry[], to: Omit<Entry, 'id'>) => open(nav.slice(0, -1), to),
     failed: (n: string) => slots[n]?.failed === true, pending: (n: string) => slots[n]?.pending === true,
