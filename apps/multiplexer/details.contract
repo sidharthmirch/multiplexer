@@ -183,7 +183,7 @@ component RichBalloon
     senderColor: string
   derive ink = outgoing ? appearance.onFill : "-exact-label"
   view
-    BalloonBox(appearance=appearance, outgoing=outgoing, dimmed=dimmed, card=false, identifier=identifier)
+    BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=false, identifier=identifier)
       if sender != ""
         SenderName(name=sender, color=senderColor, card=false, identifier=identifier)
       // the paragraph has the runs' ink too: a run's colour is its own, and `check` reads the paragraph's.
@@ -233,7 +233,7 @@ component LinkBalloon
   derive soft = outgoing ? appearance.onFill : "-exact-secondary-label"
   derive ratio = preview.width > 0 and preview.height > 0 ? `${preview.width} / ${preview.height}` : "1.91 / 1"
   view
-    BalloonBox(appearance=appearance, outgoing=outgoing, dimmed=dimmed, card=true, identifier=identifier)
+    BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=true, identifier=identifier)
       if sender != ""
         SenderName(name=sender, color=senderColor, card=true, identifier=identifier)
       column position="relative" gap=6 width="15.5rem" max-width="100%"

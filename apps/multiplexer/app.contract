@@ -2761,11 +2761,13 @@ component Multiplexer
                                     padding="2px 8px" user-select="text" testId=`transcript-${m.id}`
                               // a message on its way is dimmed; one that failed says so, with a way to send it again.
                               if m.waitingForKey
-                                text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) padding="10px 12px" border-radius=20 line-height=1.25 font-style="italic"
-                                  background-color="-exact-fill" color="-exact-secondary-label" testId=`message-${m.id}`
+                                BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`message-${m.id}`)
+                                  text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) color="-exact-secondary-label"
+                                    font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                               else if m.isDeleted
-                                text "Message deleted" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Message deleted", m.state) padding="10px 12px" border-radius=20 line-height=1.25 font-style="italic"
-                                  background-color="-exact-fill" color="-exact-secondary-label" testId=`deleted-${m.id}`
+                                BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`deleted-${m.id}`)
+                                  text "Message deleted" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Message deleted", m.state) color="-exact-secondary-label"
+                                    font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                               else if m.balloon or m.bigEmoji
                                 // a message that is only a link with its card: the whole card opens the link, and the
                                 // same node holds the long press and the swipe (SwipeReply, as a photo), since a box
