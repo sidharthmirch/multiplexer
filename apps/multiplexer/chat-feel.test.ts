@@ -97,3 +97,24 @@ test('a row or chat action taps lightly at once, and buzzes an error only if it 
   app.answer('changedChat', { ok: false, change: 'mute' });
   expect(app.calls.filter(c => c[0] === 'haptic').map(c => c[1])).toEqual(['impact-light', 'error']);
 });
+
+test('a quote is its outline and connector, with no tail', async () => {
+  const bubble = await Bun.file(new URL('./bubble.contract', import.meta.url)).text();
+  const quote = bubble.split('component Quote\n')[1]!.split('\ncomponent ')[0]!;
+  expect(quote.match(/\bsvg /g)).toHaveLength(1);
+  expect(quote).toContain('border="1px solid -exact-separator" margin-bottom=4');
+  expect(quote).toContain('stroke="-exact-fill" stroke-width=4');
+});
+
+test('Edited and 1 Reply line up with the receipt on yours and the bubble text on theirs', () => {
+  const edited = view('app.contract', 'text "Edited"');
+  const app = contract();
+  expect(app.eval(attr(edited, 'padding')!, { m: { isOwn: true } })).toBe('0 1px 0 0');
+  expect(app.eval(attr(edited, 'padding')!, { m: { isOwn: false } })).toBe('0 0 0 12px');
+  const count = view('bubble.contract', 'button appearance="none" press=press testId=`replies-');
+  expect([attr(count, 'min-width'), attr(count, 'min-height')]).toEqual(['44', '44']);
+  const margin = /margin=(`[^`]*`)/.exec(count.code)![1]!;
+  expect(app.eval(margin, { outgoing: true, indent: 54 })).toBe('-12px 55px -12px 0px');
+  expect(app.eval(margin, { outgoing: false, indent: 0 })).toBe('-12px 0px -12px 12px');
+  expect(app.eval(attr(count, 'justify-content')!, { outgoing: true })).toBe('flex-end');
+});

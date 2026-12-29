@@ -2790,7 +2790,7 @@ component Multiplexer
                                               identifier=`message-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state),
                                               open=openLink, shift=0, shiftMotion="none")
                               if m.isEdited
-                                text "Edited" font="-exact-caption2" color="-exact-secondary-label" padding="0 8px" testId=`edited-${m.id}`
+                                text "Edited" font="-exact-caption2" color="-exact-secondary-label" padding=(m.isOwn ? "0 1px 0 0" : "0 0 0 12px") testId=`edited-${m.id}`
                               if m.reactions.length > 0
                                 row gap=4 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") margin-top=2
                                   for x in m.reactions key=x.key
