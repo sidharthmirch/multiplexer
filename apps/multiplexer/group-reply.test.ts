@@ -107,3 +107,28 @@ test('the quote and its chip are spoken, and a tap opens the replies', () => {
     expect(app.eval(note, { m: { replyNote } })).toBe(replyNote || 'Reply');
   expect(app.eval(label, { body: '', name: '', note: 'Message deleted' })).toBe('Show replies: Message deleted');
 });
+
+test('a group message shows its replies in a pill, and a one-to-one chat keeps its count line', () => {
+  const app = contract();
+  const row = view('app.contract', 'column id=`row-${m.id}`');
+  const branch = paths(row, code => code.startsWith('GroupReplies(') || code.startsWith('ReplyCount('));
+  expect(branch.map(path => path.at(-2)!.code)).toEqual(['if thread.group', 'else']);
+  const call = view('app.contract', 'GroupReplies(');
+  expect(call.code).toContain('press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m))');
+  const tucked = /tucked=(\(.*?\)), press/.exec(call.code)![1]!;
+  const text = { balloon: true, isEdited: false, reactions: [] };
+  expect(app.eval(tucked, { m: text })).toBe(true);
+  for (const under of [{ isEdited: true }, { reactions: [{}] }, { balloon: false }])
+    expect(app.eval(tucked, { m: { ...text, ...under } })).toBe(false);
+});
+
+test('the pill is a 44 point target that reaches less far up under Edited or reactions', () => {
+  const button = view('group-reply.contract', 'button appearance="none" press=press testId=`replies-');
+  expect([attr(button, 'min-width'), attr(button, 'min-height')]).toEqual(['44', '44']);
+  const app = contract();
+  const margin = /margin=(`[^`]*`)/.exec(button.code)![1]!;
+  expect(app.eval(margin, { tucked: true, outgoing: false })).toBe('-18px 0px -12px 46px');
+  expect(app.eval(margin, { tucked: false, outgoing: true })).toBe('-12px 4px -12px 0px');
+  expect(app.eval(attr(button, 'aria-label')!, { count: 1 })).toBe('1 Reply');
+  expect(app.eval(attr(button, 'aria-label')!, { count: 3 })).toBe('3 Replies');
+});
