@@ -805,8 +805,8 @@ component Multiplexer
   // a label or community that was deleted leaves the slot empty, so hidden. until the labels load,
   // a kept label shows under a plain name.
   derive slotItem = slotKind == "network" ? barItem(networkName(slotId), "", `assets/networks/${slotId}.png`, 0) : (slotKind == "community" ? (match first(roomList.communities.filter(c => c.id == slotId)) { case some(c) => barItem(c.name, "symbol:people", c.avatar, 6), case none => barItem("", "", "", 0) }) : (slotKind == "label" ? (match first(labelsShown.filter(l => l.id == slotId)) { case some(l) => barItem(l.name.trim() != "" ? l.name.trim() : "Label", "symbol:icon.tag", "", 0), case none => barItem(labelsLoaded ? "" : "Label", "symbol:icon.tag", "", 0) }) : barItem("", "", "", 0)))
-  // what an older version kept, a scope with no slot or over the Archive, becomes the slot's, in the inbox.
-  task adoptScope when session.userId != "" and ((slotKind == "" and (network != "" or community != "" or labelFilter != "")) or (chatList != "inbox" and (network != "" or community != "")))
+  // a label, network or community kept by an older version, which had no slot, becomes the slot's.
+  task adoptScope when session.userId != "" and slotKind == "" and (network != "" or community != "" or labelFilter != "")
     after(1, keepScope)
   derive labelRoomIds = match first(labelsShown.filter(l => l.id == labelFilter)) { case some(l) => l.rooms, case none => [] }
   derive scopedRooms = network == "" and spaceId == "" ? roomList.rooms : roomList.rooms.filter(r => spaceId != "" ? r.spaces.includes(spaceId) : r.networks.includes(network))
@@ -814,7 +814,7 @@ component Multiplexer
   derive shownPins = roomList.pinned.filter(p => scopedIds.includes(p.id))
   derive pinnedIds = shownPins.map(p => p.id)
   // Labels span every list, including pins. Inbox moves the scope's pins into the grid under every filter.
-  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" or network != "" or spaceId != "" or chatList != "inbox" or not r.inboxHidden) and (labelFilter != "" ? not r.archived and hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
+  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" or network != "" or spaceId != "" or chatList != "inbox" or not r.inboxHidden) and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
   // the name of what the list is narrowed to, for the title and the empty list: the community's,
   // else the network's ("": every chat).
   derive scopeName = match shownCommunity { case some(c) => c.name, case none => (network == "" ? "" : networkName(network)) }
@@ -2024,9 +2024,9 @@ component Multiplexer
     activeLabel = ""
     network = n
     community = ""
-    chatList = "inbox"
-    // "" is an empty list's "Show All Chats": the slot keeps its item.
+    // "" is an empty list's "Show Every Network" or "Show All Chats": the list and the slot stay.
     if n != ""
+      chatList = "inbox"
       slotKind = "network"
       slotId = n
     if top(nav).name == "inboxes"
@@ -2037,8 +2037,9 @@ component Multiplexer
   action toTop
     if gridShown or listedRooms.length > 0
       scrollIntoView("rooms", "~inbox-top", block="start")
-  // the capsule's Inbox and Archive show that list on every network, and its slot the normal chats
-  // of the label, network or community it holds. a press on the list shown goes back to its top.
+  // the capsule's Inbox shows the inbox on every network; Archive keeps the network or community
+  // that is open (a label is left); its slot shows the normal chats of what it holds. a press on the
+  // list shown goes back to its top.
   action toInbox
     activeLabel = ""
     network = ""
@@ -2047,8 +2048,6 @@ component Multiplexer
     toTop()
   action toArchive
     activeLabel = ""
-    network = ""
-    community = ""
     chatList = "archive"
     toTop()
   action toSlot
@@ -2061,7 +2060,6 @@ component Multiplexer
   action keepScope
     slotKind = community != "" ? "community" : (network != "" ? "network" : "label")
     slotId = community != "" ? community : (network != "" ? network : activeLabel)
-    chatList = "inbox"
   // a community's row: its normal chats, as a network's row.
   action chooseCommunity(id: string)
     activeLabel = ""
@@ -2263,6 +2261,9 @@ component Multiplexer
                     // an empty Archive, Low Priority or Reminders: the capsule's Inbox is the way back.
                     EmptyState(symbol=(chatList == "archive" ? "symbol:icon.archive" : (chatList == "reminders" ? "symbol:icon.alarm" : "symbol:icon.arrow-down-circle")),
                       title=listEmptyTitle(chatList), message=listEmptyMessage(chatList, scopeName))
+                      if network != "" or spaceId != ""
+                        button press=chooseNetwork("") buttonStyle="bordered" testId="show-every-network"
+                          text "Show Every Network"
                   else if network == "" and spaceId == ""
                     EmptyState(symbol="symbol:messages", title="No Chats Yet", message="Chats you join on this account show here.")
                   else
@@ -2380,7 +2381,7 @@ component Multiplexer
                   dark=viewport.prefersColorScheme == "dark")
               else if roomsLoaded
                 BottomBar(compact=compactHeight, desktop=composerSurface.desktop, filter=filter, tint=appearance.tint, onTint=appearance.onTint, choose=chooseFilter, top=toInbox, archive=toArchive, list=(labelFilter == "" ? chatList : "label"), scoped=(network != "" or spaceId != ""),
-                  item=slotItem, reopen=toSlot,
+                  archiveName=listTitle("archive", scopeName), narrow=(viewport.width < 375), item=slotItem, reopen=toSlot,
                   sheet=openInboxes, search=openSearch, largeText=viewport.accessibilityTextSize,
                   dark=viewport.prefersColorScheme == "dark")
               // a chat's long-press menu, from its row or its pinned picture: a preview of its last
