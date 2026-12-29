@@ -404,7 +404,7 @@ extension RoomSummary {
     mutating func fillReads(_ chats: ChatStates, receipt: String) {
         // an answer sent from here is newer too, and no news.
         (unreadCount, unreadMentions) = chats.unread(id, count: unreadCount, mentions: unreadMentions,
-                                                     newest: lastIsOwn ? 0 : lastTimestamp, receipt: receipt)
+                                                     newest: lastIsOwn || lastMessage.isEmpty || lastMessage == "Message deleted" ? 0 : lastTimestamp, receipt: receipt)
         if isMarkedUnread, chats.hidesMark(id) { isMarkedUnread = false }
     }
 }
@@ -641,16 +641,24 @@ final class LateSaves: @unchecked Sendable {
 /// A chat read on this device: what the store counted unread then, its newest message and the account's receipt.
 struct ReadHere {
     let number: Int, unread: Int, mentions: Int, newest: UInt64, receipt: String
+    var lastArrival: UInt64 = 0
+    var arrivals = 0
     var since = Date()
     /// The server took the receipt.
     var isTaken = false
 
     /// What is unread of the store's counts beside what was read; nil once the store knows of the read.
-    func left(count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int)? {
+    mutating func left(count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int)? {
         let isNewer = newest > self.newest
         // the count went down, or the receipt moved and as many new messages came as were read.
         if count < unread || (receipt != self.receipt && isNewer) { return nil }
-        return (max(count - unread, isNewer ? 1 : 0), max(0, mentions - self.mentions))
+        // The count may already exclude the opening messages before the receipt moves.
+        // Count each advancing incoming preview once. The store's count still caps the result.
+        if isNewer && newest > lastArrival {
+            lastArrival = newest
+            arrivals += 1
+        }
+        return (max(count - unread, arrivals), max(0, mentions - self.mentions))
     }
 }
 
@@ -745,11 +753,12 @@ final class ChatStates: @unchecked Sendable {
     func unread(_ roomId: String, count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int) {
         lock.withLock {
             var left = (count, mentions)
-            reads[roomId] = (reads[roomId] ?? []).filter { read in
+            reads[roomId] = (reads[roomId] ?? []).compactMap { pending in
+                var read = pending
                 guard Date().timeIntervalSince(read.since) <= readPatience,
-                      let now = read.left(count: count, mentions: mentions, newest: newest, receipt: receipt) else { return false }
+                      let now = read.left(count: count, mentions: mentions, newest: newest, receipt: receipt) else { return nil }
                 left = (min(left.0, now.0), min(left.1, now.1))
-                return true
+                return read
             }
             return left
         }

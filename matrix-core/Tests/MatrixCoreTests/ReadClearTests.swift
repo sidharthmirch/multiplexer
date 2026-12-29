@@ -57,6 +57,26 @@ final class ReadClearTests: XCTestCase {
         }
     }
 
+    func testArrivalsCountWhetherTheStoreStillIncludesTheOpeningMessageOrNot() async throws {
+        for baseline: UInt64 in [0, 1] {
+            let (account, room) = try account(unread: 1)
+            let read = Task { try await account.markRead(roomId: "!a") }
+            try await room.asked(1)
+            for arrival in 1...3 {
+                room.message(at: 10 + UInt64(arrival), unread: baseline + UInt64(arrival))
+                try await expect(account, [arrival, 0, 0])
+                try await expect(account, [arrival, 0, 0], "refreshing the same preview")
+            }
+            room.answer(1, nil)
+            try await read.value
+            try await expect(account, [3, 0, 0])
+            room.synced(unread: 1, receipt: "$otherDevice")
+            try await expect(account, [1, 0, 0])
+            room.synced(unread: 0, receipt: "$end")
+            try await expect(account, [0, 0, 0])
+        }
+    }
+
     func testOnlyTheShownMemberClearsAndItsBurstCountsInTheMerge() async throws {
         let (account, room) = try account(unread: 1)
         let merge = ChatMerge(id: "pair", name: "", rooms: ["!a", "!b"], defaultRoom: "!a")
