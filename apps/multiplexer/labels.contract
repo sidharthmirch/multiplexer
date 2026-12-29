@@ -12,6 +12,8 @@ shape LabelList
 
 shape LabelWrite
   ok: bool
+  // the label written (a new one's, after a create), or "" when refused.
+  id: string
   error: string
 
 component LabelEditor
@@ -88,7 +90,7 @@ component LabelPicker
             text (problem != "" ? problem : "Changes save as you choose. A chat can have more than one label.")
               color=(problem != "" ? "-exact-system-red" : "-exact-secondary-label") testId="labels-note"
         section
-          button press=create("") disabled=saving testId="labels-create"
+          button press=create("pick") disabled=saving testId="labels-create"
             image "symbol:add"
             text "New Label"
 

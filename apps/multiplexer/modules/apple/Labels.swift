@@ -14,9 +14,10 @@ extension Matrix {
         }
         guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's labels") }
         do {
-            let id = request["id"] as? String ?? ""
+            // the label written: the one asked for, or the new one's id.
+            var id = request["id"] as? String ?? ""
             switch request["action"] as? String {
-            case "create": _ = try await account.createLabel(name: request["name"] as? String ?? "")
+            case "create": id = try await account.createLabel(name: request["name"] as? String ?? "").id
             case "rename": try await account.renameLabel(id: id, name: request["name"] as? String ?? "")
             case "delete": try await account.deleteLabel(id: id)
             case "assign":
@@ -26,9 +27,9 @@ extension Matrix {
             if let action = request["action"] as? String, ["assign", "delete"].contains(action) {
                 try await account.refreshGroupMutes(kind: "label", deletedLabel: action == "delete" ? id : nil)
             }
-            return ["ok": true, "error": ""]
+            return ["ok": true, "id": id, "error": ""]
         } catch let error as LabelError {
-            return ["ok": false, "error": error.localizedDescription]
+            return ["ok": false, "id": "", "error": error.localizedDescription]
         }
     }
 }

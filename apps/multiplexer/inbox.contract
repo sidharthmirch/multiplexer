@@ -354,9 +354,11 @@ component TitleMenu
         button press=select popovertarget="title-menu" popovertargetaction="hide" testId="menu-select-chats"
           image "symbol:select"
           text "Select Chats"
+        hr
         button press=merge popovertarget="title-menu" popovertargetaction="hide" testId="menu-merge-chats"
           image "symbol:icon.merge"
           text "Merge Chats"
+        hr
         button press=settings popovertarget="title-menu" popovertargetaction="hide" testId="menu-settings"
           image "symbol:settings"
           text "Settings"

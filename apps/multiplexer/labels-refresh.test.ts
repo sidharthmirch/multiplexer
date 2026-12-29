@@ -160,3 +160,74 @@ test.each([['chooseNetwork', ''], ['chooseNetwork', 'signal']])('clearing a labe
   app.act(action, scope);
   inInbox(app);
 });
+
+// New Label from the picker or the filter sheet, up to the create's answer.
+const creating = (from: 'pick' | '') => {
+  const list = { value: { owner: 'me', labels: [] as { id: string; name: string; rooms: string[] }[] }, pending: false };
+  const session = { userId: 'me' };
+  const app = contract({ session, roomList: { rooms: [], pinned: [], communities: [] }, aimed: 'one', activeLabel: '', labelOwner: '' }, { labelList: list });
+  if (from === 'pick') app.act('labelAimed');
+  app.act('newLabel', from);
+  app.act('typeLabelName', 'Trip');
+  app.act('saveLabel');
+  const sent = (source: string) => app.sends.filter(s => s.source === source).map(s => s.args);
+  const haptics = () => app.calls.filter(c => c[0] === 'haptic').length;
+  return { app, list, session, sent, haptics };
+};
+const made = { ok: true, id: 'trip', error: '' };
+
+test('the picker and the filter sheet say where a new label comes from', async () => {
+  expect(picker).toContain('press=create("pick")');
+  expect(await read('sheet.contract')).toContain('value="", choose=createLabel');
+});
+
+test('a label created in the picker gets the chat by its returned id', () => {
+  const { app, sent, haptics } = creating('pick');
+  app.answer('labelEdited', made);
+  expect(app.route()).toBe('labelPick');
+  expect(sent('assignLabel')).toEqual([['trip', ['one'], true]]);
+  expect(haptics()).toBe(0);
+  app.answer('labelAssigned', made);
+  expect(haptics()).toBe(1);
+});
+
+test('a label created from the filter sheet gets no chat', () => {
+  const { app, sent, haptics } = creating('');
+  app.answer('labelEdited', made);
+  expect(sent('assignLabel')).toEqual([]);
+  expect(haptics()).toBe(1);
+});
+
+test.each(['refused', 'answered with an error'])('a create %s assigns nothing', how => {
+  const { app, sent } = creating('pick');
+  if (how === 'refused') app.fail('labelEdited');
+  else app.answer('labelEdited', { ok: false, id: '', error: 'no' });
+  expect(app.route()).toBe('labelEdit');
+  expect(sent('assignLabel')).toEqual([]);
+});
+
+test.each(['another account', 'another screen'])('a create answered in %s assigns nothing', where => {
+  const { app, session, sent } = creating('pick');
+  if (where === 'another account') session.userId = 'you';
+  else app.act('selectLabel', 'other');
+  app.answer('labelEdited', made);
+  expect(sent('assignLabel')).toEqual([]);
+});
+
+test.each([[[]], [['one']]])('a failed assignment is retried with the new label, never removed or recreated (rooms %j)', rooms => {
+  const { app, list, sent, haptics } = creating('pick');
+  app.answer('labelEdited', made);
+  app.fail('labelAssigned');
+  expect(app.read('labelAssignError')).toBe('Couldn’t add the chat to the new label. Tap the label to try again.');
+  // the write can have landed and only the mute refresh failed: the row then shows checked.
+  list.value = { owner: 'me', labels: [{ id: 'trip', name: 'Trip', rooms }] };
+  app.act('toggleLabel', 'trip');
+  expect(sent('assignLabel')).toEqual([['trip', ['one'], true], ['trip', ['one'], true]]);
+  expect(sent('editLabel').length).toBe(1);
+  app.answer('labelAssigned', made);
+  expect(haptics()).toBe(1);
+  // done: the next tap takes it off again.
+  list.value = { owner: 'me', labels: [{ id: 'trip', name: 'Trip', rooms: ['one'] }] };
+  app.act('toggleLabel', 'trip');
+  expect(sent('assignLabel').at(-1)).toEqual(['trip', ['one'], false]);
+});

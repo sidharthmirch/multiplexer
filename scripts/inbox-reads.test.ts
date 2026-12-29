@@ -50,7 +50,7 @@ struct ScheduledMessage {
     func scheduledMessages() async throws -> [ScheduledMessage] { populated ? [ScheduledMessage()] : [] }
 
     func refreshGroupMutes(kind: String, deletedLabel: String? = nil) async throws { fatalError() }
-    func createLabel(name: String) async throws -> String { fatalError() }
+    func createLabel(name: String) async throws -> Label { fatalError() }
     func renameLabel(id: String, name: String) async throws { fatalError() }
     func deleteLabel(id: String) async throws { fatalError() }
     func setLabel(id: String, roomIds: [String], included: Bool) async throws { fatalError() }
