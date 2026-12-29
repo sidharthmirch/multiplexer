@@ -178,6 +178,7 @@ final class ChatRows {
             .map { MessageReader(userId: $0.key, name: known[$0.key] ?? "", timestamp: $0.value.timestamp) }
             .sorted { ($0.timestamp ?? 0, $0.userId) < ($1.timestamp ?? 0, $1.userId) }
         message.presentationId = context.echoes.presentationId(items[index])
+        message.transactionId = context.echoes.transactionId(presentationId: message.presentationId)
         message.isDelivered = context.deliveries?.delivered(message) == true
         made[index] = message
         return message

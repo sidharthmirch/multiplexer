@@ -281,6 +281,12 @@ class FakeRoom: Room, @unchecked Sendable {
     override func latestEvent() async -> LatestEventValue {
         .local(timestamp: 9, sender: "@b:x", profile: .pending, content: textContent("hi"), state: .isSending)
     }
+    /// The transactions its send queue holds.
+    @FakeLocked var queued: [String] = []
+    override func subscribeToSendQueueUpdates(listener: SendQueueListener) async throws -> TaskHandle {
+        queued.forEach { listener.onUpdate(update: .newLocalEvent(transactionId: $0)) }
+        return FakeTaskHandle()
+    }
     override func enableSendQueue(enable: Bool) {}
     override func isSendQueueEnabled() -> Bool { true }
     override func timeline() async throws -> Timeline { timelineFake! }
