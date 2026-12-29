@@ -766,6 +766,9 @@ const sources: Sources = {
   },
   editLabel: async ([id, name], _store, _storage, native): Promise<Result<'editLabel'>> =>
     await native!.later({ op: 'label', action: id === '' ? 'create' : 'rename', id, name }) as Result<'editLabel'>,
+  updateLabelLook: async ([owner, id, icon, color], _store, _storage, native): Promise<Result<'updateLabelLook'>> =>
+    await native!.later({ op: 'label', action: 'look', owner, id,
+      ...(typeof icon === 'string' ? { icon } : {}), ...(typeof color === 'string' ? { color } : {}) }) as Result<'updateLabelLook'>,
   assignLabel: async ([id, rooms, included], _store, _storage, native): Promise<Result<'assignLabel'>> =>
     await native!.later({ op: 'label', action: 'assign', id, rooms, included }) as Result<'assignLabel'>,
   removeLabel: async ([id], _store, _storage, native): Promise<Result<'removeLabel'>> =>

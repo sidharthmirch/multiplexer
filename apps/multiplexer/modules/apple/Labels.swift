@@ -18,6 +18,9 @@ extension Matrix {
             }, "rows": rows]
         }
         guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's labels") }
+        if let owner = request["owner"] as? String, try account.userId != owner {
+            throw ExactNativeRefusal("the account that asked for this has signed out")
+        }
         do {
             // the label written: the one asked for, or the new one's id.
             var id = request["id"] as? String ?? ""

@@ -9,7 +9,7 @@ const rooms = [room('signal'), room('whatsapp', { networks: ['whatsapp'] }), roo
   room('old-signal', { archived: true }), room('team', { spaces: ['!s'] }), room('old-team', { spaces: ['!s'], archived: true }),
   room('later', { lowPriority: true })];
 const list = (communities = [{ id: '!s', name: 'Climbers', avatar: '' }]) => ({ owner: me, rooms, pinned: [], communities });
-const labels = (of = [{ id: 'friends', name: 'Friends', rooms: ['whatsapp', 'old'] }]) => ({ owner: me, labels: of });
+const labels = (of = [{ id: 'friends', name: 'Friends', rooms: ['whatsapp', 'old'] }]) => ({ owner: me, labels: of, rows: [] });
 const launch = (kept: Record<string, unknown> = {}) =>
   contract({ session: { userId: me }, roomList: list(), labelList: labels(), viewport: { width: 375 }, ...kept }, {}, ['session']);
 type App = ReturnType<typeof launch>;
@@ -202,6 +202,20 @@ test('Inbox is always the tray and Inbox; the slot shows its item\u2019s own ico
       expect(bar(app, desktop).label('inbox')).toBe('Inbox');
       expect(icons()).toEqual(['symbol:filter', 'symbol:icon.tray', 'symbol:icon.archive', icon, 'symbol:chooser', 'symbol:search']);
     }
+  }
+});
+
+test('the persistent label slot uses its saved icon and colour on phone and Mac', () => {
+  const rows = [{ kind: 'label', id: 'friends', icon: 'star', color: 'blue', order: '', hidden: false }];
+  const app = launch({ labelList: { ...labels(), rows } });
+  picks.label.pick(app);
+  app.act('toInbox');
+  for (const desktop of [false, true]) {
+    const shown = bar(app, desktop);
+    const icon = shown.drawn.find(d => d.node.code.startsWith('image item.symbol'))!;
+    expect(shown.value(icon, 'color')).toBe('label.blue');
+    expect(app.eval('slotItem.symbol')).toBe('symbol:star');
+    expect(shown.label('bar-item')).toBe('Friends');
   }
 });
 

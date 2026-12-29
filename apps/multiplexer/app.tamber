@@ -31,6 +31,15 @@ theme
   camera.ink-soft = rgba(255, 255, 255, 0.7) scheme=fixed
   camera.ink-faint = rgba(255, 255, 255, 0.6) scheme=fixed
   camera.problem = #ff6961 scheme=fixed
+  // label glyphs over the filter sheet and the bar's selected fill.
+  label.red = light-dark(#a82e32, #ff8788)
+  label.orange = light-dark(#923a0f, #ffae76)
+  label.yellow = light-dark(#735400, #f1d16b)
+  label.green = light-dark(#236438, #86dba0)
+  label.teal = light-dark(#09656a, #72d8d7)
+  label.blue = light-dark(#2557a4, #93beff)
+  label.purple = light-dark(#65419c, #ceadff)
+  label.pink = light-dark(#973568, #ff9dc9)
 
 icons
   // private chat labels, with the same native symbol on apple hosts.

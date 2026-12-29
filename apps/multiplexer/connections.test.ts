@@ -30,7 +30,12 @@ test('each inbox header receives the notice and only network rows show the acces
 
   const sheet = view('sheet.contract', 'component InboxSheet');
   const alerts = paths(sheet, code => code.startsWith('SheetRow(')).map(p => attr(p.at(-1)!, 'alert'));
-  expect(alerts.filter(a => a !== 'false')).toEqual(['n.disconnected']);
+  expect(alerts).toEqual(['r.alert']);
+  const network = { network: 'signal', unread: 0 };
+  expect(app.eval('networkDestination(n, "").alert', { n: { ...network, disconnected: true } })).toBe(true);
+  expect(app.eval('networkDestination(n, "").alert', { n: { ...network, disconnected: false } })).toBe(false);
+  expect(app.eval('labelDestination({ id: "x" }, "").alert')).toBe(false);
+  expect(app.eval('spaceDestination({ id: "x" }, "").alert')).toBe(false);
   const row = paths(view('sheet.contract', 'component SheetRow'), code => code === 'view')[0]!.at(-1)!;
   for (const largeText of [false, true]) for (const alert of [false, true]) {
     const props = { alert, largeText, logo: true, rounded: false, unread: 0, description: 'Signal' };

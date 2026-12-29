@@ -49,6 +49,7 @@
         "/conversations/new",
         "/inboxes",
         "/labels/edit",
+        "/labels/appearance",
         "/labels/pick",
         "/settings",
         "/settings/storage",
