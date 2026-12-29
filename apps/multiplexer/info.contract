@@ -1,6 +1,6 @@
 use Appearance from "./appearance.contract"
 // a chat's info page, after Beeper's: it zooms out of the chat bar's picture and name. Its
-// picture, name and network, four buttons (Search, Archive or Unpin, Low Priority, More), the
+// picture, name and network, four round buttons (Search, Mute, Archive, More), the
 // chat's newest photos and videos, and its members; Edit renames the group or gives it a name
 // only you see. The state and actions are info-members.contract's.
 use Face from "./bubble.contract"
@@ -139,7 +139,7 @@ component ContactField
           color="-exact-secondary-label" overflow-wrap="break-word" font-variant-numeric="tabular-nums"
       image (copied ? "symbol:checkmark" : "symbol:copy") aria-hidden=true
 
-// one of the four buttons under the name: its symbol over its label, on a card.
+// one of a member page's buttons under the name: its symbol over its label, on a card.
 component InfoButton
   props
     label: string
@@ -157,6 +157,35 @@ component InfoButton
       view font-size="min(-exact-title3, 24px)" height="1.2em" display="flex" align-items="center" justify-content="center"
         image symbol font-size="min(-exact-title3, 24px)" color="AccentColor" aria-hidden=true
       text label font="-exact-caption1" font-size="min(-exact-caption1, 20px)" color="-exact-label" text-align="center"
+
+// a chat info button's face: its symbol on a glass circle, its label below. disabled greys both:
+// opacity would leave the glass drawn.
+component InfoCircle
+  props
+    label: string
+    symbol: string
+    disabled: bool
+  view
+    column align-items="center" gap=6 padding="4px 0" max-width="100%"
+      view width=52 height=52 border-radius=26 flex-shrink=0 backgroundMaterial="glass" display="flex" align-items="center" justify-content="center"
+        image symbol font-size="min(-exact-title3, 24px)" color=(disabled ? "-exact-tertiary-label" : "AccentColor") aria-hidden=true
+      text label font="-exact-caption2" font-size="min(-exact-caption2, 20px)" color=(disabled ? "-exact-tertiary-label" : "-exact-secondary-label")
+        text-align="center"
+
+// one of chat info's round buttons under the name.
+component InfoAction
+  props
+    label: string
+    symbol: string
+    press: action
+    disabled: bool
+    identifier: string
+    // two by two at the accessibility text sizes, else four in a row.
+    largeText: bool
+  view
+    button appearance="none" press=press disabled=disabled id=identifier testId=identifier flex=(largeText ? "1 1 40%" : "1 1 0") min-width=0
+      display="flex" flex-direction="column" align-items="center"
+      InfoCircle(label=label, symbol=symbol, disabled=disabled)
 
 // the page. Search turns it into the search in this chat, which the caller puts in its slot
 // (app.contract): the bar names the chat, Edit goes, and X turns it back.
@@ -274,12 +303,13 @@ component InfoPage
         button press=pin popovertarget="info-more" popovertargetaction="hide" testId="info-more-pin"
           image (pinned ? "symbol:icon.pin-slash" : "symbol:pin")
           text (pinned ? "Unpin" : "Pin")
+        button press=moveLowPriority popovertarget="info-more" popovertargetaction="hide" testId="info-low-priority"
+          image (lowPriority ? "symbol:icon.tray" : "symbol:icon.low-priority")
+          text (lowPriority ? "Inbox" : "Low Priority")
         button press=read popovertarget="info-more" popovertargetaction="hide" testId="info-more-read"
           image (unread ? "symbol:messages" : "symbol:icon.mark-unread")
           text (unread ? "Mark as Read" : "Mark as Unread")
-        button press=mute popovertarget="info-more" popovertargetaction="hide" testId="info-more-mute"
-          image (muted ? "symbol:notifications" : "symbol:icon.bell-slash")
-          text (muted ? "Unmute" : "Mute")
+        hr
         if reminder > 0
           button press=clearReminder popovertarget="info-more" popovertargetaction="hide" testId="info-more-clear-reminder"
             image "symbol:icon.bell-slash"
@@ -319,23 +349,17 @@ component InfoPage
               if info.customName != ""
                 text `Everyone else sees “${info.roomName}”` font="-exact-footnote" color="-exact-tertiary-label" text-align="center"
                   testId="info-room-name"
-          // Beeper's four: a pinned chat offers Unpin where another offers Archive.
+          // the same four for every chat, pinned or not; Pin and Low Priority are in More.
           section background-color="transparent"
             row gap=8 width="100%" flex-wrap=(largeText ? "wrap" : "nowrap")
-              InfoButton(label="Search", symbol="symbol:search", press=search, disabled=false, identifier="info-search", largeText=largeText)
-              if pinned
-                InfoButton(label="Low Priority", symbol="symbol:icon.low-priority", press=moveLowPriority, disabled=false, identifier="info-low-priority", largeText=largeText)
-                InfoButton(label="Unpin", symbol="symbol:icon.pin-slash", press=pin, disabled=false, identifier="info-pin", largeText=largeText)
-              else
-                InfoButton(label=(archived ? "Unarchive" : "Archive"), symbol=(archived ? "symbol:icon.unarchive" : "symbol:icon.archive"),
-                  press=archive, disabled=false, identifier="info-archive", largeText=largeText)
-                InfoButton(label=(lowPriority ? "Inbox" : "Low Priority"), symbol=(lowPriority ? "symbol:icon.tray" : "symbol:icon.low-priority"),
-                  press=moveLowPriority, disabled=false, identifier="info-low-priority", largeText=largeText)
+              InfoAction(label="Search", symbol="symbol:search", press=search, disabled=false, identifier="info-search", largeText=largeText)
+              InfoAction(label=(muted ? "Unmute" : "Mute"), symbol=(muted ? "symbol:notifications" : "symbol:icon.bell-slash"), press=mute,
+                disabled=false, identifier="info-mute", largeText=largeText)
+              InfoAction(label=(archived ? "Unarchive" : "Archive"), symbol=(archived ? "symbol:icon.unarchive" : "symbol:icon.archive"), press=archive,
+                disabled=false, identifier="info-archive", largeText=largeText)
               button appearance="none" popovertarget="info-more" testId="info-more" aria-label="More" flex=(largeText ? "1 1 40%" : "1 1 0") min-width=0
-                display="flex" flex-direction="column" align-items="center" justify-content="center" gap=4 padding="10px 4px" min-height=64
-                border-radius=14 background-color="-exact-secondary-grouped-background"
-                image "symbol:more" font-size="min(-exact-title3, 24px)" color="AccentColor" aria-hidden=true
-                text "More" font="-exact-caption1" font-size="min(-exact-caption1, 20px)" color="-exact-label"
+                display="flex" flex-direction="column" align-items="center"
+                InfoCircle(label="More", symbol="symbol:more", disabled=false)
           if info.topic != ""
             section
               header

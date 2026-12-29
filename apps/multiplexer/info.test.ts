@@ -117,3 +117,81 @@ test('Info adds the merged chat or the standalone room to a space', () => {
   expect(run('!tab', 'merge:m', choose)).toBe('merge:m');
   expect(run('!single', '!single', choose)).toBe('!single');
 });
+
+const info = await Bun.file(new URL('./info.contract', import.meta.url)).text();
+const inbox = await Bun.file(new URL('./inbox.contract', import.meta.url)).text();
+
+const between = (source: string, from: string, to: string) => {
+  const start = source.indexOf(from);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const end = source.indexOf(to, start + from.length);
+  expect(end).toBeGreaterThan(start);
+  return source.slice(start, end);
+};
+const actionRow = between(info, '// the same four for every chat', 'if info.topic != ""');
+const moreMenu = between(info, 'column id="info-more"', '      if searching\n');
+
+test('chat info offers Search, Mute, Archive and More to every chat, pinned or not', () => {
+  expect([...actionRow.matchAll(/(?:identifier|testId)="(info-[\w-]+)"/g)].map(m => m[1]))
+    .toEqual(['info-search', 'info-mute', 'info-archive', 'info-more']);
+  expect(actionRow).not.toContain('pinned ?');
+  expect(actionRow).not.toContain('if pinned');
+  expect(actionRow).toContain('label=(muted ? "Unmute" : "Mute"), symbol=(muted ? "symbol:notifications" : "symbol:icon.bell-slash"), press=mute');
+  expect(actionRow).toContain('label=(archived ? "Unarchive" : "Archive"), symbol=(archived ? "symbol:icon.unarchive" : "symbol:icon.archive"), press=archive');
+  expect(actionRow).toContain('InfoCircle(label="More"');
+  expect(actionRow).toContain('flex-wrap=(largeText ? "wrap" : "nowrap")');
+  expect(actionRow).toContain('flex=(largeText ? "1 1 40%" : "1 1 0")');
+});
+
+// the menu's entries and separators as they show, for one state of the chat.
+function moreEntries(state: { reminder: boolean; merged: boolean }) {
+  const shown: string[] = [];
+  let skip = false;
+  for (const line of moreMenu.split('\n').slice(1)) {
+    const depth = line.length - line.trimStart().length;
+    const text = line.trim();
+    if (depth === 8) {
+      if (text === 'if reminder > 0') skip = !state.reminder;
+      else if (text === 'else') skip = state.reminder;
+      else if (text === 'if merged') skip = !state.merged;
+      else skip = false;
+      if (text === 'hr') shown.push('hr');
+    }
+    const id = text.match(/testId="([\w-]+)"/)?.[1];
+    if (id && !skip) shown.push(id);
+  }
+  return shown;
+}
+
+test('More keeps every action, with no doubled, leading or trailing separator', () => {
+  for (const reminder of [false, true]) {
+    for (const merged of [false, true]) {
+      expect(moreEntries({ reminder, merged })).toEqual([
+        'info-more-pin', 'info-low-priority', 'info-more-read', 'hr',
+        reminder ? 'info-more-clear-reminder' : 'info-more-remind',
+        ...(merged ? ['info-more-edit-merge', 'info-more-unmerge'] : []),
+        'hr', 'info-more-delete',
+      ]);
+    }
+  }
+  expect(moreMenu).toContain('text (pinned ? "Unpin" : "Pin")');
+  expect(moreMenu).toContain('text (lowPriority ? "Inbox" : "Low Priority")');
+});
+
+test('only chat info has glass circles; a member page keeps its tiles', () => {
+  const tile = between(info, 'component InfoButton\n', '\n// a chat info button');
+  const member = between(info, 'component MemberPage\n', 'component InfoSheet\n');
+  expect(tile).toContain('min-height=64');
+  expect(tile).toContain('border-radius=14');
+  expect(tile).not.toContain('glass');
+  expect(member).toContain('InfoButton(');
+  expect(member).not.toMatch(/Info(Action|Circle)\(|glass/);
+  expect(between(info, 'component InfoCircle\n', 'component InfoAction\n'))
+    .toContain('width=52 height=52 border-radius=26 flex-shrink=0 backgroundMaterial="glass"');
+});
+
+test('the title menu separates Select Chats, Merge Chats and Settings', () => {
+  const menu = between(inbox, 'column id="title-menu"', '\n// ');
+  expect([...menu.matchAll(/testId="(menu-[\w-]+)"|^ +(hr)$/gm)].map(m => m[1] ?? m[2]))
+    .toEqual(['menu-select-chats', 'hr', 'menu-merge-chats', 'hr', 'menu-settings']);
+});
