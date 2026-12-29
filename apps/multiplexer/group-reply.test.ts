@@ -1,0 +1,105 @@
+// a group's reply: its quote in the reply's own column (group-reply.contract). A one-to-one chat keeps its curve.
+import { expect, mock, test } from 'bun:test';
+import { attr, contract, paths, view } from './contract-harness.ts';
+
+mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
+mock.module('@exact/notifications', () => ({
+  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
+  setAppBadge: async () => {}, showNotification: async () => {},
+}));
+const { threadOf } = await import('./app.ts');
+
+const reply = { replyRoot: '$root', replyEvent: '$parent', replyOwn: false, isOwn: false, isDeleted: false, waitingForKey: false };
+
+// a message as the native side answers it.
+const native = (id: string, more: object = {}) => ({
+  id, event: '$' + id, sender: '@ana:s', senderName: 'Ana', senderPicture: '', isOwn: false, time: 1000, state: 'sent', body: 'Hello',
+  isImage: false, image: '', imageWidth: 0, imageHeight: 0, waitingForKey: false, isEdited: false, isDeleted: false, isEditable: false,
+  isSticker: false, video: {}, poster: '', audio: {}, file: {}, reply: {}, readers: [], reactions: [], progress: -1, ...more,
+});
+const thread = (messages: object[], name = 'Trip', direct = false) => threadOf({ atStart: true, settling: false, firstUnread: '', messages } as never,
+  '!room', direct, name, 0, 'matrix', false);
+
+test('a group reply keeps no inset, whoever wrote either message; a one-to-one same-side reply keeps its 54', () => {
+  const inset = contract().read('replyInset') as (m: object, group: boolean) => number;
+  for (const isOwn of [true, false])
+    for (const replyOwn of [true, false]) {
+      expect(inset({ ...reply, isOwn, replyOwn }, true)).toBe(0);
+      expect(inset({ ...reply, isOwn, replyOwn }, false)).toBe(isOwn === replyOwn ? 54 : 0);
+    }
+});
+
+test('a group draws GroupQuote in place of Quote, also under its parent; a one-to-one chat the reverse', () => {
+  const app = contract();
+  const row = view('app.contract', 'column id=`row-${m.id}`');
+  const drawn = (group: boolean, m: object) => paths(row, code => /^(Group)?Quote\(/.test(code))
+    .filter(path => path.every(n => !n.code.startsWith('if ') || app.eval(n.code.slice(3), { thread: { group }, m })))
+    .map(path => path.at(-1)!.code.split('(')[0]);
+  for (const replyAdjacent of [false, true]) {
+    expect(drawn(true, { ...reply, replyAdjacent })).toEqual(['GroupQuote']);
+    expect(drawn(false, { ...reply, replyAdjacent })).toEqual(['Quote']);
+  }
+  // the reply itself deleted or unreadable, or no reply at all.
+  for (const none of [{ isDeleted: true }, { waitingForKey: true }, { replyEvent: '' }, { replyRoot: '' }])
+    for (const group of [true, false]) expect(drawn(group, { ...reply, ...none })).toEqual([]);
+  // an outside sender name, then the quote, then the bubble.
+  const codes = row.children.flatMap(function all(n): string[] { return [n.code, ...n.children.flatMap(all)]; });
+  const at = (head: string) => codes.findIndex(c => c.startsWith(head));
+  expect(at('text m.senderName')).toBeLessThan(at('GroupQuote('));
+  expect(at('GroupQuote(')).toBeLessThan(at('row position="relative" max-width="78.4%"'));
+});
+
+test('a group reply breaks no run before it; a one-to-one reply does', () => {
+  const messages = [native('first'), native('second', { reply: { event: '$first', body: 'Hello' } })];
+  expect(thread(messages).messages.map(m => m.endsRun)).toEqual([false, true]);
+  expect(thread(messages, 'Ana').messages.map(m => m.endsRun)).toEqual([true, true]);
+});
+
+test('a merged chat is grouped by the open room, not by the name the merged chat shows', async () => {
+  expect(thread([native('a')], 'Ana').group).toBe(false);
+  const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+  expect(app).toContain('loadMessages(openRoom, openIsDirect, openRoomName,');
+});
+
+test('the strip wraps inside the bubble row\'s own width, and a long quote cuts at two lines', async () => {
+  const button = view('group-reply.contract', 'button appearance="none"');
+  const row = view('app.contract', 'row position="relative" max-width="78.4%"');
+  expect(attr(button, 'max-width')).toBe(attr(row, 'max-width'));
+  expect(attr(button, 'box-sizing')).toBe('"border-box"');
+  expect(button.code).toContain('padding-left=(outgoing ? 0 : senderGutter()) padding-bottom=5');
+  const file = await Bun.file(new URL('./group-reply.contract', import.meta.url)).text();
+  expect(file).toContain('text name font-size="0.75rem" line-height=1.25');
+  expect(file).toContain('line-clamp=1');
+  expect(file).toContain('text body font-size="0.75rem" line-height=1.25');
+  expect(file).toContain('line-clamp=2');
+  // Exact draws a text that only inherits its size at another one: every line-height comes with its size.
+  for (const line of file.split('\n').filter(l => l.includes('line-height='))) expect(line).toContain('font-size=');
+  expect(file).not.toContain('svg');
+  // no name, no empty line.
+  expect(file).toMatch(/if name != ""\n +text name /);
+});
+
+test('the quote\'s target is 44 points or more, its extra height above the chip and never over the bubble', () => {
+  const button = view('group-reply.contract', 'button appearance="none"');
+  expect([attr(button, 'min-width'), attr(button, 'min-height'), attr(button, 'justify-content')]).toEqual(['44', '44', '"flex-end"']);
+  const app = contract();
+  const margin = /margin-top=(\(.*\))$/.exec(button.code)![1]!;
+  // a chip: 16 of padding, a 0.9375rem line (0.75rem at 1.25) and the 5 point gap.
+  expect(app.eval(margin, { body: '' })).toBe(`min(0px, calc(0.9375rem - ${44 - 16 - 5}px))`);
+  expect(app.eval(margin, { body: 'Hello' })).toBe('0px');
+});
+
+test('the quote and its chip are spoken, and a tap opens the replies', () => {
+  const button = view('group-reply.contract', 'button appearance="none"');
+  expect(attr(button, 'press')).toBe('press');
+  const label = /aria-label=(\(.*?\)) display=/.exec(button.code)![1]!;
+  const app = contract();
+  expect(app.eval(label, { body: 'Hello', name: 'Ana', note: 'Reply' })).toBe('Show replies to Ana: Hello');
+  expect(app.eval(label, { body: 'Hello', name: '', note: 'Reply' })).toBe('Show replies: Hello');
+  expect(app.eval(label, { body: '', name: '', note: 'Reply' })).toBe('Show replies');
+  const call = view('app.contract', 'GroupQuote(');
+  expect(call.code).toContain('press=showReplies(m.replyEvent, m.replyName, m.replyBody)');
+  // with nothing to quote, a chip: never "Original message".
+  expect(call.code).toContain('body=(m.hasReply ? m.replyBody : "")');
+  expect(call.code).not.toContain('Original message');
+});

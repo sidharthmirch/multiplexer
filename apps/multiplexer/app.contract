@@ -5,6 +5,7 @@ use notificationclick, requestNotificationPermission, notificationStatus, Notifi
 use EmptyState from "exact:content"
 use Appearance, AccentBadge from "./appearance.contract"
 use Balloon, BalloonBox, Face, Quote, ReplyCount, senderColor, senderGutter, ComposerNote from "./bubble.contract"
+use GroupQuote from "./group-reply.contract"
 use ReplyBackdrop, ReplyFocus from "./reply-focus.contract"
 use TypingBubble from "./typing.contract"
 use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail from "./attach.contract"
@@ -403,10 +404,10 @@ fn countText(n: number): string = n > 99 ? "99+" : n.toString()
 fn chooseLabel(r: Room): string = [r.name].concat([r.numberLabel].filter(n => n != "")).concat(r.networks.filter(n => n != "matrix").map(n => networkName(n))).join(", ")
 // compare consecutive messages in the focused conversation, even when other messages came between them.
 fn separateTimes(a: number, b: number, offset: number): bool = b - a > 3600000 or dayNumber(a, offset) != dayNumber(b, offset)
-// leave the curved connector beside a reply on the same side as its parent.
-fn replyInset(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and m.replyOwn == m.isOwn and not m.isDeleted and not m.waitingForKey ? 54 : 0
-// your quoted message's connector reaches 50 in from the right: end another sender's name before it.
-fn replyNameEnd(m: Message): number = m.replyRoot != "" and m.replyEvent != "" and m.replyOwn and not m.isOwn and not m.isDeleted and not m.waitingForKey ? 54 : 0
+// a reply shows what it answers, unless it is deleted or cannot be read itself.
+fn quotes(m: Message): bool = m.replyRoot != "" and m.replyEvent != "" and not m.isDeleted and not m.waitingForKey
+// leave the curved connector beside a reply on the same side as its parent. A group's quote has none.
+fn replyInset(m: Message, group: bool): number = not group and quotes(m) and m.replyOwn == m.isOwn ? 54 : 0
 // a send changes a message's id (its `presentationId`, then its event). what the screen remembers is the id it had
 // when touched: isMessage finds its row by it, and rowId is that row's id now (the same id when no row has it).
 fn isMessage(m: Message, id: string): bool = id != "" and (m.id == id or m.presentationId == id)
@@ -705,7 +706,7 @@ component Multiplexer
   derive replyRoot = match replyTarget { case some(m) => m.replyRoot != "" ? m.replyRoot : m.id, case none => replying ? composer.replyTo : "" }
   derive replyRows = replying ? thread.messages.filter(m => m.replyRoot == replyRoot or isMessage(m, replyRoot)) : []
   derive lastReplyKey = match replyRows.at(-1) { case some(m) => m.presentationId, case none => "" }
-  derive flightInset = match flightMessage { case some(m) => replying ? 0 : replyInset(m), case none => 0 }
+  derive flightInset = match flightMessage { case some(m) => replying ? 0 : replyInset(m, thread.group), case none => 0 }
   derive missingOriginal = replying and first(replyRows.filter(m => isMessage(m, replyRoot))) == none
   mutation original as shape Jump refreshes thread
   resource replyOrigin = sendOrigin(replying ? composer.replyTo : "") as shape SendOrigin else empty()
@@ -2712,16 +2713,20 @@ component Multiplexer
                             DayHeader(time=m.time, now=shown, offset=time.utcOffset, identifier=`day-${m.id}`)
                           if m.id == newLine and newLineRoom == openRoom
                             NewLine()
-                          if m.replyEvent != "" and m.replyRoot != "" and not m.waitingForKey and not m.isDeleted
+                          if not thread.group and quotes(m)
                             Quote(name=(thread.group ? m.replyName : ""), body=(m.hasReply ? m.replyBody : "Original message"),
                               outgoing=m.replyOwn, group=thread.group, adjacent=(m.replyAdjacent and not m.startsGroup), sameSide=(m.replyOwn == m.isOwn),
                               press=showReplies(m.replyEvent, m.replyName, m.replyBody), message=m.id)
                           if m.showName and not namedInside(m)
-                            text m.senderName font="-exact-caption1" font-weight=600 color=senderColor(m.sender) padding-left=(thread.group ? 12 + senderGutter() + replyInset(m) : 12) padding-right=replyNameEnd(m)
+                            text m.senderName font="-exact-caption1" font-weight=600 color=senderColor(m.sender) padding-left=(thread.group ? 12 + senderGutter() + replyInset(m, thread.group) : 12)
                               margin-bottom=2 overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
+                          // a group's quote sits in the reply's own column, under an outside sender name (group-reply.contract).
+                          if thread.group and quotes(m)
+                            GroupQuote(name=m.replyName, body=(m.hasReply ? m.replyBody : ""), note="Reply", outgoing=m.isOwn,
+                              press=showReplies(m.replyEvent, m.replyName, m.replyBody), message=m.id)
                           // in a group, the sender's picture sits beside the last bubble of their run.
                           row position="relative" max-width="78.4%" min-width=0
-                            margin-left=(m.isOwn ? 0 : replyInset(m)) margin-right=(m.isOwn ? replyInset(m) : 0)
+                            margin-left=(m.isOwn ? 0 : replyInset(m, thread.group)) margin-right=(m.isOwn ? replyInset(m, thread.group) : 0)
                             padding-left=(thread.group and not m.isOwn ? senderGutter() : 0)
                             transform-origin="0% 80%"
                             animation=(entering and m.presentationId == lastKey ? (crossfadeDots ? "replaceTyping 230ms ease-out both" : "incoming 250ms cubic-bezier(.2,.8,.25,1) both") : "none")
@@ -2863,7 +2868,7 @@ component Multiplexer
                                           text `${x.count}` font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums"
                                             color=(x.isMine ? "AccentColor" : "-exact-secondary-label")
                           if m.replyCount > 0 and m.event != "" and (m.replyCount > 1 or (match transcriptRows.at(i + 1) { case some(n) => not n.replyAdjacent or n.startsGroup, case none => true }))
-                            ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m) + (thread.group and not m.isOwn ? senderGutter() : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
+                            ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
                           if m.state == "failed"
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red" testId=`failed-${m.id}`
@@ -2874,7 +2879,7 @@ component Multiplexer
                             if m.id == holdsQueue
                               text "Later messages wait until you try again or delete this one." font="-exact-footnote" color="-exact-secondary-label" text-align=(m.isOwn ? "right" : "left") testId=`holds-${m.id}`
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.status, m.statusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.ticks,
-                            indent=(replyInset(m) + (thread.group and not m.isOwn ? senderGutter() : 0)), identifier=`status-${m.presentationId}`,
+                            indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), identifier=`status-${m.presentationId}`,
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),
                             readGap=(m.readBreak ? 4 : 0), priorTicks=priorTicks, landing=(m.presentationId == flightId and landing),
                             spacing=receiptSpacing, reduced=viewport.prefersReducedMotion)
