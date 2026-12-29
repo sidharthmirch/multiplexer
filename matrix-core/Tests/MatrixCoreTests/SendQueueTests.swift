@@ -134,6 +134,142 @@ final class SendQueueTests: XCTestCase {
         return (account, client, room, gate)
     }
 
+    // a removal opens a closed chat first: with no watch, that must not try the stopped queue before the message is out.
+    func testADeleteOnAClosedChatNeverSendsTheMessageThatFailed() async throws {
+        try await removesAFailedMessage { try await $0.delete(roomId: "!a", messageId: "old") }
+    }
+
+    func testADiscardOnAClosedChatNeverSendsTheMessageThatFailed() async throws {
+        try await removesAFailedMessage { try await $0.discard(roomId: "!a", messageId: "old") }
+    }
+
+    private func removesAFailedMessage(_ remove: (MatrixAccount) async throws -> Void) async throws {
+        let (account, _, room, _, gate) = try await failedWithNoWatch()
+        defer { gate.finish() }
+        try await remove(account)
+        XCTAssertFalse(room.server.contains("old"), "the removed message was sent")
+        XCTAssertEqual(room.server, ["later"], "the message behind it still waits")
+        try await account.signOut()
+    }
+
+    // the message the person tried to take out stays in its stopped queue, whatever recovers the queues later.
+    func testARemovalThatFailsNeverReleasesTheMessage() async throws {
+        let removals: [(String, (MatrixAccount) async throws -> Void)] = [
+            ("delete", { try await $0.delete(roomId: "!a", messageId: "old") }),
+            ("discard", { try await $0.discard(roomId: "!a", messageId: "old") }),
+        ]
+        for (name, remove) in removals {
+            let (account, client, room, timeline, gate) = try await failedWithNoWatch()
+            defer { gate.finish() }
+            let other = QueueRoom("!b")
+            other.waiting = ["elsewhere"]
+            client.knownRooms = [room, other]
+            client.whileSwitching = { on in
+                room.enableSendQueue(enable: on)
+                other.enableSendQueue(enable: on)
+            }
+            timeline.refuses = true
+            do {
+                try await remove(account)
+                XCTFail("\(name): the failure was lost")
+            } catch is Refused {}
+            timeline.refuses = false
+            XCTAssertEqual(room.server, [], name)
+            // the late watch, the app back at the front and a new message in the chat all start queues.
+            gate.finish()
+            try await waitFor(2, "the late watch") { client.queueListener != nil }
+            account.setForeground(false)
+            account.setForeground(true)
+            _ = try await account.send(roomId: "!a", text: "new")
+            try await waitFor(2, "\(name): the other chat's recovery") { other.server == ["elsewhere"] }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            XCTAssertEqual(room.server, [], "\(name): the message was released")
+            // asking for it to go is what releases it.
+            try await account.retry(roomId: "!a", messageId: "old")
+            XCTAssertEqual(room.server, ["old", "later", "send 1"], name)
+            try await account.signOut()
+        }
+    }
+
+    // the watch arrives while the removal is still on its way: starting every queue waits for it.
+    func testALateWatchDuringARemovalHoldsTheQueuesUntilItEnds() async throws {
+        let removals: [(MatrixAccount) async throws -> Void] = [
+            { try await $0.delete(roomId: "!a", messageId: "old") },
+            { try await $0.discard(roomId: "!a", messageId: "old") },
+        ]
+        for remove in removals {
+            let (account, client, room, timeline, gate) = try await failedWithNoWatch()
+            defer { gate.finish() }
+            // the chat is open already, so only the watch can start its queue during the removal.
+            room.busy = true
+            _ = try await account.messages(roomId: "!a", limit: 1)
+            room.busy = false
+            let redacting = FakeLocked(wrappedValue: false), redacted = FakeLocked(wrappedValue: false)
+            defer { redacted.wrappedValue = true }
+            timeline.whileRedacting = {
+                redacting.wrappedValue = true
+                while !redacted.wrappedValue { try? await Task.sleep(nanoseconds: 5_000_000) }
+            }
+            let removal = Task { try await remove(account) }
+            try await waitFor(2, "the removal") { redacting.wrappedValue }
+            gate.finish()
+            try await waitFor(2, "the late watch") { client.queueListener != nil }
+            try await Task.sleep(nanoseconds: 200_000_000)
+            XCTAssertEqual(room.server, [], "the queues started during the removal")
+            redacted.wrappedValue = true
+            try await removal.value
+            XCTAssertEqual(room.server, ["later"])
+            try await account.signOut()
+        }
+    }
+
+    func testSignOutWaitsForAStartInFlightAndLeavesTheQueuesOff() async throws {
+        try await endsDuringAStart { try await $0.signOut() }
+    }
+
+    func testAnEndedLoginWaitsForAStartInFlightAndLeavesTheQueuesOff() async throws {
+        try await endsDuringAStart { await $0.stopSync() }
+    }
+
+    private func endsDuringAStart(_ end: @escaping @Sendable (MatrixAccount) async throws -> Void) async throws {
+        let client = FakeClient(), entered = FakeLocked(wrappedValue: false)
+        let gate = FakeLocked(wrappedValue: false), ended = FakeLocked(wrappedValue: false)
+        defer { gate.wrappedValue = true }
+        client.whileSwitching = { on in
+            if on {
+                entered.wrappedValue = true
+                while !gate.wrappedValue { try? await Task.sleep(nanoseconds: 5_000_000) }
+            }
+            client.switches.append(on)
+        }
+        let account = try fakeAccount(client, in: self)
+        account.setForeground(true)
+        try await waitFor(2, "the queues' start") { entered.wrappedValue }
+        let teardown = Task { try await end(account); ended.wrappedValue = true }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(ended.wrappedValue, "the teardown did not wait for the start in flight")
+        gate.wrappedValue = true
+        try await teardown.value
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(client.sendQueuesEnabled, "the queues were left on")
+        XCTAssertEqual(client.switches.last, false)
+    }
+
+    /// A chat not open yet, whose message "old" the busy server turned away before any watch listened, with another
+    /// waiting behind it. The server is free again.
+    private func failedWithNoWatch() async throws -> (MatrixAccount, FakeClient, QueueRoom, QueueTimeline, AsyncStream<Void>.Continuation) {
+        let (client, room, gate) = stalledWatch()
+        room.waiting = ["old", "later"]
+        let timeline = QueueTimeline(room, [FakeItem("old", own: true)])
+        room.timelineFake = timeline
+        let account = try fakeAccount(client, in: self)
+        account.sendQueuePatience = .milliseconds(300)
+        account.setForeground(true)
+        try await waitFor(5, "the failed send") { room.refusals > 0 }
+        room.busy = false
+        return (account, client, room, timeline, gate)
+    }
+
     /// A subscription that waits for the gate, and a busy server for the message an earlier launch left.
     private func stalledWatch() -> (FakeClient, QueueRoom, AsyncStream<Void>.Continuation) {
         let client = FakeClient(), room = QueueRoom(), gate = AsyncStream<Void>.makeStream()
@@ -291,6 +427,8 @@ private final class SendLog: @unchecked Sendable {
 private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
     unowned let room: QueueRoom
     @FakeLocked var refuses = false
+    /// Runs before a removal takes effect: a test holds it up here.
+    @FakeLocked var whileRedacting: (() async -> Void)?
     private let log: SendLog?
     init(_ room: QueueRoom, _ opening: [TimelineItem] = [], log: SendLog? = nil) {
         self.room = room
@@ -307,6 +445,7 @@ private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
     override func send(msg: RoomMessageEventContentWithoutRelation) async throws -> SendHandle { try put() }
     override func sendReply(msg: RoomMessageEventContentWithoutRelation, eventId: String) async throws -> SendHandle { try put() }
     override func redactEvent(eventOrTransactionId: EventOrTransactionId, reason: String?) async throws {
+        await whileRedacting?()
         if refuses { throw Refused() }
         if case .transactionId(let id) = eventOrTransactionId { room.waiting.removeAll { $0 == id } }
     }

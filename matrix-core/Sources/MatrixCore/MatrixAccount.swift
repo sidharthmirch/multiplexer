@@ -65,6 +65,16 @@ public final class MatrixAccount: @unchecked Sendable {
     private var sendQueues = SendQueues.untouched
     /// How long a chat or the sync waits for the sdk to hold the queues, listen to them or start them.
     var sendQueuePatience: Duration = .seconds(5)
+    /// The last start of every queue: one runs after another, and teardown waits for it.
+    private var queuesStart: Task<Void, Never>?
+    /// Whether the sdk still holds the queues. A hold ends with them off.
+    private var holdingQueues = false
+    /// The chats a message is being taken out of: neither their queue nor every queue starts meanwhile.
+    private var removals: [String: Int] = [:]
+    /// A start of every queue that came during a removal, for after it.
+    private var startDeferred = false
+    /// The transactions that could not be taken out, by chat: its queue stays stopped until the person asks for one.
+    private var keptStopped: [String: Set<String>] = [:]
     private struct SendRetry {
         let transaction: String
         let delay: Duration
@@ -533,7 +543,7 @@ public final class MatrixAccount: @unchecked Sendable {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         let target = try await room(roomId, timeout: timeout)
         lock.withLock {
-            if sendRetries[roomId] == nil { target.enableSendQueue(enable: true) }
+            if sendRetries[roomId] == nil { startQueue(target, roomId) }
         }
         return live
     }
@@ -562,8 +572,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // with no watch, a queue that a failed send stopped stays so, and a chat opened later shows that message as
         // still sending: it is tried again now that the chat hears of a failure.
         lock.withLock {
-            guard sendQueueWatch == nil, sendQueues == .started, !loginEnded, !signingOut else { return }
-            target.enableSendQueue(enable: true)
+            if sendQueueWatch == nil, sendQueues == .started { startQueue(target, roomId) }
         }
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
         // a bridge's delivery reports come as room events of their own, while the chat is open.
@@ -675,7 +684,11 @@ public final class MatrixAccount: @unchecked Sendable {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
         // the person asks for it now: the automatic retry's wait (`sendRetries`) does not hold it.
-        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
+        let target = try await room(roomId, timeout: timeout)
+        lock.withLock {
+            if case .transactionId(let transaction) = itemId { letGo(transaction, in: roomId) }
+            startQueue(target, roomId)
+        }
         _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
     }
 
@@ -759,12 +772,61 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Removes a message that the server does not have (it failed, or still waits in the
     /// queue). A sent message is left alone.
     public func discard(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
+        try await takeOut(messageId, of: roomId, queuedOnly: true, timeout: timeout)
+    }
+
+    /// Redacts a message; with `queuedOnly`, only one the server does not have. Nothing starts a queue that could still
+    /// send it until this ends, and one that stays in the queue after a failure keeps its chat's queue stopped.
+    func takeOut(_ messageId: String, of roomId: String, queuedOnly: Bool, timeout: TimeInterval) async throws {
+        lock.withLock { removals[roomId, default: 0] += 1 }
+        var starts = false
+        defer { endRemoval(roomId, starts: starts) }
+        // opening a closed chat tries a stopped queue again: not while the removal is counted.
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
-        guard case .transactionId = itemId else { return }
-        try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        guard case .transactionId(let transaction) = itemId else {
+            // a sent message is not in the queue, so what waits there goes, whatever the server answers.
+            starts = true
+            if !queuedOnly { try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil) }
+            return
+        }
+        do {
+            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        } catch {
+            if case .eventId? = live.items.eventOrTransactionId(of: messageId) {
+                starts = true
+            } else if sentEvent(transaction) != nil {
+                starts = true
+            } else {
+                let target = try? client.getRoom(roomId: roomId)
+                lock.withLock {
+                    keptStopped[roomId, default: []].insert(transaction)
+                    target?.enableSendQueue(enable: false)
+                }
+            }
+            throw error
+        }
+        lock.withLock { letGo(transaction, in: roomId) }
         // the failed send stopped the queue: what waits behind it goes now.
-        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
+        starts = true
+    }
+
+    private func endRemoval(_ roomId: String, starts: Bool) {
+        let target = starts ? try? client.getRoom(roomId: roomId) : nil
+        lock.withLock {
+            removals[roomId] = removals[roomId].flatMap { $0 > 1 ? $0 - 1 : nil }
+            if let target { startQueue(target, roomId) }
+            if removals.isEmpty, startDeferred {
+                startDeferred = false
+                _ = startAllQueues()
+            }
+        }
+    }
+
+    /// Call under `lock`.
+    private func letGo(_ transaction: String, in roomId: String) {
+        keptStopped[roomId]?.remove(transaction)
+        if keptStopped[roomId]?.isEmpty == true { keptStopped[roomId] = nil }
     }
 
     /// Creates a private room and returns its id.
@@ -804,6 +866,7 @@ public final class MatrixAccount: @unchecked Sendable {
         start?.cancel()
         _ = await start?.result
         stopSendQueueWatch()
+        await stopSendQueues()
         let sync = lock.withLock {
             roomEntries = nil
             roomOrder = nil
@@ -907,6 +970,7 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         sync?.connection.cancel()
         stopSendQueueWatch()
+        await stopSendQueues()
         await sync?.keeper.stop()
         await sync?.service.stop()
         // the list says so.
@@ -1001,11 +1065,27 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Asks the sdk to start or hold every queue, and waits for it until the deadline only. The call itself always
     /// runs to its end, and a hold that ends after the queues had to start starts them again.
     private func switchSendQueues(on: Bool, until deadline: ContinuousClock.Instant) async {
+        let task: Task<Void, Never> = lock.withLock {
+            if on { return startAllQueues() }
+            holdingQueues = true
+            return Task { [weak self, client] in
+                await client.enableAllSendQueues(enable: false)
+                let again = self?.lock.withLock { () -> Task<Void, Never>? in
+                    guard let self else { return nil }
+                    self.holdingQueues = false
+                    return self.sendQueues == .started ? self.startAllQueues() : nil
+                }
+                await again?.value
+            }
+        }
+        await wait(for: task, until: deadline)
+    }
+
+    private func wait(for task: Task<Void, Never>, until deadline: ContinuousClock.Instant) async {
         let (done, signal) = AsyncStream<Void>.makeStream()
-        Task { [weak self, client] in
-            await client.enableAllSendQueues(enable: on)
+        Task {
+            await task.value
             signal.finish()
-            if !on, self?.queuesMayRun == true { await client.enableAllSendQueues(enable: true) }
         }
         let timer = Task {
             try await Task.sleep(until: deadline, clock: .continuous)
@@ -1015,7 +1095,66 @@ public final class MatrixAccount: @unchecked Sendable {
         for await _ in done {}
     }
 
-    private var queuesMayRun: Bool { lock.withLock { sendQueues == .started && !loginEnded && !signingOut } }
+    /// The one place one chat's queue starts. Call under `lock`.
+    private func startQueue(_ target: Room, _ roomId: String) {
+        guard !loginEnded, !signingOut, removals[roomId] == nil, keptStopped[roomId] == nil else { return }
+        target.enableSendQueue(enable: true)
+    }
+
+    /// The one place every queue starts, one start after another. Call under `lock`.
+    private func startAllQueues() -> Task<Void, Never> {
+        let previous = queuesStart
+        let task = Task { [weak self, client] in
+            await previous?.value
+            guard let kept = self?.chatsToKeepStopped() else { return }
+            if kept.isEmpty {
+                await client.enableAllSendQueues(enable: true)
+            } else {
+                // the sdk's switch for all would start the kept chats too.
+                for room in client.rooms() where !kept.contains(room.id()) {
+                    self?.lock.withLock { self?.startQueue(room, room.id()) }
+                }
+            }
+            // the login's end, or a removal that failed, can have come while it ran.
+            guard let self else { return }
+            if self.lock.withLock({ self.loginEnded || self.signingOut }) {
+                await client.enableAllSendQueues(enable: false)
+            } else {
+                for roomId in self.lock.withLock({ Array(self.keptStopped.keys) }) {
+                    (try? client.getRoom(roomId: roomId))?.enableSendQueue(enable: false)
+                }
+            }
+        }
+        queuesStart = task
+        return task
+    }
+
+    /// Whether every queue may start now: nil for not, else the chats to leave out.
+    private func chatsToKeepStopped() -> Set<String>? {
+        lock.withLock {
+            guard sendQueues == .started, !loginEnded, !signingOut else { return nil }
+            guard removals.isEmpty else {
+                startDeferred = true
+                return nil
+            }
+            return Set(keptStopped.keys)
+        }
+    }
+
+    /// For the login's end, once `signingOut` or `loginEnded` is set, so that no start begins after it: waits for one
+    /// in flight and leaves every queue off. A start the sdk keeps past the patience switches them off as it ends.
+    private func stopSendQueues() async {
+        let deadline = ContinuousClock.now + sendQueuePatience
+        let (starting, holding) = lock.withLock { (queuesStart, holdingQueues) }
+        if let starting {
+            await wait(for: starting, until: deadline)
+        } else if holding {
+            // a hold on its way ends with them off, and can hang.
+            return
+        }
+        let client = client
+        await wait(for: Task { await client.enableAllSendQueues(enable: false) }, until: deadline)
+    }
 
     /// Waits at most `sendQueuePatience` for the hold and the first subscription. The SDK can still
     /// deliver a useful watch after the queues have had to start without it.
@@ -1042,7 +1181,7 @@ public final class MatrixAccount: @unchecked Sendable {
                         switch missedFailures {
                         case nil: watch.cancel()
                         // a send that failed for now before anything listened stopped its chat's queue.
-                        case true?: await client.enableAllSendQueues(enable: true)
+                        case true?: await self?.switchSendQueues(on: true, until: deadline)
                         case false?: break
                         }
                     } catch {
@@ -1098,7 +1237,11 @@ public final class MatrixAccount: @unchecked Sendable {
     private func sendQueueUpdated(_ room: String, update: RoomSendQueueUpdate) {
         lock.withLock {
             guard !loginEnded, !signingOut else { return }
-            if case .sentEvent(let transaction, let eventId) = update { sentEvents.sent(transaction, eventId) }
+            if case .sentEvent(let transaction, let eventId) = update {
+                sentEvents.sent(transaction, eventId)
+                letGo(transaction, in: room)
+            }
+            if case .cancelledLocalEvent(let transaction) = update { letGo(transaction, in: room) }
             switch update {
             case .sendError(let transaction, _, true):
                 let previous = sendRetries[room]
@@ -1130,7 +1273,7 @@ public final class MatrixAccount: @unchecked Sendable {
         lock.withLock {
             guard !Task.isCancelled, !loginEnded, !signingOut else { return }
             if let target = try? client.getRoom(roomId: room), !target.isSendQueueEnabled() {
-                target.enableSendQueue(enable: true)
+                startQueue(target, room)
             }
         }
     }
