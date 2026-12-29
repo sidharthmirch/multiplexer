@@ -69,6 +69,9 @@ struct SendEchoes {
         if let id = items[item] { events[event] = id }
     }
 
+    /// Whether the transaction sent a message: an edit, a reaction or a deletion has no row of its own.
+    func isMessage(transaction: String) -> Bool { transactions[transaction] != nil }
+
     func presentationId(item: String, event: String) -> String {
         items[item] ?? events[event] ?? ""
     }
