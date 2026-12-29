@@ -117,20 +117,16 @@ test('a group message shows its replies in a pill, and a one-to-one chat keeps i
   expect(branch.map(path => path.at(-2)!.code)).toEqual(['if thread.group', 'else']);
   const call = view('app.contract', 'GroupReplies(');
   expect(call.code).toContain('press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m))');
-  const tucked = /tucked=(\(.*?\)), press/.exec(call.code)![1]!;
-  const text = { balloon: true, isEdited: false, reactions: [] };
-  expect(app.eval(tucked, { m: text })).toBe(true);
-  for (const under of [{ isEdited: true }, { reactions: [{}] }, { balloon: false }])
-    expect(app.eval(tucked, { m: { ...text, ...under } })).toBe(false);
 });
 
-test('the pill is a 44 point target that reaches less far up under Edited or reactions', () => {
+test('the pill is a 44 point target in the normal layout, with no negative margin to reach over what is above', () => {
   const button = view('group-reply.contract', 'button appearance="none" press=press testId=`replies-');
-  expect([attr(button, 'min-width'), attr(button, 'min-height')]).toEqual(['44', '44']);
+  expect([attr(button, 'min-width'), attr(button, 'min-height'), attr(button, 'box-sizing')]).toEqual(['44', '44', '"border-box"']);
+  expect([attr(button, 'align-items'), attr(button, 'padding-top')]).toEqual(['"flex-start"', '4']);
   const app = contract();
   const margin = /margin=(`[^`]*`)/.exec(button.code)![1]!;
-  expect(app.eval(margin, { tucked: true, outgoing: false })).toBe('-18px 0px -12px 46px');
-  expect(app.eval(margin, { tucked: false, outgoing: true })).toBe('-12px 4px -12px 0px');
+  expect(app.eval(margin, { outgoing: false })).toBe('0px 0px 0px 46px');
+  expect(app.eval(margin, { outgoing: true })).toBe('0px 4px 0px 0px');
   expect(app.eval(attr(button, 'aria-label')!, { count: 1 })).toBe('1 Reply');
   expect(app.eval(attr(button, 'aria-label')!, { count: 3 })).toBe('3 Replies');
 });
