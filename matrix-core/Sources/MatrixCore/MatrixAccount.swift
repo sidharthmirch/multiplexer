@@ -745,7 +745,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // marked unread again meanwhile: the mark stays.
         guard chats.tookRead(read, of: roomId) else { return }
         recheckRead(roomId)
-        try await setMarkedUnread(roomId: roomId, false, timeout: timeout)
+        try await writeMark(target, false, afterRead: read)
     }
 
     /// Removes a message that the server does not have (it failed, or still waits in the

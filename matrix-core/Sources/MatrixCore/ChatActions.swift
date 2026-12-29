@@ -12,7 +12,15 @@ extension MatrixAccount {
     public func setMarkedUnread(roomId: String, _ unread: Bool, timeout: TimeInterval = 30) async throws {
         let target = try await room(roomId, timeout: timeout)
         if unread { chats.keepMark(roomId) }
-        try await expecting(.markedUnread, roomId, unread) { try await target.setUnreadFlag(newValue: unread) }
+        try await writeMark(target, unread)
+    }
+
+    func writeMark(_ target: Room, _ unread: Bool, afterRead read: Int? = nil) async throws {
+        let roomId = target.id()
+        try await chats.serially(\.flagWrites[roomId]) {
+            if let read, !self.chats.canClearMark(read, of: roomId) { return }
+            try await self.expecting(.markedUnread, roomId, unread) { try await target.setUnreadFlag(newValue: unread) }
+        }
     }
 
     /// Shows a chat read before the server has its receipt; returns the read, to end it by.
@@ -689,6 +697,7 @@ final class ChatStates: @unchecked Sendable {
     /// The number of the last read, or of the last mark by hand, whichever came last; and each chat's last mark.
     private var lastRead = 0
     private var lastMark: [String: Int] = [:]
+    fileprivate var flagWrites: [String: Task<Void, Error>] = [:]
     /// How long a read stands with no answer, and then with no sync that brings it back.
     var readPatience: TimeInterval = 30
 
@@ -741,6 +750,10 @@ final class ChatStates: @unchecked Sendable {
             lastRead += 1
             lastMark[roomId] = lastRead
         }
+    }
+
+    func canClearMark(_ number: Int, of roomId: String) -> Bool {
+        lock.withLock { number > lastMark[roomId] ?? 0 }
     }
 
     func hasReads(_ roomId: String) -> Bool { lock.withLock { !(reads[roomId] ?? []).isEmpty } }
@@ -815,6 +828,7 @@ final class ChatStates: @unchecked Sendable {
             self[keyPath: queue] = next
             return next
         }
+        defer { lock.withLock { if self[keyPath: queue] == task { self[keyPath: queue] = nil } } }
         try await task.value
     }
 }

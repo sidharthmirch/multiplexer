@@ -209,6 +209,23 @@ final class ReadClearTests: XCTestCase {
         XCTAssertEqual(room.unmarked, 0)
     }
 
+    func testManualMarkWinsEvenWhenTheEarlierFlagClearIsAlreadyWriting() async throws {
+        let (account, room) = try account(unread: 1, marked: true)
+        let gate = AsyncStream<Void>.makeStream()
+        room.clearing = { for await _ in gate.stream {} }
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+        room.answer(1, nil)
+        try await waitFor(2, "the clear to start") { room.unmarked == 1 }
+        let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+        try await waitFor(2, "the newer mark") { !account.chats.canClearMark(1, of: "!a") }
+        gate.continuation.finish()
+        try await read.value
+        try await mark.value
+        XCTAssertTrue(room.marked)
+        try await expect(account, [0, 0, 1])
+    }
+
     private func account(unread: UInt64, mentions: UInt64 = 0, marked: Bool = false, client: FakeClient = FakeClient()) throws -> (MatrixAccount, ReadRoom) {
         FakeHomeserverState.shared.reset()
         let room = ReadRoom("!a")
@@ -237,6 +254,7 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var mentions: UInt64 = 0
     @FakeLocked var marked = false
     @FakeLocked var unmarked = 0
+    @FakeLocked var clearing: (() async -> Void)?
     @FakeLocked private var newest: UInt64 = 10
     @FakeLocked private var receipt = "$before"
     @FakeLocked private var asks: [CheckedContinuation<Void, Error>] = []
@@ -257,7 +275,7 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
         try await withCheckedThrowingContinuation { asks.append($0) }
     }
     override func setUnreadFlag(newValue: Bool) async throws {
-        if !newValue { unmarked += 1 }
+        if !newValue { unmarked += 1; await clearing?() }
         marked = newValue
     }
 
