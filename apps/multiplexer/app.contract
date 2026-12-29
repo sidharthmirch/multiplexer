@@ -3239,8 +3239,9 @@ component Multiplexer
                       BigEmoji(body=heldText, dimmed=false, identifier="held-big-emoji",
                         label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), case none => "" }))
                   else
-                    // a bubble cut at the cap keeps round corners where it is cut.
-                    column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth max-height=heldCap overflow="hidden"
+                    // a bubble cut at the cap keeps round corners where it is cut. no contextMagnify: menuLift ends at the
+                    // bubble's own size and hides the host's larger one, but not the sideways step that made room for it.
+                    column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=false max-width=heldWidth max-height=heldCap overflow="hidden"
                       animation=menuLiftMotion
                       border-radius=(heldHeight > heldCap ? 20 : 0)
                       // a link with a card lifts its card, so the bubble keeps its shape under the finger.
