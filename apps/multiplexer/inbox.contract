@@ -121,6 +121,10 @@ component BottomBar
     // community narrows it, the slot and what reopens it, and what opens the filter sheet.
     list: string
     scoped: bool
+    // the Archive's name with the network or community it is narrowed to ("WhatsApp Archive").
+    archiveName: string
+    // a screen under 375 points (320 with Display Zoom): narrower segments and margins.
+    narrow: bool
     item: BarItem
     reopen: action
     sheet: action
@@ -129,11 +133,13 @@ component BottomBar
     largeText: bool
     // dark mode: the dark material and a black tint, as the chat's composer edge.
     dark: bool
-  derive inArchive = list == "archive" and not scoped
+  derive inArchive = list == "archive"
+  derive archiveLabel = inArchive ? archiveName : "Archive"
   derive inInbox = list == "inbox" and not scoped
   derive inItem = list == "label" or (list == "inbox" and scoped)
-  // with the slot, the lists' segments narrow, so the capsule and both circles fit 375 points.
-  derive segment = item.name == "" ? 68 : 52
+  // with the slot, the lists' segments narrow, so the capsule and both circles fit 375 points; on a
+  // narrower screen they are 44, and the margins 6, so the glass shapes stay over 12 points apart.
+  derive segment = narrow ? 44 : (item.name == "" ? 68 : 52)
   derive filtered = filter != "all"
   // the symbols grow a little at the accessibility text sizes, and stay inside their glass.
   derive symbolSize = largeText ? 24 : 20
@@ -150,7 +156,7 @@ component BottomBar
           image "symbol:icon.tray" font-size="min(-exact-title3, 24px)" color="-exact-label"
         button appearance="none" press=archive flex=1 min-width=0 height=34 border-radius=6
           display="flex" align-items="center" justify-content="center" background-color=(inArchive ? "-exact-secondary-fill" : "transparent")
-          aria-label="Archive" aria-selected=inArchive title="Archive" testId="archive"
+          aria-label=archiveLabel aria-selected=inArchive title=archiveLabel testId="archive"
           image "symbol:icon.archive" font-size="min(-exact-title3, 24px)" color="-exact-label"
         if item.name != ""
           button appearance="none" press=reopen flex=1 min-width=0 height=34 border-radius=6
@@ -179,7 +185,7 @@ component BottomBar
           mask-image="linear-gradient(to top, black 0%, transparent 100%)"
         view position="absolute" left=0 right=0 top=-24 bottom=-40
           background-image="linear-gradient(to top, chat.edge-bottom 0%, transparent 100%)"
-        row position="relative" padding="0 16px" align-items="center" justify-content="space-between"
+        row position="relative" padding=(narrow ? "0 6px" : "0 16px") align-items="center" justify-content="space-between"
           glassGroup=12 pointer-events="none" testId="bottom-bar"
           // keep the glass passive on all three surfaces. interactive glass installs a
           // window-wide pan that can outlive an interrupted touch and block list drags.
@@ -193,7 +199,7 @@ component BottomBar
               testId="inbox" min-width=segment height=44 border-radius=22 background-color=(inInbox ? "-exact-tertiary-fill" : "transparent")
               display="flex" align-items="center" justify-content="center"
               image "symbol:icon.tray" font-size=symbolSize color="-exact-label"
-            button appearance="none" press=archive aria-label="Archive" aria-selected=inArchive testId="archive"
+            button appearance="none" press=archive aria-label=archiveLabel aria-selected=inArchive testId="archive"
               min-width=segment height=44 border-radius=22 background-color=(inArchive ? "-exact-tertiary-fill" : "transparent")
               display="flex" align-items="center" justify-content="center"
               image "symbol:icon.archive" font-size=symbolSize color="-exact-label"

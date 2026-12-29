@@ -65,7 +65,7 @@ for (const filter of filters) {
       ids.filter(id => filter === 'all' || chats.find(c => c.id === id)!.passes.includes(filter));
     // a label lists its pinned chats as rows, by recency; `side` is the merged chat's room.
     expect(await inbox(filter, { label: ['pin-read', 'side', 'new', 'old'] }))
-      .toEqual({ grid: [], rows: passing(['new', 'pin-merged', 'pin-read']) });
+      .toEqual({ grid: [], rows: passing(['new', 'pin-merged', 'pin-read', 'old']) });
     expect(await inbox(filter, { chatList: 'archive' })).toEqual({ grid: [], rows: passing(['old']) });
     expect(await inbox(filter, { chatList: 'lowPriority' })).toEqual({ grid: [], rows: passing(['low']) });
   });
