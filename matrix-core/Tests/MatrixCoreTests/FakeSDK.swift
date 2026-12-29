@@ -284,9 +284,14 @@ class FakeRoom: Room, @unchecked Sendable {
     /// The transactions its send queue holds.
     @FakeLocked var queued: [String] = []
     override func subscribeToSendQueueUpdates(listener: SendQueueListener) async throws -> TaskHandle {
+        queueListener = listener
         queued.forEach { listener.onUpdate(update: .newLocalEvent(transactionId: $0)) }
         return FakeTaskHandle()
     }
+    @FakeLocked var queueListener: SendQueueListener?
+    /// One message's own timeline.
+    @FakeLocked var eventTimelineFake: Timeline?
+    override func timelineWithConfiguration(configuration: TimelineConfiguration) async throws -> Timeline { eventTimelineFake! }
     override func enableSendQueue(enable: Bool) {}
     override func isSendQueueEnabled() -> Bool { true }
     override func timeline() async throws -> Timeline { timelineFake! }
@@ -366,7 +371,11 @@ final class FakeClient: Client, @unchecked Sendable {
         backfills += 1
         return FakeTaskHandle()
     }
-    override func subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener) async throws -> TaskHandle { FakeTaskHandle() }
+    @FakeLocked var queueListener: SendQueueRoomUpdateListener?
+    override func subscribeToSendQueueUpdates(listener: SendQueueRoomUpdateListener) async throws -> TaskHandle {
+        queueListener = listener
+        return FakeTaskHandle()
+    }
     override func enableAllSendQueues(enable: Bool) async { if enable { sendQueueStarts += 1 } }
     func assertSendQueueStarts(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async throws {
         for _ in 0..<200 where sendQueueStarts < count { try await Task.sleep(nanoseconds: 5_000_000) }

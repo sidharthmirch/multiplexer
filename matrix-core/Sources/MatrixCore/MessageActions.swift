@@ -42,7 +42,12 @@ extension MatrixAccount {
             guard Date().timeIntervalSince(start) < timeout else { throw MatrixCoreError.timedOut("the unsent message") }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
-        return shown()
+        // sent is not gone: its event finds it before the chat shows it, still named by the edit's transaction.
+        if let message = shown() { return message }
+        guard let eventId = queue.sentEvent(transaction) ?? sentEvent(transaction) else { return nil }
+        var message = try await editTarget(roomId: roomId, eventId: eventId, timeout: timeout).messages.first
+        message?.transactionId = transaction
+        return message
     }
 
     /// Changes the text of your own text message (`Message.isEditable`). Everyone in the chat sees
@@ -373,14 +378,17 @@ private func shareName(_ name: String, fallback: String) -> String {
 private final class QueuedTransactions: SendQueueListener, @unchecked Sendable {
     private let lock = NSLock()
     private var held: Set<String> = []
+    private var sent: [String: String] = [:]
 
+    func sentEvent(_ transaction: String) -> String? { lock.withLock { sent[transaction] } }
     func holds(_ transaction: String) -> Bool { lock.withLock { held.contains(transaction) } }
 
     func onUpdate(update: RoomSendQueueUpdate) {
         lock.withLock {
             switch update {
             case .newLocalEvent(let transaction): held.insert(transaction)
-            case .cancelledLocalEvent(let transaction), .sentEvent(let transaction, _): held.remove(transaction)
+            case .cancelledLocalEvent(let transaction): held.remove(transaction)
+            case .sentEvent(let transaction, let eventId): (sent[transaction], _) = (eventId, held.remove(transaction))
             default: break
             }
         }

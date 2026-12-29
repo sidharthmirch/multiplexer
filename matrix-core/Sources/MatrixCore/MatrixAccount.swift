@@ -64,6 +64,9 @@ public final class MatrixAccount: @unchecked Sendable {
         let task: Task<Void, Never>
     }
     private var sendRetries: [String: SendRetry] = [:]
+    /// The events the server made of this launch's sends, by transaction. A timeline can show one later, or without its transaction.
+    private var sentEvents: [String: String] = [:]
+    func sentEvent(_ transaction: String) -> String? { lock.withLock { sentEvents[transaction] } }
     private var loginEnded = false
     /// The sync's start, shared: callers at launch (the list, Send Later, Bookmarks) ask at once,
     /// and a second sync service with its own room list crashed the sdk.
@@ -970,6 +973,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private func sendQueueUpdated(_ room: String, update: RoomSendQueueUpdate) {
         lock.withLock {
             guard !loginEnded, !signingOut else { return }
+            if case .sentEvent(let transaction, let eventId) = update { sentEvents[transaction] = eventId }
             switch update {
             case .sendError(let transaction, _, true):
                 let previous = sendRetries[room]

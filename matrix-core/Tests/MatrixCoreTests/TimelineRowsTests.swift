@@ -50,6 +50,12 @@ private final class FakeTimeline: Timeline, @unchecked Sendable {
         return FakeTaskHandle()
     }
     override func send(msg: RoomMessageEventContentWithoutRelation) async throws -> SendHandle { sending(); return SentHandle() }
+    /// The events the server has, by id.
+    var events: [String: EventTimelineItem] = [:]
+    override func getEventTimelineItemByEventId(eventId: String) async throws -> EventTimelineItem {
+        guard let event = events[eventId] else { throw URLError(.notConnectedToInternet) }
+        return event
+    }
     override func fetchDetailsForEvent(eventId: String) async throws {}
     override func fetchMembers() async {}
     override func paginateBackwards(numEvents: UInt16) async throws -> Bool { true }
@@ -471,6 +477,44 @@ final class TimelineRowsTests: XCTestCase {
             isEditable: true, content: like(.message(content: content(text("late"), body: "late"))), timestamp: 99, localSendState: .notSentYet(progress: nil))))])
         let shown = try await late
         XCTAssertEqual(shown.messages.map(\.body), ["late"])
+    }
+
+    // The queue tells a message sent before the timeline shows it: sent is not gone, so its edit stays an edit.
+    func testASentMessageTheTimelineLagsBehindIsFoundByItsEvent() async throws {
+        let client = FakeClient(), room = FakeRoom("!a"), server = FakeTimeline(), service = FakeSyncService(.ready)
+        (room.timelineFake, room.eventTimelineFake) = (FakeTimeline(), server)
+        room.queued = ["t1", "t3"]
+        (client.knownRooms, client.services) = ([room], [service])
+        for n in 1...2 {
+            server.events["$\(n)"] = event(.eventId(eventId: "$\(n)"), sender: me, isOwn: true, isEditable: true,
+                                           content: like(.message(content: content(text("sent \(n)"), body: "sent \(n)"))))
+        }
+        let account = try fakeAccount(client, in: self)
+        try await account.startSync(timeout: 5)
+        // sent while it is looked for.
+        async let found = account.editTarget(roomId: "!a", eventId: "", transaction: "t1", timeout: 5)
+        try await waitFor(5, "the look at the queue") { room.queueListener != nil }
+        room.queueListener?.onUpdate(update: .sentEvent(transactionId: "t1", eventId: "$1"))
+        // sent before the chat was opened: only the account's own watch heard.
+        client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t2", eventId: "$2"))
+        let messages = [try await found, try await account.editTarget(roomId: "!a", eventId: "", transaction: "t2", timeout: 1)].map(\.messages)
+        XCTAssertEqual(messages.map { $0.map(\.body) }, [["sent 1"], ["sent 2"]])
+        // the app finds the kept edit's message by its transaction, and edits it by its event.
+        XCTAssertEqual(messages.map { $0.map(\.transactionId) }, [["t1"], ["t2"]])
+        XCTAssertEqual(messages.map { $0.map(\.eventId) }, [["$1"], ["$2"]])
+        // sent, but the server cannot be asked: not gone, so it is looked for again.
+        client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t4", eventId: "$4"))
+        do {
+            let gone = try await account.editTarget(roomId: "!a", eventId: "", transaction: "t4", timeout: 1)
+            XCTFail("a sent message was told as gone: \(gone.messages)")
+        } catch { XCTAssert(error is URLError, "\(error)") }
+        // a cancelled one is gone.
+        async let cancelled = account.editTarget(roomId: "!a", eventId: "", transaction: "t3", timeout: 5)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        room.queueListener?.onUpdate(update: .cancelledLocalEvent(transactionId: "t3"))
+        let none = try await cancelled
+        XCTAssertEqual(none.messages, [])
+        await service.stop()
     }
 
     // Delay the forward's echo until the next send is waiting for its own.
