@@ -2,13 +2,22 @@ type ReplyMessage = {
   id: string; event: string; presentationId: string; replyEvent: string;
   isDeleted: boolean; waitingForKey: boolean; isOwn: boolean;
   body?: string; senderName?: string;
+  isImage?: boolean; isVideo?: boolean; isSticker?: boolean; isAudio?: boolean; fileName?: string;
   hasReply: boolean; replyName: string; replyBody: string; replyOwn?: boolean;
+  senderPicture?: string; senderInitials?: string; replyPicture?: string; replyInitials?: string;
 };
 
 type ReplyNode = {
   key: string; target: string; message: ReplyMessage; hidden: boolean; parent?: ReplyNode;
+  // why a reply to it cannot quote it, or "".
+  note: '' | 'Message deleted' | 'Encrypted message';
   remaining: number; count: number; root: string;
 };
+
+// the one line that names a message in a quote: its text, else what it is.
+export function quoteLine(m: Pick<ReplyMessage, 'body' | 'isImage' | 'isVideo' | 'isSticker' | 'isAudio' | 'fileName'>): string {
+  return m.body || (m.isAudio ? 'Voice message' : m.isImage ? 'Photo' : m.isVideo ? 'Video' : m.isSticker ? 'Sticker' : m.fileName || '');
+}
 
 // identity comes from the event, or from the local presentation while a send is pending.
 // use one node for each message, even if a page boundary repeats its event.
@@ -22,7 +31,7 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
     const index = m.event ? events : pending;
     let node = index.get(key);
     if (!node) {
-      node = { key, target: m.replyEvent, message: m, hidden: false, remaining: 0, count: 0, root: '' };
+      node = { key, target: m.replyEvent, message: m, hidden: false, note: '', remaining: 0, count: 0, root: '' };
       if (key) index.set(key, node);
       nodes.push(node);
     }
@@ -32,6 +41,8 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
       locals.set(m.id, conflict ? undefined : node);
     }
     if (m.isDeleted || m.waitingForKey) node.hidden = true;
+    if (m.isDeleted) node.note = 'Message deleted';
+    else if (m.waitingForKey) node.note ||= 'Encrypted message';
     return node;
   });
   for (const node of nodes) {
@@ -67,13 +78,17 @@ export function withReplyThreads<T extends ReplyMessage>(messages: T[]) {
     // text of a deleted or inaccessible message from an earlier snapshot.
     const hide = node.hidden || parent?.hidden || node.remaining > 0;
     const original = parent?.message;
-    const fallback = !m.hasReply && original?.body;
+    const fallback = !m.hasReply && original ? quoteLine(original) : '';
     return {
       ...m,
       hasReply: !hide && (m.hasReply || !!fallback),
       replyBody: hide ? '' : fallback || m.replyBody,
       replyName: hide ? '' : (original?.isOwn ? 'You' : original?.senderName || m.replyName),
       replyOwn: original?.isOwn ?? m.replyOwn ?? false,
+      replyNote: parent?.note ?? '',
+      // the quoted sender's face: the loaded original's, else the initials of the name the quote carries.
+      replyPicture: hide ? '' : original?.senderPicture ?? m.replyPicture ?? '',
+      replyInitials: hide ? '' : original?.senderInitials ?? m.replyInitials ?? '',
       replyRoot: node.root, replyCount: node.count,
       replyAdjacent: parent !== undefined && parent === rows[i - 1],
     };

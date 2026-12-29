@@ -205,3 +205,14 @@ test('the loaded original supplies an unresolved preview while the server loads 
     hasReply: false, replyBody: '', replyName: '',
   });
 });
+
+test('a pending reply breaks the run before it only in a one-to-one chat', async () => {
+  const other = { ...nativeMessage('other'), sender: '@ana:example.org', senderName: 'Ana', isOwn: false };
+  const messages = [other, nativeMessage('mine')];
+  const native = { available: true, watch() {}, later: async () => ({ atStart: true, settling: false, firstUnread: '', messages }) };
+  const group = await answer('loadMessages', ['room', false, 'Test room', 0, 'matrix', 'thread'], {} as never, {} as never, native as never);
+  const write = send('send-1', 'Reply', 'room', '$other');
+  expect(group.group).toBe(true);
+  expect((overlay('loadMessages', ['room', false, 'Test room', 0, 'matrix', 'thread'], group, [write]) ?? group).messages[1].endsRun).toBe(false);
+  expect(project(await load(messages), [write]).messages[1].endsRun).toBe(true);
+});

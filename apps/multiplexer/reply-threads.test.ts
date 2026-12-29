@@ -107,3 +107,41 @@ test('a long chain needs no recursion', () => {
   expect(rows[0].replyCount).toBe(messages.length - 1);
   expect(rows.at(-1)).toMatchObject({ replyRoot: '0', replyCount: 0 });
 });
+
+test('a loaded original with no text is named by what it is, when its quote is not fetched', () => {
+  for (const [media, line] of [
+    [{ isImage: true }, 'Photo'], [{ isVideo: true }, 'Video'], [{ isSticker: true }, 'Sticker'],
+    [{ isAudio: true, fileName: 'note.ogg' }, 'Voice message'], [{ fileName: 'plan.pdf' }, 'plan.pdf'],
+  ] as const) {
+    const parent = { ...message('a'), body: '', ...media };
+    const child = { ...message('b', 'a'), hasReply: false, replyName: '', replyBody: '' };
+    const rows = withReplyThreads([parent, child]);
+    expect(rows[1]).toMatchObject({ hasReply: true, replyBody: line });
+    expect(withReplyThreads(rows)).toEqual(rows);
+  }
+  // a fetched quote and a caption keep their own words.
+  const captioned = { ...message('a'), body: 'Look', isImage: true };
+  expect(withReplyThreads([captioned, { ...message('b', 'a'), hasReply: false, replyBody: '' }])[1].replyBody).toBe('Look');
+  expect(withReplyThreads([{ ...message('a'), body: '', isImage: true }, message('b', 'a')])[1].replyBody).toBe('Yes');
+});
+
+test('a loaded original that cannot be quoted says why, and never its old words', () => {
+  for (const [flag, note] of [['isDeleted', 'Message deleted'], ['waitingForKey', 'Encrypted message']] as const) {
+    const parent = { ...message('a'), body: 'Old words', [flag]: true };
+    const rows = withReplyThreads([parent, message('b', 'a')]);
+    expect(rows[1]).toMatchObject({ hasReply: false, replyBody: '', replyName: '', replyNote: note });
+    expect(withReplyThreads(rows)).toEqual(rows);
+  }
+  // a deletion wins over a copy of the same event that was only unreadable.
+  const copies = [{ ...message('a'), waitingForKey: true }, { ...message('a'), isDeleted: true }, message('b', 'a')];
+  expect(withReplyThreads(copies)[2].replyNote).toBe('Message deleted');
+});
+
+test('an original that is unloaded or unfetched gives no note', () => {
+  const unloaded = { ...message('b', 'gone'), hasReply: false, replyName: '', replyBody: '' };
+  const rows = withReplyThreads([unloaded, { ...message('c', 'gone'), replyBody: 'Message deleted' }, message('d')]);
+  expect(rows.map(m => m.replyNote)).toEqual(['', '', '']);
+  expect(rows[0].hasReply).toBe(false);
+  // what the server fetched for an unloaded original stays, with its sender's name.
+  expect(rows[1]).toMatchObject({ hasReply: true, replyName: 'Ana', replyBody: 'Message deleted' });
+});

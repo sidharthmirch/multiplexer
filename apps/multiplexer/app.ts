@@ -1,5 +1,5 @@
 import { connectionNotice } from './connections.ts';
-import { withReplyThreads } from './reply-threads.ts';
+import { quoteLine, withReplyThreads } from './reply-threads.ts';
 import type { Answer, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
 import { ClipboardItem, write } from '@exact/clipboard';
 import { clearAppBadge, closeNotification, notificationStatus, setAppBadge, showNotification } from '@exact/notifications';
@@ -501,7 +501,8 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   // a run is one sender's messages in a row; its last bubble has the tail and the sender's picture.
   const continues = after && after.sender === m.sender && sameMessageGroup(m.time, after.time, utcOffset);
   const readBreak = m === lastRead && !!continues;
-  const endsRun = !continues || readBreak || !!after?.reply.event;
+  // a one-to-one reply's quote breaks the run before it; a group's sits above its own bubble.
+  const endsRun = !continues || readBreak || (!group && !!after?.reply.event);
   // a group chat names the sender above the first message of each run.
   const showName = group && !m.isOwn && m.senderName !== '' && (startsGroup || before.sender !== m.sender);
   const isVideo = m.video.duration !== undefined;
@@ -533,6 +534,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     hasReply: (m.reply.body ?? '') !== '',
     replyName: m.reply.isOwn ? 'You' : (m.reply.senderName ?? ''),
     replyBody: m.reply.body ?? '',
+    replyInitials: initials(m.reply.senderName ?? ''),
     replyEvent: m.reply.event ?? '',
     isFile: m.file.name !== undefined, fileName: m.file.name ?? '', fileSize: m.file.size ?? 0, progress: m.progress,
     photoWidth: width > 0 && height > 0 ? Math.min(side, (tall * width) / height) : side,
@@ -1363,8 +1365,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     if (write.answered && !write.reply?.ok) continue;
     if (write.answered) write.keep();
     const quote = replyTo ? messages.find(m => m.event === replyTo) ?? messages.find(m => m.id === replyTo || m.presentationId === replyTo) : undefined;
-    const quoteBody = quote && (quote.body || (quote.isAudio ? 'Voice message' : quote.isImage ? 'Photo'
-      : quote.isVideo ? 'Video' : quote.isSticker ? 'Sticker' : quote.fileName));
+    const quoteBody = quote && quoteLine(quote);
     const raw: MessagesAnswer['messages'][number] = {
       id: presentationId, presentationId, event: '', sender, senderName: 'You', senderPicture: '',
       body: typeof content === 'string' ? content : '', time, isOwn: true, state: 'sending', isImage: false, image: '', imageWidth: 0, imageHeight: 0,
@@ -1380,7 +1381,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     outgoing.startsGroup = !sameGroup;
     messages = messages.map((m, i) => i === messages.length - 1
       ? { ...m, ...(m.ticks ? {} : { status: '', statusTime: 0 }), readBreak: !thread.group && m.ticks === 3 && !!sameGroup,
-          endsRun: !!raw.reply.event || (!thread.group && m.ticks === 3) || !(sameGroup && m.sender === sender) } : m);
+          endsRun: (!thread.group && !!raw.reply.event) || (!thread.group && m.ticks === 3) || !(sameGroup && m.sender === sender) } : m);
     messages = [...messages, outgoing];
   }
   return messages === thread.messages ? undefined : { ...thread, messages: focusReceipts(withReplyThreads(messages), thread.group) };
