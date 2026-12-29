@@ -23,7 +23,7 @@ component NetworkBadges
     networks: string[]
     identifier: string
   view
-    row position="absolute" right=-5 bottom=-1 gap=1 padding=2 border-radius=6 background-color="-exact-background"
+    row position="absolute" right=-6 bottom=-2 gap=1 padding=1.5 border-radius=5 background-color="-exact-background"
       testId=identifier
       for n in networks key=n
-        image `assets/networks/${n}.png` width=16 height=16 aria-label=networkName(n)
+        image `assets/networks/${n}.png` width=15 height=15 aria-label=networkName(n)
