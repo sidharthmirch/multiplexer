@@ -55,3 +55,23 @@ test('the unread pill is 18.5 points at least each way, with no border, and grow
   // the fills stay: muted grey, else the accent.
   expect(pill!.code).toContain('background-color=(muted ? "-exact-tertiary-fill" : appearance.bubble)');
 });
+
+// SF's line metrics, per em: the baseline alignment sets the mark's bottom on the text's baseline,
+// and a line of text is centred (ascender - descender) / 2 above it.
+const ascender = 0.952, descender = 0.241;
+
+test('the inbox receipt mark is centred on the preview line at Medium, default and large text', () => {
+  const [mark] = paths(view('app.contract', 'component RoomFace'), code => code.startsWith('ReceiptMark('));
+  const [row, , wrap] = mark!.slice(-4);
+  expect(attr(row!, 'align-items')).toBe('"baseline"');
+  expect(attr(wrap!, 'position')).toBe('"relative"');
+  const drop = Number(/^"([\d.]+)em"$/.exec(attr(wrap!, 'top')!)![1]);
+  // the mark keeps its size.
+  expect(mark!.at(-1)!.code).toContain('size=0.95');
+  // subheadline at Medium, at the default, and at the two large sizes above it.
+  for (const size of [14, 15, 19, 21]) {
+    const markCentre = 0.95 * size / 2 - drop * size;
+    const textCentre = (ascender - descender) / 2 * size;
+    expect(Math.abs(markCentre - textCentre), `${size}`).toBeLessThanOrEqual(0.5);
+  }
+});
