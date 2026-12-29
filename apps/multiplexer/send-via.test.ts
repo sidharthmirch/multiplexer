@@ -124,7 +124,7 @@ test('loadSendViaChoices source returns choices keyed to openRoom', async () => 
 });
 
 test('hold-Send menu opens in merged chats independently of canLater and hides Send via for replies/edits', () => {
-  const opener = view('app.contract', 'view position="absolute" right=8 bottom=8 contextmenu=holdSend');
+  const opener = view('app.contract', 'view position="absolute" right=0 bottom=0 contextmenu=holdSend');
   const menuFor = (app: ReturnType<typeof contract>) => app.eval(attr(opener, 'contextPopover')!);
   const draft = (text: string, replyTo = '', attachments: unknown[] = []) => ({ text, replyTo, attachments });
   const later = ['Tomorrow, 9:00 AM', 'Custom Time…'];
@@ -644,7 +644,7 @@ test.each(['text', 'media'] as const)('Send cannot post a %s draft that Send Via
   const { app, scope, action, draft } = fixture;
   Reflect.deleteProperty(scope, 'sendViaBusy'); // the app's own derive, from the request in flight.
   scope.beginSendFlight = () => {};
-  const button = view('app.contract', 'button appearance="none" press=post backgroundMaterial');
+  const button = view('app.contract', 'button appearance="none" press=post width');
   const here = () => [...fixture.sentMessages, ...fixture.sentMediaCalls].filter(args => args[0] === '!wa');
   const disabled = () => app.eval(attr(button, 'disabled')!);
 

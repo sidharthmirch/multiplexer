@@ -671,6 +671,9 @@ component Multiplexer
   derive composerReady = openRoom != "" and (composers.map(c => c.room).includes(openRoom) or
     (savedDraft.room == openRoom and not pending(savedDraft) and not failed(savedDraft)))
   derive composer = composerOf(composers, openRoom, savedDraft)
+  // Send and the draft's Send as they refuse a press: the button is disabled and its arrow dims.
+  derive sendOff = not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or pending(sentMedia) or sendViaHolds))
+  derive voiceSendOff = not composerReady or (not draftReady and pending(voicePrepared)) or pending(sentVoice) or (flying and flightVoice)
   resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
   mutation savedUnsent as shape SavedUnsent then keepDraftNow
   mutation editFound as shape Thread then editLooked
@@ -3060,31 +3063,37 @@ component Multiplexer
                         border="none" background-color="transparent" line-height=1.25
                         ::placeholder
                           color=(showingSentText ? "transparent" : "-exact-tertiary-label")
-                  // Send (or an edit's checkmark): the accent's liquid glass (a tinted glass view), 32
-                  // points, 8 from the field's end and bottom, over the field's right padding. It floats:
-                  // beside the text in the row, the text's own height was measured at the row's whole width
-                  // and cut its first line. A long press offers Send Later's times (send-later-members.contract)
-                  // where the chat can have it; it is on a view around Send, as a native button takes no long press.
+                  // Send (or an edit's checkmark): the accent's liquid glass (a tinted glass view), a 32
+                  // point circle 8 from the field's end and bottom, over the field's right padding. The
+                  // button around it is 48 points, the field's corner, so a near miss still sends; the
+                  // glass is inside it, so the press swells the button (only a pressable node's glass
+                  // answers a finger itself). It floats: beside the text in the row, the text's own height
+                  // was measured at the row's whole width and cut its first line. A long press offers
+                  // Send Later's times (send-later-members.contract) where the chat can have it; it is on
+                  // a view around Send, as a native button takes no long press.
                   if recording == "idle" and not voiceOffered and (not flightHoldsField or showingSentText or composer.text != "")
-                    view position="absolute" right=8 bottom=8 contextmenu=holdSend contextPopover=(canHoldSend ? "send-later-menu" : "")
+                    view position="absolute" right=0 bottom=0 contextmenu=holdSend contextPopover=(canHoldSend ? "send-later-menu" : "")
                       testId="send-hold"
                       animation=(viewport.prefersReducedMotion ? "none" : "sendIn 280ms 60ms cubic-bezier(.32,.72,0,1) both")
                       -exact-exit-animation="sendOut 90ms ease-in both"
                       // a glass circle tinted the accent (UIKit's tinted glass), not a native button, so it is
                       // glass on the same plane as the field it sits in. Disabled, only its arrow dims.
-                      button appearance="none" press=post backgroundMaterial="glass" -exact-tint-color=appearance.tint
-                        border-radius=16 -exact-press-opacity=1 width=32 height=32 retainFocus=true testId="send"
+                      button appearance="none" press=post width=48 height=48 border-radius=24 retainFocus=true testId="send"
+                        -exact-press-opacity=1 -exact-press-scale=(viewport.prefersReducedMotion ? 1 : 1.12)
                         display="flex" align-items="center" justify-content="center"
-                        disabled=(not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or pending(sentMedia) or sendViaHolds)))
+                        disabled=sendOff
                         aria-label=(editing != "" ? "Save Edit" : "Send")
-                        image (editing != "" ? "symbol:checkmark" : "symbol:send") font-size="min(-exact-body, 16px)" color=appearance.onTint
+                        view width=32 height=32 border-radius=16 backgroundMaterial="glass" -exact-tint-color=appearance.tint
+                          display="flex" align-items="center" justify-content="center"
+                          image (editing != "" ? "symbol:checkmark" : "symbol:send") font-size="min(-exact-body, 16px)" color=appearance.onTint
+                            opacity=(sendOff ? 0.4 : 1)
                 // the voice slot: the voice button, Stop while recording, the draft's Send; each liquid glass.
                 if recording == "draft"
-                  button appearance="none" press=postVoice disabled=(not composerReady or (not draftReady and pending(voicePrepared)) or pending(sentVoice) or (flying and flightVoice))
+                  button appearance="none" press=postVoice disabled=voiceSendOff
                     backgroundMaterial="glass" -exact-tint-color=appearance.tint border-radius=24 -exact-press-opacity=1
                     width=48 height=48 flex-shrink=0 retainFocus=true aria-label="Send Voice Message" testId="voice-send"
                     display="flex" align-items="center" justify-content="center"
-                    image "symbol:send" font-size="min(-exact-body, 22px)" color=appearance.onTint
+                    image "symbol:send" font-size="min(-exact-body, 22px)" color=appearance.onTint opacity=(voiceSendOff ? 0.4 : 1)
                 else if recording != "idle"
                   VoiceStop(press=stopVoice, disabled=(recording != "recording"))
                 else if voiceOffered
