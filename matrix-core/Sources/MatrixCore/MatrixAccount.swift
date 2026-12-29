@@ -35,6 +35,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let latest: LatestMessages
     /// The newest message of a chat the sdk has no latest event for, from the server (NewestMessages.swift).
     let newestMessages: NewestMessages
+    let previewNames = PreviewNames()
     /// What each bridged chat the member count leaves open is, from its bridge (RoomKinds.swift).
     let roomKinds: RoomKinds
     let whoamiPoller: WhoamiPoller
@@ -271,6 +272,7 @@ public final class MatrixAccount: @unchecked Sendable {
             .map(\.element)
         let me = (try? client.userId()) ?? ""
         var unknown: [NewestMessages.Request] = []
+        var unnamed: [PreviewNames.Member] = []
         // the chats whose kind waits on their bridge's word.
         var unkinded: [String] = []
         var receivers = Set<String>()
@@ -310,9 +312,8 @@ public final class MatrixAccount: @unchecked Sendable {
                 // the latest event may have no profile even though the room member has a name.
                 if !isOwn, summary.channelSenders.contains(sender) {
                     summary.hideChannelSender()
-                } else if !isOwn, !summary.isDirect, !summary.lastMessage.isEmpty,
-                   summary.lastSenderName == sender || summary.lastSenderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    summary.fillPreviewSender(sender: sender, memberName: try? await room.memberDisplayName(userId: sender))
+                } else {
+                    await fillPreviewName(&summary, sender: sender, room: room, unnamed: &unnamed)
                 }
                 // Detect deletions against the raw event before resolving the message time.
                 latest.fill(&summary)
@@ -328,6 +329,7 @@ public final class MatrixAccount: @unchecked Sendable {
                                 summary.lastTimestamp = found.timestamp
                             } else {
                                 found.fill(&summary)
+                                await fillPreviewName(&summary, sender: found.sender, room: room, unnamed: &unnamed)
                             }
                         } else {
                             let request = NewestMessages.Request(id: summary.id, raw: timestamp)
@@ -346,8 +348,10 @@ public final class MatrixAccount: @unchecked Sendable {
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: true, profile: profile, content: content)
             case .none:
                 // A previously visible event may have been deleted.
-                if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 { found.fill(&summary) }
-                else if newestMessages.isBlank(summary.id, showed: latest.hasShown(summary.id), due: { [weak self] in self?.notify(.rooms) }) {
+                if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 {
+                    found.fill(&summary)
+                    await fillPreviewName(&summary, sender: found.sender, room: room, unnamed: &unnamed)
+                } else if newestMessages.isBlank(summary.id, showed: latest.hasShown(summary.id), due: { [weak self] in self?.notify(.rooms) }) {
                     unknown.append(.init(id: summary.id, raw: 0))
                 }
             case .remoteInvite:
@@ -367,6 +371,10 @@ public final class MatrixAccount: @unchecked Sendable {
         latest.save()
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
+        previewNames.ask(unnamed, settled: isListSettled, fetch: { [weak self] member in
+            guard let room = try? self?.client.getRoom(roomId: member.room) else { return nil }
+            do { return try await room.memberDisplayName(userId: member.user) ?? "" } catch { return nil }
+        }, done: { [weak self] in self?.notify(.rooms) })
         roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk,
                       fetchAll: { [weak self] ids in
                           guard let self, let session = try? self.savedSession() else { return nil }
@@ -395,6 +403,23 @@ public final class MatrixAccount: @unchecked Sendable {
         lock.withLock { lastRooms = rooms }
         if reconcile { scheduleGroupMutes() }
         return rooms
+    }
+
+    /// Whether a row may read a chat's members from the server: that read is slow, and one per chat held the
+    /// first lists up. A caller that asks once and exits gets no later list.
+    var readsMembers: Bool { lock.withLock { listIsSettled || waitsForMoreChats } }
+
+    /// A name for a group's preview that shows its sender's id.
+    private func fillPreviewName(_ summary: inout RoomSummary, sender: String, room: Room, unnamed: inout [PreviewNames.Member]) async {
+        let shown = summary.lastSenderName
+        guard !summary.lastIsOwn, !summary.isDirect, !summary.lastMessage.isEmpty, !summary.channelSenders.contains(sender),
+              shown == sender || shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let member = PreviewNames.Member(room: summary.id, user: sender)
+        var name = previewNames.name(member)
+        if name == nil {
+            if lock.withLock({ waitsForMoreChats }) { name = try? await room.memberDisplayName(userId: sender) } else { unnamed.append(member) }
+        }
+        summary.fillPreviewSender(sender: sender, memberName: name)
     }
 
     public func setForeground(_ foreground: Bool) {
@@ -822,6 +847,7 @@ public final class MatrixAccount: @unchecked Sendable {
         receiptWatch.stop()
         // no request of the newest-message asks may still run when the client signs out.
         await newestMessages.stop()
+        await previewNames.stop()
         await roomKinds.stop()
         await whoamiPoller.stop()
         await sync?.keeper.stop()
@@ -977,7 +1003,10 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     var isListSettled: Bool { lock.withLock { listIsSettled } }
-    func listHasSettled() { lock.withLock { listIsSettled = true } }
+    func listHasSettled() {
+        lock.withLock { listIsSettled = true }
+        if previewNames.waits { notify(.rooms) }
+    }
 
     func accountDataChanged(_ types: Set<String>) {
         if !types.isDisjoint(with: [LabelStore.type, LabelStore.markerType]) { labelStates.invalidate() }
