@@ -119,8 +119,8 @@ test('Edited and 1 Reply line up with the receipt on yours and the bubble text o
   expect(app.eval(attr(count, 'justify-content')!, { outgoing: true })).toBe('flex-end');
 });
 
-// the sum and range the contracts have and the harness leaves to the test.
-const hashing = { sum: (xs: number[]) => xs.reduce((a, b) => a + b, 0), range: (n: number) => [...Array(n).keys()] };
+// what the contracts have and the harness leaves to the test.
+const hashing = { sum: (xs: number[]) => xs.reduce((a, b) => a + b, 0), range: (n: number) => [...Array(n).keys()], encodeURIComponent };
 
 test('a group sender keeps one colour, and senders spread over the palette', () => {
   const app = contract(hashing);
@@ -133,6 +133,25 @@ test('a group sender keeps one colour, and senders spread over the palette', () 
   }
   expect(new Set(ids.map(color)).size).toBe(palette.length);
   expect(palette).toContain(color(''));
+});
+
+test('ids that differ in one character, wherever it is, get their own colours', () => {
+  const app = contract(hashing);
+  const [slot, color] = [app.read('senderSlot'), app.read('senderColor')] as [(id: string) => number, (id: string) => string];
+  const palette = app.eval('senderColors()') as string[];
+  // a run of five that a random pick would give 3.9 colours, wherever its digit falls; the old hash gave one at every 8th place.
+  const spread = (id: (n: number) => string) => new Set([1, 2, 3, 4, 5].map(n => color(id(n)))).size;
+  expect(spread(n => `@whatsapp_123456789${n - 1}:example.org`)).toBe(5);
+  expect(spread(n => `@testid${n}:example.org`)).toBeGreaterThanOrEqual(4);
+  const runs = [...Array(40).keys()].map(length => spread(n => `@${'x'.repeat(length)}${n}:example.org`));
+  expect(Math.min(...runs)).toBeGreaterThanOrEqual(2);
+  expect(runs.reduce((a, b) => a + b) / runs.length).toBeGreaterThan(3.5);
+  // characters outside a usual id count too, and the longest id stays exact.
+  expect(new Set([...'@:! ~é你A'].map(c => app.eval(`senderSum(encodeURIComponent(${JSON.stringify(`a${c}`)}))`))).size).toBe(8);
+  const longest = `@${'~'.repeat(250)}:s`;
+  expect(palette[slot(longest)]).toBe(color(longest));
+  // fixed: the same person has the same colour in every chat, after every launch.
+  expect(['', '@whatsapp_1234567890:example.org', '@testid1:example.org', '@test1:mux.test'].map(slot)).toEqual([0, 7, 0, 1]);
 });
 
 test('every sender colour is readable on the page and on others\' bubble, light and dark', async () => {
