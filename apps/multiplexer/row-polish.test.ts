@@ -75,3 +75,30 @@ test('the inbox receipt mark is centred on the preview line at Medium, default a
     expect(Math.abs(markCentre - textCentre), `${size}`).toBeLessThanOrEqual(0.5);
   }
 });
+
+test("a merged chat's logos share one capsule, divided, at 11 points", () => {
+  const badges = view('network.contract', 'component NetworkBadges');
+  const [pill] = paths(badges, code => code.startsWith('row position="absolute"')).map(p => p.at(-1)!);
+  expect(attr(pill!, 'border-radius')).toBe('999');
+  expect(attr(pill!, 'right')).toBe('-6');
+  expect(attr(pill!, 'bottom')).toBe('-2');
+  expect(pill!.code).toContain('padding="2px 3px"');
+  expect(pill!.code).toContain('border="1px solid -exact-background"');
+  expect(attr(pill!, 'background-color')).toBe('"-exact-secondary-background"');
+  expect(attr(pill!, 'testId')).toBe('identifier');
+  // both networks, in their order, each spoken by its name, with a hairline between them.
+  const [loop] = pill!.children;
+  expect(loop!.code).toBe('for n, i in networks key=n');
+  const [between, logo] = loop!.children;
+  expect(between!.code).toBe('if i > 0');
+  expect(between!.children[0]!.code).toContain('width="-exact-hairline" height=11');
+  expect(between!.children[0]!.code).toContain('margin="0 1.5px"');
+  expect(logo!.code).toBe('image `assets/networks/${n}.png` width=11 height=11 flex-shrink=0 aria-label=networkName(n)');
+});
+
+test('a single network badge is as it was', () => {
+  const single = view('network.contract', 'component NetworkBadge');
+  const [box] = paths(single, code => code.startsWith('view position="absolute"')).map(p => p.at(-1)!);
+  expect(box!.code).toBe('view position="absolute" right=-1 bottom=-1 padding=2 border-radius=6 background-color="-exact-background" display="flex" testId=identifier');
+  expect(box!.children.map(c => c.code)).toEqual(['image `assets/networks/${network}.png` width=16 height=16 aria-label=networkName(network)']);
+});
