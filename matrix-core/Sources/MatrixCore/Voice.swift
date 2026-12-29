@@ -56,15 +56,17 @@ extension MatrixAccount {
     /// message's id, or the event id a draft keeps) it answers that message.
     @discardableResult
     public func sendVoice(roomId: String, note: VoiceNote, replyTo: String? = nil, presentationId: String = "", timeout: TimeInterval = 30) async throws -> String? {
-        let live = try await sendingTimeline(roomId, timeout: timeout)
-        let params = UploadParameters(source: .file(filename: note.file.path), caption: nil, formattedCaption: nil, mentions: nil,
-                                      inReplyTo: live.items.replyEventId(replyTo))
-        // the bridge needs audio/ogg, and the voice mark, to send a voice note. The sdk cuts the seconds
-        // down to whole milliseconds (3.15 s, a binary 3.1499..., went out as 3149): half a
-        // millisecond more makes it the note's own.
-        let info = AudioInfo(duration: (Double(note.duration) + 0.5) / 1000, size: UInt64(note.size), mimetype: "audio/ogg")
-        return try await live.items.enqueue(.voice, body: note.file.lastPathComponent, presentationId: presentationId) {
-            try await live.timeline.sendAttachment(params: params, attachment: .voice(audioInfo: info, waveform: note.waveform.map(Float.init))).join()
+        try await sending(roomId) {
+            let live = try await sendingTimeline(roomId, timeout: timeout)
+            let params = UploadParameters(source: .file(filename: note.file.path), caption: nil, formattedCaption: nil, mentions: nil,
+                                          inReplyTo: live.items.replyEventId(replyTo))
+            // the bridge needs audio/ogg, and the voice mark, to send a voice note. The sdk cuts the seconds
+            // down to whole milliseconds (3.15 s, a binary 3.1499..., went out as 3149): half a
+            // millisecond more makes it the note's own.
+            let info = AudioInfo(duration: (Double(note.duration) + 0.5) / 1000, size: UInt64(note.size), mimetype: "audio/ogg")
+            return try await live.items.enqueue(.voice, body: note.file.lastPathComponent, presentationId: presentationId) {
+                try await live.timeline.sendAttachment(params: params, attachment: .voice(audioInfo: info, waveform: note.waveform.map(Float.init))).join()
+            }
         }
     }
 
