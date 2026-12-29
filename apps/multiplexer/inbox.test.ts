@@ -603,6 +603,17 @@ test('a label row has an options button that opens the same menu as a long press
   expect(above.filter(n => /^(button|SheetRow|view contextPopover)\b/.test(n.code))).toEqual([]);
 });
 
+test('the filter sheet lists Create Label after Low Priority, before the networks and communities', () => {
+  const app = contract();
+  const column = paths(view('sheet.contract', 'component InboxSheet'), code => code.startsWith('scroll id="inboxes" '))[0]!.at(-1)!;
+  const rows = draw(column, app.eval, {
+    labels: [{ id: 'trip', name: 'Trip' }, { id: 'work', name: 'Work' }], networks: [{ network: 'signal' }],
+    communities: [{ id: 'club', name: 'Club', avatar: '' }], networkName: () => 'Signal', scopeProblem: '', largeText: false,
+  }).filter(d => d.node.code.startsWith('SheetRow('));
+  expect(rows.map(d => app.eval(attr(d.node, 'name')!, d.locals))).toEqual(['Inbox', 'Archive', 'Trip', 'Work', 'Reminders',
+    'Send Later', 'Bookmarks', 'Requests', 'Low Priority', 'Create Label', 'Signal', 'Club']);
+});
+
 // Structural: where each control sits in the parsed view (nothing here lays the sheet out).
 // Behavioural: what pressing it does, through the props the app hands the sheet.
 test('the filter sheet footer keeps Settings and New Space outside the scroll', () => {

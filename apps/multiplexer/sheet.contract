@@ -160,8 +160,6 @@ component InboxSheet
                 value=l.id, choose=chooseLabel, largeText=largeText, identifier=`label-filter-${l.id}`)
             button popovertarget=`label-menu-${l.id}` width=44 height=44 aria-label=`Options for ${l.name}` testId=`label-menu-button-${l.id}`
               image "symbol:ellipsis"
-        SheetRow(alert=false, rounded=false, picture="symbol:add", logo=false, name="Create Label", unread=0, noun="", chosen=false,
-          value="", choose=createLabel, largeText=largeText, identifier="inboxes-create-label")
         SheetRow(alert=false, rounded=false, picture="symbol:icon.alarm", logo=false, name="Reminders", unread=reminders, noun="chats", chosen=(list == "reminders"),
           value="reminders", choose=chooseList, largeText=largeText, identifier="inboxes-reminders")
         SheetRow(alert=false, rounded=false, picture="symbol:icon.clock", logo=false, name="Send Later", unread=scheduled, noun="scheduled", chosen=false,
@@ -173,6 +171,8 @@ component InboxSheet
           chosen=false, value="requests", choose=openRequests, largeText=largeText, identifier="inboxes-requests")
         SheetRow(alert=false, rounded=false, picture="symbol:icon.arrow-down-circle", logo=false, name="Low Priority", unread=lowPriorityUnread, noun="unread",
           chosen=(list == "lowPriority"), value="lowPriority", choose=chooseList, largeText=largeText, identifier="inboxes-low-priority")
+        SheetRow(alert=false, rounded=false, picture="symbol:add", logo=false, name="Create Label", unread=0, noun="", chosen=false,
+          value="", choose=createLabel, largeText=largeText, identifier="inboxes-create-label")
         for n in networks key=n.network
           view contextPopover=`network-menu-${n.network}` display="flex" flex-direction="column" width="100%"
             SheetRow(alert=n.disconnected, rounded=false, picture=`assets/networks/${n.network}.png`, logo=true, name=networkName(n.network), unread=n.unread, noun="unread",
