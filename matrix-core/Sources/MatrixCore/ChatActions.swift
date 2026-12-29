@@ -23,7 +23,43 @@ extension MatrixAccount {
         try await chats.serially(\.flagWrites[roomId]) {
             // marked unread by hand while it waited: the mark stays.
             if let read, !self.chats.canClearMark(read, of: roomId) { return self.chats.forget(.markedUnread, roomId, asked) }
-            try await self.fulfilling(.markedUnread, roomId, asked) { try await target.setUnreadFlag(newValue: unread) }
+            try await self.fulfilling(.markedUnread, roomId, asked) { try await self.saveFlag(target, unread) }
+        }
+    }
+
+    /// The sdk sends no flag that its store has already, and the store has a write only after a sync: a chat read
+    /// and marked unread again at once was left read on the server. That flag goes without the sdk.
+    private func saveFlag(_ target: Room, _ unread: Bool) async throws {
+        let roomId = target.id(), stored = (try? await target.roomInfo())?.isMarkedUnread
+        let before = chats.savingFlag(roomId, unread)
+        do {
+            if stored == unread, before.contains(!unread) { try await putFlag(roomId, unread) } else { try await target.setUnreadFlag(newValue: unread) }
+        } catch {
+            // the server said no: it still has what it had.
+            var refused = (error as? MarksNotSaved)?.mayLand == false
+            if case ClientError.MatrixApi = error { refused = true }
+            if refused { chats.savedFlag(roomId, before) }
+            throw error
+        }
+        chats.savedFlag(roomId, [unread])
+    }
+
+    private func putFlag(_ roomId: String, _ unread: Bool) async throws {
+        let deadline = Date().addingTimeInterval(ChatStates.savePatience)
+        var refreshed = false
+        while true {
+            do {
+                return try await putAccountData(["rooms", roomId, "account_data", "m.marked_unread"], #"{"unread":\#(unread)}"#, session: savedSession())
+            } catch let error as MarksNotSaved where error.isForNow && Date() < deadline {
+                if error.status == 401 {
+                    if refreshed { throw error }
+                    refreshed = true
+                    // the sdk refreshes the token on a request of its own: this one only reads.
+                    _ = try? await client.ignoredUsers()
+                } else {
+                    try await Task.sleep(for: .seconds(min(max(0, deadline.timeIntervalSinceNow), max(1, error.retryAfter))))
+                }
+            }
         }
     }
 
@@ -511,7 +547,7 @@ struct ChatMarks: Equatable, Sendable {
 }
 
 #if !MATRIX_CORE_PURE_TESTS
-/// The server did not take the marks: `status` is its answer, nil when none came.
+/// The server did not take the marks, or a flag: `status` is its answer, nil when none came.
 struct MarksNotSaved: Error {
     let status: Int?
     /// How long the server asks to wait, in seconds.
@@ -534,9 +570,14 @@ func marksContent(_ marks: ChatMarks, on content: String?, from before: ChatMark
 /// Writes the marks once. Not `saveAccountData`: the sdk repeats a failing request for minutes
 /// (`NOTES.md`) and cannot be stopped, so an old copy could replace what another device saved since.
 func saveMarks(_ content: String, session: SavedSession) async throws {
+    try await putAccountData(["account_data", ChatMarks.type], content, session: session)
+}
+
+/// Writes one of this account's events, at `path` below the account, once.
+func putAccountData(_ path: [String], _ content: String, session: SavedSession) async throws {
     guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
-    var request = URLRequest(url: base.appendingPathComponent("_matrix/client/v3/user").appendingPathComponent(session.userId)
-        .appendingPathComponent("account_data").appendingPathComponent(ChatMarks.type), timeoutInterval: 10)
+    let account = base.appendingPathComponent("_matrix/client/v3/user").appendingPathComponent(session.userId)
+    var request = URLRequest(url: path.reduce(account) { $0.appendingPathComponent($1) }, timeoutInterval: 10)
     request.httpMethod = "PUT"
     request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -718,15 +759,30 @@ final class ChatStates: @unchecked Sendable {
     private var lastRead = 0
     private var lastMark: [String: Int] = [:]
     fileprivate var flagWrites: [String: Task<Void, Error>] = [:]
+    /// The unread flags the server can have from this device's writes, whatever the store says.
+    private var flags: [String: Set<Bool>] = [:]
     /// How long a read stands with no answer, and then with no sync that brings it back.
     var readPatience: TimeInterval = 30
+
+    /// A write of the flag starts, and the server can have it from now on. Returns what it could have before.
+    func savingFlag(_ roomId: String, _ unread: Bool) -> Set<Bool> {
+        lock.withLock {
+            let before = flags[roomId] ?? []
+            flags[roomId] = before.union([unread])
+            return before
+        }
+    }
+    func savedFlag(_ roomId: String, _ values: Set<Bool>) { lock.withLock { flags[roomId] = values } }
 
     /// The value to show: as asked here, until the server says the same.
     func value(_ field: Field, of roomId: String, onServer: Bool) -> Bool {
         lock.withLock {
             guard var asked = expected[field]?[roomId] else { return onServer }
             asked.removeAll { $0.isWritten && $0.isOld }
-            if let last = asked.last, last.isWritten, last.value == onServer { asked = [] }
+            if let last = asked.last, last.isWritten {
+                // the store can have the value from before the changes: then it still goes through the others.
+                if last.value != onServer { asked = [last] } else if !asked.contains(where: { $0.value != onServer }) { asked = [] }
+            }
             expected[field]?[roomId] = asked.isEmpty ? nil : asked
             return asked.last { !$0.isOld }?.value ?? onServer
         }

@@ -249,7 +249,7 @@ final class ReadClearTests: XCTestCase {
                 let (account, room, read, gate) = try await clearing()
                 let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
                 try await waitFor(2, "the mark") { !account.chats.canClearMark(1, of: "!a") }
-                room.refuses = { $0 == refused ? FakeReceiptRefused(status: status) : nil }
+                room.refuses = { $0 == refused ? refusal(status) : nil }
                 // the mark waits here once the clear has ended.
                 let writing = AsyncStream<Void>.makeStream()
                 room.marking = { for await _ in writing.stream {} }
@@ -269,7 +269,7 @@ final class ReadClearTests: XCTestCase {
     /// A read after the mark shows at once too, and a mark refused only then does not bring anything back.
     func testAReadAfterAWaitingMarkWinsOverTheMarksFailure() async throws {
         let (account, room, first, gate) = try await clearing()
-        room.refuses = { $0 ? FakeReceiptRefused(status: 500) : nil }
+        room.refuses = { $0 ? refusal(500) : nil }
         let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
         try await waitFor(2, "the mark") { !account.chats.canClearMark(1, of: "!a") }
         try await expect(account, [0, 0, 1])
@@ -286,6 +286,89 @@ final class ReadClearTests: XCTestCase {
         try await second.value
         XCTAssertEqual(room.writes, [false, false])
         try await expect(account, [0, 0, 0])
+    }
+
+    /// The sdk writes no flag its store already has, and the store has the clear only after a sync.
+    func testAChatMarkedUnreadAgainBeforeASyncBringsTheClearStaysUnread() async throws {
+        let (account, room, client) = try flagged(true)
+        try await account.markRead(roomId: "!a")
+        XCTAssertEqual(room.onServer, false)
+        try await expect(account, [0, 0, 0])
+        try await account.setMarkedUnread(roomId: "!a", true)
+        try await expect(account, [0, 0, 1])
+        XCTAssertEqual(room.onServer, true, "the server keeps the chat read")
+        // a sync that was on its way brings the clear, and the next one the mark.
+        room.marked = false
+        try await expect(account, [0, 0, 1], "the clear took the mark")
+        room.sync()
+        try await expect(account, [0, 0, 1])
+
+        // a relaunch has only the store and the server.
+        let next = try fakeAccount(client, in: self)
+        try await expect(next, [0, 0, 1], "after a relaunch")
+        room.sync()
+        try await expect(next, [0, 0, 1], "after a relaunch and a sync")
+
+        // a later read takes the mark, also when it was set again just before.
+        try await next.setMarkedUnread(roomId: "!a", false)
+        try await next.setMarkedUnread(roomId: "!a", true)
+        try await next.markRead(roomId: "!a")
+        XCTAssertEqual(room.onServer, false)
+        room.sync()
+        try await expect(next, [0, 0, 0])
+        // and one that comes to an unmarked chat writes nothing.
+        let writes = FakeHomeserverState.shared.reads
+        try await next.markRead(roomId: "!a")
+        XCTAssertEqual(FakeHomeserverState.shared.reads, writes)
+    }
+
+    /// The same the other way round: a mark that no sync has brought yet, and then a read.
+    func testAReadRightAfterAMarkTakesIt() async throws {
+        let (account, room, _) = try flagged(false)
+        try await account.setMarkedUnread(roomId: "!a", true)
+        try await account.markRead(roomId: "!a")
+        XCTAssertEqual(room.onServer, false, "the server keeps the mark")
+        for marked in [true, false] {
+            room.marked = marked
+            try await expect(account, [0, 0, 0], "the store says \(marked)")
+        }
+    }
+
+    func testAMarkWrittenWithoutTheSDKRefreshesItsLoginWaitsForABusyServerAndTellsARefusal() async throws {
+        let (account, room, _) = try flagged(true)
+        let server = FakeHomeserverState.shared
+        try await account.markRead(roomId: "!a")
+        server.token = "new"
+        try await account.setMarkedUnread(roomId: "!a", true)
+        XCTAssertEqual(room.onServer, true)
+        try await account.markRead(roomId: "!a")
+        for status in [429, 500] {
+            try await account.setMarkedUnread(roomId: "!a", false)
+            server.events["m.marked_unread"] = nil
+            server.foreign = (status, #"{"retry_after_ms":10}"#)
+            let reads = server.reads
+            let mark = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+            try await waitFor(3, "the first try") { server.reads > reads }
+            server.foreign = nil
+            try await mark.value
+            XCTAssertEqual(room.onServer, true, "\(status)")
+        }
+        try await account.setMarkedUnread(roomId: "!a", false)
+        server.foreign = (403, #"{"errcode":"M_FORBIDDEN"}"#)
+        do {
+            try await account.setMarkedUnread(roomId: "!a", true)
+            XCTFail("the refusal was lost")
+        } catch {}
+        server.foreign = nil
+        try await expect(account, [0, 0, 0], "a refused mark still shows")
+    }
+
+    private func flagged(_ marked: Bool) throws -> (MatrixAccount, FlagRoom, FakeClient) {
+        FakeHomeserverState.shared.reset()
+        let client = FakeClient(), room = FlagRoom("!a")
+        room.marked = marked
+        client.knownRooms = [room]
+        return (try fakeAccount(client, in: self), room, client)
     }
 
     /// A marked chat that was read, while the clear of its mark waits for the gate.
@@ -317,6 +400,7 @@ final class ReadClearTests: XCTestCase {
 }
 
 private struct FakeReceiptRefused: Error { let status: Int }
+private func refusal(_ status: Int) -> Error { ClientError.MatrixApi(kind: .unknown, code: "\(status)", msg: "", details: nil) }
 
 private final class Told: @unchecked Sendable {
     @FakeLocked var count = 0
@@ -370,5 +454,22 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     func synced(unread count: UInt64, receipt event: String, newest time: UInt64? = nil) {
         (unread, mentions, receipt) = (count, 0, event)
         if let time { newest = time }
+    }
+}
+
+/// A room with the sdk's flag: one its store has already is not sent, and only a sync changes the store.
+private final class FlagRoom: FakeRoom, @unchecked Sendable {
+    @FakeLocked var marked = false
+    /// The flag on the server; nil when none was written.
+    var onServer: Bool? { FakeHomeserverState.shared.events["m.marked_unread"].map { $0.contains("true") } }
+    func sync() { marked = onServer ?? marked }
+    override func roomInfo() async throws -> RoomInfo {
+        var info = fakeRoomInfo(roomId)
+        info.isMarkedUnread = marked
+        return info
+    }
+    override func markAsRead(receiptType: ReceiptType) async throws {}
+    override func setUnreadFlag(newValue: Bool) async throws {
+        if marked != newValue { FakeHomeserverState.shared.events["m.marked_unread"] = #"{"unread":\#(newValue)}"# }
     }
 }
