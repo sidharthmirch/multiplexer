@@ -149,6 +149,7 @@ extension MatrixAccount {
     /// `prefix`; a change of its items tells `change`.
     func openTimeline(_ roomId: String, types: [RoomMessageEventMessageType], prefix: String, change: MatrixChange,
                       timeout: TimeInterval) async throws -> MediaTimeline {
+        await prepareTimelineQueues()
         let timeline = try await room(roomId, timeout: timeout).timelineWithConfiguration(configuration: TimelineConfiguration(
             focus: .live(hideThreadedEvents: false), filter: .onlyMessage(types: types),
             internalIdPrefix: prefix, dateDividerMode: .monthly, trackReadReceipts: .disabled, reportUtds: false))
