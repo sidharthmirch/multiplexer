@@ -41,17 +41,17 @@ test('the reaction bar and its full size targets fit a 375 point phone', () => {
   for (const target of targets) expect([attr(target, 'min-width'), attr(target, 'min-height')]).toEqual(['44', '44']);
   const width = (keys.length + 1) * 44 + keys.length * Number(attr(bar, 'gap')) + 2 * Number(attr(bar, 'padding'));
   expect(width).toBe(332);
-  // the column is 12 points in from each side, and pads another's group bar past the sender's picture.
-  const column = view('app.contract', 'column pointer-events="none" position="absolute" left=12 right=12');
+  // the column is 16 points in from each side, and pads another's group bar past the sender's picture.
+  const column = view('app.contract', 'column pointer-events="none" position="absolute" left=16 right=16');
   for (const [group, own] of [[true, false], [true, true], [false, false]] as const) {
     for (const screen of [375, 390, 430]) {
       const app = contract({ thread: { group }, heldOwn: own, viewport: { width: screen } });
       const pad = app.eval(attr(column, 'padding-left')!) as number;
       const margin = app.eval(attr(bar, 'margin-left')!) as number;
-      const start = 12 + pad + margin;
-      expect(start).toBeGreaterThanOrEqual(12);
-      if (!own) expect(start + width).toBeLessThanOrEqual(screen - 12);
-      else expect(width).toBeLessThanOrEqual(screen - 24);
+      const start = 16 + pad + margin;
+      expect(start).toBeGreaterThanOrEqual(16);
+      if (!own) expect(start + width).toBeLessThanOrEqual(screen - 16);
+      else expect(width).toBeLessThanOrEqual(screen - 32);
       if (screen === 430) expect(margin).toBe(0);
     }
   }

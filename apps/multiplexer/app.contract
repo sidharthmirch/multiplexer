@@ -1551,9 +1551,9 @@ component Multiplexer
     now = performanceNow()
     heldY = frame(`message-${id}`).y
     heldHeight = min(320, frame(`message-${id}`).height)
-    // Let text size itself as in the transcript, up to 80% of the row inside its two 12pt insets.
+    // Let text size itself as in the transcript, up to 78.4% of the row inside its two 16pt insets.
     // The drawn bubble's width can be too tight when used as a new line-breaking constraint.
-    heldWidth = (frame(`row-${id}`).width - 24) * 0.8
+    heldWidth = (frame(`row-${id}`).width - 32) * 0.784
     held = id
     heldBefore = thread.messages.filter(m => isMessage(m, id))
     heldKind = "text"
@@ -2317,21 +2317,21 @@ component Multiplexer
                       text "No Messages Yet" font="-exact-headline" color="-exact-secondary-label"
                   else if peekShown
                     for m in peek.messages key=m.id
-                      column align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 12px" padding-bottom=(m.endsRun ? 15 : 4)
+                      column align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 16px" padding-bottom=(m.endsRun ? 15 : 2)
                         flex-shrink=0
                         if m.showName
                           text m.senderName font="-exact-caption1" color="-exact-secondary-label" padding-left=12 margin-bottom=2
                             overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
                         // a video shows its poster here, a sticker its picture.
                         if m.isImage or m.isVideo or m.isSticker
-                          view width=`${m.photoWidth}rem` max-width="80%"
+                          view width=`${m.photoWidth}rem` max-width="78.4%"
                             aspect-ratio=(m.imageWidth > 0 and m.imageHeight > 0 ? `${m.imageWidth} / ${m.imageHeight}` : "4 / 3")
                             border-radius=(m.isSticker ? 0 : 18) overflow="hidden"
                             background-color=(m.isSticker ? "transparent" : "-exact-secondary-background")
                             if m.image != ""
                               image m.image width="100%" height="100%" object-fit=(m.isSticker ? "contain" : "cover") aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, messageLine(m), m.state)
                         if m.isAudio
-                          view max-width="80%"
+                          view max-width="78.4%"
                             VoiceStill(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, speed=voiceSpeed, dimmed=(m.state == "sending"),
                               stacked=viewport.accessibilityTextSize, label=bubbleLabel(m.isOwn ? "You" : m.senderName, `Voice message, ${lengthText(m.seconds)}`, m.state),
                               identifier=`peek-voice-${m.id}`)
@@ -2339,7 +2339,7 @@ component Multiplexer
                           text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) padding="10px 12px" border-radius=20 line-height=1.25 font-style="italic"
                             background-color="-exact-fill" color="-exact-secondary-label"
                         else if m.balloon or m.bigEmoji
-                          view max-width="80%"
+                          view max-width="78.4%"
                             Balloon(appearance=appearance, body=m.body, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`peek-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state))
                   else
                     column flex=1 justify-content="center" align-items="center"
@@ -2497,10 +2497,10 @@ component Multiplexer
                     -exact-scroll-edge-effect="none"
                     padding-top=(sampleUnderGlass ? 162 : 8) padding-bottom=(sampleUnderGlass ? 100 : 8)
                     for m in sampleLines key=m.id
-                      column align-items=(m.own ? "flex-end" : "flex-start") padding="2px 12px 8px"
+                      column align-items=(m.own ? "flex-end" : "flex-start") padding="2px 16px 8px"
                         if not m.own and not r.isDirect and r.lastSender != ""
                           text r.lastSender font="-exact-caption1" color="-exact-secondary-label" padding="0 12px 4px"
-                        view max-width=(viewport.accessibilityTextSize ? "90%" : "78%")
+                        view max-width=(viewport.accessibilityTextSize ? "90%" : "78.4%")
                           Balloon(appearance=appearance, body=m.body, outgoing=m.own, dimmed=false, identifier=m.id,
                             label=bubbleLabel(m.own ? "You" : (r.isDirect ? r.name : r.lastSender), m.body, "sent"))
                 column flex-shrink=0 role="toolbar" toolbarPlacement="keyboard"
@@ -2666,7 +2666,7 @@ component Multiplexer
                     testId="transcript"
                     for m, i in transcriptRows key=m.presentationId
                       // a found message the chat opened at is marked a moment (search-members.contract).
-                      column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 16px" padding-bottom=(m.endsRun ? (thread.group or not m.isOwn ? 15 : 4) : 2)
+                      column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 16px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 15 : 2)
                         background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
                         if m.id == "~older"
                           OlderLine(atStart=(thread.atStart and olderHidden == 0), failed=olderRetry, retry=retryOlder)
@@ -2844,9 +2844,9 @@ component Multiplexer
                             readGap=(m.readBreak ? 4 : 0), priorTicks=priorTicks, landing=(m.presentationId == flightId and landing),
                             spacing=receiptSpacing, reduced=viewport.prefersReducedMotion)
                           if m.isOwn and not thread.group
-                            view height=(m.endsRun ? 11 : 0) transition=receiptSpacing
+                            view height=(m.endsRun ? 13 : 0) transition=receiptSpacing
                           if m.presentationId == lastKey and crossfadeDots
-                            view position="absolute" top=0 left=12 aria-hidden=true pointer-events="none" animation="fadeDots 175ms ease-out both"
+                            view position="absolute" top=0 left=16 aria-hidden=true pointer-events="none" animation="fadeDots 175ms ease-out both"
                               TypingBubble(still=true)
             else
               if failed(thread) and not pending(thread)
@@ -2862,7 +2862,7 @@ component Multiplexer
               ReplyBackdrop(cancel=cancelReply, solid=viewport.prefersReducedTransparency, reduced=viewport.prefersReducedMotion)
             if flying
               for m in flightRows key=m.presentationId
-                row id="send-flight" testId="send-flight" aria-hidden=true position="absolute" z-index=2 left=12 right=12 bottom=flightBottom
+                row id="send-flight" testId="send-flight" aria-hidden=true position="absolute" z-index=2 left=16 right=16 bottom=flightBottom
                   justify-content="flex-end" align-items="flex-end" pointer-events="none" opacity=(flightPhase == 1 ? 0 : (flightPhase == 2 ? 0.86 : 1))
                   height=(flightPhase == 1 or flightHeight <= draftHeight or flightPhase >= 4 ? "auto" : (flightPhase == 2 ? draftHeight : flightHeight))
                   overflow=(flightPhase < 4 and flightHeight > draftHeight ? "hidden" : "visible")
@@ -2872,7 +2872,7 @@ component Multiplexer
                     if not m.bigEmoji and not m.isAudio
                       box position="absolute" left=flightReach top=0 bottom=0 right=20 overflow="hidden"
                         box position="absolute" inset=0 border-radius=20 background-color=appearance.bubble translate=`${flightNarrowed}px 0px` transition=narrowMotion
-                    box id="flying-balloon" max-width="80%"
+                    box id="flying-balloon" max-width="78.4%"
                       if m.isAudio
                         VoiceStill(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=true, speed=voiceSpeed,
                           dimmed=false, stacked=viewport.accessibilityTextSize, identifier="flying-message", label=m.body)
@@ -2958,7 +2958,7 @@ component Multiplexer
                     max-height=replyHeight scroll=repliesScrolled scroll-behavior=(viewport.prefersReducedMotion or expandingReply ? "auto" : "smooth") -exact-scroll-edge-effect="none"
                     for m, i in replyRows key=m.presentationId
                       column height=(expandingReply and m.presentationId == flightId ? flightRowHeight : "auto")
-                        column id=`focus-row-${m.id}` flex-shrink=0 align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 12px" padding-bottom=(m.endsRun ? 15 : 4)
+                        column id=`focus-row-${m.id}` flex-shrink=0 align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 16px" padding-bottom=(m.endsRun ? 15 : 2)
                           opacity=(m.id == replyTargetId or replyPhase == 2 or viewport.prefersReducedMotion ? 1 : 0)
                           transition=(viewport.prefersReducedMotion or m.id == replyTargetId ? "none" : "opacity 155ms 55ms ease-out")
                           if i == 0 or (match replyRows.at(i - 1) { case some(p) => separateTimes(p.time, m.time, time.utcOffset), case none => false })
@@ -2966,7 +2966,7 @@ component Multiplexer
                           if thread.group and not m.isOwn and m.senderName != ""
                             text m.senderName font="-exact-caption1" font-weight=600 color=senderColor(m.sender) padding="0 12px 2px"
                               overflow-wrap="break-word" min-width=0 max-width="100%" box-sizing="border-box"
-                          column max-width="80%" min-width=0 align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2
+                          column max-width="78.4%" min-width=0 align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2
                             id=`focus-${m.id}` testId=`focus-${m.id}` opacity=(flying and flightId == m.presentationId ? 0 : 1)
                             animation=(entering and m.presentationId == lastKey ? "incoming 250ms cubic-bezier(.2,.8,.25,1) both" : "none")
                             if m.isAudio
@@ -3173,14 +3173,14 @@ component Multiplexer
                 button appearance="none" press=letGo aria-label="Close" position="absolute" top=-120 left=0 right=0 bottom=-60 backgroundMaterial="thin" testId="close-menu"
                   animation="menuDim 240ms ease-out both"
                 // Only the three visible parts take touches. The gaps and sides belong to Close.
-                column pointer-events="none" position="absolute" left=12 right=12 gap=10 align-items=(heldOwn ? "flex-end" : "flex-start")
+                column pointer-events="none" position="absolute" left=16 right=16 gap=10 align-items=(heldOwn ? "flex-end" : "flex-start")
                   padding-left=(thread.group and not heldOwn ? senderGutter() : 0)
                   top=max(76, min(heldY - 64, viewport.height - heldShown - min(heldMenuHeight, heldMenuRoom) - 120))
                   // Beeper's six, then "+" for every emoji.
                   // In a group, another's bar starts past the sender's picture, where a 375 point phone has no
-                  // room for it (332 points): it starts left of there, to keep the 12 point right inset.
+                  // room for it (332 points): it starts left of there, to keep the 16 point right inset.
                   row pointer-events="auto" gap=2 padding=6 border-radius=28 backgroundMaterial="glass" testId="quick-reactions"
-                    margin-left=(thread.group and not heldOwn ? max(-senderGutter(), min(0, viewport.width - 356 - senderGutter())) : 0)
+                    margin-left=(thread.group and not heldOwn ? max(-senderGutter(), min(0, viewport.width - 364 - senderGutter())) : 0)
                     transform-origin=(heldOwn ? "100% 100%" : "0% 100%") animation=menuPopMotion
                     for k in quickReactions key=k
                       // fixed as Beeper's, a little larger at the largest text sizes, so the bar fits the screen.
