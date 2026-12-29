@@ -64,14 +64,17 @@ test('a merged chat is grouped by the open room, not by the name the merged chat
 test('the strip wraps inside the bubble row\'s own width, and a long quote cuts at two lines', async () => {
   const button = view('group-reply.contract', 'button appearance="none"');
   const row = view('app.contract', 'row position="relative" max-width="78.4%"');
-  expect(attr(button, 'max-width')).toBe(attr(row, 'max-width'));
+  // the bubble row's limit is its content's: another's quote adds the gutter the button holds.
+  const width = attr(button, 'max-width')!;
+  expect(contract().eval(width, { outgoing: true })).toBe(JSON.parse(attr(row, 'max-width')!));
+  expect(contract().eval(width, { outgoing: false })).toBe('calc(78.4% + 42px)');
   expect(attr(button, 'box-sizing')).toBe('"border-box"');
   // another's strip starts past the gutter, with its own width inside the same limit.
   expect(button.code).toContain('padding-bottom=5');
   expect(view('group-reply.contract', 'column width=senderGutter()').code).toContain('flex-shrink=0');
   const file = await Bun.file(new URL('./group-reply.contract', import.meta.url)).text();
   expect(file).toContain('text name font-size="0.75rem" line-height=1.25');
-  expect(file).toContain('line-clamp=1');
+  expect(file).not.toContain('line-clamp=1');
   expect(file).toContain('text body font-size="0.75rem" line-height=1.25');
   expect(file).toContain('line-clamp=2');
   // Exact draws a text that only inherits its size at another one: every line-height comes with its size.

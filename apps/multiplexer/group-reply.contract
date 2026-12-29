@@ -2,12 +2,13 @@
 // same column. A one-to-one chat keeps bubble.contract's Quote and its curve.
 use Face, senderGutter from "./bubble.contract"
 
-// the quoted sender's name and up to two lines of the message; one line in a chip (`note`) when there is
-// nothing to quote (body ""). 5 points part it from the bubble. its sizes are written out: Exact measures a
+// the quoted sender's name and up to two lines of the message; a chip (`note`) when there is nothing to
+// quote (body ""). A name or a note that does not fit wraps to a second line. Another's quote is as wide as
+// their bubble can be: the bubble's 78.4% does not count the gutter, so the gutter is added to it. 5 points part it from the bubble. its sizes are written out: Exact measures a
 // text that only inherits its size at 16 points and draws it at iOS's 17.
 // Beside another's reply, the quoted sender's small picture stands in the gutter, over the sender's own
 // column of pictures, with a straight line down to the bubble.
-// A chip is under 44 points tall, so the rest of its target goes up, never over the bubble: its height is
+// A one-line chip is under 44 points tall, so the rest of its target goes up, never over the bubble: its height is
 // 16 of padding, one 0.9375rem line and the 5 point gap.
 component GroupQuote
   props
@@ -23,7 +24,7 @@ component GroupQuote
     button appearance="none" press=press testId=`quote-${message}` retainFocus=true
       aria-label=(body == "" ? (note == "Reply" ? "Show replies" : `Show replies: ${note}`) : (name != "" ? `Show replies to ${name}: ${body}` : `Show replies: ${body}`))
       display="flex" flex-direction="column" justify-content="flex-end" align-items=(outgoing ? "flex-end" : "flex-start")
-      align-self=(outgoing ? "flex-end" : "flex-start") max-width="78.4%" min-width=44 min-height=44 box-sizing="border-box"
+      align-self=(outgoing ? "flex-end" : "flex-start") max-width=(outgoing ? "78.4%" : `calc(78.4% + ${senderGutter()}px)`) min-width=44 min-height=44 box-sizing="border-box"
       padding-bottom=5 text-align="start"
       margin-top=(body == "" ? "min(0px, calc(0.9375rem - 23px))" : "0px")
       row max-width="100%" min-width=0 align-items="stretch"
@@ -36,14 +37,14 @@ component GroupQuote
           background-color="-exact-tertiary-grouped-background"
           if body != ""
             if name != ""
-              text name font-size="0.75rem" line-height=1.25 font-weight=600 color="-exact-secondary-label" line-clamp=1
+              text name font-size="0.75rem" line-height=1.25 font-weight=600 color="-exact-secondary-label" line-clamp=2
                 overflow-wrap="break-word" min-width=0 max-width="100%" testId=`quote-name-${message}`
             text body font-size="0.75rem" line-height=1.25 color="-exact-label" opacity=0.8 line-clamp=2
               overflow-wrap="break-word" min-width=0 max-width="100%"
           else
             row gap=4 align-items="center" min-width=0 max-width="100%"
               image "symbol:icon.arrowshape-turn-up-left" font-size="0.75rem" color="-exact-secondary-label" aria-hidden=true
-              text note font-size="0.75rem" line-height=1.25 color="-exact-secondary-label" line-clamp=1 overflow-wrap="break-word"
+              text note font-size="0.75rem" line-height=1.25 color="-exact-secondary-label" line-clamp=2 overflow-wrap="break-word"
                 min-width=0
 
 // a group message's replies, in a small pill in the normal layout, 4 points under the bubble and any Edited or
