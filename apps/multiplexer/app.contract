@@ -628,7 +628,7 @@ component Multiplexer
   task rowsSettled when savedRows.length > 0 and not pending(roomList) and not failed(roomList)
     after(1, forgetSavedRows)
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
-  mutation signedOut as shape Reply refreshes session
+  mutation signedOut as shape Reply refreshes session then afterSignOut
   mutation sent as shape SentMessage then textQueued
   mutation sentVia as shape SentMessage then afterSendViaText
   resource sendOrigin = sendOrigin(flightId) as shape SendOrigin else empty()
@@ -818,7 +818,7 @@ component Multiplexer
   task dropGoneSlot when session.userId != "" and slotListKnown and not slotListed and slotSeen == slotKey key=slotKey
     after(1, forgetSlot)
   // a label, network or community kept by an older version, which had no slot, becomes the slot's.
-  task adoptScope when session.userId != "" and slotKind == "" and (network != "" or community != "" or labelFilter != "")
+  task adoptScope when session.userId != "" and not pending(signedOut) and slotKind == "" and (network != "" or community != "" or labelFilter != "")
     after(1, keepScope)
   derive labelRoomIds = match first(labelsShown.filter(l => l.id == labelFilter)) { case some(l) => l.rooms, case none => [] }
   derive scopedRooms = network == "" and spaceId == "" ? roomList.rooms : roomList.rooms.filter(r => spaceId != "" ? r.spaces.includes(spaceId) : r.networks.includes(network))
@@ -1185,6 +1185,14 @@ component Multiplexer
 
   action askSignOut
     showModal("sign-out")
+  // whatever was picked while the sign-out ran does not outlive it.
+  action afterSignOut
+    activeLabel = ""
+    network = ""
+    community = ""
+    slotKind = ""
+    slotId = ""
+    slotSeen = ""
   // drafts stay with the account that wrote them.
   // Settings' Sign Out: the sign-in screen shows in the inbox's place.
   action signOut
@@ -2041,8 +2049,9 @@ component Multiplexer
     // "" is an empty list's "Show Every Network" or "Show All Chats": the list and the slot stay.
     if n != ""
       chatList = "inbox"
-      slotKind = "network"
-      slotId = n
+      if not pending(signedOut)
+        slotKind = "network"
+        slotId = n
     if top(nav).name == "inboxes"
       nav = back(nav)
     toTop()
@@ -2094,8 +2103,9 @@ component Multiplexer
     community = id
     network = ""
     chatList = "inbox"
-    slotKind = "community"
-    slotId = id
+    if not pending(signedOut)
+      slotKind = "community"
+      slotId = id
     if top(nav).name == "inboxes"
       nav = back(nav)
     toTop()

@@ -53,7 +53,7 @@ members Multiplexer
         community = made
         network = ""
         chatList = "inbox"
-        if made != ""
+        if made != "" and not pending(signedOut)
           slotKind = "community"
           slotId = made
         nav = go(nav, path("home"))

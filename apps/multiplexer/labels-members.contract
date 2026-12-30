@@ -56,8 +56,9 @@ members Multiplexer
     community = ""
     // the label's own list, and the one shown once it is cleared or deleted.
     chatList = "inbox"
-    slotKind = "label"
-    slotId = id
+    if not pending(signedOut)
+      slotKind = "label"
+      slotId = id
     nav = back(nav)
     toTop()
     haptic("selection")

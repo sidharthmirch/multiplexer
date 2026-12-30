@@ -420,3 +420,17 @@ test.each([
   expect(listed(app)).toEqual(['old', 'old-signal', 'old-team']);
   expect(slot(app)).toEqual([kind, id]);
 });
+
+test.each([
+  ['chooseNetwork', 'whatsapp'], ['chooseCommunity', '!s'], ['selectLabel', 'friends'],
+])('%s during a sign-out saves no slot, during it or after', (pick, id) => {
+  const app = launch();
+  app.act('signOut');
+  app.act(pick, id);
+  app.pass(10);
+  expect(slot(app)).toEqual(['', '']);
+  app.answer('signedOut', { ok: true });
+  app.pass(10);
+  expect(slot(app)).toEqual(['', '']);
+  expect([app.read('network'), app.read('community'), app.read('activeLabel')]).toEqual(['', '', '']);
+});
