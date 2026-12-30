@@ -40,6 +40,17 @@ final class ListSettlingTests: XCTestCase {
         XCTAssertEqual(client.backfills, 0)
     }
 
+    func testAnEndedLoginCancelsTheRunningSearchBackfill() async throws {
+        let (account, client, _) = try listing(1, known: 1)
+        account.listQuiet = 0.1
+        try await account.startSync(timeout: 2)
+        try await waitFor(2, "the search backfill") { account.isListSettled && client.backfills == 1 }
+        let handle = try XCTUnwrap(client.backfillHandle)
+        XCTAssertFalse(handle.isFinished())
+        await account.stopSync()
+        XCTAssertTrue(handle.isFinished())
+    }
+
     /// A login that ends before the list runs: nothing waits on for it, and nothing keeps its account.
     func testALoginThatEndsBeforeTheListRunsStartsNoSearchBackfillAndLetsItsAccountGo() async throws {
         let client: FakeClient, service: FakeSyncService

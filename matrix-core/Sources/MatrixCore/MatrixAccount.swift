@@ -940,6 +940,7 @@ public final class MatrixAccount: @unchecked Sendable {
             return self.sync
         }
         outgoing.stop()
+        search.stop()
         sync?.connection.cancel()
         stopSendQueueWatch()
         await sync?.keeper.stop()
