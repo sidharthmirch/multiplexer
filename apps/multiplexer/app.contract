@@ -12,7 +12,7 @@ use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, Fil
 use Room, rowUnread, BarItem, barItem, BottomBar, PinnedGrid, PinnedChat, TitleMenu, InboxHeader, ChooseMark, SelectTitle, SelectBar, emptyTitle, emptyMessage, listTitle, listEmptyTitle, listEmptyMessage, deleteMessage, deleteChatsTitle, deleteChatsMessage from "./inbox.contract"
 use NetworkBadge, NetworkBadges, networkName from "./network.contract"
 use InboxSheet, InboxOverride, ScopeRulesSheet, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
-use LabelEditor, LabelPicker, LabelLookPicker, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
+use SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
@@ -378,7 +378,8 @@ routes nav
     inboxes "/inboxes"
       scopeRules "/inboxes/rules/:kind/:scope"
     labelEdit "/labels/edit"
-    labelLook "/labels/appearance"
+    spaceSettings "/labels/settings"
+    privateSpaceChats "/labels/chats"
     labelPick "/labels/pick"
     settings "/settings"
       mediaStorage "/settings/storage"
@@ -2559,14 +2560,29 @@ component Multiplexer
             starting=pending(conversationStarted), startProblem=contactStartProblem, matrixId=fullMatrixContact,
             typeQuery=typeContactQuery, chooseAccount=chooseConversationAccount, chooseContact=chooseConversationContact,
             startMatrix=startMatrixConversation, retry=retryContacts, close=closeNewConversation)
+        if e.name == "spaceSettings"
+          match spaceSettingsLabel
+            case some(l)
+              SpaceSettings(route=`${e.id}`, label=l, icon=labelRowIcon(labelRowSettings, l.id), color=labelRowColor(labelRowSettings, l.id),
+                memberIds=spaceMembers, rooms=spaceSettingsRooms, inbox=scopeMode(spaceSettingsOverrides, "label", l.id),
+                mute=scopeMute(spaceSettingsOverrides, "label", l.id), savingRules=pending(scopeChanged), deleting=pending(labelDeleted),
+                rulesProblem=scopeProblem, deleteProblem=labelDeleteError, edit=editSpaceNameAndIcon, manageChats=openSpaceChats,
+                changeScope=changeScope, deleteLabel=askDeleteLabel, close=closeSpaceSettings)
+            case none
+              column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0
+                header
+                  button id="back" press=closeSpaceSettings
+                    text "Done"
+                  text "Space Settings" role="heading" aria-level=1
+                text "This space is unavailable." padding=16
+        if e.name == "privateSpaceChats"
+          SpaceChatsSheet(route=`${e.id}`, rooms=spaceSettingsRooms, memberIds=spaceMembers, query=spaceChatQuery, saving=pending(spaceChatAssigned), available=(spaceSettingsLabel != none),
+            loadFailed=(failed(labelList) or failed(roomList)), problem=spaceChatProblem, typeQuery=typeSpaceChatQuery, toggle=toggleSpaceChat,
+            retry=retrySpaceChats, close=closeSpaceChats)
         if e.name == "labelEdit"
-          LabelEditor(appearance=appearance, route=`${e.id}`, labelId=labelEditing, draft=labelDraft, problem=(labelEditing != "" and labelEditError == "" ? labelDeleteError : labelEditError),
-            saving=(pending(labelEdited) or pending(labelDeleted)), typeName=typeLabelName, save=saveLabel, close=closeLabelEditor,
-            editLook=editLabelLook, deleteLabel=askDeleteLabel)
-        if e.name == "labelLook"
-          LabelLookPicker(route=`${e.id}`, name=labelLookName, icon=labelIconShown, color=labelColorShown,
-            problem=labelLookError, saving=pending(labelLookSaved), canSave=labelLookDirty, pickIcon=chooseLabelIcon, pickColor=chooseLabelColor,
-            save=saveLabelLook, close=closeLabelLook)
+          NameAndIconSheet(appearance=appearance, route=`${e.id}`, labelId=labelEditing, draft=labelDraft, icon=labelIconDraft, color=labelColorDraft,
+            problem=(labelEditError != "" ? labelEditError : labelLookError), saving=labelEditSaving, canSave=labelEditCanSave, offerShared=(not labelForPick),
+            typeName=typeLabelName, pickIcon=chooseLabelIcon, pickColor=chooseLabelColor, save=saveLabel, close=closeLabelEditor, sharedSpace=openNewSpace)
         if e.name == "labelPick"
           LabelPicker(route=`${e.id}`, labels=labelsShown, rooms=labelRooms, chatCount=labelChatCount, loaded=(labelList.owner == session.userId),
             loadFailed=(failed(labelList) and not pending(labelList)), retry=retryLabels,
@@ -2577,7 +2593,7 @@ component Multiplexer
             busy=pending(scheduledChanged), refused=laterRefused, now=shown, offset=time.utcOffset, close=back,
             sendNow=sendScheduledNow, change=changeLaterTime, cancel=cancelScheduled)
         if e.name == "newSpace"
-          NewSpaceSheet(title="New Space", done="Create", original="", avatar="", appearance=appearance, route=`${e.id}`, name=spaceName, picture=spacePicture, saving=pending(spaceCreated),
+          NewSpaceSheet(title=(spaceForChat ? "New Space" : "Shared Space"), done="Create", original="", avatar="", appearance=appearance, route=`${e.id}`, name=spaceName, picture=spacePicture, saving=pending(spaceCreated),
             refused=(spaceAsked and failed(spaceCreated)), type=typeSpaceName, choose=chooseSpacePicture, pick=pickSpacePicture,
             close=back, save=saveNewSpace)
         if e.name == "editSpace"
@@ -2714,9 +2730,9 @@ component Multiplexer
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
             InboxSheet(scopeProblem=scopeProblem, visibilityProblem=rowVisibilityError, overrides=(roomList.owner == session.userId ? roomList.inboxOverrides : []),
               rooms=(roomList.owner == session.userId ? roomList.rooms : []), changeScope=changeScope, openScopeRules=openScopeRules, setRowHidden=setRowHidden,
-              savingScope=pending(scopeChanged), savingVisibility=pending(rowHidden), labels=labelsShown, settings=labelRowSettings, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
-              renameLabel=renameLabel, networks=roomList.networks, communities=roomList.communities, community=scopeCommunity, chooseCommunity=chooseCommunity,
-              requests=requestsShown.length, openRequests=openRequests, openSettings=showSettings, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
+              savingScope=pending(scopeChanged), savingVisibility=pending(rowHidden), labels=labelsShown, settings=labelRowSettings, activeLabel=labelFilter, chooseLabel=selectLabel,
+              openSpaceSettings=openSpaceSettings, networks=roomList.networks, communities=roomList.communities, community=scopeCommunity, chooseCommunity=chooseCommunity,
+              requests=requestsShown.length, openRequests=openRequests, openSettings=showSettings, newSpace=newLabel, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=scopeNetwork, choose=chooseNetwork,
               chooseList=chooseList, reminders=roomList.reminders, scheduled=scheduledShown.length, openScheduled=chooseSendLater, openBookmarks=chooseBookmarks,
               largeText=viewport.accessibilityTextSize)
@@ -3493,10 +3509,10 @@ component Multiplexer
           text "Delete"
         button commandfor="delete-chat" command="close" testId="delete-chat-cancel"
           text "Cancel"
-      dialog id="delete-label" role="alertdialog" aria-label="Delete Label?"
-        text "This removes only the label. Your chats and messages stay where they are."
+      dialog id="delete-label" role="alertdialog" aria-label="Delete Space?"
+        text "Your chats and messages are kept." testId="delete-space-message"
         button press=deleteLabel destructive=true commandfor="delete-label" command="close" testId="label-delete-confirm"
-          text "Delete Label"
+          text "Delete Space"
         button commandfor="delete-label" command="close" testId="label-delete-cancel"
           text "Cancel"
       dialog id="delete-chats" role="alertdialog" aria-label=deleteChatsTitle(chosenIds.length)

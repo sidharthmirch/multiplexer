@@ -1,26 +1,43 @@
-// these signed-out routes exercise the form and empty picker; real account writes are driven separately.
-test "a label needs a name before save, and cancel keeps the list unchanged"
+// The signed-out routes exercise the controls without writing to an account.
+test "New Space requires a name and previews the selected icon and colour"
   at "/labels/edit"
   clock data
+  expect text "name-and-icon-title" == "New Space"
+  expect tree has "name-and-icon-preview"
   expect disabled "label-save"
-  expect text "label-note" == "Enter a name to save."
+  tap "label-icon-star"
+  tap "label-color-blue"
+  expect state labelIconDraft == "star"
+  expect state labelColorDraft == "blue"
+  expect disabled "label-save"
   type "label-name" "   "
   expect disabled "label-save"
   type "label-name" "Friends"
   expect enabled "label-save"
-  expect text "label-note" == "Only you see your labels. They sync across your devices."
   tap "label-cancel"
   clock settle
-  expect tree missing "label-editor"
+  expect tree missing "name-and-icon"
 
-test "an empty label picker offers create and returns after cancelling the form"
+test "the empty label picker opens the editor and returns after cancelling"
   at "/labels/pick"
   clock data
   clock settle
   expect tree has "labels-empty"
   tap "labels-create"
   clock settle
-  expect tree has "label-editor"
+  expect tree has "name-and-icon"
+  expect tree missing "new-shared-space"
   tap "label-cancel"
   clock settle
   expect tree has "labels-empty"
+
+test "Shared Space opens the existing Matrix space form from New Space"
+  at "/labels/edit"
+  clock data
+  tap "new-shared-space"
+  clock settle
+  expect tree has "space-name"
+  expect disabled "info-sheet-save"
+  tap "info-sheet-cancel"
+  clock settle
+  expect tree has "name-and-icon"
