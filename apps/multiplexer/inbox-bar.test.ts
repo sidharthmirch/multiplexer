@@ -275,7 +275,7 @@ test('a community that was left or deleted hides the slot, and the list falls ba
 
 test('a kept label shows before the labels load, under a plain name', () => {
   const app = launch({ slotKind: 'label', slotId: 'friends', labelList: { owner: '', labels: [] } });
-  expect(bar(app).label('bar-item')).toBe('Label');
+  expect(bar(app).label('bar-item')).toBe('Space');
 });
 
 test.each([['signOut'], ['afterSignIn']])('%s clears the slot', (action) => {
@@ -354,7 +354,7 @@ const relaunch = (app: App, lists: Record<string, unknown> = {}) =>
 const unloaded = { labelList: { owner: '', labels: [], rows: [] } };
 const slot = (app: App) => [app.read('slotKind'), app.read('slotId')];
 
-test('deleting the slot\u2019s label clears it: no plain \u201cLabel\u201d on the next launch', () => {
+test('deleting the slot\u2019s label clears it: no plain \u201cSpace\u201d on the next launch', () => {
   const app = launch();
   app.act('selectLabel', 'friends');
   app.act('askDeleteLabel', 'friends');
@@ -416,7 +416,7 @@ test('a complete membership answer drops a legacy community slot before rejoin',
 
 test('a loaded label list drops a legacy deleted label before another launch', () => {
   const app = launch({ slotKind: 'label', slotId: 'friends', activeLabel: 'friends', labelOwner: me, ...unloaded });
-  expect(bar(app).label('bar-item')).toBe('Label');
+  expect(bar(app).label('bar-item')).toBe('Space');
   app.set({ labelList: labels([]) });
   app.pass(10);
   expect(slot(app)).toEqual(['', '']);
