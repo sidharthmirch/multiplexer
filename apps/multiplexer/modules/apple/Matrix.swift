@@ -356,8 +356,9 @@ final class Matrix: ExactModule {
                         guard let change = MatrixAccount.ChatChange(rawValue: action) else {
                             throw ExactNativeRefusal("a chat's actions: \(MatrixAccount.ChatChange.allCases.map(\.rawValue).joined(separator: ", ")), and for one chat remind and clearReminder")
                         }
-                        let chosen = request["op"] as? String == "chats" ? request["roomIds"] as? [String] ?? [] : [roomId]
-                        try await account.change(chatIds: chosen, change)
+                        let bulk = request["op"] as? String == "chats"
+                        let chosen = bulk ? request["roomIds"] as? [String] ?? [] : [roomId]
+                        try await account.change(chatIds: chosen, change, waitForReadWrites: !bulk)
                     }
                     reply.send(["ok": true])
                 case "spaceChoices":

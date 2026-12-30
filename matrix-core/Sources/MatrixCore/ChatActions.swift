@@ -205,15 +205,23 @@ extension MatrixAccount {
         }
     }
 
-    /// does `change` to chats of the list: a merged chat's to each of its rooms. a chat with no room
-    /// here (another device took the merge apart) throws, and none is changed.
-    public func change(chatIds: [String], _ change: ChatChange) async throws {
+    /// Changes chats from the list, including the rooms of a merged chat. Read and unread return
+    /// once queued unless the caller needs the server result.
+    public func change(chatIds: [String], _ change: ChatChange, waitForReadWrites: Bool = false) async throws {
         var rooms: [String] = []
         for id in chatIds {
             let own = change == .read ? try await roomsToMarkRead(id) : await roomsOf(id)
             // a merged chat whose rooms are all deleted has none to mark read.
             guard !own.isEmpty || change == .read else { throw MatrixCoreError.noRoom(id) }
             rooms += own
+        }
+        if !waitForReadWrites, change == .read || change == .unread {
+            let choice: ReadWrites.Choice = change == .read ? .read : .flag(true)
+            var seen: Set<String> = []
+            for id in rooms where seen.insert(id).inserted {
+                try await submitReadWrite(id, choice, timeout: 30, waitForServer: false)
+            }
+            return
         }
         if rooms.count == 1 { try await self.change(roomId: rooms[0], change) } else { try await self.change(roomIds: rooms, change) }
     }

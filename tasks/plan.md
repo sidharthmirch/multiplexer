@@ -4,7 +4,7 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
-**Read and unread writes (2026-12-30, `w42b/read-writes`).** Each real room serializes SDK read and unread writes and holds the latest queued choice. The inbox keeps the pending choice visible through transient failures. Standard Matrix sync settles acknowledged writes and reflects later changes from other devices. Sign-out and login expiry drain the room workers. [Regression coverage](todo.md#read-and-unread-writes-2026-12-30).
+**Read and unread writes (2026-12-30, `w42b/read-writes`).** Each real room serializes SDK read and unread writes and holds the latest queued choice. Bulk read and unread exit Select Chats once queued. The inbox keeps pending choices visible through transient failures, and new choices preserve the room's retry deadline. An opposing choice waits up to three seconds for the SDK flag store. Sign-out and login expiry cancel room lookups and drain the workers. [Regression coverage](todo.md#read-and-unread-writes-2026-12-30).
 
 **Inbox slot review fixes (2026-12-30, `phone/jan1-a2`).** A missing community row starts a membership check against the homeserver before clearing its slot. The loaded label list can clear a deleted slot on the first launch after an upgrade. Scope selection and new spaces respect sign-out, and the inbox ignores a persisted scope that matches another account's slot. [Regression coverage](todo.md#inbox-slot-review-fixes-2026-12-30).
 

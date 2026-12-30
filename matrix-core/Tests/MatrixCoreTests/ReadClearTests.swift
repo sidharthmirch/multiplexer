@@ -190,6 +190,30 @@ final class ReadClearTests: XCTestCase {
         XCTAssertEqual(room.writes, [false])
     }
 
+    func testNewReadRespectsTheRoomsRetryAfter() async throws {
+        for milliseconds in [UInt64(600), 60_000] {
+            let (account, room) = try account(unread: 1)
+            defer { account.readWrites.cancel() }
+            let started = ContinuousClock.now
+            room.refuses = { _ in
+                ClientError.MatrixApi(kind: .limitExceeded(retryAfterMs: milliseconds), code: "M_LIMIT_EXCEEDED", msg: "", details: nil)
+            }
+            let unread = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+            try await waitFor(2, "the throttled unread write") { room.marks == 1 }
+            let read = Task { try await account.markRead(roomId: "!a") }
+            try await unread.value
+            let sent = await room.waitForAttempt(1, within: .seconds(2))
+            if sent { room.answer(1, nil) }
+            if milliseconds == 60_000 {
+                XCTAssertFalse(sent, "the new read bypassed the 60-second Retry-After")
+            } else {
+                XCTAssertTrue(sent, "the new read did not run when Retry-After expired")
+                XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(Int64(milliseconds)))
+            }
+            if sent { try await read.value }
+        }
+    }
+
     func testRefusedFlagClearRestoresTheMarkWithoutResendingTheReceipt() async throws {
         for status in [403, 404] {
             let (account, room) = try account(unread: 1, marked: true)
@@ -399,6 +423,32 @@ final class ReadClearTests: XCTestCase {
         XCTAssertTrue(client.roomFlagListeners.isEmpty)
     }
 
+    func testReadSendsAReceiptWhenRemoteReadSyncPrecedesTheUnreadResponse() async throws {
+        let client = FakeClient()
+        let (account, room) = try account(unread: 1, client: client)
+        defer { account.readWrites.cancel() }
+        room.delayFlagSync = true
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        room.marking = { for await _ in gate.stream {} }
+        let unread = Task { try await account.setMarkedUnread(roomId: "!a", true) }
+        try await waitFor(2, "the unread write to start") { room.marks == 1 }
+        let listener = try XCTUnwrap(client.roomFlagListeners["!a"])
+        room.synced(unread: 0, receipt: "$remoteRead")
+        listener.onChange(event: .markedUnread(unread: false), roomId: "!a")
+        gate.continuation.finish()
+        try await unread.value
+
+        room.message(at: 20, unread: 1)
+        let read = Task { try await account.markRead(roomId: "!a") }
+        let sent = await room.waitForAttempt(1, within: .seconds(5))
+        XCTAssertTrue(sent, "the receipt waited for a flag sync that already arrived")
+        guard sent else { return }
+        room.answer(1, nil)
+        try await read.value
+        XCTAssertEqual(room.writes, [true])
+    }
+
     func testStopAndSignOutWaitForInFlightAndCancelQueuedAndRetryingWork() async throws {
         for signOut in [false, true] {
             let client = FakeClient()
@@ -433,6 +483,71 @@ final class ReadClearTests: XCTestCase {
         }
     }
 
+    func testBulkUnreadReturnsOnceQueuedAndRetriesOfflineRooms() async throws {
+        let client = FakeClient()
+        let (account, room) = try account(unread: 0, client: client)
+        defer { account.readWrites.cancel() }
+        let other = ReadRoom("!b")
+        client.knownRooms = [room, other]
+        room.refuses = { _ in URLError(.notConnectedToInternet) }
+        let returned = Told()
+        let change = Task {
+            try await account.change(chatIds: ["!a", "!b"], .unread)
+            returned.count += 1
+        }
+        try await waitFor(2, "bulk selection to finish offline") { returned.count == 1 }
+        try await waitFor(2, "the offline room to retry") { room.marks >= 2 }
+        try await waitFor(2, "the other room to be marked") { other.writes == [true] }
+        XCTAssertEqual(room.writes, [])
+        room.refuses = nil
+        try await waitFor(3, "the online room to be marked") { room.writes == [true] }
+        guard room.writes == [true] else { return }
+        try await change.value
+    }
+
+    func testBulkReadReturnsBeforeReceiptsAreAnswered() async throws {
+        let client = FakeClient()
+        let (account, room) = try account(unread: 1, client: client)
+        defer { account.readWrites.cancel() }
+        let other = ReadRoom("!b")
+        client.knownRooms = [room, other]
+        let returned = Told()
+        let change = Task {
+            try await account.change(chatIds: ["!a", "!b"], .read)
+            returned.count += 1
+        }
+        try await room.asked(1)
+        try await other.asked(1)
+        defer {
+            if room.attempts == 1 { room.answer(1, nil) }
+            if other.attempts == 1 { other.answer(1, nil) }
+        }
+        try await waitFor(2, "bulk selection to finish while receipts are pending") { returned.count == 1 }
+        if returned.count == 1 { try await change.value }
+    }
+
+    func testCancelInterruptsTheRoomLookup() async throws {
+        let queue = ReadWrites()
+        let lookup = Told()
+        let read = Task {
+            try await queue.submit("!a", .read, timeout: 3, room: { timeout in
+                lookup.count += 1
+                try await Task.sleep(for: .seconds(timeout))
+                throw CancellationError()
+            }, snapshot: { _ in throw CancellationError() }, observeFlag: { _ in nil }, changed: {})
+        }
+        try await waitFor(2, "the room lookup to start") { lookup.count == 1 }
+        let workers = queue.cancel()
+        let stopped = Told()
+        let drain = Task {
+            for worker in workers { await worker.value }
+            stopped.count += 1
+        }
+        try await waitFor(1, "shutdown to interrupt the room lookup") { stopped.count == 1 }
+        await drain.value
+        guard case .failure = await read.result else { return XCTFail("read survived shutdown") }
+    }
+
     func testMergedActionReachesEachRealRoomWhileOneRoomIsBusy() async throws {
         let client = FakeClient()
         let (account, room) = try account(unread: 0, client: client)
@@ -442,7 +557,7 @@ final class ReadClearTests: XCTestCase {
         client.store[MergeStore.type] = MergeStore.json([merge])
         let read = Task { try await account.markRead(roomId: "!a") }
         try await room.asked(1)
-        let change = Task { try await account.change(chatIds: [merge.chatId], .unread) }
+        let change = Task { try await account.change(chatIds: [merge.chatId], .unread, waitForReadWrites: true) }
         try await waitFor(2, "the second room's unread write") { other.marks == 1 }
         XCTAssertEqual(room.marks, 0)
         room.answer(1, nil)
@@ -452,7 +567,7 @@ final class ReadClearTests: XCTestCase {
         XCTAssertEqual(other.writes, [true])
 
         _ = try await account.storedRooms()
-        let clear = Task { try await account.change(chatIds: [merge.chatId], .read) }
+        let clear = Task { try await account.change(chatIds: [merge.chatId], .read, waitForReadWrites: true) }
         try await room.asked(2)
         try await other.asked(1)
         room.answer(2, nil)

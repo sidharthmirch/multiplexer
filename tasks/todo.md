@@ -6,6 +6,7 @@
 - [x] Revert the inbox on a definite server refusal. Retry offline, rate-limited and server-error responses past five attempts. Respect the SDK's retry delay when it supplies one.
 - [x] Let SDK sync settle the displayed flag, including a remote read that arrives in the first flag sync. Exercise both opposing writes against stale SDK room state.
 - [x] Cancel queued writes and retry waits before stopping, and hold sign-out until an in-flight SDK call returns. Route both actions to the real members of a merged inbox row.
+- [ ] Compile and run the review regressions against the original and fixed code once the Mac has more than 21 GiB free. Cover bulk admission while offline or waiting for receipts, a replacement choice during Retry-After, a remote read sync before the unread response, and cancellation during room lookup.
 - [ ] Exercise the ordering with two signed-in clients on a localhost homeserver. The macOS regressions use synthetic SDK rooms and sync events.
 
 ## Inbox slot review fixes (2026-12-30)

@@ -33,8 +33,9 @@ extension MatrixAccount {
         try await submitReadWrite(roomId, .flag(unread), timeout: timeout)
     }
 
-    private func submitReadWrite(_ id: String, _ choice: ReadWrites.Choice, timeout: TimeInterval) async throws {
-        try await readWrites.submit(id, choice, timeout: timeout, room: { [weak self] timeout in
+    func submitReadWrite(_ id: String, _ choice: ReadWrites.Choice, timeout: TimeInterval,
+                         waitForServer: Bool = true) async throws {
+        try await readWrites.submit(id, choice, timeout: timeout, waitForServer: waitForServer, room: { [weak self] timeout in
             guard let self else { throw CancellationError() }
             return try await self.room(id, timeout: timeout)
         }, snapshot: { [weak self] room in
@@ -62,13 +63,15 @@ final class ReadWrites: @unchecked Sendable {
     private struct Request {
         let choice: Choice
         let timeout: TimeInterval
-        let done: CheckedContinuation<Void, Error>
+        let done: CheckedContinuation<Void, Error>?
     }
 
     // Accessed only under the queue lock.
     private final class Entry: @unchecked Sendable {
         var worker: Task<Void, Never>?
         var wait: Task<Void, Error>?
+        var notBefore: ContinuousClock.Instant?
+        var delay: TimeInterval = 0.25
         var queued: Request?
         var active: Choice?
         var preparingRead = false
@@ -77,13 +80,18 @@ final class ReadWrites: @unchecked Sendable {
         var acceptedFlag: Bool?
         var flagWatch: TaskHandle?
         var sawActiveFlag = false
+
+        func resetRetry() {
+            notBefore = nil
+            delay = 0.25
+        }
     }
 
     private let lock = NSLock()
     private var rooms: [String: Entry] = [:]
     private var stopped = false
 
-    func submit(_ id: String, _ choice: Choice, timeout: TimeInterval,
+    func submit(_ id: String, _ choice: Choice, timeout: TimeInterval, waitForServer: Bool = true,
                 room: @escaping @Sendable (TimeInterval) async throws -> Room,
                 snapshot: @escaping @Sendable (Room) async throws -> ReadHere,
                 observeFlag: @escaping @Sendable (RoomAccountDataListener) -> TaskHandle?,
@@ -93,8 +101,8 @@ final class ReadWrites: @unchecked Sendable {
                 guard !stopped, !Task.isCancelled else { return false }
                 let entry = rooms[id] ?? Entry()
                 rooms[id] = entry
-                entry.queued?.done.resume()
-                entry.queued = Request(choice: choice, timeout: timeout, done: done)
+                entry.queued?.done?.resume()
+                entry.queued = Request(choice: choice, timeout: timeout, done: waitForServer ? done : nil)
                 entry.wait?.cancel()
                 if entry.worker == nil {
                     entry.worker = Task {
@@ -103,7 +111,12 @@ final class ReadWrites: @unchecked Sendable {
                 }
                 return true
             }
-            if accepted { changed() } else { done.resume(throwing: CancellationError()) }
+            if accepted {
+                changed()
+                if !waitForServer { done.resume() }
+            } else {
+                done.resume(throwing: CancellationError())
+            }
         }
     }
 
@@ -146,16 +159,20 @@ final class ReadWrites: @unchecked Sendable {
                 if stopped { result = .failure(CancellationError()) }
             }
             changed()
-            request.done.resume(with: result)
+            request.done?.resume(with: result)
         }
     }
 
     private func write(_ choice: Choice, to room: Room, entry: Entry,
                        snapshot: (Room) async throws -> ReadHere) async throws {
+        guard await waitToRetry(entry) else { return }
         // The pinned SDK skips a flag write if RoomInfo already has the requested value.
         // This also applies to the implicit flag clear in its unthreaded markAsRead.
         let marked = choice.marked
-        while isCurrent(entry), let previous = lock.withLock({ entry.acceptedFlag }), previous != marked {
+        // Sync can coalesce the previous flag with a remote change. Still send the receipt.
+        let waitForFlagUntil = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < waitForFlagUntil, isCurrent(entry),
+              let previous = lock.withLock({ entry.acceptedFlag }), previous != marked {
             if try await room.roomInfo().isMarkedUnread == previous {
                 lock.withLock { entry.acceptedFlag = nil }
             } else {
@@ -208,16 +225,34 @@ final class ReadWrites: @unchecked Sendable {
 
     private func isCurrent(_ entry: Entry) -> Bool { lock.withLock { !stopped && entry.queued == nil } }
 
-    private func retry(_ entry: Entry, _ send: () async throws -> Void) async throws -> Bool {
-        var delay = 0.25
+    private func waitToRetry(_ entry: Entry) async -> Bool {
         while isCurrent(entry) {
+            guard let deadline = lock.withLock({ entry.notBefore }) else { return true }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            if remaining <= .zero { return true }
+            await pause(entry, for: remaining)
+        }
+        return false
+    }
+
+    private func retry(_ entry: Entry, _ send: () async throws -> Void) async throws -> Bool {
+        while await waitToRetry(entry) {
             do {
                 try await send()
+                lock.withLock { entry.resetRetry() }
                 return true
             } catch {
-                guard let after = Self.retryAfter(error) else { throw error }
-                await pause(entry, for: .seconds(max(delay, after)))
-                delay = min(delay * 2, 30)
+                guard let after = Self.retryAfter(error) else {
+                    lock.withLock { entry.resetRetry() }
+                    throw error
+                }
+                // A transient failure can hide a landed flag write. If a newer choice replaces
+                // it before sync, the SDK can skip the opposite flag against its stale store.
+                lock.withLock {
+                    guard !stopped else { return }
+                    entry.notBefore = ContinuousClock.now + .seconds(max(entry.delay, after))
+                    entry.delay = min(entry.delay * 2, 30)
+                }
             }
         }
         return false
@@ -330,9 +365,11 @@ final class ReadWrites: @unchecked Sendable {
             stopped = true
             var workers: [Task<Void, Never>] = []
             for entry in rooms.values {
-                entry.queued?.done.resume(throwing: CancellationError())
+                entry.queued?.done?.resume(throwing: CancellationError())
                 entry.queued = nil
                 entry.wait?.cancel()
+                entry.worker?.cancel()
+                entry.resetRetry()
                 entry.flagWatch?.cancel()
                 entry.flagWatch = nil
                 entry.acceptedFlag = nil

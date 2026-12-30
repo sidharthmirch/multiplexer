@@ -18,3 +18,4 @@ None.
 
 - Editing the Contract and data source: smooth.
 - Contract build with the local packages installed: smooth.
+- The review follow-up kept the existing mutation callback. The native module acknowledges bulk read and unread choices once queued.
