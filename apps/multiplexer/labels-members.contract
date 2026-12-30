@@ -62,10 +62,10 @@ members Multiplexer
   derive spaceSettingsOverrides = roomList.owner == session.userId ? roomList.inboxOverrides : []
   derive spaceSavedMembers = match spaceSettingsLabel { case some(l) => l.rooms, case none => [] }
   // An answered choice stays visible while the membership list catches up.
-  derive spaceMembers = pending(labelList) or failed(labelList)
+  derive spaceMembers = (pending(labelList) or failed(labelList)
     ? spaceSavedMembers.filter(id => not spaceChatWrites.includes(`-${id}`)).concat(
         spaceChatWrites.filter(w => w.startsWith("+") and not spaceSavedMembers.includes(w.slice(1))).map(w => w.slice(1)))
-    : spaceSavedMembers
+    : spaceSavedMembers)
   derive spaceChatProblem = pending(spaceChatAssigned) ? "" : (failed(spaceChatAssigned) ? "Couldn’t update this chat. Try again." : (match spaceChatAssigned { case some(r) => r.error, case none => "" }))
   derive rowVisibilityError = pending(rowHidden) ? "" : (failed(rowHidden) ? "Couldn’t change row visibility. Try again." : (match rowHidden { case some(r) => r.error, case none => "" }))
 
@@ -87,8 +87,8 @@ members Multiplexer
     order=filterRank(r, labelRowSettings), hidden=not filterVisible(r, labelRowSettings)))
   derive arrangeCurrent = canChooseScope and arrangeOwner == session.userId and top(nav).name == "arrangeSpaces"
   derive arrangeSaving = pending(rowsOrdered) or pending(labelList) or failed(labelList) or not labelsLoaded
-  derive showArrangedOrder = arrangeOwner == session.userId and arrangeKeys.length > 0 and
-    (pending(rowsOrdered) or (pending(labelList) and (match rowsOrdered { case some(r) => r.ok, case none => false })))
+  derive showArrangedOrder = (arrangeOwner == session.userId and arrangeKeys.length > 0 and
+    (pending(rowsOrdered) or (pending(labelList) and (match rowsOrdered { case some(r) => r.ok, case none => false }))))
   derive arrangeShown = showArrangedOrder ? sortBy(arrangeRows, r => arrangeKeys.includes(r.key) ? arrangeKeys.indexOf(r.key) : arrangeKeys.length) : arrangeRows
   derive arrangeProblem = failed(rowsOrdered) ? "Couldn’t change the order. Try again." : (match rowsOrdered { case some(r) => r.error, case none => "" })
 
@@ -171,7 +171,7 @@ members Multiplexer
   action closeSpaceSettings
     if not pending(labelDeleted)
       nav = back(nav)
-  action openSpaceChats
+  action openPrivateSpaceChats
     if canChooseScope and spaceSettingsLabel != none and not pending(spaceChatAssigned)
       spaceChatQuery = ""
       spaceChatAssigned = none

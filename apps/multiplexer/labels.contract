@@ -154,16 +154,16 @@ component ArrangeSheet
             row align-items="center" justify-content="flex-end"
               button appearance="none" press=move(r.key, -1) width=44 height=44
                 disabled=(saving or keys.indexOf(r.key) == 0) aria-label=`Move Up, ${r.name}` testId=`arrange-up-${r.key}`
-                image "symbol:sf/arrow.up" aria-hidden=true
+                image "symbol:send" aria-hidden=true
               button appearance="none" press=move(r.key, 1) width=44 height=44
                 disabled=(saving or keys.indexOf(r.key) == keys.length - 1) aria-label=`Move Down, ${r.name}` testId=`arrange-down-${r.key}`
-                image "symbol:sf/arrow.down" aria-hidden=true
+                image "symbol:icon.arrow-down" aria-hidden=true
               button appearance="none" press=setHidden(r.kind, r.id, not r.hidden) width=44 height=44
                 disabled=(saving or savingVisibility) aria-label=(r.hidden ? `Show ${r.name}` : `Hide ${r.name}`) testId=`arrange-visibility-${r.key}`
-                image (r.hidden ? "symbol:eye.slash" : "symbol:eye") aria-hidden=true
+                image (r.hidden ? "symbol:icon.eye-slash" : "symbol:icon.eye") aria-hidden=true
               box reorderFor="arrange-rows" touch-action="none" disabled=saving
                 width=44 height=44 display="flex" align-items="center" justify-content="center" aria-hidden=true testId=`arrange-grip-${r.key}`
-                image "symbol:sf/line.3.horizontal" color="-exact-secondary-label"
+                image "symbol:reorder" color="-exact-secondary-label"
 
 component SpaceSettings
   props
@@ -232,15 +232,13 @@ component SpaceSettings
               option "Default" value="inherit"
               option "On" value="muted"
               option "Off" value="off"
-          if rulesProblem != ""
-            footer
-              text rulesProblem color="-exact-system-red" role="alert"
+          footer
+            text rulesProblem color="-exact-system-red" role="alert"
         section
           button press=deleteLabel(label.id) disabled=(deleting or savingRules) destructive=true width="100%" testId="space-settings-delete"
             text "Delete Space"
-          if deleteProblem != ""
-            footer
-              text deleteProblem color="-exact-system-red" role="alert"
+          footer
+            text deleteProblem color="-exact-system-red" role="alert"
 
 component SpaceChatsSheet
   props
@@ -257,6 +255,7 @@ component SpaceChatsSheet
     retry: action
     close: action
   derive results = available ? rooms.filter(r => r.mergeRooms.length == 0 and r.name.toLowerCase().includes(query.trim().toLowerCase())) : []
+  derive status = saving ? "Saving…" : (problem != "" ? problem : (loadFailed ? "Couldn’t load the space’s chats. Try again." : ""))
   view
     column navigationKey=route navigationPresentation="modal" navigationScroll="private-space-chats" position="absolute" inset=0
       display="flex" flex-direction="column" testId="private-space-chats"
@@ -284,10 +283,7 @@ component SpaceChatsSheet
               if memberIds.includes(r.id)
                 image "symbol:checkmark" color="AccentColor" aria-hidden=true
           footer
-            if saving
-              text "Saving…" color="-exact-secondary-label"
-            else if problem != "" or loadFailed
-              text (problem != "" ? problem : "Couldn’t load the space’s chats. Try again.") color="-exact-system-red" role="alert"
+            text status color=(saving ? "-exact-secondary-label" : "-exact-system-red") role=(saving ? "status" : "alert")
 
 component NameAndIconSheet
   props
