@@ -6,6 +6,7 @@
 // their tasks (see InboxSheet).
 use networkName from "./network.contract"
 use ChatLabel, LabelRowSettings, settingsForRow, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
+use Room from "./inbox.contract"
 
 // a network the account has chats on, and how many of them are unread.
 shape NetworkCount
@@ -111,12 +112,11 @@ component InboxSheet
   props
     labels: ChatLabel[]
     settings: LabelRowSettings[]
+    rooms: Room[]
     activeLabel: string
     chooseLabel: action
     createLabel: action
     renameLabel: action
-    editLabelLook: action
-    deleteLabel: action
     overrides: InboxOverride[]
     networks: NetworkCount[]
     communities: CommunityCount[]
@@ -139,7 +139,12 @@ component InboxSheet
     editSpace: action
     manageChats: action
     changeScope: action
+    openScopeRules: action
+    setRowHidden: action
+    savingScope: bool
+    savingVisibility: bool
     scopeProblem: string
+    visibilityProblem: string
     // messages waiting on the server, and the list of them (Send Later).
     scheduled: number
     openScheduled: action
@@ -178,43 +183,52 @@ component InboxSheet
   view
     for c in communities key=c.id
       column id=`space-menu-${c.id}` popover="auto" role="menu"
-        ScopeChoices(kind="space", scopeId=c.id, current=scopeMode(overrides, "space", c.id), currentMute=scopeMute(overrides, "space", c.id), menu=`space-menu-${c.id}`, changeScope=changeScope)
+        ScopeMuteChoice(kind="space", scopeId=c.id, current=scopeMute(overrides, "space", c.id),
+          inheritsMute=scopeInheritsMute(overrides, labels, rooms, "space", c.id), menu=`space-menu-${c.id}`, changeScope=changeScope, saving=savingScope)
+        button press=openScopeRules("space", c.id) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-rules-${c.id}`
+          text "Inbox & Mute…"
         if c.isMine
+          hr
           button press=editSpace(c.id, false) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-rename-${c.id}`
             text "Rename…"
           button press=editSpace(c.id, true) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-picture-${c.id}`
             text "Change Picture…"
           button press=manageChats(c.id) popovertarget=`space-menu-${c.id}` popovertargetaction="hide" testId=`space-remove-${c.id}`
             text "Remove Chats…"
+        hr
+        ScopeVisibilityChoice(kind="space", scopeId=c.id, settings=settings, setRowHidden=setRowHidden, saving=savingVisibility)
     for n in networks key=n.network
       column id=`network-menu-${n.network}` popover="auto" role="menu"
-        ScopeChoices(kind="network", scopeId=n.network, current=scopeMode(overrides, "network", n.network), currentMute=scopeMute(overrides, "network", n.network), menu=`network-menu-${n.network}`, changeScope=changeScope)
+        ScopeMuteChoice(kind="network", scopeId=n.network, current=scopeMute(overrides, "network", n.network),
+          inheritsMute=false, menu=`network-menu-${n.network}`, changeScope=changeScope, saving=savingScope)
+        button press=openScopeRules("network", n.network) popovertarget=`network-menu-${n.network}` popovertargetaction="hide" testId=`network-rules-${n.network}`
+          text "Inbox & Mute…"
+        hr
+        ScopeVisibilityChoice(kind="network", scopeId=n.network, settings=settings, setRowHidden=setRowHidden, saving=savingVisibility)
     for l in labels key=l.id
       column id=`label-menu-${l.id}` popover="auto" role="menu"
-        ScopeChoices(kind="label", scopeId=l.id, current=scopeMode(overrides, "label", l.id), currentMute=scopeMute(overrides, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope)
-        button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-rename-${l.id}`
-          image "symbol:pencil"
-          text "Rename Label"
-        button press=editLabelLook(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-appearance-${l.id}`
-          image "symbol:adjust"
-          text "Label Appearance…"
-        button press=deleteLabel(l.id) destructive=true popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-delete-${l.id}`
-          image "symbol:delete"
-          text "Delete Label"
+        ScopeMuteChoice(kind="label", scopeId=l.id, current=scopeMute(overrides, "label", l.id),
+          inheritsMute=scopeInheritsMute(overrides, labels, rooms, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope, saving=savingScope)
+        button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-settings-${l.id}`
+          text "Space Settings"
+        hr
+        ScopeVisibilityChoice(kind="label", scopeId=l.id, settings=settings, setRowHidden=setRowHidden, saving=savingVisibility)
     // up and down only, as the chat list (R01).
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
         if scopeProblem != ""
           text scopeProblem font-size="1rem" color="-exact-system-red" padding="0 16px" role="alert"
+        if visibilityProblem != ""
+          text visibilityProblem font-size="1rem" color="-exact-system-red" padding="0 16px" role="alert"
         for r in destinations key=`${r.kind}:${r.id}`
           row align-items="center"
-            view contextPopover=(r.kind == "label" or r.kind == "network" ? `${r.kind}-menu-${r.id}` : "") display="flex" flex-direction="column" flex=1 min-width=0
+            view contextPopover=(hasScopeMenu(r.kind) ? `${r.kind}-menu-${r.id}` : "") display="flex" flex-direction="column" flex=1 min-width=0
               SheetRow(alert=r.alert, rounded=(r.kind == "space"), picture=(r.kind == "label" ? labelIcon(labelRowIcon(settings, r.id)) : r.picture),
                 color=(r.kind == "label" ? labelColor(labelRowColor(settings, r.id)) : "-exact-label"), logo=r.logo, name=r.name, unread=r.unread, noun=r.noun, chosen=r.selected,
                 value=r.id, kind=r.kind, choose=pick, largeText=largeText, identifier=filterRowIdentifier(r))
-            if r.kind == "label" or r.kind == "space"
+            if hasScopeMenu(r.kind)
               button popovertarget=`${r.kind}-menu-${r.id}` width=44 height=44 aria-label=`Options for ${r.name}` testId=`${r.kind}-menu-button-${r.id}`
-                image "symbol:ellipsis"
+                image "symbol:ellipsis" color="-exact-secondary-label"
     row flex-shrink=0 flex-direction=(largeText ? "column" : "row") gap=4 padding="4px 10px"
       border-top="1px solid -exact-separator" padding-bottom="calc(4px + env(safe-area-inset-bottom))"
       button appearance="none" press=openSettings aria-label="Settings" testId="inboxes-settings"
@@ -234,21 +248,80 @@ shape InboxOverride
 
 fn scopeMode(overrides: InboxOverride[], kind: string, id: string): string = match first(overrides.filter(o => o.kind == kind and o.id == id)) { case some(o) => o.mode, case none => "default" }
 fn scopeMute(overrides: InboxOverride[], kind: string, id: string): string = match first(overrides.filter(o => o.kind == kind and o.id == id)) { case some(o) => o.mute, case none => "inherit" }
+fn hasScopeMenu(kind: string): bool = kind == "label" or kind == "space" or kind == "network"
 
-component ScopeChoices
+// ScopeSettings resolves individual WhatsApp numbers first, then labels and spaces together,
+// then the network. Check member rooms (including folded members) with this scope's vote removed.
+fn roomInScope(room: Room, kind: string, id: string, labels: ChatLabel[]): bool = kind == "label" ? labels.filter(l => l.id == id and l.rooms.includes(room.id)).length > 0 : room.spaces.includes(id)
+fn inheritsRoomMute(room: Room, peers: InboxOverride[], overrides: InboxOverride[]): bool = scopeMute(overrides, "number", room.id) == "inherit" and
+  peers.filter(o => o.mute == "unmuted").length == 0 and
+  (peers.filter(o => o.mute == "muted").length > 0 or scopeMute(overrides, "network", room.network) == "muted")
+fn scopeInheritsMute(overrides: InboxOverride[], labels: ChatLabel[], rooms: Room[], kind: string, id: string): bool = overrides.filter(o => o.mute == "muted" and o.kind != "number" and (o.kind != kind or o.id != id)).length > 0 and
+  rooms.filter(r => r.mergeRooms.length == 0 and roomInScope(r, kind, id, labels) and inheritsRoomMute(r,
+    overrides.filter(o => (o.kind == "label" or o.kind == "space") and (o.kind != kind or o.id != id) and o.mute != "inherit" and roomInScope(r, o.kind, o.id, labels)), overrides)).length > 0
+
+component ScopeMuteChoice
   props
     kind: string
-    current: string
-    currentMute: string
     scopeId: string
+    current: string
+    inheritsMute: bool
     menu: string
     changeScope: action
+    saving: bool
+  derive muted = current == "muted" or (current == "inherit" and inheritsMute)
   view
-    for mode in ["default", "all", "none", "dms"] key=mode
-      button role="menuitemradio" press=changeScope(kind, scopeId, "inbox", mode) aria-checked=(mode == current)
-        popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
-        text (mode == "default" ? "Inbox: Default" : mode == "all" ? "Inbox: All" : mode == "none" ? "Inbox: None" : "Inbox: DMs")
-    for mode in ["inherit", "muted", "unmuted"] key=mode
-      button role="menuitemradio" press=changeScope(kind, scopeId, "mute", mode) aria-checked=(mode == currentMute)
-        popovertarget=menu popovertargetaction="hide" testId=`${menu}-${mode}`
-        text (mode == "inherit" ? "Mute: Default" : mode == "muted" ? "Mute: On" : "Mute: Off")
+    button press=changeScope(kind, scopeId, "mute", muted ? (inheritsMute ? "off" : "inherit") : "muted")
+      popovertarget=menu popovertargetaction="hide" disabled=saving testId=`${menu}-mute`
+      text (muted ? "Unmute" : "Mute")
+
+component ScopeVisibilityChoice
+  props
+    kind: string
+    scopeId: string
+    settings: LabelRowSettings[]
+    setRowHidden: action
+    saving: bool
+  derive hidden = match settingsForRow(settings, kind, scopeId) { case some(s) => s.hidden, case none => false }
+  derive menu = `${kind}-menu-${scopeId}`
+  view
+    button press=setRowHidden(kind, scopeId, not hidden) popovertarget=menu popovertargetaction="hide" disabled=saving testId=`${menu}-visibility`
+      text (hidden ? "Show" : "Hide")
+
+component ScopeRulesSheet
+  props
+    route: string
+    kind: string
+    scopeId: string
+    current: string
+    currentMute: string
+    changeScope: action
+    close: action
+    saving: bool
+    problem: string
+  view
+    column navigationKey=route navigationPresentation="modal" navigationScroll="scope-rules" position="absolute" inset=0
+      display="flex" flex-direction="column" testId="scope-rules-sheet"
+      header
+        text "Inbox & Mute" role="heading" aria-level=1
+        button press=close testId="scope-rules-done"
+          text "Done"
+      list id="scope-rules" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+        section
+          header
+            text "Show in Inbox"
+          for mode in ["default", "all", "dms", "none"] key=mode
+            button press=changeScope(kind, scopeId, "inbox", mode) aria-pressed=(mode == current) disabled=saving testId=`scope-inbox-${mode}`
+              text (mode == "default" ? "Default" : mode == "all" ? "All" : mode == "dms" ? "Only DMs" : "None")
+              if mode == current
+                image "symbol:checkmark" aria-hidden=true
+        section
+          header
+            text "Mute"
+          for mode in ["inherit", "muted", "unmuted"] key=mode
+            button press=changeScope(kind, scopeId, "mute", mode) aria-pressed=(mode == currentMute) disabled=saving testId=`scope-mute-${mode}`
+              text (mode == "inherit" ? "Default" : mode == "muted" ? "On" : "Off")
+              if mode == currentMute
+                image "symbol:checkmark" aria-hidden=true
+          if problem != ""
+            text problem color="-exact-system-red" role="alert"
