@@ -48,6 +48,7 @@
         "/room/:id/portrait",
         "/conversations/new",
         "/inboxes",
+        "/inboxes/rules/:kind/:scope",
         "/labels/edit",
         "/labels/appearance",
         "/labels/pick",

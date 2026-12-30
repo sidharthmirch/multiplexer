@@ -11,7 +11,7 @@ use TypingBubble from "./typing.contract"
 use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail from "./attach.contract"
 use Room, rowUnread, BarItem, barItem, BottomBar, PinnedGrid, PinnedChat, TitleMenu, InboxHeader, ChooseMark, SelectTitle, SelectBar, emptyTitle, emptyMessage, listTitle, listEmptyTitle, listEmptyMessage, deleteMessage, deleteChatsTitle, deleteChatsMessage from "./inbox.contract"
 use NetworkBadge, NetworkBadges, networkName from "./network.contract"
-use InboxSheet, InboxOverride, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
+use InboxSheet, InboxOverride, ScopeRulesSheet, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
 use LabelEditor, LabelPicker, LabelLookPicker, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
@@ -376,6 +376,7 @@ routes nav
       member "/room/:id/member/:user"
     newConversation "/conversations/new"
     inboxes "/inboxes"
+      scopeRules "/inboxes/rules/:kind/:scope"
     labelEdit "/labels/edit"
     labelLook "/labels/appearance"
     labelPick "/labels/pick"
@@ -2060,7 +2061,14 @@ component Multiplexer
       scopeChanged = none
     if not pending(labelDeleted)
       labelDeleted = none
+    if not pending(rowHidden)
+      rowHidden = none
     nav = push(nav, path("inboxes"))
+  action openScopeRules(kind: string, id: string)
+    if top(nav).name == "inboxes"
+      if not pending(scopeChanged)
+        scopeChanged = none
+      nav = push(nav, path("scopeRules", kind, id))
   action changeScope(kind: string, id: string, field: string, value: string)
     send scopeChanged = setScope(kind, id, field, value)
   action chooseNetwork(n: string)
@@ -2547,8 +2555,9 @@ component Multiplexer
             typeQuery=typeContactQuery, chooseAccount=chooseConversationAccount, chooseContact=chooseConversationContact,
             startMatrix=startMatrixConversation, retry=retryContacts, close=closeNewConversation)
         if e.name == "labelEdit"
-          LabelEditor(appearance=appearance, route=`${e.id}`, editing=(labelEditing != ""), draft=labelDraft, problem=labelEditError,
-            saving=pending(labelEdited), typeName=typeLabelName, save=saveLabel, close=closeLabelEditor)
+          LabelEditor(appearance=appearance, route=`${e.id}`, labelId=labelEditing, draft=labelDraft, problem=(labelEditing != "" and labelEditError == "" ? labelDeleteError : labelEditError),
+            saving=(pending(labelEdited) or pending(labelDeleted)), typeName=typeLabelName, save=saveLabel, close=closeLabelEditor,
+            editLook=editLabelLook, deleteLabel=askDeleteLabel)
         if e.name == "labelLook"
           LabelLookPicker(route=`${e.id}`, name=labelLookName, icon=labelIconShown, color=labelColorShown,
             problem=labelLookError, saving=pending(labelLookSaved), canSave=labelLookDirty, pickIcon=chooseLabelIcon, pickColor=chooseLabelColor,
@@ -2698,14 +2707,17 @@ component Multiplexer
         if e.name == "inboxes"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
-            InboxSheet(scopeProblem=scopeProblem, overrides=roomList.inboxOverrides, changeScope=changeScope, labels=labelsShown, settings=labelRowSettings, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
-              renameLabel=renameLabel, editLabelLook=editLabelLook, deleteLabel=askDeleteLabel, networks=roomList.networks, communities=roomList.communities, community=scopeCommunity, chooseCommunity=chooseCommunity,
+            InboxSheet(scopeProblem=scopeProblem, visibilityProblem=rowVisibilityError, overrides=(roomList.owner == session.userId ? roomList.inboxOverrides : []),
+              rooms=(roomList.owner == session.userId ? roomList.rooms : []), changeScope=changeScope, openScopeRules=openScopeRules, setRowHidden=setRowHidden,
+              savingScope=pending(scopeChanged), savingVisibility=pending(rowHidden), labels=labelsShown, settings=labelRowSettings, activeLabel=labelFilter, chooseLabel=selectLabel, createLabel=newLabel,
+              renameLabel=renameLabel, networks=roomList.networks, communities=roomList.communities, community=scopeCommunity, chooseCommunity=chooseCommunity,
               requests=requestsShown.length, openRequests=openRequests, openSettings=showSettings, newSpace=openNewSpace, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
               lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=scopeNetwork, choose=chooseNetwork,
               chooseList=chooseList, reminders=roomList.reminders, scheduled=scheduledShown.length, openScheduled=chooseSendLater, openBookmarks=chooseBookmarks,
               largeText=viewport.accessibilityTextSize)
-            if labelDeleteError != ""
-              text labelDeleteError font="-exact-footnote" color="-exact-system-red" padding=16 testId="label-delete-error"
+        if e.name == "scopeRules"
+          ScopeRulesSheet(route=`${e.id}`, kind=e.params.kind, scopeId=e.params.scope, current=scopeMode(roomList.inboxOverrides, e.params.kind, e.params.scope),
+            currentMute=scopeMute(roomList.inboxOverrides, e.params.kind, e.params.scope), changeScope=changeScope, saving=pending(scopeChanged), problem=scopeProblem, close=back)
         // a held message's sheets: every emoji, half height and pulled up to full; the chats to forward to.
         if e.name == "reactions"
           EmojiSheet(route=`${e.id}`, rows=emojiRows, query=emojiQuery, group=emojiGroup, columns=emojiColumns, search=searchEmoji,
