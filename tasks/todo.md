@@ -1,5 +1,13 @@
 # Mux: tasks
 
+## Search, composer and file label candidate (2026-12-30)
+
+- [x] Combine the search, list settling, preview, background send and composer changes with `w43/vcf-01` on `c9bd7ba5`. Keep the running-backfill cancellation and its fake SDK test from `46978e12`. Leave the provisional send ordering and timestamp correction out.
+- [x] Review the two wrapping contact labels from the VCF review. They use list row layout with 3–4 point gaps and default wrapping. The file label uses explicit word breaking with a 1 point gap. Leave the contact labels as written pending evidence of the same sizing defect.
+- [x] Pass the existing script ordering check, four macOS `ChatOrderTests`, `ArchiveMarksTests` and the offline `testListAndMarkRules` on both revisions. Run identical temporary macOS fixtures with a fake SDK and homeserver. The cross-device same-sender lookup failure, relaunch with a `.local` latest event, and distinct message at 120 all pass on both. Both show `[140, 200]` instead of `[200]` when A was deleted at 100 and returns at 140 alongside reply B at 200.
+- [x] Run SDK setup, Contract (0 errors, 2 existing warnings), app tests (638 pass), scripts tests (64 pass, 9 skip) and macOS MatrixCore (246 pass, 1 auth skip, 1 existing SDK revision-length mismatch). The running-backfill cancellation test passes. The baseline macOS run has 224 pass with the same skip and SDK mismatch.
+- [ ] Run the iOS Simulator upgrade over `c9bd7ba5` once the disk decision permits it.
+
 ## Inbox slot review fixes (2026-12-30)
 
 - [x] Cover a missing community row with confirmed membership, a server-confirmed departure, and a deleted legacy label. Hold pending, failed and cached answers out of slot removal. Keep a newer selection made while a label deletion is pending.

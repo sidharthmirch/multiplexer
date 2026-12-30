@@ -231,6 +231,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 198 | Two overlapping Contract builds exited 1 without diagnostics in JSON errors-only mode. | About ten seconds plus diagnosis | P3 | [silent contract checks](issues/20261220-contract-build-can-exit-without-a.md) |
 | 199 | An offline iOS build with an incomplete crate cache gives no fetch command. | About one minute | P3 | [offline iOS dependencies](issues/20261225-offline-ios-dependencies.md) |
 | 200 | An empty iOS textarea's placeholder stretches sideways when the phone turns. | About ten minutes reading the iOS host | P2 | [stretched placeholder](issues/20261230-a-textarea-placeholder-stretches-with-its-width.md) |
+| 201 | The layout troubleshooting docs could show how to inspect the resolved font and line boxes of wrapped text. | A few minutes reading the kernel | P3 | [wrapped text diagnostics](issues/20261230-wrapped-text-diagnostics.md) |
 
 2026-12-12 added interrupted-drag evidence to 151 and a copied build directory reproduction to 30.
 
