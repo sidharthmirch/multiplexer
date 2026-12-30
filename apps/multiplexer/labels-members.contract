@@ -179,4 +179,9 @@ members Multiplexer
     if match labelDeleted { case some(r) => r.ok, case none => false }
       if activeLabel == labelContext
         activeLabel = ""
+      // a newer pick stays.
+      if slotKind == "label" and slotId == labelContext
+        slotKind = ""
+        slotId = ""
+        slotSeen = ""
       haptic("success")

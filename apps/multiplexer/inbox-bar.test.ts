@@ -347,3 +347,65 @@ test('the bar draws no text, so the largest text sizes change no width', () => {
   expect(widths.map(c => c.code)).toEqual(['derive segment = narrow ? 44 : (item.name == "" ? 68 : 52)']);
   expect(bar(app).drawn.filter(d => d.node.code.startsWith('text ') && !d.locals.f)).toEqual([]);
 });
+
+// a new launch: what app.contract keeps on the device, over lists as given.
+const relaunch = (app: App, lists: Record<string, unknown> = {}) =>
+  launch({ ...Object.fromEntries(persisted().filter(n => n !== 'nav').map(n => [n, app.read(n)])), ...lists });
+const unloaded = { labelList: { owner: '', labels: [], rows: [] } };
+const slot = (app: App) => [app.read('slotKind'), app.read('slotId')];
+
+test('deleting the slot\u2019s label clears it: no plain \u201cLabel\u201d on the next launch', () => {
+  const app = launch();
+  app.act('selectLabel', 'friends');
+  app.act('askDeleteLabel', 'friends');
+  app.act('deleteLabel');
+  app.answer('labelDeleted', { ok: true, id: 'friends', error: '' });
+  expect(slot(app)).toEqual(['', '']);
+  expect(bar(relaunch(app, unloaded)).button('bar-item')).toBeUndefined();
+});
+
+test('deleting another label keeps a newer slot', () => {
+  const app = launch();
+  app.act('chooseNetwork', 'whatsapp');
+  app.act('askDeleteLabel', 'friends');
+  app.act('deleteLabel');
+  app.answer('labelDeleted', { ok: true, id: 'friends', error: '' });
+  expect(slot(app)).toEqual(['network', 'whatsapp']);
+});
+
+test('a label deleted elsewhere clears the slot once a loaded list lacks it', () => {
+  const app = launch();
+  app.act('selectLabel', 'friends');
+  app.pass(10);
+  app.set({ labelList: labels([]) });
+  app.pass(10);
+  expect(slot(app)).toEqual(['', '']);
+});
+
+test('rejoining a left community does not bring back the slot or the selection', () => {
+  const app = launch();
+  app.act('chooseCommunity', '!s');
+  app.pass(10);
+  // left while the app was closed: the next launch's live list lacks it.
+  const next = relaunch(app, { roomList: list([]) });
+  next.set({});
+  next.pass(10);
+  expect(slot(next)).toEqual(['', '']);
+  next.set({ roomList: list() });
+  next.pass(10);
+  expect(next.read('community')).toBe('');
+  expect(bar(next).button('bar-item')).toBeUndefined();
+});
+
+test.each([
+  ['a cached community list', 'chooseCommunity', '!s', { roomList: { ...list([]), cached: true } }],
+  ['rooms still loading', 'chooseCommunity', '!s', { roomList: { ...list([]), owner: '' } }],
+  ['labels still loading', 'selectLabel', 'friends', unloaded],
+])('%s keeps the saved slot', (_, pick, id, lists) => {
+  const app = launch();
+  app.act(pick, id);
+  app.pass(10);
+  app.set(lists);
+  app.pass(10);
+  expect(app.read('slotId')).toBe(id);
+});
