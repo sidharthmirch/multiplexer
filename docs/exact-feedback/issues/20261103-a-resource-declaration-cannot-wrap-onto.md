@@ -31,3 +31,8 @@ Cost: about 1 minute, and a line past the file's usual width.
 ## Evidence
 
 Seen on 2026-11-03 at exact2 `ed43ad09a0`, iOS Simulator (iOS 26.5).
+
+On 2026-12-30 at `94b8671`, a multiline `derive` ending its first line with
+`match value` reported “expected `{`, found end of line.” The braced expression
+compiled after its cases were separated with commas. This took two compiler
+passes. An example of the multiline match form in the diagnostic would help.

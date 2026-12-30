@@ -2,7 +2,7 @@
 // kept preview (app.ts's loadMessages, `card`); only the links on screen (the first row in view
 // and the twelve after it, or the newest at the chat's end) are fetched, on the phone. Completed
 // previews arrive through `linkPreviews`, so they update visible cards without reloading the chat.
-use LinkPreviews from "./details.contract"
+use LinkPreviews, Run from "./details.contract"
 
 members Multiplexer
   // the first transcript row in view, from its scroll ("" until it scrolls).
@@ -20,5 +20,5 @@ members Multiplexer
   resource linkPreviews = loadLinkPreviews(openRoom, fetchLinks, cardlessLinks) as shape LinkPreviews else empty()
 
   // the lifted copy of a held card opens nothing: a tap there lets go of the message.
-  action letGoLink(url: string)
+  action letGoLink(run: Run)
     letGo()

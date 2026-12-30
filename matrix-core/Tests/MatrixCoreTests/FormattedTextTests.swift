@@ -10,6 +10,34 @@ final class FormattedTextTests: XCTestCase {
     func testALinkWithOtherTextKeepsItsAddress() {
         XCTAssertEqual(FormattedText.plain(html: #"<a href="https://a.example/b">the post</a>"#), "the post (https://a.example/b)")
     }
+    func testStructuredLinkKeepsItsLabelAndDecodedHref() {
+        let html = #"<p>Read <a href="&#9; HTTPS://a.example/b?x=1&amp;y=2 &#127;"><b>the &amp; post</b></a> now.</p>"#
+        let spans = FormattedText.structured(html: html)
+        XCTAssertEqual(spans.map(\.kind), [.text, .link, .text])
+        XCTAssertEqual(spans.map(\.text).joined(), "Read the & post now.")
+        XCTAssertEqual(spans.first(where: { $0.kind == .link })?.href, "HTTPS://a.example/b?x=1&y=2")
+    }
+    func testStructuredLinkLeavesThePlainProjectionAlone() {
+        let html = #"<a href="https://a.example/b">the post</a>"#
+        XCTAssertEqual(FormattedText.structured(html: html).map(\.text).joined(), "the post")
+        XCTAssertEqual(FormattedText.plain(html: html), "the post (https://a.example/b)")
+    }
+    func testStructuredRejectsDisallowedSchemesAndMissingWebHosts() {
+        for href in ["&#x6A;avascript:alert(1)", "data:text/plain,x", "file:///x", "vbscript:x", "blob:x",
+                     "about:blank", "matrix:u/a", "custom:x", "https://", "//a.example", "ht&#9;tps://a.example"] {
+            let html = #"<a title="Example" href="\#(href)" data-href="https://a.example/">https://label.example</a>"#
+            let spans = FormattedText.structured(html: html)
+            XCTAssertEqual(spans.map(\.kind), [.literal], href)
+            XCTAssertEqual(spans.map(\.text), ["https://label.example"], href)
+            XCTAssertEqual(spans.map(\.href), [""], href)
+        }
+    }
+    func testStructuredKeepsMailAndPhoneAnchors() {
+        let html = #"<a href="MAILTO:help@a.example">Mail</a> <a href="tel:+12125550123">Call</a>"#
+        let links = FormattedText.structured(html: html).filter { $0.kind == .link }
+        XCTAssertEqual(links.map(\.text), ["Mail", "Call"])
+        XCTAssertEqual(links.map(\.href), ["MAILTO:help@a.example", "tel:+12125550123"])
+    }
     func testAMentionIsItsNameAndTheReplyFallbackGoes() {
         let html = #"<mx-reply><blockquote>old</blockquote></mx-reply><a href="https://matrix.to/#/@a:b.c">Ann</a> hi"#
         XCTAssertEqual(FormattedText.plain(html: html), "Ann hi")

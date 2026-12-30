@@ -4,11 +4,14 @@ use Appearance from "./appearance.contract"
 // and videos. Their state and actions are the chat screen's (details-members.contract).
 use BalloonBox, SenderName from "./bubble.contract"
 
-// a piece of a message's text: a link (href, the page it opens) or plain text (href "").
+// a piece of a message's text, with the verified destination for any link.
 shape Run
   id: string
+  kind: string
   text: string
   href: string
+  confirm: bool
+  destination: string
 
 // whether an installed app took a link (AppLinks.swift): when none did, it opens in the app.
 shape AppLink
@@ -189,8 +192,8 @@ component RichBalloon
       // the paragraph has the runs' ink too: a run's colour is its own, and `check` reads the paragraph's.
       text id=`${identifier}-text` aria-label=label translate=`${shift}px 0px` transition=shiftMotion position="relative" color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0
         for r in runs key=r.id
-          if r.href != ""
-            text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r.href)
+          if r.kind == "link"
+            text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r)
               role="link" testId=`link-${identifier}-${r.id}`
           else
             text r.text color=ink
@@ -240,8 +243,8 @@ component LinkBalloon
         if not linkOnly
           text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0 padding="6px 8px 0"
             for r in runs key=r.id
-              if r.href != ""
-                text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r.href)
+              if r.kind == "link"
+                text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r)
                   role="link" testId=`link-${identifier}-${r.id}`
               else
                 text r.text color=ink
