@@ -9,6 +9,7 @@ mock.module('@exact/notifications', () => ({
 
 const app = await import('./app');
 const answer = onDevice(app.answer);
+const richHref = 'https://example.com/item/419';
 
 type SchedulerGlobal = { scheduler?: { yield?: () => Promise<void> } };
 const g = globalThis as SchedulerGlobal;
@@ -33,6 +34,7 @@ function makeMessages(count: number) {
       sender: isOwn ? '@me:server' : '@alex:server',
       senderName: isOwn ? 'Me' : 'Alex',
       body: isLink ? `check ${url}` : `message ${i}`,
+      ...(i === 419 ? { body: `Read the guide (${richHref})`, textSpans: [{ kind: 'link', text: 'Read the guide', href: richHref }] } : {}),
       time: base + i * 1_000,
       isOwn,
       state: 'sent',
@@ -117,15 +119,19 @@ test('loadMessages yields across 420 messages while preserving order, runs, link
 
   // Verify runs and link metadata.
   expect(thread.messages[0].runs).toEqual([
-    { id: '0', text: 'check ', href: '' },
-    { id: '1', text: 'https://example.com/item/0', href: 'https://example.com/item/0' },
+    { id: '0', kind: 'text', text: 'check ', href: '', confirm: false, destination: '' },
+    { id: '1', kind: 'link', text: 'https://example.com/item/0', href: 'https://example.com/item/0', confirm: false, destination: 'example.com' },
   ]);
   expect(thread.messages[0].previewUrl).toBe('https://example.com/item/0');
   expect(thread.messages[0].linkOnly).toBe(false);
   expect(thread.messages[0].linkSite).toBe('example.com');
   expect(thread.messages[0].card.title).toBe('Item 0');
-  expect(thread.messages[1].runs).toEqual([{ id: '0', text: 'message 1', href: '' }]);
+  expect(thread.messages[1].runs).toEqual([{ id: '0', kind: 'text', text: 'message 1', href: '', confirm: false, destination: '' }]);
   expect(thread.messages[1].previewUrl).toBe('');
+  expect(thread.messages[419]).toMatchObject({
+    body: `Read the guide (${richHref})`, displayBody: 'Read the guide', previewUrl: richHref, linkOnly: false,
+    runs: [{ kind: 'link', text: 'Read the guide', href: richHref, confirm: false }],
+  });
 
   // Verify replies and reply-thread adjacency survived chunking.
   expect(thread.messages[7].hasReply).toBe(true);
@@ -140,7 +146,7 @@ test('loadMessages yields across 420 messages while preserving order, runs, link
   expect(snapshot.atStart).toBe(false);
   expect(snapshot.messages).toHaveLength(40);
   expect(snapshot.messages[0].id).toBe('m-380');
-  expect(snapshot.messages[39].id).toBe('m-419');
+  expect(snapshot.messages[39]).toMatchObject({ id: 'm-419', textSpans: [{ kind: 'link', text: 'Read the guide', href: richHref }] });
 
   await answer('signOut', [], ...params);
 });

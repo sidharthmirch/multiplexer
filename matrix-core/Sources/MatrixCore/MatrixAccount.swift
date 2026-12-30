@@ -2095,6 +2095,7 @@ extension Message {
         self.file = file
         self.video = video
         self.audio = audio
+        textSpans = FormattedText.spans(message.msgType)
         uploadProgress = uploaded
         isEditable = Message.isEditable(event, message)
         guard isEditable else { return }

@@ -1,6 +1,6 @@
 // the chat screen's state and actions for its details (details.contract): the "New" line kept
 // while the chat is open, the jump to the newest message, the video viewer, and links.
-use VideoFile, AppLink from "./details.contract"
+use VideoFile, AppLink, Run from "./details.contract"
 use openBrowser, inAppBrowserStatus, InAppBrowserStatus, BrowserResult from "@exact/in-app-browser"
 
 members Multiplexer
@@ -172,6 +172,24 @@ members Multiplexer
   // a tap on a video's poster plays it full screen, zooming out of the poster.
   action showVideo(id: string)
     nav = push(nav, path("video", openRoom, id))
+  state confirmLinkHref = ""
+  state confirmLinkDestination = ""
+  action openMessageLink(run: Run)
+    if run.confirm
+      confirmLinkHref = run.href
+      confirmLinkDestination = run.destination
+      showModal("confirm-link")
+    else
+      openLink(run.href)
+  action openConfirmedLink
+    if confirmLinkHref != ""
+      openLink(confirmLinkHref)
+  action copyConfirmedLink
+    if confirmLinkHref != ""
+      copyText(confirmLinkHref)
+  action clearLinkConfirmation
+    confirmLinkHref = ""
+    confirmLinkDestination = ""
   // a link that an installed app claims (Instagram, Google Maps, Google Photos, ...) opens in that
   // app, as Beeper does; iOS says which apps claim which links. Any other opens over the chat
   // (Safari's view, Done comes back); without one (the Mac), in the browser.

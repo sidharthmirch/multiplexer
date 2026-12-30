@@ -696,22 +696,26 @@ final class Matrix: ExactModule {
     /// A chat's screen as app.ts reads it, live or from its kept copy.
     @MainActor private func threadRecord(_ account: MatrixAccount, roomId: String, _ opening: ChatOpening) -> [String: Any] {
         var record: [String: Any] = ["atStart": opening.atStart, "atEnd": opening.atEnd, "firstUnread": opening.firstUnread ?? "", "settling": opening.settling,
-                    "messages": opening.messages.map {
-            ["id": $0.id, "presentationId": $0.presentationId, "event": $0.eventId, "sender": $0.sender, "senderName": $0.senderName, "body": $0.body,
-             "time": Double($0.timestamp), "isOwn": $0.isOwn, "state": $0.sendState.rawValue,
-             "waitingForKey": $0.waitingForKey, "isEdited": $0.isEdited,
-             "isDeleted": $0.isDeleted, "isEditable": $0.isEditable, "transaction": $0.transactionId, "editText": $0.editText, "editLosesFormatting": $0.editLosesFormatting, "isDelivered": $0.isDelivered,
-             "isImage": $0.image != nil, "image": thumbnail(account, roomId: roomId, message: $0),
-             "imageWidth": $0.image?.width ?? 0, "imageHeight": $0.image?.height ?? 0,
-             "senderPicture": senderPicture(account, roomId: roomId, message: $0),
-             "reply": $0.reply.map { ["senderName": $0.senderName, "body": $0.body, "isOwn": $0.isOwn, "event": $0.eventId] } ?? [:],
-             "reactions": $0.reactions.map { ["key": $0.key, "count": $0.count, "isMine": $0.isMine] },
-             "file": $0.file.map { ["name": $0.name, "size": $0.size, "mimetype": $0.mimetype] } ?? [:],
-             "progress": $0.uploadProgress ?? -1, "isSticker": $0.isSticker,
-             "video": $0.video.map { ["width": $0.width, "height": $0.height, "duration": $0.duration] } ?? [:],
-             "poster": poster(account, roomId: roomId, message: $0),
-             "audio": $0.audio.map { ["isVoice": $0.isVoice, "duration": $0.duration, "waveform": $0.waveform, "key": $0.fileName] } ?? [:],
-             "readers": $0.readBy.map { ["name": $0.name, "time": Double($0.timestamp ?? 0)] }]
+                    "messages": opening.messages.map { m -> [String: Any] in
+            var row: [String: Any] = ["id": m.id, "presentationId": m.presentationId, "event": m.eventId, "sender": m.sender, "senderName": m.senderName, "body": m.body,
+             "time": Double(m.timestamp), "isOwn": m.isOwn, "state": m.sendState.rawValue,
+             "waitingForKey": m.waitingForKey, "isEdited": m.isEdited,
+             "isDeleted": m.isDeleted, "isEditable": m.isEditable, "transaction": m.transactionId, "editText": m.editText, "editLosesFormatting": m.editLosesFormatting, "isDelivered": m.isDelivered,
+             "isImage": m.image != nil, "image": thumbnail(account, roomId: roomId, message: m),
+             "imageWidth": m.image?.width ?? 0, "imageHeight": m.image?.height ?? 0,
+             "senderPicture": senderPicture(account, roomId: roomId, message: m),
+             "reply": m.reply.map { ["senderName": $0.senderName, "body": $0.body, "isOwn": $0.isOwn, "event": $0.eventId] } ?? [:],
+             "reactions": m.reactions.map { ["key": $0.key, "count": $0.count, "isMine": $0.isMine] },
+             "file": m.file.map { ["name": $0.name, "size": $0.size, "mimetype": $0.mimetype] } ?? [:],
+             "progress": m.uploadProgress ?? -1, "isSticker": m.isSticker,
+             "video": m.video.map { ["width": $0.width, "height": $0.height, "duration": $0.duration] } ?? [:],
+             "poster": poster(account, roomId: roomId, message: m),
+             "audio": m.audio.map { ["isVoice": $0.isVoice, "duration": $0.duration, "waveform": $0.waveform, "key": $0.fileName] } ?? [:],
+             "readers": m.readBy.map { ["name": $0.name, "time": Double($0.timestamp ?? 0)] }]
+            if let spans = m.textSpans {
+                row["textSpans"] = spans.map { ["kind": $0.kind.rawValue, "text": $0.text, "href": $0.href] }
+            }
+            return row
         }]
         if let edit = opening.refusedEdit { record["refusedEdit"] = ["message": edit.messageId, "text": edit.text] }
         // optional edit/delete time limits from com.beeper.room_features, in seconds.

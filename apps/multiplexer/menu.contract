@@ -47,6 +47,7 @@ component MessageActions
     canShare: bool
     canForward: bool
     canCopy: bool
+    canCopyLink: bool
     // a voice message with no transcript yet: Transcribe turns it into text, on this iPhone.
     canTranscribe: bool
     canEdit: bool
@@ -58,6 +59,7 @@ component MessageActions
     share: action
     forward: action
     copy: action
+    copyLink: action
     transcribe: action
     markUnread: action
     bookmark: action
@@ -74,6 +76,8 @@ component MessageActions
         MenuRow(label="Forward", symbol="symbol:icon.arrowshape-turn-up-right", press=forward, destructive=false, identifier="menu-forward")
       if canCopy
         MenuRow(label="Copy", symbol="symbol:copy", press=copy, destructive=false, identifier="menu-copy")
+      if canCopyLink
+        MenuRow(label="Copy Link", symbol="symbol:copy", press=copyLink, destructive=false, identifier="menu-copy-link")
       if canTranscribe
         MenuRow(label="Transcribe", symbol="symbol:icon.transcribe", press=transcribe, destructive=false, identifier="menu-transcribe")
       MenuRow(label="Mark as Unread", symbol="symbol:icon.mark-unread", press=markUnread, destructive=false, identifier="menu-unread")

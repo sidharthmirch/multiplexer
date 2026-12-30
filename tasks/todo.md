@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Rich link labels (2026-12-30)
+
+- [x] Carry anchor boundaries from MatrixCore to the timeline. Keep plain text for previews, quotes, notifications and search. Allow HTTP and HTTPS with a host, mailto and tel. Keep rejected labels inert.
+- [x] Disclose mismatched and obscured destinations, confirm deceptive addresses, preserve prose above its first web preview, and offer Copy Link in the message menu.
+- [x] Pass 661 app checks and 35 script checks, with seven release-artifact checks skipped. The prebuilt Contract compiler returned zero errors and the seven frozen package installs preserved `bun.lock`.
+- [ ] Run the four added `FormattedTextTests` and verify the dialog on the Apple host in a later native validation run. This branch was checked with Bun and the prebuilt compiler.
+
 ## Instant iPhone text send trial (2026-12-30)
 
 - [x] Check the native phone idiom and both ends before sending plain text. Use phase zero and instant scroll positioning for the matching optimistic row. Keep the existing send path for other devices and composer modes.

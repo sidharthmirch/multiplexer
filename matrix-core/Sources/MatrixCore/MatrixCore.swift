@@ -47,6 +47,8 @@ public struct Message: Equatable, Sendable {
     public var sender: String
     public var senderName: String
     public var body: String
+    /// HTML anchor boundaries for the timeline. Other callers use the plain body.
+    public var textSpans: [MessageTextSpan]? = nil
     /// Milliseconds since 1970.
     public var timestamp: UInt64
     public var isOwn: Bool

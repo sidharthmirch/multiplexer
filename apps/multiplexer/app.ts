@@ -9,7 +9,7 @@ import { refreshSearchPreviews, searchFound, type SearchAnswer } from './search.
 import { infoSources } from './info.ts';
 import { appLinkSources } from './app-links.ts';
 import { deleteUntil, editUntil, type RoomLimits } from './limits.ts';
-import { linkOf, noLink } from './links.ts';
+import { linkOf, noLink, runsFromSpans, type TextSpan } from './links.ts';
 import { sendViaChoices } from './send-via.ts';
 
 // a link's kept preview (details.contract's LinkPreview); state "" while there is none.
@@ -195,7 +195,7 @@ type MessagesAnswer = {
     // the sdk's transaction of a message seen unsent; absent in an older kept copy.
     transaction?: string;
     // what an edit starts from (a formatted message's Markdown), and whether that leaves formatting out.
-    editText?: string; editLosesFormatting?: boolean;
+    editText?: string; editLosesFormatting?: boolean; textSpans?: TextSpan[];
     // empty when the message answers none.
     reply: { senderName?: string; body?: string; isOwn?: boolean; event?: string };
     // empty when the message is no file message.
@@ -254,36 +254,6 @@ const isBigEmoji = (body: string): boolean => {
   if (text === '' || text.length > 48) return false;
   const found = text.match(EMOJI) ?? [];
   return found.length >= 1 && found.length <= 3 && found.join('') === text;
-};
-
-// a link starts with http:// or https:// or www.; punctuation at its end closes the sentence, and
-// a bracket at its end closes one the link did not open.
-const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"]+/giu;
-const count = (text: string, c: string): number => text.split(c).length - 1;
-const linkEnd = (url: string): string => {
-  let end = url;
-  for (;;) {
-    if (/[.,;:!?'"’”]$/u.test(end)) end = end.slice(0, -1);
-    else if (end.endsWith(')') && count(end, ')') > count(end, '(')) end = end.slice(0, -1);
-    else if (end.endsWith(']') && count(end, ']') > count(end, '[')) end = end.slice(0, -1);
-    else return end;
-  }
-};
-/** A message's text as runs: plain text, and links with the page each opens. */
-const runsOf = (body: string): { id: string; text: string; href: string }[] => {
-  const runs: { id: string; text: string; href: string }[] = [];
-  let at = 0;
-  for (const found of body.matchAll(LINK)) {
-    const start = found.index ?? 0;
-    if (start < at) continue;
-    const url = linkEnd(found[0]);
-    if (url.length < 5) continue;
-    if (start > at) runs.push({ id: String(runs.length), text: body.slice(at, start), href: '' });
-    runs.push({ id: String(runs.length), text: url, href: /^https?:/iu.test(url) ? url : `https://${url}` });
-    at = start + url.length;
-  }
-  if (at < body.length || runs.length === 0) runs.push({ id: String(runs.length), text: body.slice(at), href: '' });
-  return runs;
 };
 
 // "Ana", "Ana and Ben", "Ana, Ben and Cleo", "Ana, Ben and 3 others".
@@ -514,19 +484,20 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   const side = m.isSticker ? STICKER_SIDE : PHOTO_MAX_WIDTH;
   const tall = m.isSticker ? STICKER_SIDE : PHOTO_MAX_HEIGHT;
   const media = m.isImage || m.file.name !== undefined || isVideo || m.isSticker || isAudio;
-  const bigEmoji = !media && !m.waitingForKey && isBigEmoji(m.body);
+  const runs = runsFromSpans(m.textSpans ?? [{ kind: 'text', text: m.body }]);
+  const displayBody = runs.map((run) => run.text).join('');
+  const bigEmoji = !media && !m.waitingForKey && runs.every((run) => run.kind === 'text') && isBigEmoji(displayBody);
   const status = m === confirmed || m === lastRead || !after ? statusOf(m, group) : { status: '', statusTime: 0, ticks: 0 };
   const focus = !group && m.isOwn && status.status === '' ? statusOf(m, false) : status;
-  const runs = runsOf(m.body);
   // a text message's first web link, for its preview card (links.ts), and its kept card.
   const link = media || m.waitingForKey || m.isDeleted ? noLink : linkOf(runs);
   return {
     id: m.event || m.id, presentationId: m.presentationId || m.event || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
-    body: m.body, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
+    body: m.body, displayBody, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
     isImage: m.isImage && !m.isSticker, image: isVideo ? m.poster : m.image, imageWidth: width, imageHeight: height,
     isVideo, seconds: isAudio ? secondsOf(m.audio.duration ?? 0) : Math.round((m.video.duration ?? 0) / 1000),
     isSticker: m.isSticker, bigEmoji, isAudio, bars: isAudio ? barsOf(m.audio.waveform ?? []) : [], audioKey: m.audio.key ?? '',
-    balloon: !m.waitingForKey && !m.isDeleted && !bigEmoji && (!media || m.body !== ''), runs, ...status,
+    balloon: !m.waitingForKey && !m.isDeleted && !bigEmoji && (!media || displayBody !== ''), runs, ...status,
     focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
     ...link, card: cards.get(link.previewUrl) ?? noCard,
     waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
