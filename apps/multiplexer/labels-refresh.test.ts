@@ -238,7 +238,7 @@ test.each([[[]], [['one']]])('a failed assignment is retried with the new label,
   const { app, list, sent, haptics } = creating('pick');
   app.answer('labelEdited', made);
   app.fail('labelAssigned');
-  expect(app.read('labelAssignError')).toBe('Couldn’t add the chat to the new label. Tap the label to try again.');
+  expect(app.read('labelAssignError')).toBe('Couldn’t add the chat to the new space. Tap the space to try again.');
   // the write can have landed and only the mute refresh failed: the row then shows checked.
   list.value = { owner: 'me', labels: [{ id: 'trip', name: 'Trip', rooms }] };
   app.act('toggleLabel', 'trip');

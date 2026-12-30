@@ -18,18 +18,18 @@ test "New Space requires a name and previews the selected icon and colour"
   clock settle
   expect tree missing "name-and-icon"
 
-test "the empty label picker opens the editor and returns after cancelling"
+test "the empty space picker opens the editor and returns after cancelling"
   at "/labels/pick"
   clock data
   clock settle
-  expect tree has "labels-empty"
+  expect text "labels-empty" == "No Spaces Yet"
   tap "labels-create"
   clock settle
   expect tree has "name-and-icon"
   expect tree missing "new-shared-space"
   tap "label-cancel"
   clock settle
-  expect tree has "labels-empty"
+  expect text "labels-empty" == "No Spaces Yet"
 
 test "Shared Space opens the existing Matrix space form from New Space"
   at "/labels/edit"

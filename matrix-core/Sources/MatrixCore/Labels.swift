@@ -17,9 +17,9 @@ public enum LabelError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .emptyName: return "Enter a name for the label."
-        case .duplicateName: return "A label with that name already exists."
-        case .notFound: return "That label was deleted on another device."
+        case .emptyName: return "Enter a name for the space."
+        case .duplicateName: return "A space with that name already exists."
+        case .notFound: return "That space was deleted on another device."
         case .invalidRowSetting: return "That setting isn’t available for this row."
         }
     }
