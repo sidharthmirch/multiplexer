@@ -4,7 +4,7 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
-**Rich link labels (2026-12-30, `w43/lnk-01-a`).** Timeline anchors retain their labels. Suspicious labels disclose their destination, and deceptive addresses require confirmation. The message menu can copy the destination. [Verification](todo.md#rich-link-labels-2026-12-30) covers Bun and the prebuilt Contract compiler.
+**Rich link labels (2026-12-30, `w43/lnk-01-a`).** Timeline anchors retain their labels, Matrix mentions stay inert, and empty formatted bodies fall back to plain text. Suspicious labels disclose their destination, and deceptive addresses require confirmation. The message menu can copy the destination. [Verification](todo.md#rich-link-labels-2026-12-30) covers Bun and the prebuilt Contract compiler.
 
 **Search, composer and file label candidate (2026-12-30, `w43/ship-split-vcf`).** Search backfill waits for the inbox list and cancels when the login ends. Preview names and receipts use the store while the list settles. Login expiry cancels active preview-name requests and blocks queued and fresh ones. Outgoing sends request background time, the composer is at least 48 points tall at medium text size, and wrapping file labels use an explicit body size. [Verification](todo.md#search-composer-and-file-label-candidate-2026-12-30) compares ordering and chat deletion with `c9bd7ba5`.
 

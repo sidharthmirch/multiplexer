@@ -74,6 +74,27 @@ test('autolinking stays outside anchor, mention and literal boundaries', () => {
   expect(runs[5].text).toBe('.');
 });
 
+test('Matrix mention display names stay inert even when written as web addresses', () => {
+  const labels = ['@alice:company.com', 'company.com', 'www.company.com', 'https://company.com'];
+  for (const kind of ['literal', 'mention'] as const) {
+    const runs = runsFromSpans(labels.map((text) => ({ kind, text })));
+    expect(runs).toEqual(labels.map((text, id) => ({
+      id: String(id), kind: 'text', text, href: '', confirm: false, destination: '',
+    })));
+    expect(linkOf(runs).previewUrl).toBe('');
+  }
+});
+
+test('link labels preserve emoji and word joiners while spoof checks ignore them', () => {
+  for (const label of ['👨‍👩‍👧‍👦', '🧑‍💻', '🏳️‍🌈', 'می\u200Cروم']) {
+    expect(rich(label)).toMatchObject({ text: label, confirm: false });
+  }
+  for (const joiner of ['\u200C', '\u200D']) {
+    const label = `bank.${joiner}example`;
+    expect(rich(label)).toMatchObject({ text: `${label} (example.com)`, confirm: true });
+  }
+});
+
 test('credentials are absent from the visible label and a raw credential link keeps its text above the card', () => {
   const target = 'https://user:pass@example.com/docs';
   const runs = plain(target);

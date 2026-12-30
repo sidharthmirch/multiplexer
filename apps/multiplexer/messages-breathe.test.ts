@@ -151,6 +151,31 @@ test('loadMessages yields across 420 messages while preserving order, runs, link
   await answer('signOut', [], ...params);
 });
 
+test('empty native text spans fall back to the message body and its bare links', async () => {
+  const project = onDevice(app.answer);
+  const native = {
+    available: true,
+    watch: () => {},
+    call: () => ({ userId: '@me:server', store: 'empty-spans' }),
+    later: async ({ op }: { op: string }) => {
+      if (op === 'messages') return {
+        atStart: true, settling: false, firstUnread: '',
+        messages: [{ ...makeMessages(1)[0], textSpans: [] }],
+      };
+      if (op === 'linkPreviews') return { items: [] };
+      return {};
+    },
+  };
+  const params = [{} as never, {} as never, native as never] as const;
+  await project('currentSession', [], ...params);
+  const thread = await project('loadMessages', ['!empty:server', false, 'Chat', 0, 'matrix', 'thread'], ...params);
+  expect(thread.messages[0]).toMatchObject({
+    displayBody: 'check https://example.com/item/0',
+    previewUrl: 'https://example.com/item/0',
+    runs: [{ kind: 'text', text: 'check ' }, { kind: 'link', href: 'https://example.com/item/0' }],
+  });
+});
+
 test('sign-out during a yield before snapshot save aborts without saving or polluting the next session', async () => {
   let store = 'session-a';
   let yields = 0;

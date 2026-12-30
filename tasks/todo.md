@@ -4,8 +4,9 @@
 
 - [x] Carry anchor boundaries from MatrixCore to the timeline. Keep plain text for previews, quotes, notifications and search. Allow HTTP and HTTPS with a host, mailto and tel. Keep rejected labels inert.
 - [x] Disclose mismatched and obscured destinations, confirm deceptive addresses, preserve prose above its first web preview, and offer Copy Link in the message menu.
-- [x] Pass 661 app checks and 35 script checks, with seven release-artifact checks skipped. The prebuilt Contract compiler returned zero errors and the seven frozen package installs preserved `bun.lock`.
-- [ ] Run the four added `FormattedTextTests` and verify the dialog on the Apple host in a later native validation run. This branch was checked with Bun and the prebuilt compiler.
+- [x] Keep Matrix mentions inert, fall back from empty span arrays, preserve surviving anchor indexes, keep display joiners and use the visible held emoji label for accessibility.
+- [x] Pass 664 app checks and 35 script checks, with seven release-artifact checks skipped. The prebuilt Contract compiler returned zero errors and the seven frozen package installs preserved `bun.lock`.
+- [ ] Run the seven added `FormattedTextTests` and verify the dialog on the Apple host in a later native validation run. This branch was checked with Bun and the prebuilt compiler.
 
 ## Search, composer and file label candidate (2026-12-30)
 
