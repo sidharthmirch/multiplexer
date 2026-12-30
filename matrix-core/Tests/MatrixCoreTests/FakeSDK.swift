@@ -335,6 +335,7 @@ final class FakeClient: Client, @unchecked Sendable {
     @FakeLocked var timelineLimit = 1 // SDK 26.10.27 default for all_rooms
     @FakeLocked var attempts = 0
     @FakeLocked var whileBuilding: (() async -> Void)?
+    @FakeLocked var roomFlagListeners: [String: RoomAccountDataListener] = [:]
     @FakeLocked var knownRooms: [FakeRoom] = []
     @FakeLocked var listingRooms: () -> Void = {}
     @FakeLocked private var sendQueueStarts = 0
@@ -345,6 +346,11 @@ final class FakeClient: Client, @unchecked Sendable {
 
     override func enableSendQueueUploadProgress(enable: Bool) {}
     override func setDelegate(delegate: ClientDelegate?) throws -> TaskHandle? { FakeTaskHandle() }
+    override func observeRoomAccountDataEvent(roomId: String, eventType: RoomAccountDataEventType,
+                                              listener: RoomAccountDataListener) throws -> TaskHandle {
+        roomFlagListeners[roomId] = listener
+        return FakeTaskHandle { [weak self] in self?.roomFlagListeners[roomId] = nil }
+    }
     override func userId() throws -> String { "@a:home.test" }
     override func session() throws -> Session {
         Session(accessToken: token, refreshToken: nil, userId: "@a:home.test", deviceId: "D",

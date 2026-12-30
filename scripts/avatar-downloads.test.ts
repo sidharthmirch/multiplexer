@@ -7,10 +7,10 @@ test('inbox rows stay ready during stalled authenticated avatars and sign-out ca
   const directory = mkdtempSync(join(tmpdir(), 'mux-avatars-'));
   const core = (file: string) => readFileSync(join(import.meta.dir, '../matrix-core/Sources/MatrixCore', file + '.swift'), 'utf8');
   const matrix = readFileSync(join(import.meta.dir, '../apps/multiplexer/modules/apple/Matrix.swift'), 'utf8');
-  function method(signature: string) {
-    const start = matrix.indexOf(signature);
+  function method(signature: string, source = matrix) {
+    const start = source.indexOf(signature);
     expect(start).toBeGreaterThan(-1);
-    return matrix.slice(start, matrix.indexOf('\n    }', start) + 6);
+    return source.slice(start, source.indexOf('\n    }', start) + 6);
   }
   try {
     const swift = join(directory, 'Check.swift'), binary = join(directory, 'check');
@@ -124,7 +124,7 @@ final class MatrixAccount {
     func avatarFile(roomId: String, directory: URL) async throws -> URL {
         try await pictureFile(url: "mxc://remote.invalid/" + roomId, directory: directory)
     }
-    public func pictureFile${core('MatrixAccount').split('public func pictureFile')[1].split('    /// Sends a read receipt')[0]}
+    ${method('public func pictureFile', core('MatrixAccount'))}
 }
 
 struct MediaOrigin {}

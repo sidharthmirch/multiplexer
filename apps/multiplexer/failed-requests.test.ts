@@ -194,6 +194,19 @@ test('a message action that failed says which, and a later one that fails is tol
   expect([app.read('opening'), app.read('sharing')]).toEqual(['', '']);
 });
 
+test('opposite read actions can reach native while the first is pending', () => {
+  const app = contract(chat({ waitingRows: [], openChatId: '!a', session: { userId: '@me' } }));
+  app.act('swipeChat', '!a', 'read');
+  app.resource('changedRead', { pending: true });
+  app.act('swipeChat', '!a', 'unread');
+  app.act('swipeChat', '!b', 'mute');
+  expect(app.sends.map(({ mutation, args }) => [mutation, args])).toEqual([
+    ['changedRead', ['!a', 'read', '@me']],
+    ['changedRead', ['!a', 'unread', '@me']],
+    ['changedChat', ['!b', 'mute']],
+  ]);
+});
+
 test('a chat action or a bookmark that failed says which, each time, and one that worked says nothing', () => {
   const app = contract(chat({ openChatId: '!a', openMuted: false, openPinned: false, openArchived: false, openLowPriority: false, openChatUnread: 0,
     waitingRows: [], aimed: '!a', session: { userId: '@me' }, aimedPinned: true, prepareNavigation: () => {}, heldEvent: '$1', heldBookmarked: false, letGo: () => {} }));
@@ -201,7 +214,7 @@ test('a chat action or a bookmark that failed says which, each time, and one tha
   let told = 0;
   const changes = [
     ['changedRow', 'archive', 'Couldn’t Archive the Chat', () => app.act('swipeChat', '!a', 'archive')],
-    ['changedChat', 'read', 'Couldn’t Mark the Chat as Read', () => app.act('changeAimed', 'read')],
+    ['changedRead', 'read', 'Couldn’t Mark the Chat as Read', () => app.act('changeAimed', 'read')],
     ['changedChat', 'mute', 'Couldn’t Mute the Chat', () => app.act('toggleMuteOpen')],
     ['changedChat', 'lowPriority', 'Couldn’t Move the Chat', () => app.act('lowPriorityOpen')],
     ['changedRow', 'delete', 'Couldn’t Delete the Chat', () => app.act('deleteOpen')],
@@ -209,7 +222,7 @@ test('a chat action or a bookmark that failed says which, each time, and one tha
   ] as const;
   for (const [mutation, action, title, ask] of [...changes, ...changes]) for (const ok of [true, false]) {
     ask();
-    expect(app.sends.at(-1)).toMatchObject({ mutation, args: mutation === 'changedRow' ? ['!a', action, '@me'] : ['!a', action] });
+    expect(app.sends.at(-1)).toMatchObject({ mutation, args: mutation !== 'changedChat' ? ['!a', action, '@me'] : ['!a', action] });
     app.answer(mutation, { ok, change: `${action}:!a` });
     app.pass(10);
     if (!ok) { told++; expect(app.read('actionProblem')).toBe(title); }

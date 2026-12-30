@@ -821,7 +821,7 @@ const sources: Sources = {
   },
   changeChat: ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => chatChange(native!, { roomId, action }),
   // archive, unarchive and delete. one that waited behind another through a sign-out is refused: owner asked for it.
-  archiveChat: ([roomId, action, owner], _store, _storage, native): Promise<Result<'archiveChat'>> => chatChange(native!, { roomId, action, owner }),
+  changeOwnedChat: ([roomId, action, owner], _store, _storage, native): Promise<Result<'changeOwnedChat'>> => chatChange(native!, { roomId, action, owner }),
   // select chats: one of changechat's or archivechat's actions, or pin or unpin, on several chats.
   changeChats: async ([roomIds, action], _store, _storage, native): Promise<Result<'changeChats'>> => {
     await native!.later({ op: 'chats', roomIds, action });

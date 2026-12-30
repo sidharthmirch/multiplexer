@@ -143,10 +143,10 @@ members Multiplexer
   // marked unread, the chat is left, as the chat bar's Mark as Unread does; read, it stays.
   action readOpen
     if openChatUnread > 0
-      send changedChat = changeChat(openChatId, "read")
+      send changedRead = changeOwnedChat(openChatId, "read", session.userId)
       haptic("impact-light")
     else
-      send changedChat = changeChat(openChatId, "unread")
+      send changedRead = changeOwnedChat(openChatId, "unread", session.userId)
       haptic("impact-light")
       nav = back(back(nav))
   action askDeleteOpen

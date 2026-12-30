@@ -99,8 +99,9 @@ test('Info offers and sends the read change for the whole merge', () => {
     .map(([, name, input, value, fallback]) =>
       `const ${name} = ${input} ? (r => ${value})(${input}) : ${fallback};`);
   const unread = app.match(/InfoPage\([\s\S]*? unread=([^,]+)/)![1];
-  const action = members.match(/action readOpen\n    if (.*)\n      send changedChat = (.*)\n.*\n    else\n      send changedChat = (.*)/)!;
-  const run = new Function('openRoomInfo', 'openChatInfo', 'openChatId', 'changeChat', [
+  const action = members.match(/action readOpen\n    if (.*)\n      send changedRead = (.*)\n.*\n    else\n      send changedRead = (.*)/)!;
+  const run = new Function('openRoomInfo', 'openChatInfo', 'openChatId', 'changeOwnedChat', [
+    'const session = { userId: "@me" };',
     ...counts, `return [${unread}, ${action[1]} ? ${action[2]} : ${action[3]}, openUnread];`,
   ].join('\n'));
   const tab = { unread: 0, markedUnread: false };

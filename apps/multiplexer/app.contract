@@ -622,6 +622,8 @@ component Multiplexer
   derive scopeProblem = pending(scopeChanged) ? "" : (failed(scopeChanged) ? "Settings didn’t finish syncing. Choose the option again to retry." :
     match scopeChanged { case some(r) => r.problem, case none => "" })
   mutation changedChat as shape ChatChanged queue refreshes roomList then chatChanged
+  // MatrixCore queues read choices per room, so one pending choice must not hold up the next.
+  mutation changedRead as shape ChatChanged refreshes roomList then readChanged
   mutation changedRow as shape ChatChanged queue refreshes roomList then rowChanged
   // archive, unarchive and delete ("archive:!room") wait for the server, dimmed (in flight, or saved but not
   // yet listed). Other changes show at once (changedChat), so their rows stay usable.
@@ -1235,6 +1237,7 @@ component Multiplexer
     flightDraft = ""
     rowChanges = []
     savedRows = []
+    changedRead = none
     unsent = []
     cancelEdit()
     editFound = none
@@ -2171,7 +2174,7 @@ component Multiplexer
     observe("inbox.pin_change.requested")
     send pinned = setPinned(aimed, not aimedPinned)
     haptic("impact-light")
-  // the held chat's other actions (app.ts's changeChat and archiveChat).
+  // the held chat's other actions (app.ts's changeChat and changeOwnedChat).
   action changeAimed(change: string)
     swipeChat(aimed, change)
   // a row's swipe action (its read, archive or mute state flipped), as the long-press menu's; a merged
@@ -2182,7 +2185,9 @@ component Multiplexer
       observe("inbox.chat_change.requested")
       if change == "archive" or change == "unarchive" or change == "delete"
         rowChanges = (pending(changedRow) ? rowChanges : []).concat([`${change}:${id}`])
-        send changedRow = archiveChat(id, change, session.userId)
+        send changedRow = changeOwnedChat(id, change, session.userId)
+      else if change == "read" or change == "unread"
+        send changedRead = changeOwnedChat(id, change, session.userId)
       else
         send changedChat = changeChat(id, change)
       haptic("impact-light")
@@ -2208,6 +2213,13 @@ component Multiplexer
           closeNotification(tag=`reminder-${r.change.slice(14)}`)
       case none
         actionProblem = ""
+  action readChanged
+    if not pending(signedOut)
+      match changedRead
+        case some(r)
+          tellChange(r.ok, r.change)
+        case none
+          actionProblem = ""
   action tellChange(ok: bool, change: string)
     if not ok
       actionProblem = changeProblem(change)
@@ -2230,7 +2242,7 @@ component Multiplexer
   // back, leaving does not mark it read.
   action markUnreadOpen
     observe("inbox.chat_change.requested")
-    send changedChat = changeChat(openChatId, "unread")
+    send changedRead = changeOwnedChat(openChatId, "unread", session.userId)
     prepareNavigation()
     nav = back(nav)
     peeking = false

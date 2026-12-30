@@ -98,6 +98,7 @@ public final class MatrixAccount: @unchecked Sendable {
         /// The timeline once it is ready, which `rooms()` reads without waiting.
         var ready: LiveTimeline?
     }
+    let readWrites = ReadWrites()
     private let roomsRead = SharedRead<[RoomSummary]?>()
     private var lastRooms: [RoomSummary]?
     private var openingSearchRooms: Task<[RoomSummary], Error>?
@@ -118,6 +119,7 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     deinit {
+        readWrites.cancel()
         backfillStart?.cancel()
         bridgeHealthPoller?.cancel()
         whoamiPoller.cancelRefresh()
@@ -351,7 +353,8 @@ public final class MatrixAccount: @unchecked Sendable {
                    newest.timestamp == summary.lastTimestamp { summary.lastStatus = "delivered" }
             }
             if summary.lastMessage == "Message deleted" { summary.lastStatus = "" }
-            if chats.hasReads(summary.id) { summary.fillReads(chats, receipt: await ownReceipt(room)) }
+            let receipt = readWrites.needsReceipt(summary.id) ? await ownReceipt(room) : nil
+            readWrites.fill(&summary, receipt: receipt)
             rooms.append(summary)
         }
         rooms = inMessageOrder(rooms) { $0.lastTimestamp }
@@ -728,26 +731,6 @@ public final class MatrixAccount: @unchecked Sendable {
         }
     }
 
-    /// Sends a read receipt for the room's newest message. Others see it as read; a bridge
-    /// with double puppeting passes it on (on WhatsApp, the chat turns read too). A chat marked
-    /// unread by hand loses its mark: the sdk's receipt leaves it. The list shows the chat read at
-    /// once, and unread again if the server refuses the receipt (`ChatStates.reads`).
-    public func markRead(roomId: String, timeout: TimeInterval = 30) async throws {
-        let target = try await room(roomId, timeout: timeout)
-        let read = await showRead(target)
-        do {
-            try await target.markAsRead(receiptType: .read)
-        } catch {
-            chats.refusedRead(read, of: roomId)
-            notify(.rooms)
-            throw error
-        }
-        // marked unread again meanwhile: the mark stays.
-        guard chats.tookRead(read, of: roomId) else { return }
-        recheckRead(roomId)
-        try await writeMark(target, false, afterRead: read)
-    }
-
     /// Removes a message that the server does not have (it failed, or still waits in the
     /// queue). A sent message is left alone.
     public func discard(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
@@ -784,14 +767,16 @@ public final class MatrixAccount: @unchecked Sendable {
         // a test run's shared device (the tests' SharedTestDevices) stays signed in for the whole run:
         // a test's sign-out closes only what that test opened, and the run signs it out at its end.
         if lock.withLock({ heldByTests }) { closeOpenedForTests(); return }
-        await avatars.stop()
-        let start = lock.withLock {
+        let (start, reads) = lock.withLock {
             signingOut = true
+            let reads = readWrites.cancel()
             sendQueueWatchStart?.cancel()
             updateBridgeHealthPoller()
             changeHandler = nil
-            return syncStart
+            return (syncStart, reads)
         }
+        await avatars.stop()
+        for worker in reads { await worker.value }
         // Drain startup before tearing down any observers it may be installing.
         start?.cancel()
         _ = await start?.result
@@ -891,12 +876,14 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// The server ended this login: neither the keeper nor a later start may ask it again.
     func stopSync() async {
-        let sync = lock.withLock {
+        let (sync, reads) = lock.withLock {
             loginEnded = true
+            let reads = readWrites.cancel()
             sendQueueWatchStart?.cancel()
             updateBridgeHealthPoller()
-            return self.sync
+            return (self.sync, reads)
         }
+        for worker in reads { await worker.value }
         sync?.connection.cancel()
         stopSendQueueWatch()
         await sync?.keeper.stop()

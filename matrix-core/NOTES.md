@@ -266,12 +266,17 @@ bridgev2 (v0.32.0, under mautrix-whatsapp v0.2610.0) can turn `m.tag` into a Wha
 
 | Action | Kept as | Reaches WhatsApp |
 |---|---|---|
-| Mark as Unread | `m.marked_unread` (`Room.setUnreadFlag`); `markRead` clears it, which the sdk's read receipt does not | no |
-| Mark as Read | a read receipt (`markRead`) | yes: the chat turns read there (double puppeting) |
+| Mark as Unread | `m.marked_unread` (`Room.setUnreadFlag`) | no |
+| Mark as Read | a read receipt and an unread flag clear (`Room.markAsRead` on the pinned SDK) | yes: the chat turns read there (double puppeting) |
 | Mute | push rules: the sdk's room mute (an override rule with no actions), and a rule of ours before it that highlights a mention without a notification | no |
 | Low Priority | `m.lowpriority` (`Room.setIsLowPriority`); the sdk removes `m.favourite`, so a pinned chat unpins | no |
 | Archive, Delete | our own global account data, `com.ramimaalouf.multiplexer.chats` | no |
 
+- **Read and unread.** `ReadWrites` keeps one worker and the latest waiting choice per real room.
+  The inbox follows that choice through retries and settles from SDK sync or a definite refusal.
+  The pinned SDK can skip an unread flag write when its local store already holds that value.
+  An opposite choice waits for the SDK to see the previous write before calling the SDK again.
+  Sign-out and login expiry discard queued choices and retry waits, then drain SDK calls already in progress.
 - **Muted.** `RoomSummary.isMuted` is the sdk's user-defined mode `mute` or
   `mentionsAndKeywordsOnly`, read from one `NotificationSettings` per account (its push rules come
   from the store, the sync and its own writes keep them current, and its delegate tells the list of

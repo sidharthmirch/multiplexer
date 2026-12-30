@@ -1,5 +1,13 @@
 # Mux: tasks
 
+## Read and unread writes (2026-12-30)
+
+- [x] Hold an unread choice for more than 30 seconds while a read clears. Gate receipt and flag writes in both directions and drop a superseded choice before it sends.
+- [x] Revert the inbox on a definite server refusal. Retry offline, rate-limited and server-error responses past five attempts. Respect the SDK's retry delay when it supplies one.
+- [x] Let SDK sync settle the displayed flag, including a remote read that arrives in the first flag sync. Exercise both opposing writes against stale SDK room state.
+- [x] Cancel queued writes and retry waits before stopping, and hold sign-out until an in-flight SDK call returns. Route both actions to the real members of a merged inbox row.
+- [ ] Exercise the ordering with two signed-in clients on a localhost homeserver. The macOS regressions use synthetic SDK rooms and sync events.
+
 ## Inbox slot review fixes (2026-12-30)
 
 - [x] Cover a missing community row with confirmed membership, a server-confirmed departure, and a deleted legacy label. Hold pending, failed and cached answers out of slot removal. Keep a newer selection made while a label deletion is pending.

@@ -883,7 +883,7 @@ test('a refused chat change is an answer that names it', async () => {
     .toEqual({ ok: false, change: 'archive:!a' });
   // archive, unarchive and delete name the account that asked: one that waited through a sign-out is refused.
   const asked: unknown[] = [];
-  expect(await answer('archiveChat', ['!a', 'delete', '@me'], {} as never, {} as never, { later: async (r: unknown) => { asked.push(r); } } as never))
+  expect(await answer('changeOwnedChat', ['!a', 'delete', '@me'], {} as never, {} as never, { later: async (r: unknown) => { asked.push(r); } } as never))
     .toEqual({ ok: true, change: 'delete:!a' });
   expect(asked).toEqual([{ op: 'chat', roomId: '!a', action: 'delete', owner: '@me' }]);
 });

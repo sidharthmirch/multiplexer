@@ -7,44 +7,6 @@ import MatrixRustSDK
 /// A chat's long-press actions: mark unread, mute, Low Priority, Archive and Delete (from this
 /// app only). How each is kept on the server, and why: `matrix-core/NOTES.md`, "A chat's actions".
 extension MatrixAccount {
-    /// Marks a chat unread by hand (`m.marked_unread`), or takes the mark away. Reading the chat
-    /// (`markRead`) takes it away too.
-    public func setMarkedUnread(roomId: String, _ unread: Bool, timeout: TimeInterval = 30) async throws {
-        let target = try await room(roomId, timeout: timeout)
-        try await writeMark(target, unread)
-    }
-
-    /// Shows the mark at once, also while an earlier write of this chat's flag is still under way.
-
-    func writeMark(_ target: Room, _ unread: Bool, afterRead read: Int? = nil) async throws {
-        let roomId = target.id()
-        guard let asked = chats.askMark(roomId, unread, afterRead: read) else { return }
-        notify(.rooms)
-        try await chats.serially(\.flagWrites[roomId]) {
-            // marked unread by hand while it waited: the mark stays.
-            if let read, !self.chats.canClearMark(read, of: roomId) { return self.chats.forget(.markedUnread, roomId, asked) }
-            try await self.fulfilling(.markedUnread, roomId, asked) { try await target.setUnreadFlag(newValue: unread) }
-        }
-    }
-
-    /// Shows a chat read before the server has its receipt; returns the read, to end it by.
-    func showRead(_ target: Room) async -> Int {
-        let roomId = target.id(), info = try? await target.roomInfo()
-        let read = chats.startRead(roomId, unread: Int(info?.numUnreadMessages ?? 0), mentions: Int(info?.numUnreadMentions ?? 0),
-                                   newest: await newestTimestamp(target), receipt: await ownReceipt(target))
-        notify(.rooms)
-        recheckRead(roomId)
-        return read
-    }
-
-    /// Has the list look again once a read is too old to stand on its own, so that a count it hides comes back.
-    func recheckRead(_ roomId: String) {
-        Task { [weak self, chats] in
-            try? await Task.sleep(for: .seconds(chats.readPatience + 0.1))
-            if chats.hasReads(roomId) { self?.notify(.rooms) }
-        }
-    }
-
     /// The event this account's read receipt is at, as the store has it.
     func ownReceipt(_ room: Room) async -> String {
         guard let me = try? client.userId() else { return "" }
@@ -197,6 +159,25 @@ extension MatrixAccount {
     public func change(roomIds: [String], _ change: ChatChange, timeout: TimeInterval = 30) async throws {
         let ids = roomIds.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         switch change {
+        case .read, .unread:
+            // One offline member must not hold up the other rooms in a merge or selection.
+            try await withThrowingTaskGroup(of: (Int, Error?).self) { group in
+                for (index, id) in ids.enumerated() {
+                    group.addTask {
+                        do {
+                            try await self.change(roomId: id, change, timeout: timeout)
+                            return (index, nil)
+                        } catch {
+                            return (index, error)
+                        }
+                    }
+                }
+                var first: (index: Int, error: Error)?
+                for try await (index, error) in group {
+                    if let error, index < (first?.index ?? ids.count) { first = (index, error) }
+                }
+                if let first { throw first.error }
+            }
         case .archive, .delete:
             var newest: [String: UInt64] = [:]
             for id in ids { newest[id] = await newestTimestamp(try await room(id, timeout: timeout)) }
@@ -394,7 +375,7 @@ extension MatrixAccount {
     }
 
     /// The time of the chat's newest message (or own join): what a later message is newer than.
-    private func newestTimestamp(_ room: Room) async -> UInt64 {
+    func newestTimestamp(_ room: Room) async -> UInt64 {
         var newest: UInt64 = 0
         switch await room.latestEvent() {
         case .remote(let timestamp, _, _, _, _), .local(let timestamp, _, _, _, _): newest = timestamp
@@ -416,15 +397,7 @@ extension RoomSummary {
     mutating func fillActions(_ info: RoomInfo, chats: ChatStates) {
         unreadMentions = Int(info.numUnreadMentions)
         isLowPriority = chats.value(.lowPriority, of: id, onServer: info.isLowPriority)
-        isMarkedUnread = chats.value(.markedUnread, of: id, onServer: info.isMarkedUnread)
-    }
-
-    /// Leaves out of the unread counts what was read here and the store does not know yet. Once the newest message is known.
-    mutating func fillReads(_ chats: ChatStates, receipt: String) {
-        // an answer sent from here is newer too, and no news.
-        (unreadCount, unreadMentions) = chats.unread(id, count: unreadCount, mentions: unreadMentions,
-                                                     newest: lastIsOwn || lastMessage.isEmpty || lastMessage == "Message deleted" ? 0 : lastTimestamp, receipt: receipt)
-        if isMarkedUnread, chats.hidesMark(id) { isMarkedUnread = false }
+        isMarkedUnread = info.isMarkedUnread
     }
 }
 #endif
@@ -657,33 +630,9 @@ final class LateSaves: @unchecked Sendable {
     }
 }
 
-/// A chat read on this device: what the store counted unread then, its newest message and the account's receipt.
-struct ReadHere {
-    let number: Int, unread: Int, mentions: Int, newest: UInt64, receipt: String
-    var lastArrival: UInt64 = 0
-    var arrivals = 0
-    var since = Date()
-    /// The server took the receipt.
-    var isTaken = false
-
-    /// What is unread of the store's counts beside what was read; nil once the store knows of the read.
-    mutating func left(count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int)? {
-        let isNewer = newest > self.newest
-        // the count went down, or the receipt moved and as many new messages came as were read.
-        if count < unread || (receipt != self.receipt && isNewer) { return nil }
-        // The count may already exclude the opening messages before the receipt moves.
-        // Count each advancing incoming preview once. The store's count still caps the result.
-        if isNewer && newest > lastArrival {
-            lastArrival = newest
-            arrivals += 1
-        }
-        return (max(count - unread, arrivals), max(0, mentions - self.mentions))
-    }
-}
-
 /// What this device asked for and the server has not confirmed yet, so the list shows it at once.
 final class ChatStates: @unchecked Sendable {
-    enum Field: Hashable { case markedUnread, muted, lowPriority }
+    enum Field: Hashable { case muted, lowPriority }
 
     /// An answer the server never gives (another device changed it back) is forgotten after this.
     private static let patience: TimeInterval = 30
@@ -712,15 +661,6 @@ final class ChatStates: @unchecked Sendable {
     private var dropping = false
     /// The account's push rules (`MatrixAccount.notificationSettings`), made once.
     private var notificationSettings: Task<NotificationSettings, Never>?
-    /// The chats read here whose receipts the store does not have yet, oldest first.
-    private var reads: [String: [ReadHere]] = [:]
-    /// The number of the last read, or of the last mark by hand, whichever came last; and each chat's last mark.
-    private var lastRead = 0
-    private var lastMark: [String: Int] = [:]
-    fileprivate var flagWrites: [String: Task<Void, Error>] = [:]
-    /// How long a read stands with no answer, and then with no sync that brings it back.
-    var readPatience: TimeInterval = 30
-
     /// The value to show: as asked here, until the server says the same.
     func value(_ field: Field, of roomId: String, onServer: Bool) -> Bool {
         lock.withLock {
@@ -755,70 +695,6 @@ final class ChatStates: @unchecked Sendable {
     /// The server refused the change, or a newer one took its place.
     func forget(_ field: Field, _ roomId: String, _ number: Int) {
         lock.withLock { expected[field]?[roomId]?.removeAll { $0.number == number } }
-    }
-
-    /// The chat is read as it is now. Returns the read's number, for its answer.
-    func startRead(_ roomId: String, unread: Int, mentions: Int, newest: UInt64, receipt: String) -> Int {
-        lock.withLock {
-            lastRead += 1
-            reads[roomId, default: []].append(ReadHere(number: lastRead, unread: unread, mentions: mentions, newest: newest, receipt: receipt))
-            return lastRead
-        }
-    }
-
-    /// The server refused the receipt: what it hid shows again.
-    func refusedRead(_ number: Int, of roomId: String) {
-        lock.withLock { reads[roomId]?.removeAll { $0.number == number } }
-    }
-
-    /// The server took the receipt: the read stands until a sync brings it back. False when the chat was
-    /// marked unread by hand after it.
-    func tookRead(_ number: Int, of roomId: String) -> Bool {
-        lock.withLock {
-            // none: the sync came before the answer.
-            if let i = reads[roomId]?.firstIndex(where: { $0.number == number }) {
-                (reads[roomId]![i].since, reads[roomId]![i].isTaken) = (Date(), true)
-            }
-            return number > lastMark[roomId] ?? 0
-        }
-    }
-
-    /// Records a chat marked unread by hand, whose mark the reads under way leave, or its mark taken away. Returns
-    /// the change's number; nil for a read (`afterRead`) older than the last mark.
-    func askMark(_ roomId: String, _ unread: Bool, afterRead read: Int?) -> Int? {
-        lock.withLock {
-            if let read, read <= lastMark[roomId] ?? 0 { return nil }
-            if unread {
-                lastRead += 1
-                lastMark[roomId] = lastRead
-            }
-            return ask(.markedUnread, roomId, unread)
-        }
-    }
-
-    func canClearMark(_ number: Int, of roomId: String) -> Bool {
-        lock.withLock { number > lastMark[roomId] ?? 0 }
-    }
-
-    func hasReads(_ roomId: String) -> Bool { lock.withLock { !(reads[roomId] ?? []).isEmpty } }
-    /// A read on its way takes the mark set by hand before it.
-    func hidesMark(_ roomId: String) -> Bool {
-        lock.withLock { (reads[roomId] ?? []).contains { !$0.isTaken && $0.number > lastMark[roomId] ?? 0 } }
-    }
-
-    /// The store's counts without what was read here.
-    func unread(_ roomId: String, count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int) {
-        lock.withLock {
-            var left = (count, mentions)
-            reads[roomId] = (reads[roomId] ?? []).compactMap { pending in
-                var read = pending
-                guard Date().timeIntervalSince(read.since) <= readPatience,
-                      let now = read.left(count: count, mentions: mentions, newest: newest, receipt: receipt) else { return nil }
-                left = (min(left.0, now.0), min(left.1, now.1))
-                return read
-            }
-            return left
-        }
     }
 
     func marks(stored: ChatMarks) -> ChatMarks {
