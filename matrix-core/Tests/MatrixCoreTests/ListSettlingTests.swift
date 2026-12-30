@@ -40,6 +40,44 @@ final class ListSettlingTests: XCTestCase {
         XCTAssertEqual(client.backfills, 0)
     }
 
+    /// A login that ends before the list runs: nothing waits on for it, and nothing keeps its account.
+    func testALoginThatEndsBeforeTheListRunsStartsNoSearchBackfillAndLetsItsAccountGo() async throws {
+        let client: FakeClient, service: FakeSyncService
+        var account: MatrixAccount?
+        do {
+            let made = try listing(1, known: 1)
+            (account, client, service) = (made.0, made.1, made.2)
+        }
+        account!.listQuiet = 0.1
+        service.outcome = .firstAnswer
+        try await account!.startSync(timeout: 2)
+        XCTAssertTrue(account!.waitsForBackfill)
+        await account!.stopSync()
+        XCTAssertFalse(account!.waitsForBackfill)
+        service.answer(.running)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(client.backfills, 0)
+        weak var gone = account
+        account = nil
+        try await waitFor(2, "the account to go") { gone == nil }
+    }
+
+    /// The same when the account goes and no one says that the login is over.
+    func testTheWaitForTheListDoesNotKeepTheAccount() async throws {
+        let client: FakeClient, service: FakeSyncService
+        var account: MatrixAccount?
+        do {
+            let made = try listing(1, known: 1)
+            (account, client, service) = (made.0, made.1, made.2)
+        }
+        service.outcome = .firstAnswer
+        try await account!.startSync(timeout: 2)
+        weak var gone = account
+        account = nil
+        try await waitFor(2, "the account to go") { gone == nil }
+        XCTAssertEqual(client.backfills, 0)
+    }
+
     /// The server can count a chat that never comes: search is not held back for ever.
     func testAChatThatNeverComesDoesNotHoldTheSearchBackfillBackForEver() async throws {
         let (account, client, service) = try listing(2, known: 1)
