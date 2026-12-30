@@ -790,8 +790,8 @@ component Multiplexer
   // has room under it; what it still lacks, it scrolls.
   derive heldCap = viewport.accessibilityTextSize ? 200 : 320
   // the reactions and the actions grow in with a small overshoot; under Reduce Motion they fade.
-  derive menuPopMotion = viewport.prefersReducedMotion ? "menuDim 160ms ease-out both" : "menuPop 360ms cubic-bezier(0.3, 1.35, 0.5, 1) both"
-  derive menuLiftMotion = viewport.prefersReducedMotion ? "none" : "menuLift 360ms cubic-bezier(0.3, 1.35, 0.5, 1) both"
+  derive menuPopMotion = viewport.prefersReducedMotion ? "menuDim 160ms ease-out both" : "menuPop 220ms cubic-bezier(0.3, 1.35, 0.5, 1) both"
+  derive menuLiftMotion = viewport.prefersReducedMotion ? "none" : "menuLift 220ms cubic-bezier(0.3, 1.35, 0.5, 1) both"
   derive heldScale = min(1, heldCap / max(1, heldHeight))
   derive heldShown = min(heldHeight, heldCap)
   derive heldMenuRoom = max(132, viewport.height - heldShown - 196)
@@ -3328,10 +3328,10 @@ component Multiplexer
             // and its actions under it, as Beeper and Messages show them.
             if held != ""
               column keycapture=menuKey position="absolute" inset=0 z-index=30 testId="message-menu"
-                -exact-exit-animation="menuOut 180ms ease-in both"
+                -exact-exit-animation="menuOut 120ms ease-in both"
                 // the blur reaches past the screen's top and bottom edges too: under the status bar and the home indicator.
                 button appearance="none" press=letGo aria-label="Close" position="absolute" top=-120 left=0 right=0 bottom=-60 backgroundMaterial="thin" testId="close-menu"
-                  animation="menuDim 240ms ease-out both"
+                  animation="menuDim 160ms ease-out both"
                 // Only the three visible parts take touches. The gaps and sides belong to Close.
                 column pointer-events="none" position="absolute" left=16 right=16 gap=10 align-items=(heldOwn ? "flex-end" : "flex-start")
                   padding-left=(thread.group and not heldOwn ? senderGutter() : 0)
