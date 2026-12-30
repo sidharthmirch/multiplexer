@@ -434,3 +434,20 @@ test.each([
   expect(slot(app)).toEqual(['', '']);
   expect([app.read('network'), app.read('community'), app.read('activeLabel')]).toEqual(['', '', '']);
 });
+
+test('the upgrade keeps and adopts the slot', () => {
+  const app = launch({ slotKind: 'label', slotId: 'friends' });
+  app.set({});
+  app.pass(10);
+  expect(app.read('slotOwner')).toBe(me);
+  expect(slot(app)).toEqual(['label', 'friends']);
+  expect(bar(app).label('bar-item')).toBe('Friends');
+});
+
+test('another account\u2019s slot is hidden and not adopted', () => {
+  const app = launch({ slotKind: 'network', slotId: 'whatsapp', slotOwner: '@a:x', session: { userId: '@b:x' } });
+  app.set({});
+  app.pass(10);
+  expect(bar(app).button('bar-item')).toBeUndefined();
+  expect(app.read('slotOwner')).toBe('@a:x');
+});

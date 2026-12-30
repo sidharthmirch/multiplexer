@@ -56,6 +56,7 @@ members Multiplexer
         if made != "" and not pending(signedOut)
           slotKind = "community"
           slotId = made
+          slotOwner = session.userId
         nav = go(nav, path("home"))
         haptic("success")
       else if spaceNewOwner == session.userId

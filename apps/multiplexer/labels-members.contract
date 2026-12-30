@@ -59,6 +59,7 @@ members Multiplexer
     if not pending(signedOut)
       slotKind = "label"
       slotId = id
+      slotOwner = session.userId
     nav = back(nav)
     toTop()
     haptic("selection")
@@ -184,5 +185,6 @@ members Multiplexer
       if slotKind == "label" and slotId == labelContext
         slotKind = ""
         slotId = ""
+        slotOwner = ""
         slotSeen = ""
       haptic("success")
