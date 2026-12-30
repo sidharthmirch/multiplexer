@@ -751,6 +751,8 @@ const sources: Sources = {
   updateLabelLook: async ([owner, id, icon, color], _store, _storage, native): Promise<Result<'updateLabelLook'>> =>
     await native!.later({ op: 'label', action: 'look', owner, id,
       ...(typeof icon === 'string' ? { icon } : {}), ...(typeof color === 'string' ? { color } : {}) }) as Result<'updateLabelLook'>,
+  updateRowVisibility: async ([owner, kind, id, hidden], _store, _storage, native): Promise<Result<'updateRowVisibility'>> =>
+    await native!.later({ op: 'label', action: 'hide', owner, kind, id, hidden }) as Result<'updateRowVisibility'>,
   assignLabel: async ([id, rooms, included], _store, _storage, native): Promise<Result<'assignLabel'>> =>
     await native!.later({ op: 'label', action: 'assign', id, rooms, included }) as Result<'assignLabel'>,
   removeLabel: async ([id], _store, _storage, native): Promise<Result<'removeLabel'>> =>
@@ -787,7 +789,8 @@ const sources: Sources = {
     return { ok: true };
   },
   setScope: async ([kind, id, field, value], _store, _storage, native): Promise<Result<'setScope'>> => {
-    const result = await native!.later({ op: 'scope', kind, id, field, value }) as Result<'setScope'>;
+    // Quick Unmute uses "off"; the native settings already store that choice as "unmuted".
+    const result = await native!.later({ op: 'scope', kind, id, field, value: field === 'mute' && value === 'off' ? 'unmuted' : value }) as Result<'setScope'>;
     return { problem: result.problem ?? '' };
   },
   changeChat: ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => chatChange(native!, { roomId, action }),
