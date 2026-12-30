@@ -338,4 +338,46 @@ final class SyncRetryTests: XCTestCase {
         do { _ = try await failing.scopedInbox(timeout: 0.2); XCTFail("hid a failed sync") } catch MatrixCoreError.timedOut {}
         try await failing.signOut()
     }
+
+    func testAnEndedLoginStopsPreviewNameLookups() async throws {
+        let (account, _) = try made([])
+        let names = account.previewNames
+        let members = (1...12).map { PreviewNames.Member(room: "!room\($0)", user: "@sender:test") }
+        let gates = Dictionary(uniqueKeysWithValues: members.map { ($0, AsyncStream<Void>.makeStream()) })
+        let started = Counter(), cancelled = Counter(), fresh = Counter()
+        let batchDone = XCTestExpectation(description: "the original batch finished without cancellation")
+        let freshDone = XCTestExpectation(description: "a fresh request finished after expiry")
+        names.ask(members, settled: true, fetch: { member in
+            started.add()
+            var gate = gates[member]!.stream.makeAsyncIterator()
+            if await gate.next() == nil { cancelled.add() }
+            return "Sender"
+        }, done: { batchDone.fulfill() })
+
+        do {
+            try await waitFor(2, "four preview-name lookups") { started.value == 4 }
+        } catch {
+            await names.stop()
+            throw error
+        }
+        await account.stopSync()
+        XCTAssertTrue(account.loginHasEnded)
+        XCTAssertEqual(cancelled.value, 4, "expiry should drain the four active requests")
+
+        for gate in gates.values { gate.continuation.yield(()); gate.continuation.finish() }
+        let newMember = PreviewNames.Member(room: "!fresh", user: "@sender:test")
+        names.ask([newMember], settled: false, fetch: { _ in nil }, done: {})
+        let accepted = names.waits
+        XCTAssertFalse(accepted, "an expired login accepted a fresh lookup")
+        names.ask([newMember], settled: true, fetch: { _ in
+            fresh.add()
+            return "Sender"
+        }, done: { freshDone.fulfill() })
+
+        // Let the unfixed code drain so a red run counts both queued and fresh requests.
+        if accepted { await fulfillment(of: [batchDone, freshDone], timeout: 2) }
+        await names.stop()
+        XCTAssertEqual(started.value, 4, "expiry started queued preview-name lookups")
+        XCTAssertEqual(fresh.value, 0, "expiry started a fresh preview-name lookup")
+    }
 }

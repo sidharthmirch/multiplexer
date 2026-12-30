@@ -374,7 +374,7 @@ public final class MatrixAccount: @unchecked Sendable {
         newestMessages.ask(unknown, fetch: { [weak self] id in await self?.newestMessage(roomId: id) },
                            done: { [weak self] in self?.notify(.rooms) })
         previewNames.ask(unnamed, settled: isListSettled, fetch: { [weak self] member in
-            guard let room = try? self?.client.getRoom(roomId: member.room) else { return nil }
+            guard let self, !self.loginHasEnded, let room = try? self.client.getRoom(roomId: member.room) else { return nil }
             do { return try await room.memberDisplayName(userId: member.user) ?? "" } catch { return nil }
         }, done: { [weak self] in self?.notify(.rooms) })
         roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk,
@@ -943,6 +943,7 @@ public final class MatrixAccount: @unchecked Sendable {
         search.stop()
         sync?.connection.cancel()
         stopSendQueueWatch()
+        await previewNames.stop()
         await sync?.keeper.stop()
         await sync?.service.stop()
         // the list says so.

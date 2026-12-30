@@ -44,22 +44,35 @@ final class PreviewNames: @unchecked Sendable {
                 var found = false
                 await withTaskGroup(of: (Member, String?).self) { group in
                     var next = todo.makeIterator()
-                    for _ in 0..<Self.width { if let member = next.next() { group.addTask { (member, await fetch(member)) } } }
+                    func scheduleNext() {
+                        guard let self else { return }
+                        self.lock.withLock {
+                            guard !self.stopped, !Task.isCancelled, let member = next.next() else { return }
+                            _ = group.addTaskUnlessCancelled { [weak self] in
+                                guard !Task.isCancelled, self?.isStopped == false else { return (member, nil) }
+                                return (member, await fetch(member))
+                            }
+                        }
+                    }
+                    for _ in 0..<Self.width { scheduleNext() }
                     for await (member, name) in group {
                         self?.store(name, for: member)
                         if name?.isEmpty == false { found = true }
-                        if !Task.isCancelled, let member = next.next() { group.addTask { (member, await fetch(member)) } }
+                        scheduleNext()
                     }
                 }
                 guard let self else { return }
-                self.lock.withLock { self.running[id] = nil }
-                if found, !Task.isCancelled { done() }
+                defer { self.lock.withLock { self.running[id] = nil } }
+                if found, !Task.isCancelled, !self.isStopped { done() }
             }
         }
     }
 
+    private var isStopped: Bool { lock.withLock { stopped } }
+
     private func store(_ name: String?, for member: Member) {
         lock.withLock {
+            guard !stopped, !Task.isCancelled else { return }
             asked.remove(member)
             names[member] = name
             failed[member] = name == nil ? .now : nil
@@ -70,6 +83,7 @@ final class PreviewNames: @unchecked Sendable {
     func stop() async {
         let tasks = lock.withLock { () -> [Task<Void, Never>] in
             stopped = true
+            _waits = false
             return Array(running.values)
         }
         for task in tasks { task.cancel() }
