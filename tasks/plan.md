@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Inbox slot review fixes (2026-12-30, `phone/jan1-a2`).** A missing community row starts a membership check against the homeserver before clearing its slot. The loaded label list can clear a deleted slot on the first launch after an upgrade. Scope selection and new spaces respect sign-out, and the inbox ignores a persisted scope that matches another account's slot. [Regression coverage](todo.md#inbox-slot-review-fixes-2026-12-30).
+
 **iPhone build 20 (2026-12-25).** Settings > Storage shipped from main at `0844987`. The [main AppDrop](https://appdrop.app/d/nb2nfrv68c) serves revision 18 with recipient signing. The paired iPhone 16 Pro received an in-place update from the same archive. CoreDevice reported build 20 under the original bundle ID. Mux stayed closed on the phone. [Release checks](todo.md#iphone-build-20-2026-12-25).
 
 **Local media storage (2026-12-20).** Settings > Storage measures the device's downloaded media and named share copies. Review by chat, cache category, media type and direction before clearing. Reopening a chat can identify previously untagged downloads. Shared and older files remain clearable without assuming a sender. Previews still load normally. Automatic originals are opt-in for the newest 20 messages, including on cellular. The default video threshold is 50 MB and a missing size requires a tap. An optional 100 MB to 10 GB budget removes older downloads first. Never use the SDK's general cache reset for this feature because it also resets conversation state. [Checks and scope](todo.md#local-media-storage-2026-12-20).

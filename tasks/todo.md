@@ -1,5 +1,11 @@
 # Mux: tasks
 
+## Inbox slot review fixes (2026-12-30)
+
+- [x] Cover a missing community row with confirmed membership, a server-confirmed departure, and a deleted legacy label. Hold pending, failed and cached answers out of slot removal. Keep a newer selection made while a label deletion is pending.
+- [x] Cover scope taps during successful and failed sign-out, and space creation requested or answered while the session is ending.
+- [x] Cover another account's persisted network, community and label choices with full inbox rows on first display. Keep adoption of ownerless slots from older builds.
+
 ## iPhone build 20 (2026-12-25)
 
 - [x] Check build 19 on both destinations. It lacked Storage. Bring the Storage changes alone onto main, preserve the earlier notification fixes and leave the toolchain migration on its own branch.

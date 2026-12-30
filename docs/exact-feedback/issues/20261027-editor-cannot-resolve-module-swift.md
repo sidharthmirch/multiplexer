@@ -26,3 +26,8 @@ sources and Exact's module file.
 
 Seen on 2026-10-27 with exact2 `65577096ed`. No `buildServer` or SourceKit setup is in
 `scripts/` or `host/apple/` at `cee509ac82`.
+
+On 2026-12-30, a Swift typecheck against the device SDK reported
+`cannot find type 'ExactDataKey' in scope` even with the host's Swift sources included.
+The separately generated typed keys and module composition were needed too.
+Finding and invoking the host's generators took about two minutes.

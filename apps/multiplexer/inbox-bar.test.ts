@@ -560,10 +560,34 @@ test('the upgrade keeps and adopts the slot', () => {
   expect(bar(app).label('bar-item')).toBe('Friends');
 });
 
-test('another account\u2019s slot is hidden and not adopted', () => {
-  const app = launch({ slotKind: 'network', slotId: 'whatsapp', slotOwner: '@a:x', session: { userId: '@b:x' } });
+test.each([
+  ['network', 'whatsapp', 'whatsapp'],
+  ['community', '!s', 'team'],
+])('the upgrade adopts an active %s slot and keeps its scope', (kind, id, row) => {
+  const app = launch({ slotKind: kind, slotId: id, [kind]: id });
   app.set({});
   app.pass(10);
+  expect(app.read('slotOwner')).toBe(me);
+  expect(bar(app).selected).toEqual(['bar-item']);
+  expect(listed(app)).toEqual([row]);
+});
+
+test.each([
+  ['network', 'whatsapp', { network: 'whatsapp' }],
+  ['community', '!s', { community: '!s' }],
+  ['label', 'friends', { activeLabel: 'friends', labelOwner: '@b:x' }],
+] as const)('another account sees the full inbox with a persisted %s slot and scope', (kind, id, kept) => {
+  const app = launch({
+    slotKind: kind, slotId: id, slotOwner: '@a:x', session: { userId: '@b:x' },
+    roomList: { ...list(), owner: '@b:x', filter: 'all' }, labelList: { ...labels(), owner: '@b:x' },
+    ...kept,
+  });
+  expect(app.read('roomsShown')).toBe(true);
+  expect(listed(app)).toEqual(['signal', 'whatsapp', 'team']);
+  app.set({});
+  app.pass(10);
+  expect(listed(app)).toEqual(['signal', 'whatsapp', 'team']);
   expect(bar(app).button('bar-item')).toBeUndefined();
+  expect(bar(app).selected).toEqual(['inbox']);
   expect(app.read('slotOwner')).toBe('@a:x');
 });
