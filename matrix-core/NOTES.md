@@ -306,6 +306,10 @@ bridgev2 (v0.32.0, under mautrix-whatsapp v0.2610.0) can turn `m.tag` into a Wha
   again. Unmuting an archived
   chat moves its mark to its newest message, so the messages that came while it was muted do not
   bring it back. A change of the marks drops the marks of chats that came back.
+- **A sent message's own time.** Until the server's time for it is looked up, its row stands at this device's guess
+  (`NewestMessages.Found.isProvisional`). The guess orders the list only: an archive or delete is compared with the earlier of
+  the message's queued time and the sdk's (`RoomSummary.markTime`), and no mark is dropped. It turns no answer away either:
+  only one asked for before the send, and about another message, is put aside, and can be asked for again.
 - **Delete does not leave the room.** bridgev2 drops our own leave unless `bridge_matrix_leave`
   is on (the playbook writes `false` for the WhatsApp and Instagram bridges); with it on, mautrix-
   whatsapp's `HandleMatrixMembership` leaves the WhatsApp group (`UpdateGroupParticipants`,

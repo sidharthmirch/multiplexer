@@ -59,7 +59,7 @@ final class ChatOrderTests: XCTestCase {
         let old = try XCTUnwrap(cache.newest("r"))
         XCTAssertNil(old.seen)
         XCTAssertEqual(old.timestamp, 1)
-        XCTAssertNil(cache.pendingTime(.init(id: "r", raw: 10)))
+        XCTAssertNil(cache.pending(.init(id: "r", raw: 10))?.timestamp)
 
         func resolve(_ requests: [NewestMessages.Request], time: UInt64) async {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -79,22 +79,22 @@ final class ChatOrderTests: XCTestCase {
         await resolve([.init(id: "r", raw: 15), .init(id: "other", raw: 0)], time: 2)
         XCTAssertEqual(cache.newest("other")?.seen, 0)
         XCTAssertEqual(cache.newest("r")?.timestamp, 4)
-        XCTAssertNil(cache.pendingTime(.init(id: "r", raw: 15)))
+        XCTAssertNil(cache.pending(.init(id: "r", raw: 15))?.timestamp)
         XCTAssertEqual(NewestMessages(file: file).newest("r")?.seen, 20)
 
         // Hold the resolved time for an edit, then release it even if the only lookup fails.
         let next = NewestMessages.Request(id: "r", raw: 25)
-        XCTAssertEqual(cache.pendingTime(next), 4)
-        XCTAssertNil(cache.pendingTime(.init(id: "other", raw: 25)))
+        XCTAssertEqual(cache.pending(next)?.timestamp, 4)
+        XCTAssertNil(cache.pending(.init(id: "other", raw: 25))?.timestamp)
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             cache.ask([next], fetch: { _ in
-                XCTAssertEqual(cache.pendingTime(next), 4)
+                XCTAssertEqual(cache.pending(next)?.timestamp, 4)
                 return nil
             }, done: { done.resume() })
         }
-        XCTAssertNil(cache.pendingTime(next))
+        XCTAssertNil(cache.pending(next)?.timestamp)
         cache.ask([next], fetch: { _ in XCTFail("retried failed lookup"); return nil }, done: {})
-        XCTAssertEqual(cache.pendingTime(.init(id: "r", raw: 26)), 4)
+        XCTAssertEqual(cache.pending(.init(id: "r", raw: 26))?.timestamp, 4)
         await resolve([.init(id: "r", raw: 26)], time: 26)
         XCTAssertEqual(cache.newest("r")?.timestamp, 26)
 

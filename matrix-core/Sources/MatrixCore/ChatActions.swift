@@ -398,7 +398,7 @@ extension MatrixAccount {
         var newest: UInt64 = 0
         switch await room.latestEvent() {
         case .remote(let timestamp, _, _, _, _), .local(let timestamp, _, _, _, _): newest = timestamp
-        case .none: newest = newestMessages.newest(room.id())?.timestamp ?? 0
+        case .none: newest = newestMessages.newest(room.id()).map { $0.queued ?? $0.timestamp } ?? 0
         case .remoteInvite: break
         }
         // the open chat's timeline can be ahead of the room's latest event, which the sdk computes
@@ -432,8 +432,9 @@ extension RoomSummary {
 extension RoomSummary {
     /// Archived until a newer message (a muted chat stays), deleted until a newer message.
     mutating func fillMarks(_ marks: ChatMarks) {
-        isArchived = marks.archived[id].map { lastTimestamp <= $0 || (isMuted && !lastIsOwn) } ?? false
-        isHidden = marks.hidden[id].map { lastTimestamp <= $0 } ?? false
+        let newest = markTime ?? lastTimestamp
+        isArchived = marks.archived[id].map { newest <= $0 || (isMuted && !lastIsOwn) } ?? false
+        isHidden = marks.hidden[id].map { newest <= $0 } ?? false
     }
 }
 
