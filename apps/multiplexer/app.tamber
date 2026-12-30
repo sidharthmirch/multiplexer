@@ -44,6 +44,8 @@ theme
 icons
   // private chat labels, with the same native symbol on apple hosts.
   icon.tag = icon(sf "tag", svg "icons/tag.svg")
+  icon.eye = icon(sf "eye", svg "icons/eye.svg")
+  icon.eye-slash = icon(sf "eye.slash", svg "icons/eye-slash.svg")
   // the "+" panel's rows, as Beeper draws them; the svg is for hosts without SF Symbols.
   icon.photos = icon(sf "photo.on.rectangle", svg "icons/photos.svg")
   icon.folder = icon(sf "folder", svg "icons/folder.svg")

@@ -3,7 +3,7 @@ import { contract } from './contract-harness.ts';
 
 const read = (name: string) => Bun.file(new URL(`./${name}`, import.meta.url)).text();
 
-// New Space, from a chat's Add to Space or the filter sheet, up to the create's answer.
+// Shared space creation from Add to Space or the private space editor, up to the create's answer.
 const creating = (from: 'chat' | 'new') => {
   const session = { userId: 'me' };
   const app = contract({ session, roomList: { rooms: [], communities: [] } });
@@ -16,9 +16,10 @@ const creating = (from: 'chat' | 'new') => {
   return { app, session, sent, haptics };
 };
 
-test('Add to Space and the filter sheet say where a new space comes from', async () => {
+test('Add to Space and the private space editor pass the right shared space origin', async () => {
   expect(await read('spaces.contract')).toContain('press=create("chat")');
-  expect(await read('sheet.contract')).toContain('press=newSpace("new")');
+  expect(await read('sheet.contract')).toContain('press=newSpace("")');
+  expect(await read('labels.contract')).toContain('press=sharedSpace("new")');
 });
 
 test('a space created from a chat adds that chat by its returned id', () => {
