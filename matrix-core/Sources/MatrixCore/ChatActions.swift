@@ -73,14 +73,14 @@ extension MatrixAccount {
         }
     }
 
-    /// Shows a chat read before the server has its receipt; returns the read, to end it by.
-    func showRead(_ target: Room) async -> Int {
+    /// Shows a chat read before the server has its receipt. `read` is the read's number (`ChatStates.newRead`), from
+    /// before anything was waited for: a mark made since is newer.
+    func showRead(_ target: Room, _ read: Int) async {
         let roomId = target.id(), info = try? await target.roomInfo()
-        let read = chats.startRead(roomId, unread: Int(info?.numUnreadMessages ?? 0), mentions: Int(info?.numUnreadMentions ?? 0),
-                                   newest: await newestTimestamp(target), receipt: await ownReceipt(target))
+        chats.startRead(read, of: roomId, unread: Int(info?.numUnreadMessages ?? 0), mentions: Int(info?.numUnreadMentions ?? 0),
+                        newest: await newestTimestamp(target), receipt: await ownReceipt(target))
         notify(.rooms)
         recheckRead(roomId)
-        return read
     }
 
     /// Has the list look again once a read is too old to stand on its own, so that a count it hides comes back.
@@ -223,7 +223,7 @@ extension MatrixAccount {
     /// does `change` to one chat, as its long-press menu does.
     public func change(roomId: String, _ change: ChatChange, timeout: TimeInterval = 30) async throws {
         switch change {
-        case .read: try await markRead(roomId: roomId, timeout: timeout)
+        case .read: try await markRead(roomId: roomId, chats.newRead(), timeout: timeout)
         case .unread: try await setMarkedUnread(roomId: roomId, true, timeout: timeout)
         case .mute: try await mute(roomId: roomId, timeout: timeout)
         case .unmute: try await unmute(roomId: roomId, timeout: timeout)
@@ -241,6 +241,7 @@ extension MatrixAccount {
     /// account's marks once after resolving every room. the others go chat by chat, in the given
     /// order (so pins keep it), trying every chat and throwing the first failure after the rest.
     public func change(roomIds: [String], _ change: ChatChange, timeout: TimeInterval = 30) async throws {
+        if change == .read { return try await markRead(roomIds: roomIds, chats.newRead(), timeout: timeout) }
         let ids = roomIds.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         switch change {
         case .archive, .delete:
@@ -275,19 +276,29 @@ extension MatrixAccount {
             if let first = failures.min(by: { $0.key < $1.key }) { throw first.value }
         default:
             var failure: Error?
-            let start = chats.lastChange
             for id in ids {
-                // marked unread by hand while the chats before it were read: the mark is newer.
-                if change == .read, !chats.canClearMark(start + 1, of: id) { continue }
                 do { try await self.change(roomId: id, change, timeout: timeout) } catch { failure = failure ?? error }
             }
             if let failure { throw failure }
         }
     }
 
+    /// Reads the chats one after the other, as one read: `read` is from before the first.
+    private func markRead(roomIds: [String], _ read: Int, timeout: TimeInterval = 30) async throws {
+        var failure: Error?
+        for id in roomIds.reduce(into: [String](), { if !$0.contains($1) { $0.append($1) } }) {
+            // marked unread by hand while the chats before it were read: the mark is newer.
+            guard chats.canClearMark(read, of: id) else { continue }
+            do { try await markRead(roomId: id, read, timeout: timeout) } catch { failure = failure ?? error }
+        }
+        if let failure { throw failure }
+    }
+
     /// does `change` to chats of the list: a merged chat's to each of its rooms. a chat with no room
     /// here (another device took the merge apart) throws, and none is changed.
     public func change(chatIds: [String], _ change: ChatChange) async throws {
+        // before a merged chat's rooms are looked up.
+        let read = change == .read ? chats.newRead() : nil
         var rooms: [String] = []
         for id in chatIds {
             let own = change == .read ? try await roomsToMarkRead(id) : await roomsOf(id)
@@ -295,7 +306,9 @@ extension MatrixAccount {
             guard !own.isEmpty || change == .read else { throw MatrixCoreError.noRoom(id) }
             rooms += own
         }
-        if rooms.count == 1 { try await self.change(roomId: rooms[0], change) } else { try await self.change(roomIds: rooms, change) }
+        if let read {
+            if rooms.count == 1 { try await markRead(roomId: rooms[0], read) } else { try await markRead(roomIds: rooms, read) }
+        } else if rooms.count == 1 { try await self.change(roomId: rooms[0], change) } else { try await self.change(roomIds: rooms, change) }
     }
 
     /// The archive and delete marks: those this device just wrote until the server has them,
@@ -860,12 +873,18 @@ final class ChatStates: @unchecked Sendable {
         }
     }
 
-    /// The chat is read as it is now. Returns the read's number, for its answer.
-    func startRead(_ roomId: String, unread: Int, mentions: Int, newest: UInt64, receipt: String) -> Int {
+    /// A read was asked for: its number, which tells it from the marks before and after it. Take it before waiting for anything.
+    func newRead() -> Int {
         lock.withLock {
             lastRead += 1
-            reads[roomId, default: []].append(ReadHere(number: lastRead, unread: unread, mentions: mentions, newest: newest, receipt: receipt))
             return lastRead
+        }
+    }
+
+    /// The chat is read as it is now.
+    func startRead(_ number: Int, of roomId: String, unread: Int, mentions: Int, newest: UInt64, receipt: String) {
+        lock.withLock {
+            reads[roomId, default: []].append(ReadHere(number: number, unread: unread, mentions: mentions, newest: newest, receipt: receipt))
         }
     }
 
@@ -914,9 +933,6 @@ final class ChatStates: @unchecked Sendable {
             return number
         }
     }
-
-    /// The number of the last read or mark, to tell later whether a chat was marked since.
-    var lastChange: Int { lock.withLock { lastRead } }
 
     func canClearMark(_ number: Int, of roomId: String) -> Bool {
         lock.withLock { number > lastMark[roomId] ?? 0 }

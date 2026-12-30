@@ -190,7 +190,7 @@ final class ReadClearTests: XCTestCase {
     /// An answer written before the receipt is back is the newest message, and not unread.
     func testYourOwnAnswerBringsNoBadge() {
         let chats = ChatStates()
-        _ = chats.startRead("!a", unread: 3, mentions: 0, newest: 10, receipt: "$before")
+        chats.startRead(chats.newRead(), of: "!a", unread: 3, mentions: 0, newest: 10, receipt: "$before")
         for (own, left) in [(true, 0), (false, 1)] {
             var row = RoomSummary(id: "!a", name: "", isDirect: true, lastMessage: "hi", lastSenderName: "", lastIsOwn: own, lastTimestamp: 20, unreadCount: 3)
             row.fillReads(chats, receipt: "$before")
@@ -482,6 +482,53 @@ final class ReadClearTests: XCTestCase {
         XCTAssertEqual(row?.isMarkedUnread, true, "after a relaunch")
     }
 
+    /// A read is as old as its ask, however long it takes to look the chat up: a mark made meanwhile is newer.
+    func testAMarkMadeWhileAnEarlierReadLooksTheChatUpIsKept() async throws {
+        let merge = ChatMerge(id: "pair", name: "", rooms: ["!a", "!b"], defaultRoom: "!a")
+        for merged in [false, true] {
+            for step in FlagRoom.Step.allCases {
+                let what = "\(step), merged \(merged)", (account, room, client) = try flagged(true)
+                if merged {
+                    client.knownRooms.append(FlagRoom("!b"))
+                    client.store[MergeStore.type] = MergeStore.json([merge])
+                    client.services = [syncing(2)]
+                }
+                let gate = AsyncStream<Void>.makeStream()
+                room.holds[step] = { for await _ in gate.stream {} }
+                let read = Task {
+                    if merged { try await account.change(chatIds: [merge.chatId], .read) } else { try await account.markRead(roomId: "!a") }
+                }
+                try await waitFor(2, "the read's look, \(what)") { room.holds[step] == nil }
+                try await account.setMarkedUnread(roomId: "!a", true)
+                gate.continuation.finish()
+                try await read.value
+                XCTAssertNotEqual(room.onServer, false, "the older read took the mark: \(what)")
+                room.sync()
+                let row = try await account.storedRooms().first { $0.id == "!a" }
+                XCTAssertEqual(row?.isMarkedUnread, true, what)
+                let next = try await fakeAccount(client, in: self).storedRooms().first { $0.id == "!a" }
+                XCTAssertEqual(next?.isMarkedUnread, true, "after a relaunch: \(what)")
+            }
+        }
+    }
+
+    func testAReadAskedForAfterAMarkTakesItHoweverSlowItsLookIs() async throws {
+        for step in FlagRoom.Step.allCases {
+            let (account, room, client) = try flagged(false)
+            try await account.setMarkedUnread(roomId: "!a", true)
+            let gate = AsyncStream<Void>.makeStream()
+            room.holds[step] = { for await _ in gate.stream {} }
+            let read = Task { try await account.markRead(roomId: "!a") }
+            try await waitFor(2, "the read's look, \(step)") { room.holds[step] == nil }
+            gate.continuation.finish()
+            try await read.value
+            XCTAssertEqual(room.onServer, false, "\(step)")
+            room.sync()
+            try await expect(account, [0, 0, 0], "\(step)")
+            try await expect(try fakeAccount(client, in: self), [0, 0, 0], "after a relaunch: \(step)")
+        }
+    }
+
     /// A mark waits for as long as the clear before it takes: its own patience starts with its write.
     func testAMarkWaitingBehindASlowClearDoesNotExpire() async throws {
         let (account, room, read, gate) = try await clearing()
@@ -547,6 +594,11 @@ final class ReadClearTests: XCTestCase {
 }
 
 private struct FakeReceiptRefused: Error { let status: Int }
+private func syncing(_ rooms: UInt32) -> FakeSyncService {
+    let service = FakeSyncService(.ready)
+    service.listed = rooms
+    return service
+}
 private func refusal(_ status: Int) -> Error { ClientError.MatrixApi(kind: .unknown, code: "\(status)", msg: "", details: nil) }
 
 private final class Told: @unchecked Sendable {
@@ -614,11 +666,28 @@ private final class FlagRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var receipts = 0
     @FakeLocked var receiving: (() async -> Void)?
     @FakeLocked var receiptFails: Error?
+    /// What a look at the chat waits for, once each.
+    enum Step: CaseIterable { case info, latest, receipt }
+    @FakeLocked var holds: [Step: () async -> Void] = [:]
+    private func pass(_ step: Step) async {
+        guard let hold = holds[step] else { return }
+        holds[step] = nil
+        await hold()
+    }
     private var key: String { roomId + "/m.marked_unread" }
     /// The flag on the server; nil when none was written.
     var onServer: Bool? { FakeHomeserverState.shared.events[key].map { $0.contains("true") } }
     func sync() { marked = onServer ?? marked }
+    override func latestEvent() async -> LatestEventValue {
+        await pass(.latest)
+        return await super.latestEvent()
+    }
+    override func loadUserReceipt(receiptType: ReceiptType, thread: ReceiptThread, userId: String) async throws -> UserReceipt? {
+        await pass(.receipt)
+        return try await super.loadUserReceipt(receiptType: receiptType, thread: thread, userId: userId)
+    }
     override func roomInfo() async throws -> RoomInfo {
+        await pass(.info)
         var info = fakeRoomInfo(roomId)
         info.isMarkedUnread = marked
         return info

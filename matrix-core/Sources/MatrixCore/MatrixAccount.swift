@@ -794,8 +794,13 @@ public final class MatrixAccount: @unchecked Sendable {
     /// unread by hand loses its mark, unless it was marked after this read. The list shows the chat read at
     /// once, and unread again if the server refuses the receipt (`ChatStates.reads`).
     public func markRead(roomId: String, timeout: TimeInterval = 30) async throws {
+        try await markRead(roomId: roomId, chats.newRead(), timeout: timeout)
+    }
+
+    /// `read`: the read's number, from when it was asked for.
+    func markRead(roomId: String, _ read: Int, timeout: TimeInterval = 30) async throws {
         let target = try await room(roomId, timeout: timeout)
-        let read = await showRead(target)
+        await showRead(target, read)
         do {
             chats.sendingReceipt(roomId)
             defer { chats.endedReceipt(roomId) }
