@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { contract } from './contract-harness.ts';
+import { attr, content, contract, draw, paths, view } from './contract-harness.ts';
 
 const read = (name: string) => Bun.file(new URL(`./${name}`, import.meta.url)).text();
 const [app, picker] = await Promise.all([read('app.contract'), read('labels.contract')]);
@@ -161,14 +161,18 @@ test.each([['chooseNetwork', ''], ['chooseNetwork', 'signal']])('clearing a labe
   inInbox(app);
 });
 
-// New Label from the picker or the filter sheet, up to the create's answer.
-const creating = (from: 'pick' | '') => {
+// An editor opened from the picker or from New Space, up to the create's answer.
+const creating = (from: 'pick' | '', look = false) => {
   const list = { value: { owner: 'me', labels: [] as { id: string; name: string; rooms: string[] }[] }, pending: false };
   const session = { userId: 'me' };
   const app = contract({ session, roomList: { rooms: [], pinned: [], communities: [] }, aimed: 'one', activeLabel: '', labelOwner: '' }, { labelList: list });
   if (from === 'pick') app.act('labelAimed');
   app.act('newLabel', from);
-  app.act('typeLabelName', 'Trip');
+  app.act('typeLabelName', '  Trip  ');
+  if (look) {
+    app.act('chooseLabelIcon', 'star');
+    app.act('chooseLabelColor', 'blue');
+  }
   app.act('saveLabel');
   const sent = (source: string) => app.sends.filter(s => s.source === source).map(s => s.args);
   const haptics = () => app.calls.filter(c => c[0] === 'haptic').length;
@@ -176,15 +180,27 @@ const creating = (from: 'pick' | '') => {
 };
 const made = { ok: true, id: 'trip', error: '' };
 
-test('the picker and the filter sheet say where a new label comes from', async () => {
-  expect(picker).toContain('press=create("pick")');
-  const sheet = await read('sheet.contract');
-  expect(sheet).toContain('kind="create", id="create-label", name="Create Label"');
-  expect(sheet).toMatch(/else if kind == "create"\s+createLabel\(""\)/);
+test('the picker keeps its rows in place and shows Saving… in a footer below all choices', () => {
+  const app = contract();
+  const list = view('labels.contract', 'list id="label-picker"');
+  const label = { id: 'trip', name: 'Trip', rooms: [] };
+  const render = (saving: boolean) => draw(list, app.eval, {
+    saving, labels: [label], chatCount: 1, loaded: true, loadFailed: false, problem: '',
+  });
+  const idle = render(false), saving = render(true);
+  expect(saving.map(d => d.node)).toEqual(idle.map(d => d.node));
+  const status = paths(list, code => code.startsWith('text (saving ? "Saving…"'))[0]!;
+  expect(status.at(-2)?.code).toBe('footer');
+  expect(status.at(-3)).toBe(list.children.at(-1));
+  expect(status.at(-3)?.children[0]?.code).toContain('testId="labels-create"');
+  const message = content(status.at(-1)!);
+  expect(app.eval(message, { saving: true, problem: '' })).toBe('Saving…');
+  expect(app.eval(message, { saving: false, problem: '' })).toContain('Changes save as you choose');
 });
 
 test('a label created in the picker gets the chat by its returned id', () => {
   const { app, sent, haptics } = creating('pick');
+  expect(picker).toContain('press=create("pick")');
   app.answer('labelEdited', made);
   expect(app.route()).toBe('labelPick');
   expect(sent('assignLabel')).toEqual([['trip', ['one'], true]]);
@@ -193,10 +209,12 @@ test('a label created in the picker gets the chat by its returned id', () => {
   expect(haptics()).toBe(1);
 });
 
-test('a label created from the filter sheet gets no chat', () => {
+test('a private space created with only a name gets no chat assignment or appearance write', () => {
   const { app, sent, haptics } = creating('');
+  expect(sent('editLabel')).toEqual([['', 'Trip']]);
   app.answer('labelEdited', made);
   expect(sent('assignLabel')).toEqual([]);
+  expect(sent('updateLabelLook')).toEqual([]);
   expect(haptics()).toBe(1);
 });
 
@@ -232,4 +250,94 @@ test.each([[[]], [['one']]])('a failed assignment is retried with the new label,
   list.value = { owner: 'me', labels: [{ id: 'trip', name: 'Trip', rooms: ['one'] }] };
   app.act('toggleLabel', 'trip');
   expect(sent('assignLabel').at(-1)).toEqual(['trip', ['one'], false]);
+});
+
+test.each(['refused', 'answered with an error'])('a create retries only its appearance when the second step is %s', how => {
+  const { app, sent, haptics } = creating('', true);
+  expect(sent('editLabel')).toEqual([['', 'Trip']]);
+  expect(sent('updateLabelLook')).toEqual([]);
+  app.act('saveLabel');
+  expect(sent('editLabel')).toHaveLength(1);
+  app.answer('labelEdited', made);
+  expect(app.read('labelEditing')).toBe('trip');
+  expect(sent('updateLabelLook')).toEqual([['me', 'trip', 'star', 'blue']]);
+  if (how === 'refused') app.fail('labelLookSaved');
+  else app.answer('labelLookSaved', { ok: false, id: '', error: 'Write failed' });
+  expect(app.route()).toBe('labelEdit');
+  expect(app.read('labelLookError')).not.toBe('');
+  expect(app.read('labelEditCanSave')).toBe(true);
+  expect(haptics()).toBe(0);
+  app.act('saveLabel');
+  expect(sent('editLabel')).toEqual([['', 'Trip']]);
+  expect(sent('updateLabelLook')).toEqual([['me', 'trip', 'star', 'blue'], ['me', 'trip', 'star', 'blue']]);
+  app.answer('labelLookSaved', made);
+  expect(app.route()).toBe('room');
+  expect(haptics()).toBe(1);
+});
+
+test('the picker waits for the appearance write before assigning the created space', () => {
+  const { app, sent } = creating('pick', true);
+  app.answer('labelEdited', made);
+  expect(app.route()).toBe('labelEdit');
+  expect(sent('assignLabel')).toEqual([]);
+  app.answer('labelLookSaved', made);
+  expect(app.route()).toBe('labelPick');
+  expect(sent('assignLabel')).toEqual([['trip', ['one'], true]]);
+});
+
+test('a create that answers after the account changes starts no appearance write', () => {
+  const { app, session, sent } = creating('', true);
+  session.userId = 'other';
+  app.answer('labelEdited', made);
+  expect(sent('updateLabelLook')).toEqual([]);
+});
+
+test('renaming and recolouring a space writes only the changed appearance field after the rename', () => {
+  const app = contract({ session: { userId: 'me' }, labelList: {
+    owner: 'me', labels: [{ id: 'trip', name: 'Trip', rooms: [] }],
+    rows: [{ kind: 'label', id: 'trip', icon: 'star', color: 'blue' }],
+  } });
+  app.act('openSpaceSettings', 'trip');
+  app.act('editSpaceNameAndIcon', 'trip');
+  expect(app.read('labelEditCanSave')).toBe(false);
+  app.act('typeLabelName', ' Trip ');
+  app.act('chooseLabelIcon', 'heart');
+  app.act('chooseLabelIcon', 'star');
+  expect(app.read('labelEditCanSave')).toBe(false);
+  app.act('typeLabelName', '  Holiday ');
+  app.act('chooseLabelColor', 'green');
+  app.act('saveLabel');
+  expect(app.sends.map(s => [s.source, s.args])).toEqual([['editLabel', ['trip', 'Holiday']]]);
+  app.answer('labelEdited', made);
+  expect(app.sends.at(-1)).toEqual({
+    mutation: 'labelLookSaved', source: 'updateLabelLook', args: ['me', 'trip', undefined, 'green'],
+  });
+  app.answer('labelLookSaved', made);
+  expect(app.route()).toBe('spaceSettings');
+});
+
+test('Name & Icon uses a pill input and retains the 12 icons and 9 swatches in five columns', () => {
+  const app = contract();
+  const editor = view('labels.contract', 'component NameAndIconSheet');
+  const input = paths(editor, code => code.startsWith('input value=draft'))[0]!.at(-1)!;
+  expect(['border-radius', 'padding', 'background-color', 'autocapitalize'].map(prop => attr(input, prop)))
+    .toEqual(['999', '"10px 16px"', '"-exact-tertiary-fill"', '"words"']);
+  const preview = paths(editor, code => code.includes('testId="name-and-icon-preview"'))[0]!.at(-1)!;
+  const badge = preview.children[0]!;
+  expect(['icon', 'color', 'size'].map(prop => attr(badge, prop))).toEqual(['icon', 'color', '56']);
+  const title = paths(editor, code => code.includes('testId="name-and-icon-title"'))[0]!.at(-1)!;
+  expect(['', 'trip'].map(labelId => app.eval(content(title), { labelId }))).toEqual(['New Space', 'Name & Icon']);
+  const groups = paths(editor, code => code.includes('role="radiogroup"'));
+  const [icons, colors] = groups.map(path => draw(path.at(-1)!, app.eval, {
+    icons: app.eval('labelIcons()'), colors: [{ id: '', name: 'Default', value: '-exact-label' }, ...(app.eval('labelColors()') as object[])],
+    selectedIcon: 'star', color: 'blue',
+  }).filter(d => attr(d.node, 'role') === '"radio"'));
+  expect(icons).toHaveLength(12);
+  expect(colors).toHaveLength(9);
+  for (const { node } of [...icons!, ...colors!]) {
+    expect([attr(node, 'width'), attr(node, 'min-height')]).toEqual(['"20%"', '44']);
+  }
+  const selected = icons!.find(d => app.eval(attr(d.node, 'aria-checked')!, { ...d.locals, selectedIcon: 'star' }))!;
+  expect(app.eval(attr(selected.node.children[0]!, 'background-color')!, { ...selected.locals, selectedIcon: 'star' })).toBe('-exact-secondary-fill');
+  expect(app.eval(attr(selected.node.children[0]!.children[0]!, 'color')!, { ...selected.locals, selectedIcon: 'star', color: 'blue' })).toBe('label.blue');
 });

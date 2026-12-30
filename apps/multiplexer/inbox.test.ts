@@ -651,7 +651,7 @@ test('the filter sheet footer keeps Settings and New Space outside the scroll', 
   expect(attr(settings.footer, 'flex-shrink')).toBe('0');
 
   const press = ({ button }: ReturnType<typeof control>) => {
-    const app = contract({ spaceName: 'Old', spacePictures: [{}], spaceAsked: true });
+    const app = contract({ labelDraft: 'Old', labelEditing: 'old' });
     app.act('openInboxes');
     const handlers = Object.fromEntries(['openSettings', 'newSpace'].map(prop =>
       [prop, (...args: unknown[]) => app.act(attr(call, prop)!, ...args)]));
@@ -661,8 +661,8 @@ test('the filter sheet footer keeps Settings and New Space outside the scroll', 
   const toSettings = press(settings);
   expect((toSettings.read('nav') as { name: string }[]).map(e => e.name)).toEqual(['home', 'room', 'settings']);
   const toSpace = press(space);
-  expect(toSpace.route()).toBe('newSpace');
-  expect([toSpace.read('spaceName'), toSpace.read('spacePictures'), toSpace.read('spaceAsked')]).toEqual(['', [], false]);
+  expect(toSpace.route()).toBe('labelEdit');
+  expect([toSpace.read('labelDraft'), toSpace.read('labelEditing')]).toEqual(['', '']);
 });
 
 test('compact rules show Show in Inbox and three mute choices and send the selected field', async () => {
