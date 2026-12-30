@@ -316,7 +316,7 @@ test('renaming and recolouring a space writes only the changed appearance field 
   expect(app.route()).toBe('spaceSettings');
 });
 
-test('Name & Icon uses a pill input and retains the 12 icons and 9 swatches in five columns', () => {
+test('Name & Icon uses a pill input and displays 42 icons and 9 swatches in five columns', () => {
   const app = contract();
   const editor = view('labels.contract', 'component NameAndIconSheet');
   const input = paths(editor, code => code.startsWith('input value=draft'))[0]!.at(-1)!;
@@ -327,12 +327,20 @@ test('Name & Icon uses a pill input and retains the 12 icons and 9 swatches in f
   expect(['icon', 'color', 'size'].map(prop => attr(badge, prop))).toEqual(['icon', 'color', '56']);
   const title = paths(editor, code => code.includes('testId="name-and-icon-title"'))[0]!.at(-1)!;
   expect(['', 'trip'].map(labelId => app.eval(content(title), { labelId }))).toEqual(['New Space', 'Name & Icon']);
+  const iconChoices = app.eval('labelIcons()') as { id: string; value: string }[];
+  expect(new Set(iconChoices.map(c => c.id)).size).toBe(42);
+  expect(new Set(iconChoices.map(c => c.value)).size).toBe(42);
+  for (const { id, value } of iconChoices) {
+    expect(app.eval('labelIcon(id)', { id })).toBe(value);
+  }
+  expect(app.eval('labelIcon("")')).toBe('symbol:icon.tag');
+  expect(app.eval('labelIcon("futureicon")')).toBe('symbol:icon.tag');
   const groups = paths(editor, code => code.includes('role="radiogroup"'));
   const [icons, colors] = groups.map(path => draw(path.at(-1)!, app.eval, {
-    icons: app.eval('labelIcons()'), colors: [{ id: '', name: 'Default', value: '-exact-label' }, ...(app.eval('labelColors()') as object[])],
+    icons: iconChoices, colors: [{ id: '', name: 'Default', value: '-exact-label' }, ...(app.eval('labelColors()') as object[])],
     selectedIcon: 'star', color: 'blue',
   }).filter(d => attr(d.node, 'role') === '"radio"'));
-  expect(icons).toHaveLength(12);
+  expect(icons).toHaveLength(42);
   expect(colors).toHaveLength(9);
   for (const { node } of [...icons!, ...colors!]) {
     expect([attr(node, 'width'), attr(node, 'min-height')]).toEqual(['"20%"', '44']);

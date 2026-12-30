@@ -104,6 +104,46 @@ final class LabelSnapshotTests: XCTestCase {
         XCTAssertEqual(result.rows, [.init(kind: .label, id: "one", color: "purple")])
     }
 
+    func testAllSpaceIconTokensAreUniqueAndAccepted() {
+        let tokens = [
+            "tag", "star", "heart", "book", "bookmark", "folder", "people", "calendar", "bolt", "bell", "house", "sparkles",
+            "briefcase", "school", "chat", "phone", "mail", "globe", "airplane", "car", "game", "music",
+            "film", "camera", "cart", "card", "gift", "food", "leaf", "paw", "dumbbell", "health",
+            "moon", "sun", "cloud", "flame", "pin", "flag", "lock", "key", "wrench", "paintbrush",
+        ]
+        XCTAssertEqual(Set(tokens).count, 42)
+        XCTAssertEqual(LabelStore.RowField.icons, Set(tokens))
+        for token in tokens {
+            XCTAssertTrue(LabelStore.RowField(kind: .label, id: "one", icon: token).isValid, token)
+        }
+    }
+
+    func testFutureIconFallsBackAndItsRecordSurvivesReadAndRename() throws {
+        let name = LabelStore.Field(id: "one", name: "First")
+        let future = LabelStore.RowField(kind: .label, id: "one", icon: "futureicon")
+        let fields: [LabelStore.RowField] = [
+            future, .init(kind: .label, id: "one", color: "blue"),
+            .init(kind: .label, id: "one", order: "bq"), .init(kind: .label, id: "one", hidden: true),
+        ]
+        var records = Dictionary(uniqueKeysWithValues: try fields.map { ($0.type, try event($0.type, $0)) })
+        records[name.type] = try event(name.type, name)
+
+        let loaded = try snapshot(Array(records.values))
+        XCTAssertNil(loaded.rowFields[future.type])
+        XCTAssertEqual(loaded.rows, [.init(kind: .label, id: "one", icon: "", color: "blue", order: "bq", hidden: true)])
+        let futureContent = ["kind": "label", "id": "one", "icon": "futureicon"]
+        XCTAssertEqual(records[future.type]?["content"] as? [String: String], futureContent)
+
+        let writes = try LabelStore.Mutation.rename("one", "Second").fields(in: loaded)
+        XCTAssertEqual(writes, [.init(id: "one", name: "Second")])
+        for field in writes { records[field.type] = try event(field.type, field) }
+
+        let renamed = try snapshot(Array(records.values))
+        XCTAssertEqual(renamed.labels, [.init(id: "one", name: "Second", roomIds: [])])
+        XCTAssertEqual(renamed.rows, loaded.rows)
+        XCTAssertEqual(records[future.type]?["content"] as? [String: String], futureContent)
+    }
+
     func testClearingAStringFieldWritesAnEmptyValueAtTheSameKey() throws {
         let icon = LabelStore.RowField(kind: .label, id: "one", icon: "star")
         let clear = LabelStore.RowField(kind: .label, id: "one", icon: "")
