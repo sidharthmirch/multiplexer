@@ -205,7 +205,7 @@ component InboxSheet
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
         if scopeProblem != ""
-          text scopeProblem color="-exact-system-red" padding="0 16px" role="alert"
+          text scopeProblem font-size="1rem" color="-exact-system-red" padding="0 16px" role="alert"
         for r in destinations key=`${r.kind}:${r.id}`
           row align-items="center"
             view contextPopover=(r.kind == "label" or r.kind == "network" ? `${r.kind}-menu-${r.id}` : "") display="flex" flex-direction="column" flex=1 min-width=0
