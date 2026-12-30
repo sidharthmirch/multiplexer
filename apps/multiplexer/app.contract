@@ -2061,6 +2061,10 @@ component Multiplexer
     chatList = "inbox"
     toTop()
   action toArchive
+    // an older version could keep a network or community under these lists: Archive opens whole.
+    if chatList == "reminders" or chatList == "lowPriority"
+      network = ""
+      community = ""
     activeLabel = ""
     chatList = "archive"
     toTop()

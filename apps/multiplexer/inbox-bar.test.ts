@@ -409,3 +409,14 @@ test.each([
   app.pass(10);
   expect(app.read('slotId')).toBe(id);
 });
+
+test.each([
+  ['reminders', 'network', 'whatsapp'], ['reminders', 'community', '!s'],
+  ['lowPriority', 'network', 'whatsapp'], ['lowPriority', 'community', '!s'],
+])('Archive from a kept %s list with a %s opens whole and keeps the slot', (chatList, kind, id) => {
+  const app = launch({ chatList, [kind]: id, slotKind: kind, slotId: id });
+  bar(app).press('archive');
+  expect(scope(app)).toEqual(['archive', '', '', '']);
+  expect(listed(app)).toEqual(['old', 'old-signal', 'old-team']);
+  expect(slot(app)).toEqual([kind, id]);
+});
