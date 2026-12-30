@@ -5,6 +5,8 @@
 - [x] Apply the ten requested patches on `c9bd7ba5`. Compare each patch with its source and verify that the four read/unread commits and `attach.contract` are absent from the branch changes.
 - [x] Reproduce a stale lookup replacing a confirmed send and a failed lookup revealing a freshly archived or deleted row. Both regression tests failed on the cherry-picked branch and passed with the ordering fix.
 - [x] Check the contract build, 634 app tests, 64 script tests and 258 macOS MatrixCore tests. Nine script tests and one authenticated MatrixCore test skipped. Four sandbox-sensitive fixtures passed on focused reruns. The existing SDK revision-string mismatch remains.
+- [x] Reproduce all three Astra findings at `3992cd5b`. The failed lookup hid an incoming reply, resolving the same send reopened the archived or deleted chat and left the history cutoff behind, and the SDK backfill survived login expiry. The three regressions pass with the fixes, including the corrected marks and cutoff on the fake server.
+- [x] Recheck the review fixes. macOS MatrixCore had 261 passes, one authenticated test skipped and the existing `SDKLinkTests` mismatch. All 634 app and 64 script tests passed, with nine script skips. The Contract build had zero errors and two warnings on unchanged Contract code. The branch diff from `c9bd7ba5` has no read or unread write changes and no `attach.contract` changes.
 - [ ] Verify the composer and background send on iOS. Xcode reported an invalid CoreSimulatorService connection and denied access to its simulator log in this sandbox.
 
 ## Inbox slot review fixes (2026-12-30)

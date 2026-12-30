@@ -345,6 +345,7 @@ final class FakeClient: Client, @unchecked Sendable {
     @FakeLocked var listingRooms: () -> Void = {}
     @FakeLocked private var sendQueueStarts = 0
     @FakeLocked private(set) var backfills = 0
+    @FakeLocked private(set) var backfillHandle: FakeTaskHandle?
 
     init() { super.init(noHandle: .init()) }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
@@ -383,8 +384,10 @@ final class FakeClient: Client, @unchecked Sendable {
         return services[attempt]
     }
     override func runSearchBackfill(strategy: SearchBackfillStrategy) -> TaskHandle {
+        let handle = FakeTaskHandle()
+        backfillHandle = handle
         backfills += 1
-        return FakeTaskHandle()
+        return handle
     }
     @FakeLocked var queueListener: SendQueueRoomUpdateListener?
     /// What an earlier launch left in the queues, as transaction: the event the server makes of it.

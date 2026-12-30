@@ -84,7 +84,7 @@ final class OwnSendOrderTests: XCTestCase {
         let cache = NewestMessages(file: file)
         cache.sent("$new", at: 90_000, by: "@me", in: "!a")
         cache.save()
-        XCTAssertEqual(NewestMessages(file: file).pending(.init(id: "!a", raw: 90_010))?.timestamp, 90_000)
+        XCTAssertEqual(NewestMessages(file: file).pending(.init(id: "!a", raw: 90_010), ownSender: "@me")?.timestamp, 90_000)
     }
 
     /// An ask from before the send can answer with the message before: that is no news, and it can be asked again.
@@ -211,6 +211,57 @@ final class OwnSendOrderTests: XCTestCase {
             var marks = await chats.account.chatMarks()
             marks.dropReturned(rooms)
             XCTAssertEqual([marks.archived["!a"], marks.hidden["!a"]], delete ? [nil, queued] : [queued, nil])
+        }
+    }
+
+    func testAnIncomingReplyBringsBackADeletedChatEvenWhenTheLookupFails() async throws {
+        let chats = try await chats(settled: true)
+        let queued = now - 500, reply = queued + 100
+        chats.timeline.append(FakeItem("t1", own: true, timestamp: queued))
+        chats.mine.latest = local(at: queued, .hasBeenSent)
+        chats.client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t1", eventId: "new"))
+        _ = try await chats.account.storedRooms()
+        try await chats.account.hide(roomId: "!a")
+
+        // The reply can have the same text as the send. Its sender shows it is a different event.
+        chats.mine.latest = message(at: reply)
+        let finished = FakeLocked(wrappedValue: false)
+        chats.account.newestMessages.ask([.init(id: "!a", raw: reply)], fetch: { _ in nil },
+                                        done: { finished.wrappedValue = true })
+        try await waitFor(2, "the failed lookup") { finished.wrappedValue }
+        let rooms = try await chats.account.storedRooms()
+        let row = try XCTUnwrap(rooms.first { $0.id == "!a" })
+        XCTAssertFalse(row.isHidden)
+        XCTAssertEqual(row.lastTimestamp, reply)
+    }
+
+    func testTheSameSendAtALaterServerTimeKeepsItsArchiveOrDelete() async throws {
+        for delete in [false, true] {
+            let chats = try await chats(settled: true)
+            let queued = now - 500, resolved = queued + 40
+            chats.timeline.append(FakeItem("t1", own: true, timestamp: queued))
+            chats.mine.latest = local(at: queued, .hasBeenSent)
+            chats.client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t1", eventId: "new"))
+            _ = try await chats.account.storedRooms()
+            if delete { try await chats.account.hide(roomId: "!a") } else { try await chats.account.archive(roomId: "!a") }
+
+            chats.mine.latest = message(at: resolved, own: true)
+            chats.mine.time = resolved
+            _ = try await chats.account.storedRooms()
+            chats.mine.holds = false
+            try await waitFor(2, "the resolved send") { chats.account.newestMessages.newest("!a")?.seen == resolved }
+            let rooms = try await chats.account.storedRooms()
+            let row = try XCTUnwrap(rooms.first { $0.id == "!a" })
+            XCTAssertEqual(row.lastTimestamp, resolved)
+            XCTAssertEqual([row.isArchived, row.isHidden], [!delete, delete])
+            let expected: [UInt64?] = delete ? [nil, resolved, resolved] : [resolved, nil, nil]
+            try await waitFor(2, "the reconciled mark on the server") {
+                let marks = ChatMarks(json: FakeHomeserverState.shared.events[ChatMarks.type])
+                return [marks.archived["!a"], marks.hidden["!a"], marks.cleared["!a"]] == expected
+            }
+            try await chats.account.changeMarks { _ in }
+            let marks = ChatMarks(json: FakeHomeserverState.shared.events[ChatMarks.type])
+            XCTAssertEqual([marks.archived["!a"], marks.hidden["!a"], marks.cleared["!a"]], expected)
         }
     }
 

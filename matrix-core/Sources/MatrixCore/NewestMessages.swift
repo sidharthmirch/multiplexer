@@ -6,6 +6,11 @@ import MatrixRustSDK
 /// Resolve the newest message behind an edit, state change or empty sdk preview.
 /// Cache the raw event time alongside the answer so another edit triggers a fresh lookup.
 final class NewestMessages: @unchecked Sendable {
+    struct SendTime: Codable, Equatable {
+        let queued: UInt64
+        let timestamp: UInt64
+    }
+
     struct Found: Codable, Equatable {
         var eventId: String
         var timestamp: UInt64
@@ -22,6 +27,8 @@ final class NewestMessages: @unchecked Sendable {
         /// `timestamp` is then this device's guess, good for the chat's place only.
         var queued: UInt64? = nil
         var isProvisional: Bool { queued != nil }
+        /// The last send whose confirmed time moved past its queue time. Keep it as the preview advances.
+        var resolvedSend: SendTime? = nil
 
         func fill(_ summary: inout RoomSummary) {
             summary.lastTimestamp = timestamp
@@ -69,12 +76,26 @@ final class NewestMessages: @unchecked Sendable {
     func newest(_ roomId: String) -> Found? { lock.withLock { found[roomId] } }
 
     /// What holds the chat's place until the request is answered.
-    func pending(_ request: Request) -> Found? {
+    func pending(_ request: Request, ownSender: String? = nil) -> Found? {
         lock.withLock {
             guard let previous = found[request.id] else { return nil }
-            // A failed lookup leaves an accepted send without a server time. Keep its queued time for marks.
-            if previous.isProvisional { return previous }
+            // Even after a failed lookup, the send can still be the SDK's own preview. A reply cannot be it.
+            if previous.isProvisional { return ownSender == previous.sender ? previous : nil }
             return !failed.contains(request) && (previous.seen ?? 0) > 0 ? previous : nil
+        }
+    }
+
+    func correctingSendTimes(in marks: ChatMarks) -> ChatMarks {
+        lock.withLock {
+            var corrected = marks
+            for field in [\ChatMarks.archived, \ChatMarks.hidden, \ChatMarks.cleared] {
+                for (room, time) in marks[keyPath: field] {
+                    if let send = found[room]?.resolvedSend, time == send.queued {
+                        corrected[keyPath: field][room] = send.timestamp
+                    }
+                }
+            }
+            return corrected
         }
     }
 
@@ -86,7 +107,8 @@ final class NewestMessages: @unchecked Sendable {
             guard !stopped else { return }
             if let known = found[roomId], known.eventId == eventId || known.timestamp >= at { return }
             // no raw time is its own, so it is still looked up; an answer to an earlier ask does not replace it.
-            found[roomId] = Found(eventId: eventId, timestamp: at, sender: me, senderName: me, isOwn: true, preview: "", queued: min(queued ?? at, at))
+            found[roomId] = Found(eventId: eventId, timestamp: at, sender: me, senderName: me, isOwn: true,
+                                  preview: "", queued: min(queued ?? at, at), resolvedSend: found[roomId]?.resolvedSend)
             overtaken[roomId] = lastAsk
             changed = true
         }
@@ -190,6 +212,10 @@ final class NewestMessages: @unchecked Sendable {
                 return seen > 0 || known?.isProvisional == true
             }
             newest.seen = request.raw
+            newest.resolvedSend = known?.resolvedSend
+            if newest.eventId == known?.eventId, let queued = known?.queued, newest.timestamp > queued {
+                newest.resolvedSend = SendTime(queued: queued, timestamp: newest.timestamp)
+            }
             overtaken[request.id] = max(number, overtaken[request.id] ?? 0)
             if found[request.id] != newest {
                 found[request.id] = newest

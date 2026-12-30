@@ -342,8 +342,8 @@ public final class MatrixAccount: @unchecked Sendable {
                         } else {
                             let request = NewestMessages.Request(id: summary.id, raw: timestamp)
                             // An edit changes the raw time. Keep the resolved time for both order and receipts.
-                            let pending = newestMessages.pending(request), held = pending?.timestamp
-                            summary.lastTimestamp = held ?? timestamp
+                            let pending = newestMessages.pending(request, ownSender: summary.lastIsOwn ? sender : nil)
+                            summary.lastTimestamp = pending?.timestamp ?? timestamp
                             summary.isTimeUnresolved = pending?.isProvisional ?? true
                             summary.markTime = pending?.queued.map { min($0, timestamp) }
                             unknown.append(request)
@@ -970,6 +970,7 @@ public final class MatrixAccount: @unchecked Sendable {
             return self.sync
         }
         outgoing.stop()
+        search.stop()
         sync?.connection.cancel()
         stopSendQueueWatch()
         await sync?.keeper.stop()

@@ -240,6 +240,10 @@ extension MatrixAccount {
     /// The archive and delete marks: those this device just wrote until the server has them,
     /// else the store's.
     func chatMarks() async -> ChatMarks {
+        newestMessages.correctingSendTimes(in: await storedChatMarks())
+    }
+
+    private func storedChatMarks() async -> ChatMarks {
         let stored = ChatMarks(json: (try? await client.accountData(eventType: ChatMarks.type)) ?? nil)
         return chats.marks(stored: stored)
     }
@@ -261,13 +265,14 @@ extension MatrixAccount {
                 reconcile = groupMuteSync.observe(nil)
             }
         }
-        let marks = await chatMarks()
+        let stored = await storedChatMarks()
+        let marks = newestMessages.correctingSendTimes(in: stored)
         for i in rooms.indices {
             rooms[i].isMuted = chats.value(.muted, of: rooms[i].id, onServer: quiet.contains(rooms[i].id))
         }
         let returned = marks.apply(to: &rooms)
-        // Clear returned chats' marks before a later mute can revive them.
-        if returned, chats.startDropping() {
+        // Save corrected cuts and clear returned chats' marks before a later mute can revive them.
+        if returned || marks != stored, chats.startDropping() {
             Task {
                 try? await self.changeMarks(patience: 0) { _ in }
                 self.chats.doneDropping()
@@ -347,6 +352,7 @@ extension MatrixAccount {
                 let before = ChatMarks(json: content)
                 var marks = before
                 change(&marks)
+                marks = self.newestMessages.correctingSendTimes(in: marks)
                 marks.dropReturned(rooms)
                 if marks != ChatMarks(json: found) {
                     if let failure, Date() >= deadline {
