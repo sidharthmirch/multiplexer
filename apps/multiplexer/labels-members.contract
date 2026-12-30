@@ -5,7 +5,18 @@ members Multiplexer
   state labelOwner = "" persist
   state labelEditing = ""
   state labelDraft = ""
+  state labelSavedName = ""
+  state labelSavedIcon = ""
+  state labelSavedColor = ""
+  state labelIconDraft = ""
+  state labelColorDraft = ""
+  state spaceSettingsId = ""
+  state spaceSettingsOwner = ""
+  state spaceChatQuery = ""
+  state spaceChatSent = ""
+  state spaceChatWrites: string[] = []
   state labelContext = ""
+  state labelDeleteOwner = ""
   state labelRooms: string[] = []
   state labelChatCount = 0
   // the picker's answered changes ("+id" put on, "-id" taken off), which the list shows only once its
@@ -18,14 +29,10 @@ members Multiplexer
   state labelEditOwner = ""
   state labelEditVisit = ""
   state labelRetry = ""
-  state labelLookId = ""
-  state labelLookOwner = ""
-  state labelLookVisit = ""
-  state labelIconDraft: option<string> = none
-  state labelColorDraft: option<string> = none
   resource labelList = loadLabels(session.userId) as shape LabelList else empty()
   mutation labelEdited as shape LabelWrite refreshes labelList, roomList then afterLabelEdit
   mutation labelAssigned as shape LabelWrite refreshes labelList, roomList then afterLabelAssign
+  mutation spaceChatAssigned as shape LabelWrite refreshes labelList, roomList then afterSpaceChatAssign
   mutation labelDeleted as shape LabelWrite refreshes labelList, roomList then afterLabelDelete
   mutation labelLookSaved as shape LabelWrite refreshes labelList then afterSaveLabelLook
   mutation rowHidden as shape LabelWrite refreshes labelList
@@ -39,11 +46,22 @@ members Multiplexer
   derive labelEditError = pending(labelEdited) ? "" : (failed(labelEdited) ? "Couldn’t save the label. Check your connection and try again." : (match labelEdited { case some(r) => r.error, case none => "" }))
   derive labelAssignError = pending(labelAssigned) ? "" : (failed(labelAssigned) ? (labelRetry != "" and labelSent == `+${labelRetry}` ? (labelChatCount == 1 ? "Couldn’t add the chat to the new label. Tap the label to try again." : "Couldn’t add every chat to the new label. Tap the label to try again.") : "Couldn’t update every chat’s labels. Some may have changed. Try again.") : (match labelAssigned { case some(r) => r.error, case none => "" }))
   derive labelDeleteError = pending(labelDeleted) ? "" : (failed(labelDeleted) ? "Couldn’t delete the label. Try again." : (match labelDeleted { case some(r) => r.error, case none => "" }))
-  derive labelLookName = match first(labelsShown.filter(l => l.id == labelLookId)) { case some(l) => l.name, case none => "Label" }
-  derive labelIconShown = match labelIconDraft { case some(v) => v, case none => labelRowIcon(labelRowSettings, labelLookId) }
-  derive labelColorShown = match labelColorDraft { case some(v) => v, case none => labelRowColor(labelRowSettings, labelLookId) }
-  derive labelLookDirty = labelIconDraft != none or labelColorDraft != none
-  derive labelLookError = pending(labelLookSaved) ? "" : (failed(labelLookSaved) ? "Couldn’t save the label appearance. Try again." : (match labelLookSaved { case some(r) => r.error, case none => "" }))
+  derive labelNameDirty = labelDraft.trim() != labelSavedName
+  derive labelLookDirty = labelIconDraft != labelSavedIcon or labelColorDraft != labelSavedColor
+  derive labelEditCanSave = labelDraft.trim() != "" and (labelNameDirty or labelLookDirty)
+  derive labelEditSaving = pending(labelEdited) or pending(labelLookSaved)
+  derive labelEditorCurrent = canChooseScope and labelEditOwner == session.userId and top(nav).name == "labelEdit"
+  derive labelLookError = pending(labelLookSaved) ? "" : (failed(labelLookSaved) ? "Couldn’t save the icon or colour. Try again." : (match labelLookSaved { case some(r) => r.error, case none => "" }))
+  derive spaceSettingsLabel = first(labelsShown.filter(l => l.id == spaceSettingsId and spaceSettingsOwner == session.userId))
+  derive spaceSettingsRooms = roomList.owner == session.userId ? roomList.rooms : []
+  derive spaceSettingsOverrides = roomList.owner == session.userId ? roomList.inboxOverrides : []
+  derive spaceSavedMembers = match spaceSettingsLabel { case some(l) => l.rooms, case none => [] }
+  // An answered choice stays visible while the membership list catches up.
+  derive spaceMembers = pending(labelList) or failed(labelList)
+    ? spaceSavedMembers.filter(id => not spaceChatWrites.includes(`-${id}`)).concat(
+        spaceChatWrites.filter(w => w.startsWith("+") and not spaceSavedMembers.includes(w.slice(1))).map(w => w.slice(1)))
+    : spaceSavedMembers
+  derive spaceChatProblem = pending(spaceChatAssigned) ? "" : (failed(spaceChatAssigned) ? "Couldn’t update this chat. Try again." : (match spaceChatAssigned { case some(r) => r.error, case none => "" }))
   derive rowVisibilityError = pending(rowHidden) ? "" : (failed(rowHidden) ? "Couldn’t change row visibility. Try again." : (match rowHidden { case some(r) => r.error, case none => "" }))
 
   action setRowHidden(kind: string, id: string, hidden: bool)
@@ -76,62 +94,114 @@ members Multiplexer
     labelWritten = []
   action retryLabels
     refresh labelList
-  action newLabel(v: string)
-    labelForPick = v == "pick"
-    labelEditing = ""
-    labelDraft = ""
-    labelEdited = none
-    nav = push(nav, path("labelEdit"))
-  action renameLabel(id: string)
-    labelForPick = false
-    labelEditing = id
-    labelDraft = match first(labelsShown.filter(l => l.id == id)) { case some(l) => l.name, case none => "" }
-    labelEdited = none
-    if not pending(labelDeleted)
+  action openSpaceSettings(id: string)
+    if canChooseScope and not pending(labelDeleted) and not pending(spaceChatAssigned) and labelsShown.filter(l => l.id == id).length > 0
+      if spaceSettingsOwner != session.userId or spaceSettingsId != id
+        spaceChatWrites = []
+      spaceSettingsId = id
+      spaceSettingsOwner = session.userId
       labelDeleted = none
-    nav = push(nav, path("labelEdit"))
-  action typeLabelName(v: string)
-    labelDraft = v
-  action saveLabel
-    if labelDraft.trim() != "" and not pending(labelEdited)
+      if not pending(scopeChanged)
+        scopeChanged = none
+      nav = push(nav, path("spaceSettings"))
+  action closeSpaceSettings
+    if not pending(labelDeleted)
+      nav = back(nav)
+  action openSpaceChats
+    if canChooseScope and spaceSettingsLabel != none and not pending(spaceChatAssigned)
+      spaceChatQuery = ""
+      spaceChatAssigned = none
+      nav = push(nav, path("privateSpaceChats"))
+  action retrySpaceChats
+    refresh labelList
+    refresh roomList
+  action typeSpaceChatQuery(query: string)
+    spaceChatQuery = query
+  action toggleSpaceChat(id: string, included: bool)
+    if canChooseScope and top(nav).name == "privateSpaceChats" and spaceSettingsLabel != none and not pending(spaceChatAssigned) and not failed(labelList)
+      if not pending(labelList)
+        spaceChatWrites = []
+      spaceChatSent = `${included ? "+" : "-"}${id}`
+      observe("label.assign.requested")
+      send spaceChatAssigned = assignLabel(spaceSettingsId, [id], included)
+  action afterSpaceChatAssign
+    if (match spaceChatAssigned { case some(r) => r.ok and r.id == spaceSettingsId, case none => false }) and spaceSettingsOwner == session.userId
+      spaceChatWrites = spaceChatWrites.filter(w => w.slice(1) != spaceChatSent.slice(1)).concat([spaceChatSent])
+  task spaceChatWritesSettled when spaceChatWrites.length > 0 and not pending(labelList) and not failed(labelList)
+    after(1, forgetSpaceChatWrites)
+  action forgetSpaceChatWrites
+    spaceChatWrites = []
+  action closeSpaceChats
+    if not pending(spaceChatAssigned)
+      nav = back(nav)
+
+  action newLabel(v: string)
+    startLabelEdit("", "", v == "pick")
+  action editSpaceNameAndIcon(id: string)
+    let name = match spaceSettingsLabel { case some(l) => l.id == id ? l.name : "", case none => "" }
+    if canChooseScope and name != ""
+      startLabelEdit(id, name, false)
+  action startLabelEdit(id: string, name: string, forPick: bool)
+    if not labelEditSaving
+      let savedIcon = id == "" ? "" : labelRowIcon(labelRowSettings, id)
+      let icon = savedIcon == "tag" ? "" : savedIcon
+      let color = id == "" ? "" : labelRowColor(labelRowSettings, id)
+      labelForPick = forPick
+      labelEditing = id
+      labelDraft = name
+      labelSavedName = name.trim()
+      labelSavedIcon = icon
+      labelSavedColor = color
+      labelIconDraft = icon
+      labelColorDraft = color
       labelEditOwner = session.userId
+      labelEdited = none
+      labelLookSaved = none
+      nav = push(nav, path("labelEdit"))
+  action typeLabelName(v: string)
+    if not labelEditSaving
+      labelDraft = v
+  action chooseLabelIcon(icon: string)
+    if not labelEditSaving
+      labelIconDraft = icon
+  action chooseLabelColor(color: string)
+    if not labelEditSaving
+      labelColorDraft = color
+  action saveLabel
+    if labelEditorCurrent and labelEditCanSave and not labelEditSaving
       labelEditVisit = `${top(nav).id}`
-      observe("label.save.requested")
-      send labelEdited = editLabel(labelEditing, labelDraft.trim())
+      if labelNameDirty
+        labelLookSaved = none
+        observe("label.save.requested")
+        send labelEdited = editLabel(labelEditing, labelDraft.trim())
+      else
+        labelEdited = none
+        saveLabelLook(labelEditing)
   action afterLabelEdit
     let made = match labelEdited { case some(r) => r.ok ? r.id : "", case none => "" }
-    if made != ""
-      if not labelForPick
-        nav = back(nav)
-        haptic("success")
-      else if labelEditOwner == session.userId and `${top(nav).id}` == labelEditVisit
-        nav = back(nav)
-        labelRetry = made
-        sendLabel(made, true)
-  action closeLabelEditor
-    if not pending(labelEdited) and not pending(labelDeleted)
-      nav = back(nav)
-  action editLabelLook(id: string)
-    labelLookId = id
-    labelLookOwner = session.userId
-    labelIconDraft = none
-    labelColorDraft = none
-    labelLookSaved = none
-    nav = push(nav, path("labelLook"))
-  action chooseLabelIcon(icon: string)
-    labelIconDraft = some(icon)
-  action chooseLabelColor(color: string)
-    labelColorDraft = some(color)
-  action saveLabelLook
-    if labelLookDirty and labelLookOwner == session.userId and not pending(labelLookSaved)
-      labelLookVisit = `${top(nav).id}`
-      send labelLookSaved = updateLabelLook(labelLookOwner, labelLookId, labelIconDraft, labelColorDraft)
+    if made != "" and labelEditorCurrent and `${top(nav).id}` == labelEditVisit
+      // Keep the written ID and name even if the appearance write is refused.
+      labelEditing = made
+      labelSavedName = labelDraft.trim()
+      if labelLookDirty
+        saveLabelLook(made)
+      else
+        finishLabelEdit(made)
+  action saveLabelLook(id: string)
+    send labelLookSaved = updateLabelLook(labelEditOwner, id, (labelIconDraft != labelSavedIcon ? some(labelIconDraft) : none),
+      (labelColorDraft != labelSavedColor ? some(labelColorDraft) : none))
   action afterSaveLabelLook
-    if (match labelLookSaved { case some(r) => r.ok, case none => false }) and labelLookOwner == session.userId and `${top(nav).id}` == labelLookVisit
-      nav = back(nav)
+    if (match labelLookSaved { case some(r) => r.ok, case none => false }) and labelEditorCurrent and `${top(nav).id}` == labelEditVisit
+      finishLabelEdit(labelEditing)
+  action finishLabelEdit(id: string)
+    nav = back(nav)
+    if labelForPick
+      labelRetry = id
+      sendLabel(id, true)
+    else
       haptic("success")
-  action closeLabelLook
-    if not pending(labelLookSaved)
+  action closeLabelEditor
+    if not labelEditSaving
       nav = back(nav)
   action labelAimed
     pickLabels(match first(roomList.rooms.filter(r => r.id == aimed)) { case some(r) => r.mergeRooms.length > 0 ? r.mergeRooms.map(t => t.id) : [r.id], case none => [aimed] })
@@ -178,20 +248,22 @@ members Multiplexer
       nav = back(nav)
       stopSelecting()
   action askDeleteLabel(id: string)
-    labelContext = id
-    labelDeleted = none
-    showModal("delete-label")
+    if canChooseScope and not pending(labelDeleted)
+      labelContext = id
+      labelDeleteOwner = session.userId
+      labelDeleted = none
+      showModal("delete-label")
   action deleteLabel
-    if not pending(labelDeleted)
+    if canChooseScope and labelDeleteOwner == session.userId and labelContext != "" and not pending(labelDeleted)
       observe("label.delete.requested")
       send labelDeleted = removeLabel(labelContext)
   action afterLabelDelete
-    if match labelDeleted { case some(r) => r.ok, case none => false }
+    if (match labelDeleted { case some(r) => r.ok, case none => false }) and labelDeleteOwner == session.userId
       if activeLabel == labelContext
         activeLabel = ""
       // a newer pick stays.
       if slotKind == "label" and slotId == labelContext
         forgetSlot()
-      if top(nav).name == "labelEdit" and labelEditing == labelContext
+      if top(nav).name == "spaceSettings" and spaceSettingsId == labelContext
         nav = back(nav)
       haptic("success")

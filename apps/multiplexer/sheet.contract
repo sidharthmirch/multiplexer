@@ -115,8 +115,7 @@ component InboxSheet
     rooms: Room[]
     activeLabel: string
     chooseLabel: action
-    createLabel: action
-    renameLabel: action
+    openSpaceSettings: action
     overrides: InboxOverride[]
     networks: NetworkCount[]
     communities: CommunityCount[]
@@ -158,8 +157,7 @@ component InboxSheet
     listDestination("scheduled", "Send Later", "symbol:icon.clock", scheduled, "scheduled", "e", false),
     listDestination("bookmarks", "Bookmarks", "symbol:bookmark", 0, "", "f", false),
     listDestination("requests", "Requests", "symbol:icon.person-badge-plus", requests, "waiting", "g", false),
-    listDestination("lowPriority", "Low Priority", "symbol:icon.arrow-down-circle", lowPriorityUnread, "unread", "h", list == "lowPriority"),
-    FilterDestination(kind="create", id="create-label", name="Create Label", picture="symbol:add", unread=0, noun="", group="hz", selected=false, logo=false, alert=false)]
+    listDestination("lowPriority", "Low Priority", "symbol:icon.arrow-down-circle", lowPriorityUnread, "unread", "h", list == "lowPriority")]
   derive shared = labels.map(l => labelDestination(l, activeLabel)).concat(communities.filter(c => c.isMine).map(c => spaceDestination(c, community)))
   derive others = networks.map(n => networkDestination(n, chosen)).concat(communities.filter(c => not c.isMine).map(c => spaceDestination(c, community)))
   derive destinations = filterDestinations(builtIn, shared, others, settings)
@@ -170,8 +168,6 @@ component InboxSheet
       choose(id)
     else if kind == "space"
       chooseCommunity(id)
-    else if kind == "create"
-      createLabel("")
     else if id == "scheduled"
       openScheduled(id)
     else if id == "bookmarks"
@@ -209,7 +205,7 @@ component InboxSheet
       column id=`label-menu-${l.id}` popover="auto" role="menu"
         ScopeMuteChoice(kind="label", scopeId=l.id, current=scopeMute(overrides, "label", l.id),
           inheritsMute=scopeInheritsMute(overrides, labels, rooms, "label", l.id), menu=`label-menu-${l.id}`, changeScope=changeScope, saving=savingScope)
-        button press=renameLabel(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-settings-${l.id}`
+        button press=openSpaceSettings(l.id) popovertarget=`label-menu-${l.id}` popovertargetaction="hide" testId=`label-settings-${l.id}`
           text "Space Settings"
         hr
         ScopeVisibilityChoice(kind="label", scopeId=l.id, settings=settings, setRowHidden=setRowHidden, saving=savingVisibility)
@@ -235,7 +231,7 @@ component InboxSheet
         display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
         image "symbol:settings" font-size=22 color="-exact-label" aria-hidden=true
         text "Settings" font="-exact-body" color="-exact-label"
-      button appearance="none" press=newSpace("new") aria-label="New Space" testId="inboxes-new-space"
+      button appearance="none" press=newSpace("") aria-label="New Space" testId="inboxes-new-space"
         display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
         image "symbol:add" font-size=22 color="-exact-label" aria-hidden=true
         text "New Space" font="-exact-body" color="-exact-label"
