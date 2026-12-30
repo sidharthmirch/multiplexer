@@ -76,7 +76,7 @@ component NewConversation
             progress aria-label="Opening conversation"
             text "Opening conversation…" color="-exact-secondary-label"
         if startProblem != "" and not starting
-          text startProblem color="-exact-system-red" role="alert" testId="conversation-start-error"
+          text startProblem font-size="1rem" color="-exact-system-red" role="alert" testId="conversation-start-error"
       list id="conversation-contacts" appearance="auto" flex=1 min-height=0
         if not signedIn
           section
