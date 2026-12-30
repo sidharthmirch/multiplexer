@@ -134,9 +134,12 @@ final class Matrix: ExactModule {
             return MainActor.assumeIsolated { sendOrigin() }
         case "composerSurface":
             #if os(macOS)
-            return ["groupedGlass": false, "desktop": true]
+            return ["groupedGlass": false, "desktop": true, "phone": false]
+            #elseif os(iOS)
+            let phone = MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .phone }
+            return ["groupedGlass": true, "desktop": false, "phone": phone]
             #else
-            return ["groupedGlass": true, "desktop": false]
+            return ["groupedGlass": true, "desktop": false, "phone": false]
             #endif
         case "dropBatch":
             return ["id": UUID().uuidString]

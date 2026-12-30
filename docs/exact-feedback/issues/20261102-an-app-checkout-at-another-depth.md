@@ -117,3 +117,12 @@ The missing-package diagnostic in a fresh worktree recommended
 version`. Running the same install with the launcher’s pinned Bun 1.4.2
 resolved it in under a minute. The install hint could name the pinned executable
 when the framework has already selected a different Bun.
+
+## 2026-12-30 follow-up
+
+A Contract-only check at `94b8671f7` needed the prebuilt compiler because the
+wrapper invokes Cargo even when the executable exists. About two minutes went
+into tracing that behavior and staging seven local packages in the directory
+layout the frozen lock expected. The pinned Bun completed the install and the
+lock stayed byte-for-byte identical. A prebuilt-only option could use the
+selected Bun and resolve the local package paths with the framework root.

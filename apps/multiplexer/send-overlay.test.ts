@@ -68,6 +68,46 @@ test('a successful enqueue remains visible until its echo is in the read answer'
   expect(keep).toHaveBeenCalledTimes(1);
 });
 
+test('rapid identical multiline sends reconcile with delayed echoes in send order', () => {
+  const body = 'First line\nSecond line';
+  const writes = ['send-1', 'send-2'].map((id, i) => ({
+    ...send(id, body), answered: true, reply: { ok: true, id: `native-${i + 1}`, room: 'room' },
+  }) as Write);
+  const pending = project(empty, writes).messages;
+  const echoes = pending.map((m, i) => ({ ...m, id: `native-${i + 1}`, state: 'sent' as const }));
+  for (const count of [0, 1, 2]) {
+    const thread = project({ ...empty, messages: echoes.slice(0, count) }, writes);
+    expect(thread.messages.map(m => [m.presentationId, m.id, m.body])).toEqual([
+      ['send-1', count > 0 ? 'native-1' : 'send-1', body],
+      ['send-2', count > 1 ? 'native-2' : 'send-2', body],
+    ]);
+  }
+});
+
+test('an empty flight origin skips the native lookup used by the existing flight', async () => {
+  const call = mock(() => ({ available: true, x: 2, width: 4, height: 6, bottom: 8 }));
+  const native = { available: true, call };
+  expect(await app.answer('sendOrigin', [''], {} as never, {} as never, native as never)).toMatchObject({ available: false });
+  expect(call).not.toHaveBeenCalled();
+  expect(await app.answer('sendOrigin', ['send-1'], {} as never, {} as never, native as never)).toMatchObject({ available: true });
+  expect(call.mock.calls).toEqual([[{ op: 'sendOrigin' }]]);
+});
+
+test('composer surface uses the native phone idiom and defaults to false without native', async () => {
+  expect(await app.answer('composerSurface', [], {} as never, {} as never, null as never)).toEqual({
+    phone: false, desktop: false, groupedGlass: false,
+  });
+  for (const surface of [
+    { phone: true, desktop: false, groupedGlass: true },
+    { phone: false, desktop: false, groupedGlass: true },
+    { phone: false, desktop: true, groupedGlass: false },
+  ]) {
+    const call = mock(() => surface);
+    expect(await app.answer('composerSurface', [], {} as never, {} as never, { available: true, call } as never)).toEqual(surface);
+    expect(call.mock.calls).toEqual([[{ op: 'composerSurface' }]]);
+  }
+});
+
 test('a refused enqueue removes its placeholder and never alters another room', () => {
   const refused = { ...send('send-1'), answered: true } as Write;
   expect(project(empty, [refused]).messages).toEqual([]);
