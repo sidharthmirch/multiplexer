@@ -18,6 +18,10 @@ final class NewestMessages: @unchecked Sendable {
         var kind: String? = nil
         /// The sender's picture as a media url; nil: a fetched event has none, and a member lookup per row is no cost to pay.
         var senderPicture: String? = nil
+        /// Set for a message this device sent whose time on the server is not known yet: when it was queued here.
+        /// `timestamp` is then this device's guess, good for the chat's place only.
+        var queued: UInt64? = nil
+        var isProvisional: Bool { queued != nil }
 
         func fill(_ summary: inout RoomSummary) {
             summary.lastTimestamp = timestamp
@@ -37,7 +41,10 @@ final class NewestMessages: @unchecked Sendable {
     private let file: URL?
     private let lock = NSLock()
     private var found: [String: Found]
-    private var asked: Set<Request> = []
+    /// Each ask by its number, and for each chat the last ask that no longer counts once `found` changed.
+    private var asked: [Request: Int] = [:]
+    private var lastAsk = 0
+    private var overtaken: [String: Int] = [:]
     private var failed: Set<Request> = []
     private var changed = false
     /// The asks under way, which a sign-out stops and waits for: a request still running when the
@@ -61,22 +68,24 @@ final class NewestMessages: @unchecked Sendable {
 
     func newest(_ roomId: String) -> Found? { lock.withLock { found[roomId] } }
 
-    func pendingTime(_ request: Request) -> UInt64? {
+    /// What holds the chat's place until the request is answered.
+    func pending(_ request: Request) -> Found? {
         lock.withLock {
-            guard !failed.contains(request), let previous = found[request.id], (previous.seen ?? 0) > 0 else { return nil }
-            return previous.timestamp
+            guard !failed.contains(request), let previous = found[request.id], (previous.seen ?? 0) > 0 || previous.isProvisional else { return nil }
+            return previous
         }
     }
 
-    /// The server took this device's new message `eventId` at about `at`, by this device's clock. The sdk's latest
+    /// The server took this device's new message `eventId`, queued at `queued`, at about `at`, by this device's clock. The sdk's latest
     /// event tells neither its id nor that it is no edit: without this, the row held the time of the message
     /// before until the lookup under way ended.
-    func sent(_ eventId: String, at: UInt64, by me: String, in roomId: String) {
+    func sent(_ eventId: String, at: UInt64, queued: UInt64? = nil, by me: String, in roomId: String) {
         lock.withLock {
             guard !stopped else { return }
             if let known = found[roomId], known.eventId == eventId || known.timestamp >= at { return }
             // no raw time is its own, so it is still looked up; an answer to an earlier ask does not replace it.
-            found[roomId] = Found(eventId: eventId, timestamp: at, sender: me, senderName: me, isOwn: true, preview: "", seen: max(at, 1_001) - 1_000)
+            found[roomId] = Found(eventId: eventId, timestamp: at, sender: me, senderName: me, isOwn: true, preview: "", queued: min(queued ?? at, at))
+            overtaken[roomId] = lastAsk
             changed = true
         }
     }
@@ -128,7 +137,12 @@ final class NewestMessages: @unchecked Sendable {
     func ask(_ requests: [Request], batch: Int = 8, fetch: @escaping @Sendable (String) async -> Found?, done: @escaping @Sendable () -> Void) {
         let todo = lock.withLock { () -> [Request] in
             guard !stopped else { return [] }
-            return requests.filter { asked.insert($0).inserted }
+            return requests.filter {
+                guard asked[$0] == nil else { return false }
+                lastAsk += 1
+                asked[$0] = lastAsk
+                return true
+            }
         }
         guard !todo.isEmpty else { return }
         let task = Task.detached(priority: .utility) { [weak self] in
@@ -158,13 +172,23 @@ final class NewestMessages: @unchecked Sendable {
     private func store(_ message: Found?, for request: Request) -> Bool {
         lock.withLock {
             guard !stopped else { return false }
-            let seen = found[request.id]?.seen ?? 0
-            guard var newest = message, request.raw == 0 || seen <= request.raw else {
+            let known = found[request.id], seen = known?.seen ?? 0, number = asked[request] ?? 0
+            let isLate = number <= overtaken[request.id] ?? 0
+            if let known, known.isProvisional, isLate, let message, message.eventId != known.eventId {
+                // The chat's message before this device's: the same raw time can be asked for once more.
+                asked[request] = nil
+                return true
+            }
+            // A provisional time comes from another clock, so it is not compared. Neither is a raw time that the
+            // sdk gave this device's message before its sync, when a later ask finds as new a message.
+            guard var newest = message, request.raw == 0 || known?.isProvisional == true || seen <= request.raw
+                    || (!isLate && newest.timestamp >= known?.timestamp ?? 0) else {
                 // Keep the request in asked, and notify rows that were holding the previous time.
                 failed.insert(request)
-                return seen > 0
+                return seen > 0 || known?.isProvisional == true
             }
             newest.seen = request.raw
+            overtaken[request.id] = max(number, overtaken[request.id] ?? 0)
             if found[request.id] != newest {
                 found[request.id] = newest
                 changed = true

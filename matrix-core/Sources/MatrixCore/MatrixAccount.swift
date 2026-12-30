@@ -341,9 +341,10 @@ public final class MatrixAccount: @unchecked Sendable {
                         } else {
                             let request = NewestMessages.Request(id: summary.id, raw: timestamp)
                             // An edit changes the raw time. Keep the resolved time for both order and receipts.
-                            let held = newestMessages.pendingTime(request)
+                            let pending = newestMessages.pending(request), held = pending?.timestamp
                             summary.lastTimestamp = held ?? timestamp
-                            summary.isTimeUnresolved = held == nil
+                            summary.isTimeUnresolved = pending?.isProvisional ?? true
+                            summary.markTime = pending?.queued.map { min($0, timestamp) }
                             unknown.append(request)
                         }
                     }
@@ -355,11 +356,14 @@ public final class MatrixAccount: @unchecked Sendable {
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: true, profile: profile, content: content)
                 // a message that was not sent does not move its chat.
                 if state == .cannotBeSent {
-                    summary.lastTimestamp = newestMessages.newest(summary.id)?.timestamp ?? latest.time(summary.id) ?? timestamp
+                    let found = newestMessages.newest(summary.id)
+                    summary.lastTimestamp = found?.timestamp ?? latest.time(summary.id) ?? timestamp
+                    summary.isTimeUnresolved = found?.isProvisional ?? false
+                    summary.markTime = found?.queued
                 }
             case .none:
                 // A previously visible event may have been deleted.
-                if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 {
+                if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0, !found.isProvisional {
                     found.fill(&summary)
                     await fillPreviewName(&summary, sender: found.sender, room: room, unnamed: &unnamed)
                 } else if newestMessages.isBlank(summary.id, showed: latest.time(summary.id) != nil, due: { [weak self] in self?.notify(.rooms) }) {
@@ -427,7 +431,9 @@ public final class MatrixAccount: @unchecked Sendable {
             acceptedSends[roomId] = others.isEmpty ? nil : others
             return messages
         }
-        if let last = messages.last { newestMessages.sent(last.eventId, at: last.at, by: me, in: roomId) }
+        if let last = messages.last {
+            newestMessages.sent(last.eventId, at: last.at, queued: live.items.time(transaction: last.transaction), by: me, in: roomId)
+        }
     }
 
     /// Whether a row may read a chat's members from the server: that read is slow, and one per chat held the
@@ -1689,6 +1695,10 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     /// The transaction of a message this device sent, by its id in the chat; "" for none.
     func transaction(of messageId: String) -> String { lock.withLock { echoes.transactionId(presentationId: messageId) } }
     func isMessage(transaction: String) -> Bool { lock.withLock { echoes.isMessage(transaction: transaction) } }
+    /// The time the chat shows for that message.
+    func time(transaction: String) -> UInt64? {
+        lock.withLock { items.last { echoes.transactionId(presentationId: echoes.presentationId($0)) == transaction }?.event?.timestamp }
+    }
 
     var resetCount: Int { lock.withLock { resets } }
 

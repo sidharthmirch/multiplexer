@@ -9,7 +9,7 @@ final class OwnSendOrderTests: XCTestCase {
     /// When the message is written.
     private var now: UInt64 = 0
 
-    /// `mine` had a message 100 s ago, and `other` 50 s ago.
+    /// `mine` had a message 100 s ago, and `other` 50 s ago. `hidden`: `mine` was deleted while its new message was queued.
     private func chats(settled: Bool, merged: Bool = false, hidden: Bool = false) async throws -> Chats {
         FakeHomeserverState.shared.reset()
         FakeHomeserverState.shared.events["messages"] = newestMessagesAnswer(["old"])
@@ -17,8 +17,11 @@ final class OwnSendOrderTests: XCTestCase {
         let client = FakeClient(), mine = InboxRoom("!a"), other = InboxRoom("!b"), timeline = LiveFake()
         mine.timelineFake = timeline
         client.knownRooms = [mine, other]
+        let service = FakeSyncService(.ready)
+        service.listed = 2
+        client.services = [service]
         if merged { client.store[MergeStore.type] = MergeStore.json([ChatMerge(id: "m", name: "", rooms: ["!a", "!b"], defaultRoom: "!a")]) }
-        if hidden { client.store[ChatMarks.type] = #"{"hidden":{"!a":{"ts":\#(now + 3_600_000)}}}"# }
+        if hidden { client.store[ChatMarks.type] = #"{"hidden":{"!a":{"ts":\#(now)}}}"# }
         let chats = Chats(account: try fakeAccount(client, in: self), client: client, mine: mine, other: other, timeline: timeline, merged: merged)
         for (room, age) in [(mine, 100_000), (other, 50_000)] {
             room.time = now - UInt64(age)
@@ -81,14 +84,113 @@ final class OwnSendOrderTests: XCTestCase {
         let cache = NewestMessages(file: file)
         cache.sent("$new", at: 90_000, by: "@me", in: "!a")
         cache.save()
-        XCTAssertEqual(NewestMessages(file: file).pendingTime(.init(id: "!a", raw: 90_010)), 90_000)
-        // an answer to an earlier ask comes late.
+        XCTAssertEqual(NewestMessages(file: file).pending(.init(id: "!a", raw: 90_010))?.timestamp, 90_000)
+    }
+
+    /// An ask from before the send can answer with the message before: that is no news, and it can be asked again.
+    func testALateAnswerFromBeforeASendDoesNotReplaceIt() async throws {
+        let cache = NewestMessages(file: nil), gate = AsyncStream<Void>.makeStream(), before = NewestMessages.Request(id: "!a", raw: 50_000)
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            cache.ask([.init(id: "!a", raw: 50_000)], fetch: { _ in
-                .init(eventId: "$old", timestamp: 50_000, sender: "s", senderName: "s", isOwn: false, preview: "")
+            cache.ask([before], fetch: { _ in
+                for await _ in gate.stream {}
+                return found("$old", at: 50_000)
             }, done: { done.resume() })
+            cache.sent("$new", at: 90_000, by: "@me", in: "!a")
+            gate.continuation.finish()
         }
         XCTAssertEqual(cache.newest("!a")?.eventId, "$new")
+        try await cache.answer(before, found("$new", at: 80_000))
+        XCTAssertEqual(cache.newest("!a")?.timestamp, 80_000)
+    }
+
+    /// The device's clock can be ahead of the server's: its guess turns no answer away.
+    func testTheServersAnswerReplacesTheGuessWhateverTheClocksSay() async throws {
+        for behind: UInt64 in [0, 999, 1_000, 1_001, 2_500, 3_600_000] {
+            let sentAt: UInt64 = 10_000_000, time = sentAt - behind
+            for (id, own) in [("$new", true), ("$reply", false)] {
+                let cache = NewestMessages(file: nil), what = "\(behind) ms, \(id)"
+                cache.sent("$new", at: sentAt, by: "@me", in: "!a")
+                XCTAssertEqual(cache.newest("!a")?.isProvisional, true)
+                try await cache.answer(.init(id: "!a", raw: time), found(id, at: time, own: own))
+                XCTAssertEqual(cache.newest("!a")?.eventId, id, what)
+                XCTAssertEqual(cache.newest("!a")?.timestamp, time, what)
+                XCTAssertEqual(cache.newest("!a")?.seen, time, what)
+                XCTAssertEqual(cache.newest("!a")?.isProvisional, false, what)
+            }
+            // the sdk's early copy of the event had this device's time too: the synced one is looked up after it.
+            let cache = NewestMessages(file: nil)
+            cache.sent("$new", at: sentAt, by: "@me", in: "!a")
+            try await cache.answer(.init(id: "!a", raw: sentAt + 40), found("$new", at: time, own: true))
+            try await cache.answer(.init(id: "!a", raw: time), found("$new", at: time, own: true))
+            XCTAssertEqual(cache.newest("!a")?.seen, time, "\(behind) ms")
+        }
+    }
+
+    /// The same in the list, 5 s apart.
+    func testASentMessageGetsTheServersTimeWhenTheDevicesClockIsAhead() async throws {
+        let chats = try await chats(settled: true)
+        chats.timeline.append(FakeItem("t1", own: true, timestamp: now))
+        chats.client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t1", eventId: "new"))
+        (chats.mine.latest, chats.mine.time) = (message(at: now - 5_000, own: true), now - 5_000)
+        try await chats.expect("!a", "accepted")
+        chats.mine.holds = false
+        try await waitFor(2, "the lookup") { chats.account.newestMessages.newest("!a")?.seen == self.now - 5_000 }
+        let row = try await chats.row()
+        XCTAssertEqual([row.id, "\(row.lastTimestamp)", "\(row.isTimeUnresolved)"], ["!a", "\(now - 5_000)", "false"])
+    }
+
+    /// The guess is later than the message: an archive or delete of it holds, before and after the answer.
+    func testAnArchiveOrDeleteRightAfterASendHolds() async throws {
+        for (merged, delete) in [(false, false), (false, true), (true, false), (true, true)] {
+            for early in [false, true] {
+                let what = "merged \(merged), delete \(delete), early copy \(early)", chats = try await chats(settled: true, merged: merged)
+                chats.timeline.append(FakeItem("t1", own: true, timestamp: now - 500))
+                // the synced event, or the sdk's early copy after a cut at the queued one.
+                chats.mine.latest = early ? local(at: now - 500, .hasBeenSent) : message(at: now - 500, own: true)
+                chats.client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t1", eventId: "new"))
+                try await chats.expect("!a", "accepted, \(what)")
+                if delete { try await chats.account.hide(roomId: "!a") } else { try await chats.account.archive(roomId: "!a") }
+                if early { chats.mine.latest = message(at: now - 460, own: true) }
+                func holds(_ when: String) async throws {
+                    let rooms = try await chats.account.storedRooms(), mine = try XCTUnwrap(rooms.first { $0.id == "!a" })
+                    XCTAssertEqual([mine.isArchived, mine.isHidden], [!delete, delete], "\(when), \(what)")
+                    if merged, delete { XCTAssertEqual(rooms.first { $0.mergeId == "m" }?.lastTimestamp, now - 50_000, "\(when), \(what)") }
+                    let marks = await chats.account.chatMarks()
+                    var after = marks
+                    after.dropReturned(rooms)
+                    XCTAssertEqual(after, marks, "the mark was dropped \(when), \(what)")
+                    XCTAssertEqual([marks.archived["!a"], marks.hidden["!a"]], delete ? [nil, now - 500] : [now - 500, nil], "\(when), \(what)")
+                }
+                try await holds("on the guess")
+                chats.mine.time = now - 500
+                chats.mine.holds = false
+                try await waitFor(2, "the lookup, \(what)") { chats.account.newestMessages.newest("!a")?.isProvisional == false }
+                try await holds("on the server's time")
+            }
+        }
+    }
+
+    /// A message sent to an archived or deleted chat still brings it back at once; its mark goes once the time is known.
+    func testAMessageSentToAnArchivedOrDeletedChatBringsItBack() async throws {
+        for delete in [false, true] {
+            let chats = try await chats(settled: true)
+            if delete { try await chats.account.hide(roomId: "!a") } else { try await chats.account.archive(roomId: "!a") }
+            var marks = await chats.account.chatMarks()
+            chats.timeline.append(FakeItem("t1", own: true, timestamp: now))
+            chats.client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t1", eventId: "new"))
+            chats.mine.latest = message(at: now + 40, own: true)
+            var row = try await chats.account.storedRooms().first { $0.id == "!a" }
+            XCTAssertEqual([row?.isArchived, row?.isHidden, row?.isTimeUnresolved], [false, false, true], "delete \(delete)")
+            marks.dropReturned([row!])
+            XCTAssertEqual(marks.archived.count + marks.hidden.count, 1, "a guess dropped the mark, delete \(delete)")
+            chats.mine.time = now + 10
+            chats.mine.holds = false
+            try await waitFor(2, "the lookup") { chats.account.newestMessages.newest("!a")?.isProvisional == false }
+            row = try await chats.account.storedRooms().first { $0.id == "!a" }
+            XCTAssertEqual([row?.isArchived, row?.isHidden, row?.isTimeUnresolved], [false, false, false], "delete \(delete)")
+            marks.dropReturned([row!])
+            XCTAssertEqual(marks.archived.count + marks.hidden.count, 0, "delete \(delete)")
+        }
     }
 
     func testAMessageThatWasNotSentGivesItsPlaceBack() async throws {
@@ -148,6 +250,22 @@ final class OwnSendOrderTests: XCTestCase {
         chats.client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t1", eventId: "new"))
         chats.mine.latest = message(at: now + 40, own: true)
         try await chats.expect("!b", "accepted")
+        chats.mine.time = now - 500
+        chats.mine.holds = false
+        try await waitFor(2, "the lookup") { chats.account.newestMessages.newest("!a")?.isProvisional == false }
+        try await chats.expect("!b", "looked up")
+    }
+}
+
+private func found(_ id: String, at time: UInt64, own: Bool = false) -> NewestMessages.Found {
+    .init(eventId: id, timestamp: time, sender: "s", senderName: "s", isOwn: own, preview: "")
+}
+
+private extension NewestMessages {
+    func answer(_ request: Request, _ found: Found) async throws {
+        let done = FakeLocked(wrappedValue: false)
+        ask([request], fetch: { _ in found }, done: { done.wrappedValue = true })
+        try await waitFor(2, "the answer") { done.wrappedValue }
     }
 }
 
