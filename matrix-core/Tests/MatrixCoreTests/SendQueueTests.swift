@@ -232,5 +232,9 @@ private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
         if refuses { throw Refused() }
         if case .transactionId(let id) = eventOrTransactionId { room.waiting.removeAll { $0 == id } }
     }
+    override func abortSend(itemId: EventOrTransactionId, target: SendTarget) async throws -> Bool {
+        try await redactEvent(eventOrTransactionId: itemId, reason: nil)
+        return true
+    }
     override func retrySend(itemId: EventOrTransactionId, target: SendTarget) async throws -> Bool { true }
 }

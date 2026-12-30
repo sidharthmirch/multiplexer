@@ -98,7 +98,96 @@ final class RateLimitedSendTests: XCTestCase {
         XCTAssertEqual(fixture.accepted, 1)
     }
 
+    func testDeleteIsRefusedWhileRetryIsInFlight() async throws {
+        for (manual, permanent) in [(true, false), (false, false), (true, true)] {
+            let rejects: [SendServer.Reply] = permanent ? [.forbid] : [.body(1), .body(1), .body(1)]
+            let fixture = SendServer(replies: rejects + [.acceptWhileHeld])
+            let (account, _) = try await open(fixture)
+            _ = try await account.send(roomId: SendServer.room, text: "retrying")
+            let live = try XCTUnwrap(account.readyTimeline(SendServer.room))
+            let parked: SendState = permanent ? .failed : .waiting
+            try await waitFor(5, "message parked") { live.items.messages().last?.sendState == parked }
+            let id = try XCTUnwrap(live.items.messages().last?.id)
+            if manual { try await account.retry(roomId: SendServer.room, messageId: id) }
+            try await waitFor(15, "active retry") { fixture.attempts.count == rejects.count + 1 }
+            defer { fixture.release.signal() }
+            let page = await account.pageNow(live, roomId: SendServer.room, limit: 20)
+            XCTAssertEqual(page.messages.last?.sendState, .sending)
+            for delete in [MatrixAccount.discard, MatrixAccount.delete] {
+                do {
+                    try await delete(account)(SendServer.room, id, 3)
+                    XCTFail("Delete succeeded during an active retry (manual: \(manual), permanent: \(permanent))")
+                } catch MatrixCoreError.sendFailed {}
+            }
+            fixture.release.signal()
+            try await waitFor(3, "retry sent") { live.items.messages().last?.sendState == .sent }
+            XCTAssertEqual(fixture.accepted, 1)
+            XCTAssertEqual(fixture.redactions, 0)
+        }
+    }
+
+    func testEndingLoginDuringSendLookupLeavesTheRoomDisabled() async throws {
+        let fixture = SendServer(replies: [])
+        let (account, sdkRoom) = try await open(fixture)
+        await account.client.enableAllSendQueues(enable: false)
+        let watch = try await sdkRoom.subscribeToSendQueueUpdates(listener: SendUpdates())
+        defer { watch.cancel() }
+        let send = Task { try await account.send(roomId: SendServer.room, text: "too late") }
+        try await waitFor(2, "timeline opening") { account.openRoomIds().contains(SendServer.room) }
+        XCTAssertNil(account.readyTimeline(SendServer.room))
+        await account.stopSync()
+        do {
+            _ = try await send.value
+            XCTFail("An ended login accepted a new send")
+        } catch MatrixCoreError.loginEnded {}
+        XCTAssertFalse(sdkRoom.isSendQueueEnabled())
+        XCTAssertTrue(fixture.attempts.isEmpty)
+    }
+
+    func testPermanentCaptionedPhotoInTheInboxAfterRestore() async throws {
+        let fixture = SendServer(replies: [.forbid])
+        let (account, _, store) = try await openStore(fixture)
+        let picture = store.appendingPathComponent("photo.png")
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHioAAAAASUVORK5CYII="))
+        try png.write(to: picture)
+        let attachment = Attachment(file: picture, mimetype: "image/png", size: png.count, kind: .photo(width: 1, height: 1))
+        try await account.sendAttachment(roomId: SendServer.room, attachment: attachment, caption: "A caption")
+        let live = try XCTUnwrap(account.readyTimeline(SendServer.room))
+        try await waitFor(5, "photo permanently refused") { live.items.messages().last?.sendState == .failed }
+        XCTAssertEqual(live.items.messages().last?.body, "A caption")
+
+        func checkPreviews(_ account: MatrixAccount) async throws {
+            let rooms = try await account.storedRooms()
+            let photo = try XCTUnwrap(rooms.first { $0.id == SendServer.room })
+            XCTAssertEqual([photo.lastMessage, photo.lastStatus], ["Photo", "failed"])
+            let other = RoomSummary(id: "!other:home.test", name: "Another network", isDirect: true, lastMessage: "Old",
+                                    lastSenderName: "", lastIsOwn: false, lastTimestamp: 1)
+            let merge = ChatMerge(id: "test", name: "", rooms: [photo.id, other.id], defaultRoom: other.id)
+            let merged = try XCTUnwrap(MergeStore.fold([photo, other], [merge]).first { $0.id == merge.chatId })
+            XCTAssertEqual([merged.lastMessage, merged.lastStatus], ["Photo", "failed"])
+        }
+
+        let room = try await account.room(SendServer.room, timeout: 3)
+        for _ in 0..<60 {
+            if case .local(_, _, _, _, .cannotBeSent) = await room.latestEvent() { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await checkPreviews(account)
+        await account.stopSync()
+        let restored = try await MatrixAccount.restore(account.savedSession(), storeDirectory: store)
+        XCTAssertNil(restored.readyTimeline(SendServer.room))
+        try await checkPreviews(restored)
+        XCTAssertNil(restored.readyTimeline(SendServer.room))
+        XCTAssertEqual(fixture.attempts.count, 1)
+    }
+
     private func open(_ fixture: SendServer) async throws -> (MatrixAccount, Room) {
+        let (account, room, _) = try await openStore(fixture)
+        return (account, room)
+    }
+
+    private func openStore(_ fixture: SendServer) async throws -> (MatrixAccount, Room, URL) {
         let server = try LoginServer(route: { fixture.response(path: $0, request: $1) })
         addTeardownBlock { server.stop() }
         let port = try await server.port()
@@ -108,7 +197,7 @@ final class RateLimitedSendTests: XCTestCase {
                                                      deviceName: "d", storeDirectory: store)
         addTeardownBlock { await account.stopSync() }
         try await account.startSync(timeout: 8)
-        return (account, try await account.room(SendServer.room, timeout: 3))
+        return (account, try await account.room(SendServer.room, timeout: 3), store)
     }
 }
 
@@ -120,12 +209,14 @@ private final class SendUpdates: SendQueueListener, @unchecked Sendable {
 }
 
 private final class SendServer: @unchecked Sendable {
-    enum Reply { case header(Int), body(Int), accept, forbid }
+    enum Reply { case header(Int), body(Int), accept, acceptWhileHeld, forbid }
     static let room = "!test:home.test"
     private let replies: [Reply]
     @FakeLocked private(set) var attempts: [(transaction: String, time: ContinuousClock.Instant)] = []
     @FakeLocked private(set) var accepted = 0
+    @FakeLocked private(set) var redactions = 0
     @FakeLocked private var synced = false
+    let release = DispatchSemaphore(value: 0)
 
     init(replies: [Reply]) { self.replies = replies }
 
@@ -146,6 +237,12 @@ private final class SendServer: @unchecked Sendable {
             return .init(body: #"{"pos":"\#(first ? "1" : "2")","lists":{\#(encoded)},"rooms":\#(rooms)}"#)
         }
         if path.contains("/messages") { return .init(body: #"{"start":"p","chunk":[]}"#) }
+        if path.hasSuffix("/media/config") { return .init(body: #"{"m.upload.size":1048576}"#) }
+        if path.contains("/upload") { return .init(body: #"{"content_uri":"mxc://home.test/photo"}"#) }
+        if path.contains("/redact/") {
+            redactions += 1
+            return .init(body: #"{"event_id":"$redacted"}"#)
+        }
         guard path.contains("/send/m.room.message/"), let transaction = path.split(separator: "/").last else { return nil }
         attempts.append((String(transaction), .now))
         switch replies.indices.contains(attempts.count - 1) ? replies[attempts.count - 1] : .forbid {
@@ -154,7 +251,10 @@ private final class SendServer: @unchecked Sendable {
                          headers: "Retry-After: \(seconds)\r\n")
         case .body(let ms):
             return .init(status: "429 Too Many Requests", body: #"{"errcode":"M_LIMIT_EXCEEDED","error":"rate limited","retry_after_ms":\#(ms)}"#)
-        case .accept:
+        case .accept, .acceptWhileHeld:
+            if case .acceptWhileHeld = replies[attempts.count - 1] {
+                _ = release.wait(timeout: .now() + 5)
+            }
             accepted += 1
             return .init(body: #"{"event_id":"$accepted"}"#)
         case .forbid:

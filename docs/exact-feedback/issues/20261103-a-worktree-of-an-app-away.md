@@ -83,3 +83,12 @@ restricted app worktree. `EXACT2` located the framework, and a worktree-local
 still pointed outside the isolated worktree. The prebuilt Contract compiler reported
 that `@exact/clipboard` was declared and not installed. Copying the framework packages
 into the worktree's `node_modules` let Contract build and type generation pass.
+
+## Evidence (2026-12-30, macOS)
+
+The launcher found the selected framework with `EXACT2`, but `contract build` reported
+that a declared framework package was missing and recommended a frozen install. The
+manifest still resolved package paths from the original checkout depth. APFS-cloning
+the framework packages into the worktree's `node_modules` took about a minute to
+diagnose and prepare. The launcher could use the selected framework for local package
+resolution as well as for the compiler.

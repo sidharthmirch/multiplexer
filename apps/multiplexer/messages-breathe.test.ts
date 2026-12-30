@@ -1,4 +1,7 @@
 import { afterEach, expect, mock, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -403,6 +406,47 @@ test('a legacy failure waits for live confirmation while a saved permanent refus
   expect(current.messages[0]).toMatchObject({ state: 'failed', body: 'Queued text' });
   await answer('signOut', [], ...params);
 });
+
+test.skipIf(!Bun.which('xcrun'))('a native-warmed refusal stays failed when the app opens the cached transcript', async () => {
+  const messages = [{ ...makeMessages(1)[0], event: '', isOwn: true, state: 'failed' }];
+  const input = JSON.stringify({ atStart: true, atEnd: true, settling: false, firstUnread: '', messages });
+  const swift = readFileSync(join(import.meta.dir, 'modules/apple/Matrix.swift'), 'utf8');
+  const serializer = swift.match(/    private static func threadCopy\([\s\S]*?\n    }/)?.[0];
+  expect(serializer).toBeDefined();
+  const directory = mkdtempSync(join(tmpdir(), 'mux-warmed-thread-'));
+  let text: string;
+  try {
+    const script = join(directory, 'copy.swift');
+    writeFileSync(script, `
+import Foundation
+enum Warmer {
+${serializer}
+    static func run() throws {
+        let input = Data(CommandLine.arguments[1].utf8)
+        let record = try JSONSerialization.jsonObject(with: input) as! [String: Any]
+        print(try threadCopy(record)!)
+    }
+}
+try Warmer.run()
+`);
+    const run = Bun.spawnSync(['xcrun', '--sdk', 'macosx', 'swift', script, input]);
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    text = run.stdout.toString();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+  const native = {
+    available: true, watch() {},
+    call: () => ({ userId: '@me:server', store: 'native-warmed-refusal' }),
+    later: async ({ op }: { op: string }) => op === 'readSnapshot' ? { text } : {},
+  };
+  const params = [{} as never, {} as never, native as never] as const;
+  await answer('currentSession', [], ...params);
+  const warmed = await answer('loadMessages', ['!warmed:server', true, 'Chat', 0, 'matrix', 'peek'], ...params);
+  await answer('signOut', [], ...params);
+  expect(warmed.cached).toBe(true);
+  expect(warmed.messages[0]?.state).toBe('failed');
+}, 15_000);
 
 test('cached rows pick up a preview filled after the first batch without asking for kept cards', async () => {
   const url = 'https://example.com/mid-build';

@@ -755,7 +755,9 @@ final class Matrix: ExactModule {
     private static func threadCopy(_ record: [String: Any]) throws -> String? {
         guard record["settling"] as? Bool == false, record["atEnd"] as? Bool == true, record["firstUnread"] as? String == "",
               (record["messages"] as? [Any])?.isEmpty == false, JSONSerialization.isValidJSONObject(record) else { return nil }
-        return String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
+        var copy = record
+        copy["distinguishesWaiting"] = true
+        return String(decoding: try JSONSerialization.data(withJSONObject: copy), as: UTF8.self)
     }
 
     private static func keepsMessages(in directory: URL, room: String) -> Bool {

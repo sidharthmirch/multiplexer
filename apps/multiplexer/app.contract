@@ -783,7 +783,7 @@ component Multiplexer
   derive heldCanCopy = heldKind == "photo" or heldText != ""
   derive heldBig = match heldMessage { case some(m) => m.bigEmoji, case none => false }
   derive heldCanEdit = match heldMessage { case some(m) => (editing == "" or editText == editOld) and m.isEditable and within(m.editUntil, shown), case none => false }
-  derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => within(m.deleteUntil, shown), case none => true })
+  derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => m.state != "sending" and within(m.deleteUntil, shown), case none => true })
   derive replyOpen = editing == "" and composerReady
   derive heldCanReply = match heldMessage { case some(m) => canReply(m, replyOpen), case none => false }
   derive heldRows = 1 + (heldCanReply ? 1 : 0) + (heldEvent != "" ? 1 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
@@ -2994,9 +2994,9 @@ component Multiplexer
                           if canRetrySend(m.state)
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
                               text sendIssueLabel(m.state) font="-exact-footnote" color=(m.state == "failed" ? "-exact-system-red" : "-exact-secondary-label") testId=`${m.state}-${m.id}`
-                              button press=retry(m.id) disabled=pending(retried) testId=`retry-${m.id}`
+                              button press=retry(m.id) disabled=(pending(retried) or pending(discarded)) testId=`retry-${m.id}`
                                 text (m.state == "waiting" ? "Try Now" : "Try Again")
-                              button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`
+                              button press=discard(m.id) destructive=true disabled=(pending(retried) or pending(discarded)) testId=`discard-${m.id}`
                                 text "Delete"
                             if m.id == holdsQueue
                               text "Later messages wait until you try again or delete this one." font="-exact-footnote" color="-exact-secondary-label" text-align=(m.isOwn ? "right" : "left") testId=`holds-${m.id}`
@@ -3168,9 +3168,9 @@ component Multiplexer
                           if canRetrySend(m.state)
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
                               text sendIssueLabel(m.state) font="-exact-footnote" color=(m.state == "failed" ? "-exact-system-red" : "-exact-secondary-label")
-                              button press=retry(m.id) disabled=pending(retried) testId=`focus-retry-${m.id}`
+                              button press=retry(m.id) disabled=(pending(retried) or pending(discarded)) testId=`focus-retry-${m.id}`
                                 text (m.state == "waiting" ? "Try Now" : "Try Again")
-                              button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`focus-discard-${m.id}`
+                              button press=discard(m.id) destructive=true disabled=(pending(retried) or pending(discarded)) testId=`focus-discard-${m.id}`
                                 text "Delete"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks,
                             indent=0, identifier=`focus-status-${m.presentationId}`,

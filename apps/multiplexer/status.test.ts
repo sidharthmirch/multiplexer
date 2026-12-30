@@ -44,12 +44,16 @@ test('a waiting message has retry and delete controls without a refusal label', 
   const label = app.read('sendIssueLabel') as (state: string) => string;
   expect(controls('waiting')).toBe(true);
   expect(controls('failed')).toBe(true);
+  expect(controls('sending')).toBe(false);
   expect(controls('sent')).toBe(false);
   expect(label('waiting')).toBe('Waiting to send');
   expect(label('failed')).toBe('Not Delivered');
-  const retry = view('app.contract', 'button press=retry(m.id) disabled=pending(retried) testId=`retry-${m.id}`');
-  const remove = view('app.contract', 'button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`');
+  const retry = view('app.contract', 'button press=retry(m.id)');
+  const remove = view('app.contract', 'button press=discard(m.id)');
   expect([attr(retry, 'press'), attr(remove, 'press')]).toEqual(['retry(m.id)', 'discard(m.id)']);
+  expect([attr(retry, 'disabled'), attr(remove, 'disabled')]).toEqual([
+    '(pending(retried) or pending(discarded))', '(pending(retried) or pending(discarded))',
+  ]);
   const merged = harness({
     nav: [{ id: 1, name: 'home', params: [] }, { id: 2, name: 'room', params: { id: '!child:server' } }],
     roomList: { rooms: [{ id: '!child:server', foldedInto: 'merged' }, { id: 'merge:merged', mergeId: 'merged' }] },
