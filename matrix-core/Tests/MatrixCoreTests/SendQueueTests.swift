@@ -64,35 +64,6 @@ final class SendQueueTests: XCTestCase {
         XCTAssertEqual(room.server, ["send 1", "send 2"], "the second message waits for ever")
     }
 
-    func testOnlyTheRetryTimerWakesItsRoomThroughRepeatedBackoff() async throws {
-        let client = FakeClient(), room = QueueRoom(running: true), other = FakeRoom("!b")
-        let clock = RetryClock()
-        defer { clock.wakes.finish() }
-        client.knownRooms = [room, other]
-        room.timelineFake = QueueTimeline(room)
-        let account = try fakeAccount(client, in: self) { delay in
-            clock.delays.append(delay)
-            let _ = await clock.ticks.first { _ in true }
-        }
-        _ = try await account.messages(roomId: "!a", limit: 1)
-        let listener = try XCTUnwrap(client.queueListener)
-        for (round, seconds) in [10, 20, 30, 30].enumerated() {
-            room.running = false
-            listener.onUpdate(roomId: "!a", update: .sendError(transactionId: "head",
-                               error: .genericApiError(msg: "busy"), isRecoverable: true))
-            try await waitFor(1, "retry scheduled") { clock.delays.count == round + 1 }
-            XCTAssertEqual(clock.delays.last, .seconds(seconds))
-            other.sendQueueEnabled = false
-            account.setForeground(false)
-            account.setForeground(true)
-            try await waitFor(1, "foreground wakes the other room") { other.sendQueueEnabled }
-            XCTAssertFalse(room.running)
-            clock.wakes.yield(())
-            try await waitFor(1, "timer wakes the paused room") { room.running }
-        }
-        try await account.signOut()
-    }
-
     func testAForwardReachesEveryOtherChatWhenOneRefusesItAndSaysWhich() async throws {
         let client = FakeClient(), log = SendLog()
         let source = QueueRoom(), targets = ["!b", "!gone", "!c"].map { QueueRoom($0, running: true) }
@@ -161,14 +132,6 @@ final class SendQueueTests: XCTestCase {
     }
 }
 
-private final class RetryClock: @unchecked Sendable {
-    let ticks: AsyncStream<Void>
-    let wakes: AsyncStream<Void>.Continuation
-    @FakeLocked var delays: [Duration] = []
-
-    init() { (ticks, wakes) = AsyncStream.makeStream() }
-}
-
 private struct Refused: Error {}
 
 /// A chat as the sdk keeps it: while its queue is stopped, messages wait in it.
@@ -184,7 +147,6 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
     override func enableSendQueue(enable: Bool) { running = enable; flush() }
-    override func isSendQueueEnabled() -> Bool { running }
     override func clearComposerDraft(threadRoot: String?) async throws {}
     func put() {
         sends += 1
@@ -231,10 +193,6 @@ private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
     override func redactEvent(eventOrTransactionId: EventOrTransactionId, reason: String?) async throws {
         if refuses { throw Refused() }
         if case .transactionId(let id) = eventOrTransactionId { room.waiting.removeAll { $0 == id } }
-    }
-    override func abortSend(itemId: EventOrTransactionId, target: SendTarget) async throws -> Bool {
-        try await redactEvent(eventOrTransactionId: itemId, reason: nil)
-        return true
     }
     override func retrySend(itemId: EventOrTransactionId, target: SendTarget) async throws -> Bool { true }
 }

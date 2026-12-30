@@ -4,7 +4,7 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
-**Send queue rate limits (2026-12-30, NET-02 Part 1).** Recoverable sends show Waiting to send with Try Now and Delete while the request is parked. Both Delete entry points defer to the queue state once dispatch starts. An ended login cannot wake a room during send lookup. Inbox, merged previews and warmed transcripts retain permanent refusals as Not Delivered. The pinned SDK uses server hints within an HTTP round, then the app spaces out fresh rounds on the same transaction. [Verification and SDK limits](todo.md#send-queue-rate-limits-2026-12-30).
+**Send queue rate limits (2026-12-30, NET-02).** The transcript, merged chats and inbox show Waiting to send for recoverable failures. Waiting transcript rows retain Try Again and Delete, including messages queued behind a failed send. Permanent refusals show Failed after restore. The existing retry timer waits 10, 20 and then up to 30 seconds between SDK rounds. Send, stop and sign-out follow `c9bd7ba5`. [Verification and SDK limits](todo.md#send-queue-rate-limits-2026-12-30).
 
 **Inbox slot review fixes (2026-12-30, `phone/jan1-a2`).** A missing community row starts a membership check against the homeserver before clearing its slot. The loaded label list can clear a deleted slot on the first launch after an upgrade. Scope selection and new spaces respect sign-out, and the inbox ignores a persisted scope that matches another account's slot. [Regression coverage](todo.md#inbox-slot-review-fixes-2026-12-30).
 

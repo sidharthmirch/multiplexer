@@ -8,7 +8,7 @@ test('message bubbles speak the sender, content and pending delivery state', asy
   const label = harness().read('bubbleLabel') as (sender: string, content: string, state: string) => string;
 
   expect(label('Ana', 'Same words', 'sent')).toBe('Ana, Same words');
-  expect(label('You', 'Same words', 'failed')).toBe('You, Same words, not delivered');
+  expect(label('You', 'Same words', 'failed')).toBe('You, Same words, failed');
   expect(label('You', 'Same words', 'waiting')).toBe('You, Same words, waiting to send');
   expect(label('You', 'Voice message, 0:14', 'sending')).toBe('You, Voice message, 0:14, sending');
   expect(label('', 'Channel post', 'sent')).toBe('Channel post');

@@ -21,6 +21,7 @@ final class LoadedItem: Sendable {
         let canBeUnread: Bool
         /// This account's message, still sending or failed to send (`Message.sendState`).
         let isUnsent: Bool
+        let failedToSend: Bool
         let receipts: [String: Receipt]
         /// The sender of the message it quotes, when the quote carries no name for them.
         let unnamedQuote: String?
@@ -57,6 +58,8 @@ final class LoadedItem: Sendable {
             self.isMessage = isMessage
             self.canBeUnread = canBeUnread
             self.isUnsent = isUnsent
+            if case .sendingFailed? = event.localSendState { failedToSend = isUnsent }
+            else { failedToSend = false }
             self.refusedEdit = refusedEdit
             switch quote {
             case nil:
@@ -129,6 +132,7 @@ final class ChatRows {
     private var made: [Int: Message] = [:]
     /// The indices of the items the chat shows as messages.
     private let shown: [Int]
+    private let failedSendIndex: Int?
     let reachesCut: Bool
     var resets: Int { context.resets }
 
@@ -136,11 +140,13 @@ final class ChatRows {
         self.items = items
         self.context = context
         var carried: [String: String] = [:], asked: Set<String> = [], shown: [Int] = []
+        var failedSendIndex: Int?
         var reachesCut = false
         /// The sender of the last message, on which a hidden event's receipts count.
         var reader: String?
         for (index, item) in items.enumerated() {
             guard let event = item.event else { continue }
+            if failedSendIndex == nil, event.failedToSend { failedSendIndex = index }
             // the names the timeline's own events carry: a quote or a receipt of the same person uses them.
             if let name = event.senderName { carried[event.sender] = name }
             if context.cut > 0, event.timestamp <= context.cut { reachesCut = true }
@@ -153,6 +159,7 @@ final class ChatRows {
             for (user, receipt) in event.receipts where Self.isReading(user, receipt, of: reader, context) { asked.insert(user) }
         }
         self.shown = shown
+        self.failedSendIndex = failedSendIndex
         self.reachesCut = reachesCut
         // every loaded message's names are asked for, also those of messages not made here: a chat
         // that then shows older ones has them.
@@ -180,6 +187,9 @@ final class ChatRows {
         message.presentationId = context.echoes.presentationId(items[index])
         message.transactionId = context.echoes.transactionId(presentationId: message.presentationId)
         message.isDelivered = context.deliveries?.delivered(message) == true
+        if message.isOwn, message.sendState == .sending, let failedSendIndex, index > failedSendIndex {
+            message.isWaitingToSend = true
+        }
         made[index] = message
         return message
     }

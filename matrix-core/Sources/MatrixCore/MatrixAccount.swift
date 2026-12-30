@@ -66,15 +66,9 @@ public final class MatrixAccount: @unchecked Sendable {
     private struct SendRetry {
         let transaction: String
         let delay: Duration
-        /// Nil once the next round starts or its deadline passes while Delete holds the queue.
-        var task: Task<Void, Never>?
+        let task: Task<Void, Never>
     }
     private var sendRetries: [String: SendRetry] = [:]
-    /// A manually unwedged send stays active until the SDK reports its outcome.
-    private var manualSendRetries: [String: String] = [:]
-    /// Hold room wakes while an unsent message is being removed from its queue.
-    private var discardingSends: Set<String> = []
-    private let waitBeforeSendRetry: @Sendable (Duration) async throws -> Void
     /// The events the server made of this launch's sends, by transaction. A timeline can show one later, or without its transaction.
     private var sentEvents = SentEvents()
     func sentEvent(_ transaction: String) -> String? { lock.withLock { sentEvents[transaction] } }
@@ -108,10 +102,8 @@ public final class MatrixAccount: @unchecked Sendable {
     private var lastRooms: [RoomSummary]?
     private var openingSearchRooms: Task<[RoomSummary], Error>?
 
-    init(client: Client, storeDirectory: URL,
-         waitBeforeSendRetry: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+    init(client: Client, storeDirectory: URL) {
         self.client = client
-        self.waitBeforeSendRetry = waitBeforeSendRetry
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
         roomKinds = RoomKinds.stored(in: storeDirectory)
@@ -347,7 +339,7 @@ public final class MatrixAccount: @unchecked Sendable {
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: true, profile: profile, content: content)
                 if !summary.lastMessage.isEmpty {
                     switch state {
-                    case .hasBeenSent: summary.lastStatus = "sent"
+                    case .hasBeenSent: break
                     case .isSending: summary.lastStatus = "waiting"
                     case .cannotBeSent: summary.lastStatus = "failed"
                     }
@@ -361,10 +353,10 @@ public final class MatrixAccount: @unchecked Sendable {
             }
             if let live = readyTimeline(summary.id), let (newest, text) = live.items.newestForPreview() {
                 summary.fillDeleted(newest)
-                // A permanent failure can also block a newer local preview behind it.
+                // The SDK's latest-event state can also mark a later queued message as unable to send.
                 if (summary.lastStatus == "waiting" || summary.lastStatus == "failed"), newest.eventId.isEmpty,
                    newest.timestamp == summary.lastTimestamp, newest.isOwn, text == summary.lastMessage {
-                    summary.lastStatus = newest.sendState == .failed ? "failed" : "waiting"
+                    summary.lastStatus = newest.sendState == .failed && !newest.isWaitingToSend ? "failed" : "waiting"
                 }
                 // a delivery is known only for a chat that is open, whose newest message is at hand.
                 if summary.lastStatus == "sent", newest.isDelivered,
@@ -503,20 +495,7 @@ public final class MatrixAccount: @unchecked Sendable {
     func pageNow(_ live: LiveTimeline, roomId: String, limit: Int, windowed: Bool = false) async -> (messages: [Message], atStart: Bool, atEnd: Bool) {
         // a chat deleted here or on another device shows only what came after.
         live.items.since = await chatMarks().cleared[roomId] ?? 0
-        var shown = live.page(limit: limit, windowed: windowed)
-        let (recoverable, manual) = lock.withLock {
-            let retry = sendRetries[roomId]
-            return (retry?.task == nil && !discardingSends.contains(roomId) ? retry?.transaction : nil,
-                    manualSendRetries[roomId])
-        }
-        if recoverable != nil || manual != nil {
-            for i in shown.messages.indices {
-                let transaction = shown.messages[i].transactionId
-                if shown.messages[i].eventId.isEmpty, transaction == recoverable || transaction == manual {
-                    shown.messages[i].sendState = .sending
-                }
-            }
-        }
+        let shown = live.page(limit: limit, windowed: windowed)
         // a quote's sender or a reader whose name no message carries: from the room's members.
         lookUpNames(roomId, live.items.names)
         return shown
@@ -563,9 +542,8 @@ public final class MatrixAccount: @unchecked Sendable {
     func sendingTimeline(_ roomId: String, timeout: TimeInterval) async throws -> LiveTimeline {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         let target = try await room(roomId, timeout: timeout)
-        try lock.withLock {
-            guard !loginEnded, !signingOut else { throw MatrixCoreError.loginEnded }
-            if sendRetries[roomId] == nil, !discardingSends.contains(roomId) { target.enableSendQueue(enable: true) }
+        lock.withLock {
+            if sendRetries[roomId] == nil { target.enableSendQueue(enable: true) }
         }
         return live
     }
@@ -699,32 +677,10 @@ public final class MatrixAccount: @unchecked Sendable {
     /// waits until it is retried.
     public func retry(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        let target = try await room(roomId, timeout: timeout)
-        let transaction = try lock.withLock { () throws -> String? in
-            guard !loginEnded, !signingOut else { throw MatrixCoreError.loginEnded }
-            guard let event = live.items.event(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
-            guard case .transactionId(let transaction) = event.eventOrTransactionId,
-                  case .sendingFailed(_, let recoverable)? = event.localSendState,
-                  !discardingSends.contains(roomId), manualSendRetries[roomId] == nil else { return nil }
-            // A recoverable request only needs its room enabled. A wedged request must also be unwedged.
-            if !recoverable { manualSendRetries[roomId] = transaction }
-            resumeAfterUserActionLocked(target, item: event.eventOrTransactionId)
-            return recoverable ? nil : transaction
-        }
-        notify(.room(roomId))
-        if let transaction {
-            do {
-                guard try await live.timeline.retrySend(itemId: .transactionId(transactionId: transaction), target: .event) else {
-                    throw MatrixCoreError.sendFailed(messageId)
-                }
-            } catch {
-                lock.withLock {
-                    if manualSendRetries[roomId] == transaction { manualSendRetries[roomId] = nil }
-                }
-                notify(.room(roomId))
-                throw error
-            }
-        }
+        guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
+        // the person asks for it now: the automatic retry's wait (`sendRetries`) does not hold it.
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
+        _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
     }
 
     /// A photo message's picture as a file in `directory`: its thumbnail (at most
@@ -804,43 +760,15 @@ public final class MatrixAccount: @unchecked Sendable {
         try await writeMark(target, false, afterRead: read)
     }
 
-    /// Removes an unsent message while its request is parked. A sent message is left alone.
+    /// Removes a message that the server does not have (it failed, or still waits in the
+    /// queue). A sent message is left alone.
     public func discard(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        let room = try await room(roomId, timeout: timeout)
-        let item = try lock.withLock { () throws -> EventOrTransactionId? in
-            guard !loginEnded, !signingOut else { throw MatrixCoreError.loginEnded }
-            guard let event = live.items.event(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
-            let item = event.eventOrTransactionId
-            guard case .transactionId(let transaction) = item, sentEvents[transaction] == nil else { return nil }
-            // The SDK turns an abort during dispatch into a dependent redaction.
-            let wedged: Bool
-            if case .sendingFailed(_, isRecoverable: false)? = event.localSendState { wedged = true }
-            else { wedged = false }
-            let recoverableRetry = sendRetries[roomId]?.transaction == transaction
-            guard (wedged && !recoverableRetry) || !room.isSendQueueEnabled(),
-                  manualSendRetries[roomId] != transaction,
-                  discardingSends.insert(roomId).inserted else { throw MatrixCoreError.sendFailed(messageId) }
-            return item
-        }
-        guard let item else { return }
-        var removed = false
-        defer {
-            lock.withLock {
-                discardingSends.remove(roomId)
-                if removed {
-                    resumeAfterUserActionLocked(room, item: item)
-                }
-                if let retry = sendRetries[roomId], retry.task == nil, !loginEnded, !signingOut,
-                   !room.isSendQueueEnabled() {
-                    // The retry deadline passed while Delete held the queue.
-                    room.enableSendQueue(enable: true)
-                }
-            }
-            notify(.room(roomId))
-        }
-        removed = try await live.timeline.abortSend(itemId: item, target: .event)
-        guard removed else { throw MatrixCoreError.sendFailed(messageId) }
+        guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
+        guard case .transactionId = itemId else { return }
+        try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        // the failed send stopped the queue: what waits behind it goes now.
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
     }
 
     /// Creates a private room and returns its id.
@@ -1067,15 +995,6 @@ public final class MatrixAccount: @unchecked Sendable {
         try? await watchSendQueue()
         let starts = lock.withLock {
             guard !loginEnded, !signingOut else { return false }
-            if sendQueues == .started {
-                // Foreground and sync recovery may wake a stopped room, but its active retry
-                // owns when to wake it. Turning all queues on would skip that room's delay.
-                for room in client.rooms() where sendRetries[room.id()] == nil
-                    && !discardingSends.contains(room.id()) && !room.isSendQueueEnabled() {
-                    room.enableSendQueue(enable: true)
-                }
-                return false
-            }
             sendQueues = .started
             return true
         }
@@ -1144,9 +1063,8 @@ public final class MatrixAccount: @unchecked Sendable {
 
     private func stopSendQueueWatch() {
         let watch = lock.withLock {
-            for retry in sendRetries.values { retry.task?.cancel() }
+            for retry in sendRetries.values { retry.task.cancel() }
             sendRetries.removeAll()
-            manualSendRetries.removeAll()
             defer { sendQueueWatch = nil }
             return sendQueueWatch
         }
@@ -1154,78 +1072,43 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     private func sendQueueUpdated(_ room: String, update: RoomSendQueueUpdate) {
-        let changed = lock.withLock {
-            guard !loginEnded, !signingOut else { return false }
+        lock.withLock {
+            guard !loginEnded, !signingOut else { return }
             if case .sentEvent(let transaction, let eventId) = update { sentEvents.sent(transaction, eventId) }
-            let wasDispatching = sendRetries[room].map { $0.task == nil } == true
-            var finishedManual = false
-            switch update {
-            case .cancelledLocalEvent(let transaction), .sentEvent(let transaction, _), .sendError(let transaction, _, _):
-                if manualSendRetries[room] == transaction {
-                    manualSendRetries[room] = nil
-                    finishedManual = true
-                }
-            default: break
-            }
             switch update {
             case .sendError(let transaction, _, true):
                 let previous = sendRetries[room]
-                previous?.task?.cancel()
-                // The SDK uses Retry-After or retry_after_ms for its three HTTP attempts, but
-                // passes no structured delay to Swift at exhaustion. Space out fresh rounds
-                // even when the server gave the SDK no delay at all.
+                previous?.task.cancel()
+                // The SDK uses Retry-After during HTTP retries. Its queue update exposes
+                // recoverability, but carries no structured retry time for the next round.
                 let delay = if let previous, previous.transaction == transaction {
                     min(previous.delay * 2, .seconds(30))
                 } else {
                     Duration.seconds(10)
                 }
-                let task = Task { [weak self, waitBeforeSendRetry] in
-                    do { try await waitBeforeSendRetry(delay) }
+                let task = Task { [weak self] in
+                    do { try await Task.sleep(for: delay) }
                     catch { return }
                     self?.resumeSendQueue(room)
                 }
                 sendRetries[room] = SendRetry(transaction: transaction, delay: delay, task: task)
             case .cancelledLocalEvent(let transaction) where sendRetries[room]?.transaction == transaction:
-                sendRetries.removeValue(forKey: room)?.task?.cancel()
-            case .sentEvent(let transaction, _) where sendRetries[room]?.transaction == transaction:
-                sendRetries.removeValue(forKey: room)?.task?.cancel()
-            case .sendError(_, _, false):
-                sendRetries.removeValue(forKey: room)?.task?.cancel()
+                sendRetries.removeValue(forKey: room)?.task.cancel()
+            case .sentEvent, .sendError(_, _, false):
+                sendRetries.removeValue(forKey: room)?.task.cancel()
             default: break
             }
-            let isDispatching = sendRetries[room].map { $0.task == nil } == true
-            return finishedManual || wasDispatching != isDispatching
         }
-        if changed { notify(.room(room)) }
     }
 
     // Re-enable the SDK queue in place. It keeps the request's position and transaction ID.
     private func resumeSendQueue(_ room: String) {
-        let resumed = lock.withLock {
-            guard !Task.isCancelled, !loginEnded, !signingOut, sendRetries[room] != nil else { return false }
-            sendRetries[room]?.task = nil
-            guard !discardingSends.contains(room), let target = try? client.getRoom(roomId: room) else { return false }
-            if !target.isSendQueueEnabled() { target.enableSendQueue(enable: true) }
-            return true
+        lock.withLock {
+            guard !Task.isCancelled, !loginEnded, !signingOut else { return }
+            if let target = try? client.getRoom(roomId: room), !target.isSendQueueEnabled() {
+                target.enableSendQueue(enable: true)
+            }
         }
-        if resumed { notify(.room(room)) }
-    }
-
-    /// An explicit action on the head may wake its queue. Acting on another item must
-    /// preserve the head's delay, including when that action is a new redaction request.
-    func resumeAfterUserAction(_ room: Room, item: EventOrTransactionId) {
-        lock.withLock { resumeAfterUserActionLocked(room, item: item) }
-    }
-
-    private func resumeAfterUserActionLocked(_ room: Room, item: EventOrTransactionId) {
-        let id = room.id()
-        guard !loginEnded, !signingOut, !discardingSends.contains(id) else { return }
-        if let retry = sendRetries[id] {
-            guard case .transactionId(retry.transaction) = item else { return }
-            retry.task?.cancel()
-            sendRetries[id]?.task = nil
-        }
-        room.enableSendQueue(enable: true)
     }
 }
 
@@ -2116,7 +1999,7 @@ extension Message {
         case .notSentYet(let progress)?:
             sendState = .sending
             uploaded = progress.map(uploadedFraction)
-        case .sendingFailed(_, let recoverable)?: sendState = recoverable ? .waiting : .failed
+        case .sendingFailed?: sendState = .failed
         // a remote echo has no local send state: the server has it.
         case .sent?, nil: sendState = .sent
         }
@@ -2139,6 +2022,7 @@ extension Message {
         self.file = file
         self.video = video
         self.audio = audio
+        if case .sendingFailed(_, isRecoverable: true)? = event.localSendState { isWaitingToSend = true }
         uploadProgress = uploaded
         isEditable = Message.isEditable(event, message)
         guard isEditable else { return }

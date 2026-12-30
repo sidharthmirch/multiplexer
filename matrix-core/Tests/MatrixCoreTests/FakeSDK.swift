@@ -300,13 +300,8 @@ class FakeRoom: Room, @unchecked Sendable {
     /// One message's own timeline.
     @FakeLocked var eventTimelineFake: Timeline?
     override func timelineWithConfiguration(configuration: TimelineConfiguration) async throws -> Timeline { eventTimelineFake! }
-    @FakeLocked var sendQueueEnabled = true
-    @FakeLocked private(set) var sendQueueResumes = 0
-    override func enableSendQueue(enable: Bool) {
-        sendQueueEnabled = enable
-        if enable { sendQueueResumes += 1 }
-    }
-    override func isSendQueueEnabled() -> Bool { sendQueueEnabled }
+    override func enableSendQueue(enable: Bool) {}
+    override func isSendQueueEnabled() -> Bool { true }
     override func timeline() async throws -> Timeline { timelineFake! }
     override func subscribeToMessageLikeEvents(eventType: MessageLikeEventType, listener: RoomMessageLikeEventsListener) -> TaskHandle { FakeTaskHandle() }
     override func loadUserReceipt(receiptType: ReceiptType, thread: ReceiptThread, userId: String) async throws -> UserReceipt? {
@@ -419,12 +414,11 @@ final class FakeClient: Client, @unchecked Sendable {
 }
 
 /// An account on a fake client, with a fresh store folder that is removed with it.
-func fakeAccount(_ client: FakeClient, in test: XCTestCase,
-                 waitBeforeSendRetry: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws -> MatrixAccount {
+func fakeAccount(_ client: FakeClient, in test: XCTestCase) throws -> MatrixAccount {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mux-fake-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     test.addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    return MatrixAccount(client: client, storeDirectory: directory, waitBeforeSendRetry: waitBeforeSendRetry)
+    return MatrixAccount(client: client, storeDirectory: directory)
 }
 
 /// A timeline row with one text message from someone else, or of this account (`own`). No `eventId`

@@ -130,6 +130,7 @@ private struct Reference {
         for item in items { if let event = item.event, case .ready(let name?, _, _, _, _) = event.senderProfile { carried[event.sender] = name } }
         _ = names.learn(carried, asking: [])
         var messages: [Message] = [], ids: [String] = [], receipts: [[String: Receipt]] = []
+        var sendFailed = false
         for item in items {
             guard let event = item.event else { continue }
             if var message = Message(event, id: name(item), me: me, name: names.name) {
@@ -137,6 +138,10 @@ private struct Reference {
                 message.isDelivered = message.isOwn && !message.eventId.isEmpty && deliveries.contains(message.eventId)
                 message.presentationId = transactions[item.name] ?? ""
                 message.transactionId = transactions[item.name] ?? ""
+                if message.isOwn {
+                    if message.sendState == .failed { sendFailed = true }
+                    if message.sendState == .sending, sendFailed { message.isWaitingToSend = true }
+                }
                 messages.append(message)
                 ids.append(item.name)
                 receipts.append(event.readReceipts.filter { $0.key != me && $0.key != event.sender && isReading($0.key, $0.value) })
@@ -348,6 +353,24 @@ final class TimelineRowsTests: XCTestCase {
 
     func testAWindowHasTheMessagesThatConvertingTheWholeTimelineGives() {
         DispatchQueue.concurrentPerform(iterations: 40) { compare(seed: UInt64($0)) }
+    }
+
+    func testTheRecoverableHeadAndTheLaterQueuedMessageBothDisplayAsWaiting() {
+        let items = TimelineItems(me: me)
+        func queued(_ id: String, state: EventSendState) -> Item {
+            Item(id, event(.transactionId(transactionId: id), sender: me, isOwn: true, isRemote: false,
+                           content: like(.message(content: content(text(id), body: id))), timestamp: 1, localSendState: state))
+        }
+        let sending = EventSendState.notSentYet(progress: nil)
+        let busy = EventSendState.sendingFailed(error: .genericApiError(msg: "busy"), isRecoverable: true)
+        items.onUpdate(diff: [.reset(values: [queued("head", state: busy), queued("later", state: sending)])])
+        XCTAssertEqual(items.messages().map(\.isWaitingToSend), [true, true])
+        XCTAssertEqual(items.messages().map(\.sendState), [.failed, .sending])
+        let live = LiveTimeline(timeline: FakeTimeline(), items: items, handle: FakeTaskHandle())
+        XCTAssertEqual(live.page(limit: 1).messages.first?.isWaitingToSend, true)
+
+        items.onUpdate(diff: [.set(index: 0, value: queued("head", state: .sent(eventId: "$head")))])
+        XCTAssertEqual(items.messages().map(\.isWaitingToSend), [false, false])
     }
 
     /// A change of a long chat reads only the events of the messages it answers with.

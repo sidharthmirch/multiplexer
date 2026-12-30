@@ -51,6 +51,8 @@ public struct Message: Equatable, Sendable {
     public var timestamp: UInt64
     public var isOwn: Bool
     public var sendState: SendState
+    /// The transcript shows a recoverable failure or a message queued behind a failed send as waiting.
+    public internal(set) var isWaitingToSend = false
     /// The picture of a photo message; nil for text. `body` is then its caption, or "".
     public var image: MessageImage?
     /// An encrypted message this device has no key for yet (`body` is ""). It turns into
@@ -214,10 +216,8 @@ public struct MessageImage: Equatable, Sendable {
 /// Where a message is on its way to the server. Others' messages are `sent`.
 public enum SendState: String, Sendable {
     case sending
-    /// The request stayed queued after a recoverable error and will retry.
-    case waiting
     case sent
-    /// The request needs manual intervention: `MatrixAccount.retry` tries again.
+    /// The server refused it, or could not be reached: `MatrixAccount.retry` tries again.
     case failed
 }
 

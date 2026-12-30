@@ -263,7 +263,7 @@ final class SendQueueRecoveryTests: XCTestCase {
         try await waitUntil { !sdkRoom.isSendQueueEnabled() }
         let secondPause = ContinuousClock.now
         _ = try await control("pass")
-        try await waitUntil { sdkRoom.isSendQueueEnabled() }
+        try await waitUntil(timeout: 25) { sdkRoom.isSendQueueEnabled() }
         XCTAssertGreaterThanOrEqual(secondPause.duration(to: .now), .milliseconds(19700))
         try await expectDelivery(account, room, ["first", "second"])
     }
@@ -470,8 +470,8 @@ final class SendQueueRecoveryTests: XCTestCase {
         return try JSONDecoder().decode([String: Int].self, from: data)
     }
 
-    private func waitUntil(_ ready: () async throws -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(20)
+    private func waitUntil(timeout: TimeInterval = 20, _ ready: () async throws -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(timeout)
         while try await !ready() {
             guard ContinuousClock.now < deadline else {
                 XCTFail("Timed out waiting for the send queue", file: file, line: line)

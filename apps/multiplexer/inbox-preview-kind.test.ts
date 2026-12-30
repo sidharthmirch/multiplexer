@@ -68,6 +68,8 @@ test('waiting previews keep their text without a sent receipt, including a merge
     const room = { id, lastIsOwn: true, lastMessage: 'Hello', lastStatus: 'waiting' };
     expect(preview(room)).toBe('Waiting to send · Hello');
     expect(receipt(room)).toBe(false);
+    expect(preview({ ...room, lastMessage: 'Photo', lastStatus: 'failed' })).toBe('Failed · Photo');
+    expect(receipt({ ...room, lastStatus: 'failed' })).toBe(false);
     expect(receipt({ ...room, lastStatus: 'sent' })).toBe(true);
   }
 });

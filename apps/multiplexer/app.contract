@@ -392,9 +392,9 @@ routes nav
     merge "/merge"
     editMerge "/merge/edit"
 
-fn hasPreviewReceipt(r: Room): bool = r.lastIsOwn and (r.lastStatus == "sent" or r.lastStatus == "delivered" or r.lastStatus == "seen")
 // a group chat names who wrote the last message; a one-to-one chat does not.
-fn preview(r: Room): string = r.lastIsOwn ? (canRetrySend(r.lastStatus) ? `${sendIssueLabel(r.lastStatus)} · ${r.lastMessage}` : (hasPreviewReceipt(r) ? r.lastMessage : `You: ${r.lastMessage}`)) : (r.isDirect or r.lastSender == "" or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
+fn preview(r: Room): string = r.lastIsOwn ? (canRetrySend(r.lastStatus) ? `${sendIssueLabel(r.lastStatus)} · ${r.lastMessage}` : (r.lastStatus != "" ? r.lastMessage : `You: ${r.lastMessage}`)) : (r.isDirect or r.lastSender == "" or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
+fn hasPreviewReceipt(r: Room): bool = r.lastIsOwn and r.lastStatus != "" and not canRetrySend(r.lastStatus)
 // the small icon before a preview's line for a media message; "" for text, a place or a poll.
 fn previewSymbol(kind: string): string = kind == "photo" or kind == "sticker" ? "symbol:icon.photos" : (kind == "video" ? "symbol:icon.video" : (kind == "voice" or kind == "audio" ? "symbol:icon.waveform" : (kind == "file" ? "symbol:icon.folder" : "")))
 // an unread chat that is not muted: its name is bolder and its time in the accent.
@@ -432,7 +432,7 @@ fn canReply(m: Message, open: bool): bool = open and m.event != "" and m.state =
 fn namedInside(m: Message): bool = m.showName and m.balloon and not (m.isImage or m.isVideo or m.isSticker or m.isFile or m.isAudio)
 fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo" : (m.isVideo ? "Video" : (m.isSticker ? "Sticker" : (m.isFile ? m.fileName : (m.isAudio ? "Voice message" : "")))))
 fn canRetrySend(state: string): bool = state == "waiting" or state == "failed"
-fn sendIssueLabel(state: string): string = state == "waiting" ? "Waiting to send" : "Not Delivered"
+fn sendIssueLabel(state: string): string = state == "waiting" ? "Waiting to send" : "Failed"
 fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${canRetrySend(state) ? `, ${sendIssueLabel(state).toLowerCase()}` : (state == "sending" ? ", sending" : "")}`
 // a chat's composer: the one touched in this launch, else the draft kept in the account's store
 // (saved, once it is this chat's), else an empty one.
@@ -783,7 +783,7 @@ component Multiplexer
   derive heldCanCopy = heldKind == "photo" or heldText != ""
   derive heldBig = match heldMessage { case some(m) => m.bigEmoji, case none => false }
   derive heldCanEdit = match heldMessage { case some(m) => (editing == "" or editText == editOld) and m.isEditable and within(m.editUntil, shown), case none => false }
-  derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => m.state != "sending" and within(m.deleteUntil, shown), case none => true })
+  derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => within(m.deleteUntil, shown), case none => true })
   derive replyOpen = editing == "" and composerReady
   derive heldCanReply = match heldMessage { case some(m) => canReply(m, replyOpen), case none => false }
   derive heldRows = 1 + (heldCanReply ? 1 : 0) + (heldEvent != "" ? 1 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
@@ -885,7 +885,8 @@ component Multiplexer
   // a chat's kept copy is not what is new on it: reading waits for the live answer (it comes at once).
   derive liveChat = top(nav).name == "room" and threadShown and not thread.cached and page.visibilityState == "visible"
   // a chat's messages go in order: the first one that failed holds every later one, also after a relaunch.
-  derive holdsQueue = thread.messages.filter(m => m.state == "sending").length > 0 ? (match first(thread.messages.filter(m => m.state == "failed")) { case some(m) => m.id, case none => "" }) : ""
+  derive sendIssues = thread.messages.filter(m => canRetrySend(m.state))
+  derive holdsQueue = sendIssues.length > 1 or thread.messages.filter(m => m.state == "sending").length > 0 ? (match first(sendIssues) { case some(m) => m.id, case none => "" }) : ""
   derive reading = liveChat and thread.atEnd and not replying
   // a chat shown from its kept copy asks for the live answer at once (R04).
   task freshenThread when threadShown and thread.cached key=openRoom
@@ -2993,10 +2994,10 @@ component Multiplexer
                               ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
                           if canRetrySend(m.state)
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
-                              text sendIssueLabel(m.state) font="-exact-footnote" color=(m.state == "failed" ? "-exact-system-red" : "-exact-secondary-label") testId=`${m.state}-${m.id}`
-                              button press=retry(m.id) disabled=(pending(retried) or pending(discarded)) testId=`retry-${m.id}`
-                                text (m.state == "waiting" ? "Try Now" : "Try Again")
-                              button press=discard(m.id) destructive=true disabled=(pending(retried) or pending(discarded)) testId=`discard-${m.id}`
+                              text sendIssueLabel(m.state) font="-exact-footnote" color="-exact-system-red" testId=`failed-${m.id}`
+                              button press=retry(m.id) disabled=pending(retried) testId=`retry-${m.id}`
+                                text "Try Again"
+                              button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`
                                 text "Delete"
                             if m.id == holdsQueue
                               text "Later messages wait until you try again or delete this one." font="-exact-footnote" color="-exact-secondary-label" text-align=(m.isOwn ? "right" : "left") testId=`holds-${m.id}`
@@ -3167,11 +3168,9 @@ component Multiplexer
                                 text "Show in Chat" font="-exact-caption1" color="AccentColor"
                           if canRetrySend(m.state)
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
-                              text sendIssueLabel(m.state) font="-exact-footnote" color=(m.state == "failed" ? "-exact-system-red" : "-exact-secondary-label")
-                              button press=retry(m.id) disabled=(pending(retried) or pending(discarded)) testId=`focus-retry-${m.id}`
-                                text (m.state == "waiting" ? "Try Now" : "Try Again")
-                              button press=discard(m.id) destructive=true disabled=(pending(retried) or pending(discarded)) testId=`focus-discard-${m.id}`
-                                text "Delete"
+                              text sendIssueLabel(m.state) font="-exact-footnote" color="-exact-system-red"
+                              button press=retry(m.id) disabled=pending(retried) testId=`focus-retry-${m.id}`
+                                text "Try Again"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks,
                             indent=0, identifier=`focus-status-${m.presentationId}`,
                             readGap=(m.focusTicks == 3 and not thread.group and (match replyRows.at(i + 1) { case some(n) => n.isOwn and not separateTimes(m.time, n.time, time.utcOffset), case none => false }) ? 1 : 0),

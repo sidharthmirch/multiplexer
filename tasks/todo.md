@@ -2,13 +2,10 @@
 
 ## Send queue rate limits (2026-12-30)
 
-- [x] Reproduce nine HTTP 429 responses and one success on a single transaction with the pinned SDK and a loopback homeserver. The base showed a failed transcript row between attempts. The fixed queue received three recoverable updates, reached its ninth rate limit after 36.26 seconds, and accepted one event. Cover HTTP 403, manual Try Now and Delete, the active tab of a merge, the merged inbox preview, and legacy saved transcript rows.
-- [x] Check both HTTP delay formats. SDK 26.10.27 honors Retry-After or retry_after_ms between its three HTTP attempts per round. A valid header takes precedence. Its Swift queue error drops the structured delay at exhaustion, so the app uses 10, 20, then 30 seconds between rounds. A controlled wait checks those intervals and ensures foreground recovery leaves the affected queue alone. Loopback probes with both 120-second hints confirm the SDK keeps the request in flight past its default retry interval.
-- [x] Run macOS MatrixCore (228 passed, one skipped, one known SDKLinkTests revision-string mismatch), app tests (636 passed), scripts tests (64 passed, nine skipped) and Contract build (zero errors, two warnings). The loopback fixture uses a synthetic account.
-- [x] Review follow-up. The synthetic server held an active retry while Delete was attempted after both Try Now and the timer. Before the fix Delete succeeded. The dispatch fence now rejects it and preserves the single acceptance. Ending the login during timeline lookup used to wake the disabled room and send the request. It now rejects the new send and leaves the queue disabled.
-- [x] A captioned photo refused with HTTP 403 now appears as Not Delivered in both previews, with the original timeline open and after restoring the store before opening the chat. The native snapshot writer marks its send-state format so the cached transcript preserves a permanent refusal. Both cases previously showed Waiting.
-- [x] Review gates. macOS MatrixCore had 231 passes, one skip and the known SDKLinkTests revision-string mismatch. The 12 focused queue tests passed after the final fence adjustment. App Bun tests passed 637, scripts tests passed 64 with nine skips, and Contract build reported zero errors and two warnings. The iOS Simulator build was skipped.
-- Global queue activation and its lost-error window are tracked under SQ-01. SDK 26.10.27 still drops structured Retry-After on exhaustion of an HTTP round. The app continues to use 10, 20 and then 30 seconds.
+- [x] Review the source diff against `c9bd7ba5`. Keep its `SendGate`, manual retry, Delete, queue activation, stop and sign-out code. The existing timer starts at 10 seconds, doubles for the same transaction and caps at 30 seconds. SDK 26.10.27 uses server hints within an HTTP round.
+- [ ] Run the loopback regressions for nine HTTP 429 responses followed by success on one transaction, permanent HTTP 403 with Try Again and Delete, and cold restore of a refused captioned photo in both inbox previews.
+- [ ] Run the transcript tests for the head and the later blocked row, including Try Again and Delete in a merged chat, and the snapshot tests for native-warmed permanent failures.
+- Compilation and tests for this revision wait until free disk space on `sudu` exceeds 21 GiB.
 
 ## Inbox slot review fixes (2026-12-30)
 

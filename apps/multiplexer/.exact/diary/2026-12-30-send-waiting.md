@@ -8,7 +8,7 @@ None.
 
 ### Lean in
 
-- The same transcript controls work with the active tab of a combined conversation.
+- The same transcript controls serve the active tab of a combined conversation.
 
 ### Needed
 
@@ -17,4 +17,4 @@ None.
 
 ### Checkpoints
 
-- Editing and compiling the Contract: smooth.
+- Reviewed the Contract and its action bindings against the base. Compilation and tests wait until free disk space exceeds 21 GiB.

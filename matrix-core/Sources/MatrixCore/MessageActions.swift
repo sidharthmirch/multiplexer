@@ -134,20 +134,15 @@ extension MatrixAccount {
     public func delete(roomId: String, messageId: String, timeout: TimeInterval = 30) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
-        if case .transactionId = itemId {
-            try await discard(roomId: roomId, messageId: messageId, timeout: timeout)
-            return
-        }
         do {
             try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
         } catch {
-            // A failed redaction of a sent message can leave the room queue stopped.
-            if let target = try? await room(roomId, timeout: timeout) {
-                resumeAfterUserAction(target, item: itemId)
-            }
+            // a sent message is not in the queue, so what waits there goes. one still waiting would be sent.
+            if case .eventId = itemId { try? await room(roomId, timeout: timeout).enableSendQueue(enable: true) }
             throw error
         }
-        resumeAfterUserAction(try await room(roomId, timeout: timeout), item: itemId)
+        // only now: a queue started before would send the message being deleted.
+        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
     }
 
     /// Sends a copy of a message to another chat, through that chat's send queue: its text, or its
