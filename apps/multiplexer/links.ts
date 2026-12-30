@@ -6,7 +6,8 @@ export type MessageLink = { previewUrl: string; linkOnly: boolean; linkSite: str
 export const noLink: MessageLink = { previewUrl: '', linkOnly: false, linkSite: '' };
 
 const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
-const INVISIBLE = /[\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+const INVISIBLE = /[\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+const JOINERS = /[\u200C\u200D]/gu;
 const FILE_EXTENSIONS = new Set((
   'pdf md txt js mjs cjs ts tsx jsx py rb go rs swift kt java c cpp h sh json yaml yml toml xml csv html css svg ' +
   'png jpg jpeg gif webp mp4 mp3 wav zip tar gz dmg pkg exe doc docx xls xlsx ppt pptx log env lock'
@@ -98,7 +99,7 @@ function linkRun(label: string, decodedHref: string): Omit<Run, 'id'> {
   const destination = realHost || realMail || realTel || realScheme;
   const hasBidi = BIDI.test(label);
   const cleanLabel = label.replace(INVISIBLE, '');
-  const visible = cleanLabel.trim();
+  const visible = cleanLabel.replace(JOINERS, '').trim();
   const addresses = labelAddresses(visible, realScheme === 'tel:');
   const wholeLabelIsAddress = addresses.length === 1 && addresses[0].text === visible;
   const schemeDowngrade = realScheme === 'http:' && addresses.some(({ address }) => /^https:\/\//iu.test(address));

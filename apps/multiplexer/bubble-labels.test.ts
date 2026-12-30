@@ -25,6 +25,7 @@ test('message bubbles speak the sender, content and pending delivery state', asy
   }
   expect(transcript).toContain('aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state)');
   expect(transcript).toMatch(/RichBalloon\([\s\S]*?label=bubbleLabel\(/);
+  expect(contract).toMatch(/identifier="held-big-emoji",\s+label=\(match heldMessage \{ case some\(m\) => bubbleLabel\(m.isOwn \? "You" : m.senderName, m.displayBody, m.state\)/u);
   expect(details).toContain('text id=`${identifier}-text` aria-label=label');
   expect(voice).toContain('press=play aria-label=`${label}, ${playing ? "Pause" : "Play"}`');
 });

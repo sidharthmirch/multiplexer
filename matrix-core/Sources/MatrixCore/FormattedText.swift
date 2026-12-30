@@ -3,7 +3,7 @@ import Foundation
 import MatrixRustSDK
 #endif
 
-/// One part of a formatted timeline body. Literal text is an anchor whose destination was rejected.
+/// One part of a formatted timeline body. Literal text is an anchor label that stays inert.
 public struct MessageTextSpan: Equatable, Sendable {
     public enum Kind: String, Sendable { case text, link, literal }
 
@@ -54,26 +54,36 @@ enum FormattedText {
     /// must stay inert when the app detects bare URLs in the surrounding text.
     static func structured(html: String) -> [MessageTextSpan] {
         guard html.range(of: "<a", options: .caseInsensitive) != nil else {
-            return [MessageTextSpan(kind: .text, text: plain(html: html), href: "")]
+            let text = plain(html: html)
+            return text.isEmpty ? [] : [MessageTextSpan(kind: .text, text: text, href: "")]
         }
         // Keep anchors out of the plain renderer's markup and whitespace passes, like code blocks.
-        let marker = "\u{E002}\(UUID().uuidString)\u{E003}"
+        let marker = "\u{E002}\(UUID().uuidString):"
         var anchors: [MessageTextSpan] = []
         let text = render(html: html, anchors: Pattern.anchor) { match in
             let label = decode(strip(match[2]))
             if let href = anchorHref(match[1]), let safe = allowedHref(href) {
-                anchors.append(MessageTextSpan(kind: .link, text: label.isEmpty ? safe : label, href: safe))
+                let mention = safe.lowercased().hasPrefix("https://matrix.to/")
+                anchors.append(MessageTextSpan(kind: mention ? .literal : .link,
+                                               text: label.isEmpty ? safe : label, href: mention ? "" : safe))
             } else if !label.isEmpty {
                 anchors.append(MessageTextSpan(kind: .literal, text: label, href: ""))
             } else {
                 return ""
             }
-            return marker
+            return "\(marker)\(anchors.count - 1)\u{E003}"
         }
         var spans: [MessageTextSpan] = []
         for (i, part) in text.components(separatedBy: marker).enumerated() {
-            if i > 0 { spans.append(anchors[i - 1]) }
-            if !part.isEmpty { spans.append(MessageTextSpan(kind: .text, text: part, href: "")) }
+            var words = part
+            if i > 0, let end = part.range(of: "\u{E003}", options: .literal),
+               let index = Int(part[..<end.lowerBound]), anchors.indices.contains(index) {
+                // A marker inside an attribute can disappear with its tag. Its index keeps the
+                // remaining markers paired with their own label and destination.
+                spans.append(anchors[index])
+                words = String(part[end.upperBound...])
+            }
+            if !words.isEmpty { spans.append(MessageTextSpan(kind: .text, text: words, href: "")) }
         }
         return spans
     }
@@ -227,7 +237,8 @@ extension FormattedText {
         }
         guard let formatted, case .html = formatted.format,
               formatted.body.range(of: "<a", options: .caseInsensitive) != nil else { return nil }
-        return structured(html: formatted.body)
+        let spans = structured(html: formatted.body)
+        return spans.isEmpty ? nil : spans
     }
 
     /// a message's own words as every screen shows them: a text's, notice's or emote's, and a photo's,

@@ -3403,7 +3403,7 @@ component Multiplexer
                   else if heldBig
                     column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth testId="held-emoji"
                       BigEmoji(body=(match heldMessage { case some(m) => m.displayBody, case none => "" }), dimmed=false, identifier="held-big-emoji",
-                        label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), case none => "" }))
+                        label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state), case none => "" }))
                   else
                     // a bubble cut at the cap keeps round corners where it is cut. no contextMagnify: menuLift ends at the
                     // bubble's own size and hides the host's larger one, but not the sideways step that made room for it.
