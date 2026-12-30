@@ -4,7 +4,7 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
-**Rich link labels (2026-12-30, `w43/lnk-01-a`).** Timeline anchors retain their labels. Suspicious labels disclose their destination, and deceptive addresses require confirmation. The message menu can copy the destination. [Verification](todo.md#rich-link-labels-2026-12-30) covers Bun and the prebuilt Contract compiler.
+**Rich link labels (2026-12-30, `w43/lnk-01-a`).** Timeline anchors retain their labels, Matrix mentions stay inert, and empty formatted bodies fall back to plain text. Suspicious labels disclose their destination, and deceptive addresses require confirmation. The message menu can copy the destination. [Verification](todo.md#rich-link-labels-2026-12-30) covers Bun and the prebuilt Contract compiler.
 
 **Instant iPhone text send trial (2026-12-30, `w43/send-instant`).** In a visible live chat at its end, an ordinary iPhone text send displays the existing optimistic row in the transcript. The row settles by four points over 110 ms, or appears in place with Reduce Motion. [Checks](todo.md#instant-iphone-text-send-trial-2026-12-30) cover placement, receipt continuity and durable drafts. Native rendering still needs verification.
 

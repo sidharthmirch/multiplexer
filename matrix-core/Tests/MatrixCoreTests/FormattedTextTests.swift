@@ -38,6 +38,25 @@ final class FormattedTextTests: XCTestCase {
         XCTAssertEqual(links.map(\.text), ["Mail", "Call"])
         XCTAssertEqual(links.map(\.href), ["MAILTO:help@a.example", "tel:+12125550123"])
     }
+    func testStructuredMatrixMentionsStayLiteral() {
+        let html = #"<a href="https://matrix.to/#/@alice:company.com">@alice:company.com</a> <a href="&#9; HTTPS://MATRIX.TO/#/@bob:company.com &#127;">www.company.com</a>"#
+        let spans = FormattedText.structured(html: html)
+        XCTAssertEqual(spans.map(\.kind), [.literal, .text, .literal])
+        XCTAssertEqual(spans.map(\.text), ["@alice:company.com", " ", "www.company.com"])
+        XCTAssertTrue(spans.allSatisfy { $0.href.isEmpty })
+    }
+    func testStructuredReturnsNoSpansForEmptyLabelsAndReplyOnlyHtml() {
+        XCTAssertTrue(FormattedText.structured(html: #"<a href="javascript:x"></a>"#).isEmpty)
+        XCTAssertTrue(FormattedText.structured(html: "<mx-reply>old</mx-reply>").isEmpty)
+        XCTAssertTrue(FormattedText.structured(html: #"<mx-reply><a href="https://a.example">old</a></mx-reply>"#).isEmpty)
+    }
+    func testAnchorInsideAnAttributeDoesNotShiftTheVisibleLink() {
+        let html = #"<span title="<a href='https://a.example'>hidden</a>"></span><a href="https://b.example">Visible</a>"#
+        let spans = FormattedText.structured(html: html)
+        XCTAssertEqual(spans.map(\.kind), [.link])
+        XCTAssertEqual(spans.map(\.text), ["Visible"])
+        XCTAssertEqual(spans.map(\.href), ["https://b.example"])
+    }
     func testAMentionIsItsNameAndTheReplyFallbackGoes() {
         let html = #"<mx-reply><blockquote>old</blockquote></mx-reply><a href="https://matrix.to/#/@a:b.c">Ann</a> hi"#
         XCTAssertEqual(FormattedText.plain(html: html), "Ann hi")

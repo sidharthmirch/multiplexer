@@ -484,7 +484,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   const side = m.isSticker ? STICKER_SIDE : PHOTO_MAX_WIDTH;
   const tall = m.isSticker ? STICKER_SIDE : PHOTO_MAX_HEIGHT;
   const media = m.isImage || m.file.name !== undefined || isVideo || m.isSticker || isAudio;
-  const runs = runsFromSpans(m.textSpans ?? [{ kind: 'text', text: m.body }]);
+  const runs = runsFromSpans(m.textSpans?.length ? m.textSpans : [{ kind: 'text', text: m.body }]);
   const displayBody = runs.map((run) => run.text).join('');
   const bigEmoji = !media && !m.waitingForKey && runs.every((run) => run.kind === 'text') && isBigEmoji(displayBody);
   const status = m === confirmed || m === lastRead || !after ? statusOf(m, group) : { status: '', statusTime: 0, ticks: 0 };
