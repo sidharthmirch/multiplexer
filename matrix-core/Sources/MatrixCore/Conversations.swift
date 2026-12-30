@@ -391,6 +391,11 @@ struct ConversationHTTP {
         let data = try await request(matrixURL(["user", saved.userId, "account_data", "m.direct"]), missingIsEmpty: true)
         return try decode([String: [String]].self, data)
     }
+
+    func joinedRooms() async throws -> Set<String> {
+        struct Joined: Decodable { var joined_rooms: [String] }
+        return Set(try decode(Joined.self, await request(matrixURL(["joined_rooms"]))).joined_rooms)
+    }
 }
 
 extension MatrixAccount {
@@ -432,8 +437,7 @@ extension MatrixAccount {
             guard ConversationHTTP.isMatrixID(identifier) else { throw ConversationError.invalidIdentifier }
             // read the server's m.direct so an immediate second start also reuses a new room.
             let direct = try await http.directRooms()
-            struct Joined: Decodable { var joined_rooms: [String] }
-            let joined = Set(try http.decode(Joined.self, await http.request(http.matrixURL(["joined_rooms"]))).joined_rooms)
+            let joined = try await http.joinedRooms()
             if let room = direct[identifier]?.first(where: { joined.contains($0) }) { return room }
             if let room = try client.getDmRooms(userId: identifier).first(where: { $0.membership() == .joined }) { return room.id() }
             let room = try await client.createRoom(request: CreateRoomParameters(name: nil, isEncrypted: true, isDirect: true,
@@ -472,8 +476,7 @@ extension MatrixAccount {
         guard ConversationHTTP.isMatrixID(userId), userId != http.saved.userId else { throw ConversationError.invalidIdentifier }
         // a bridge marks its chats with one person in m.direct (`sync_direct_chat_list`), as a
         // Matrix client marks its own.
-        struct Joined: Decodable { var joined_rooms: [String] }
-        let joined = Set(try http.decode(Joined.self, await http.request(http.matrixURL(["joined_rooms"]))).joined_rooms)
+        let joined = try await http.joinedRooms()
         if let room = try await http.directRooms()[userId]?.first(where: { joined.contains($0) }) { return room }
         if let room = try client.getDmRooms(userId: userId).first(where: { $0.membership() == .joined }) { return room.id() }
         let server = { (id: String) in id.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init) ?? "" }

@@ -91,6 +91,11 @@ extension Inbox {
 }
 
 extension MatrixAccount {
+    /// The server's complete membership answer, independent of the local space list and its metadata.
+    public func isJoinedOnServer(_ roomId: String) async throws -> Bool {
+        try await ConversationHTTP(saved: savedSession()).joinedRooms().contains(roomId)
+    }
+
     /// The spaces this account has joined, without the bridges' own, each with its chats, in the
     /// filter sheet's order.
     public func communities(timeout: TimeInterval = 30) async throws -> [Community] {

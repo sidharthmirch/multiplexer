@@ -97,6 +97,11 @@ shape RoomList
   lowPriorityUnread: number
   reminders: number
 
+shape CommunityMembership
+  owner: string
+  id: string
+  joined: bool
+
 // state: "sending", "sent" or "failed". startsGroup: the day and time show above it (a new day, or
 // an hour after the message before). endsRun: the
 // sender's next message is not next, so their picture sits beside this bubble and more space follows it.
@@ -555,8 +560,6 @@ component Multiplexer
   state slotId = "" persist
   // the account that picked it. "": saved before this was kept, and adopted by the one signed in.
   state slotOwner = "" persist
-  // the slot ("kind:id") once a loaded list held it: only then does a list without it mean it is gone.
-  state slotSeen = "" persist
   // the list shown: the inbox, the Archive or Low Priority (inbox.contract's listName), kept
   // across launches. The filter menu and the network narrow any of them.
   state chatList = "inbox" persist
@@ -814,15 +817,16 @@ component Multiplexer
   derive slotShown = slotOwner == "" or slotOwner == session.userId ? slotKind : ""
   task adoptSlot when session.userId != "" and slotKind != "" and slotOwner == ""
     after(1, ownSlot)
-  // a cached community list can be incomplete, so only a live one counts.
+  // A space can be missing from the display list while syncing or if its metadata read failed.
+  // Check membership on the server only when a settled live list lacks the saved community.
   derive slotKey = `${slotKind}:${slotId}`
-  derive slotListKnown = slotShown == "label" ? (labelsLoaded and not failed(labelList)) : (slotShown == "community" and roomList.owner == session.userId and not roomList.cached and not failed(roomList))
-  derive slotListed = slotKind == "label" ? labelsShown.filter(l => l.id == slotId).length > 0 : roomList.communities.filter(c => c.id == slotId).length > 0
-  task noteSlot when session.userId != "" and slotListKnown and slotListed and slotSeen != slotKey key=slotKey
-    after(1, seeSlot)
-  // deleted or left: forgotten, so it does not come back before the lists load or on a rejoin.
-  task dropGoneSlot when session.userId != "" and slotListKnown and not slotListed and slotSeen == slotKey key=slotKey
-    after(1, forgetSlot)
+  derive missingCommunitySlot = slotShown == "community" and roomList.owner == session.userId and not roomList.cached and not pending(roomList) and not failed(roomList) and roomList.communities.filter(c => c.id == slotId).length == 0 ? slotId : ""
+  resource communityMembership = loadCommunityMembership(session.userId, missingCommunitySlot) as shape CommunityMembership else empty()
+  derive slotGone = (slotShown == "label"
+    ? (labelsLoaded and not pending(labelList) and not failed(labelList) and labelsShown.filter(l => l.id == slotId).length == 0)
+    : (missingCommunitySlot != "" and not pending(communityMembership) and not failed(communityMembership) and communityMembership.owner == session.userId and communityMembership.id == missingCommunitySlot and not communityMembership.joined))
+  task dropGoneSlot when session.userId != "" and slotGone key=slotKey
+    after(1, forgetGoneSlot)
   // a label, network or community kept by an older version, which had no slot, becomes the slot's.
   task adoptScope when session.userId != "" and not pending(signedOut) and slotKind == "" and (network != "" or community != "" or labelFilter != "")
     after(1, keepScope)
@@ -1166,7 +1170,6 @@ component Multiplexer
       slotKind = ""
       slotId = ""
       slotOwner = ""
-      slotSeen = ""
       allowNotifications()
   // the system asks once; after a no, the iPhone's Settings decides (Settings says so).
   action allowNotifications
@@ -1200,7 +1203,6 @@ component Multiplexer
     slotKind = ""
     slotId = ""
     slotOwner = ""
-    slotSeen = ""
   // drafts stay with the account that wrote them.
   // Settings' Sign Out: the sign-in screen shows in the inbox's place.
   action signOut
@@ -1216,7 +1218,6 @@ component Multiplexer
     slotKind = ""
     slotId = ""
     slotOwner = ""
-    slotSeen = ""
     composers = []
     unsaved = ""
     savingEdit = none
@@ -2100,8 +2101,9 @@ component Multiplexer
     slotOwner = session.userId
   action ownSlot
     slotOwner = session.userId
-  action seeSlot
-    slotSeen = slotKey
+  action forgetGoneSlot
+    if session.userId != "" and slotGone
+      forgetSlot()
   action forgetSlot
     if slotKind == "label" and activeLabel == slotId
       activeLabel = ""
@@ -2110,7 +2112,6 @@ component Multiplexer
     slotKind = ""
     slotId = ""
     slotOwner = ""
-    slotSeen = ""
   // a community's row: its normal chats, as a network's row.
   action chooseCommunity(id: string)
     activeLabel = ""

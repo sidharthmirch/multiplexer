@@ -366,11 +366,14 @@ test('deleting the slot\u2019s label clears it: no plain \u201cLabel\u201d on th
 
 test('deleting another label keeps a newer slot', () => {
   const app = launch();
-  app.act('chooseNetwork', 'whatsapp');
+  app.act('selectLabel', 'friends');
   app.act('askDeleteLabel', 'friends');
   app.act('deleteLabel');
+  expect(app.eval('pending(labelDeleted)')).toBe(true);
+  app.act('chooseNetwork', 'whatsapp');
   app.answer('labelDeleted', { ok: true, id: 'friends', error: '' });
   expect(slot(app)).toEqual(['network', 'whatsapp']);
+  expect(listed(app)).toEqual(['whatsapp']);
 });
 
 test('a label deleted elsewhere clears the slot once a loaded list lacks it', () => {
@@ -382,19 +385,79 @@ test('a label deleted elsewhere clears the slot once a loaded list lacks it', ()
   expect(slot(app)).toEqual(['', '']);
 });
 
-test('rejoining a left community does not bring back the slot or the selection', () => {
+test('a missing community row keeps the slot when the server still lists it as joined', () => {
   const app = launch();
   app.act('chooseCommunity', '!s');
   app.pass(10);
+  app.set({ roomList: list([]) });
+  expect(app.read('missingCommunitySlot')).toBe('!s');
+  app.resource('communityMembership', { value: { owner: me, id: '!s', joined: true } });
+  app.pass(10);
+  expect(slot(app)).toEqual(['community', '!s']);
+  app.set({ roomList: list() });
+  expect(bar(app).selected).toEqual(['bar-item']);
+});
+
+test('a complete membership answer drops a legacy community slot before rejoin', () => {
+  const app = launch({ slotKind: 'community', slotId: '!s', community: '!s' });
   // left while the app was closed: the next launch's live list lacks it.
   const next = relaunch(app, { roomList: list([]) });
   next.set({});
+  next.pass(10);
+  expect(slot(next)).toEqual(['community', '!s']);
+  next.resource('communityMembership', { value: { owner: me, id: '!s', joined: false } });
   next.pass(10);
   expect(slot(next)).toEqual(['', '']);
   next.set({ roomList: list() });
   next.pass(10);
   expect(next.read('community')).toBe('');
   expect(bar(next).button('bar-item')).toBeUndefined();
+});
+
+test('a loaded label list drops a legacy deleted label before another launch', () => {
+  const app = launch({ slotKind: 'label', slotId: 'friends', activeLabel: 'friends', labelOwner: me, ...unloaded });
+  expect(bar(app).label('bar-item')).toBe('Label');
+  app.set({ labelList: labels([]) });
+  app.pass(10);
+  expect(slot(app)).toEqual(['', '']);
+  expect(app.read('activeLabel')).toBe('');
+  expect(bar(relaunch(app, unloaded)).button('bar-item')).toBeUndefined();
+});
+
+test.each([
+  ['label', 'friends', 'labelList', labels([])],
+  ['community', '!s', 'roomList', list([])],
+] as const)('pending and failed %s refreshes keep a slot with retained owner data', (kind, id, resource, value) => {
+  const data = { roomList: list(), labelList: labels(), [resource]: value };
+  const app = contract({ session: { userId: me }, slotKind: kind, slotId: id, slotOwner: me }, {
+    roomList: { value: data.roomList },
+    labelList: { value: data.labelList },
+    communityMembership: { value: { owner: me, id, joined: false } },
+    [resource]: { value, pending: true },
+  }, ['session']);
+  app.set({});
+  app.pass(10);
+  expect(slot(app)).toEqual([kind, id]);
+  app.resource(resource, { value, failed: true });
+  app.pass(10);
+  expect(slot(app)).toEqual([kind, id]);
+  app.resource(resource, { value });
+  app.pass(10);
+  expect(slot(app)).toEqual(['', '']);
+});
+
+test('pending and failed membership checks keep the slot until a complete answer arrives', () => {
+  const app = launch({ slotKind: 'community', slotId: '!s', slotOwner: me, roomList: list([]) });
+  const value = { owner: me, id: '!s', joined: false };
+  app.resource('communityMembership', { value, pending: true });
+  app.pass(10);
+  expect(slot(app)).toEqual(['community', '!s']);
+  app.resource('communityMembership', { value, failed: true });
+  app.pass(10);
+  expect(slot(app)).toEqual(['community', '!s']);
+  app.resource('communityMembership', { value });
+  app.pass(10);
+  expect(slot(app)).toEqual(['', '']);
 });
 
 test.each([

@@ -266,6 +266,13 @@ final class Matrix: ExactModule {
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread, "isMine": c.isMine,
                             "avatar": cached(c.avatarName, topic: "rooms/pictures") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
+                case "communityMembership":
+                    let account = try await signedIn()
+                    guard try account.userId == request["owner"] as? String else {
+                        throw ExactNativeRefusal("the session changed")
+                    }
+                    let id = request["id"] as? String ?? ""
+                    reply.send(["joined": try await account.isJoinedOnServer(id)])
                 case "retryGroupMutes":
                     let account = try await signedIn()
                     if try sendsReadReceipts(account) { account.retryGroupMutes() }

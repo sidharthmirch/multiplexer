@@ -750,6 +750,14 @@ const sources: Sources = {
     }
     return result;
   },
+  loadCommunityMembership: async ([owner, id], _store, _storage, native): Promise<Result<'loadCommunityMembership'>> => {
+    if (owner === '' || id === '' || !native?.available) return { owner: '', id: '', joined: false };
+    const store = storeNow(native);
+    const answer = await native.later({ op: 'communityMembership', owner, id }) as { joined: boolean };
+    sameStore(native, store);
+    if (typeof answer.joined !== 'boolean') throw new Error('missing community membership');
+    return { owner, id, joined: answer.joined };
+  },
   loadLabels: async ([userId], _store, _storage, native): Promise<Result<'loadLabels'>> => {
     if (userId === '' || !native?.available) return { owner: userId, labels: [], rows: [] };
     native.watch('rooms');

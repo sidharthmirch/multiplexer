@@ -183,8 +183,5 @@ members Multiplexer
         activeLabel = ""
       // a newer pick stays.
       if slotKind == "label" and slotId == labelContext
-        slotKind = ""
-        slotId = ""
-        slotOwner = ""
-        slotSeen = ""
+        forgetSlot()
       haptic("success")
