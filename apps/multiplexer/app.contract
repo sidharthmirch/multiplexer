@@ -827,7 +827,7 @@ component Multiplexer
   derive spaceId = match shownCommunity { case some(c) => c.id, case none => "" }
   // a label or community that was deleted leaves the slot empty, so hidden. until the labels load,
   // a kept label shows under a plain name.
-  derive slotItem = slotShown == "network" ? barItem(networkName(slotId), "", `assets/networks/${slotId}.png`, 0) : (slotShown == "community" ? (match first(roomList.communities.filter(c => c.id == slotId)) { case some(c) => barItem(c.name, "symbol:people", c.avatar, 6), case none => barItem("", "", "", 0) }) : (slotShown == "label" ? (match first(labelsShown.filter(l => l.id == slotId)) { case some(l) => BarItem(name=(l.name.trim() != "" ? l.name.trim() : "Label"), symbol=labelIcon(labelRowIcon(labelRowSettings, slotId)), picture="", radius=0, color=labelColor(labelRowColor(labelRowSettings, slotId))), case none => barItem(labelsLoaded ? "" : "Label", "symbol:icon.tag", "", 0) }) : barItem("", "", "", 0)))
+  derive slotItem = slotShown == "network" ? barItem(networkName(slotId), "", `assets/networks/${slotId}.png`, 0) : (slotShown == "community" ? (match first(roomList.communities.filter(c => c.id == slotId)) { case some(c) => barItem(c.name, "symbol:people", c.avatar, 6), case none => barItem("", "", "", 0) }) : (slotShown == "label" ? (match first(labelsShown.filter(l => l.id == slotId)) { case some(l) => BarItem(name=(l.name.trim() != "" ? l.name.trim() : "Space"), symbol=labelIcon(labelRowIcon(labelRowSettings, slotId)), picture="", radius=0, color=labelColor(labelRowColor(labelRowSettings, slotId))), case none => barItem(labelsLoaded ? "" : "Space", "symbol:icon.tag", "", 0) }) : barItem("", "", "", 0)))
   // another account's slot is neither shown nor followed.
   derive slotShown = slotOwnerMismatch ? "" : slotKind
   task adoptSlot when canChooseScope and slotKind != "" and slotOwner == ""
@@ -2348,7 +2348,7 @@ component Multiplexer
                       button press=chooseFilter("all") buttonStyle="bordered" testId="show-all"
                         text "Show All Chats"
                   else if labelFilter != ""
-                    EmptyState(symbol="symbol:icon.tag", title="No Chats in This Label", message="Hold a chat and choose Label to add it here. Deleted chats stay hidden.")
+                    EmptyState(symbol="symbol:icon.tag", title="No Chats in This Space", message="Hold a chat and choose Space… to add it here. Deleted chats stay hidden.")
                       button press=toInbox buttonStyle="bordered" testId="label-show-inbox"
                         text "Show Inbox"
                   else if chatList != "inbox"
@@ -2556,7 +2556,7 @@ component Multiplexer
                 hr
                 button press=labelAimed popovertarget="chat-menu" popovertargetaction="hide" testId="menu-label"
                   image "symbol:icon.tag"
-                  text "Label…"
+                  text "Space…"
                 hr
                 button press=askDelete destructive=true popovertarget="chat-menu" popovertargetaction="hide" testId="menu-delete"
                   image "symbol:delete"
@@ -3553,7 +3553,7 @@ component Multiplexer
         button commandfor="voice-failed" command="close" testId="voice-failed-ok"
           text "OK"
       dialog id="reset-group-mutes" role="alertdialog" aria-label="Reset Group Mutes?"
-        text "This resets mute settings for networks, numbers, labels and spaces. Individual chat mutes stay in place."
+        text "This resets mute settings for networks, numbers and spaces. Individual chat mutes stay in place."
         button press=confirmResetGroupMutes destructive=true commandfor="reset-group-mutes" command="close" testId="reset-group-mutes-confirm"
           text "Reset Group Mutes"
         button commandfor="reset-group-mutes" command="close"

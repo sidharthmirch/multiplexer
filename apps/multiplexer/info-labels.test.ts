@@ -29,20 +29,20 @@ test.each([
   expect(app.read('labelRooms')).toEqual(rooms);
 });
 
-test('Add to Space is drawn in the label colour, as Add to Label under it', () => {
-  expect(attr(view('info.contract', 'text "Add to Space"'), 'color')).toBe('"-exact-label"');
+test('Add to Shared Space uses the standard text colour', () => {
+  expect(attr(view('info.contract', 'text "Add to Shared Space"'), 'color')).toBe('"-exact-label"');
 });
 
-test.each([[1, 'Create a label and this chat is added to it.'], [2, 'Create a label and these chats are added to it.']])(
-  'the empty picker says what a new label does, for %d', (chatCount, says) => {
+test.each([[1, 'Create a space and this chat is added to it.'], [2, 'Create a space and these chats are added to it.']])(
+  'the empty picker says what a new space does, for %d', (chatCount, says) => {
     expect(contract().eval(content(view('labels.contract', 'text (chatCount == 1 ? "Create')), { chatCount })).toBe(says);
   });
 
 test.each([
-  { detail: '', title: 'Add to Label', largeText: false, direction: 'row' },
-  { detail: 'Family', title: 'Labels', largeText: false, direction: 'row' },
-  { detail: 'Family', title: 'Labels', largeText: true, direction: 'column' },
-  { detail: 'Unavailable', title: 'Labels', largeText: true, direction: 'column' },
+  { detail: '', title: 'Add to Space', largeText: false, direction: 'row' },
+  { detail: 'Family', title: 'Spaces', largeText: false, direction: 'row' },
+  { detail: 'Family', title: 'Spaces', largeText: true, direction: 'column' },
+  { detail: 'Unavailable', title: 'Spaces', largeText: true, direction: 'column' },
 ])('the row shows $title "$detail" (large text $largeText)', ({ detail, title, largeText, direction }) => {
   const app = contract();
   const row = view('info.contract', 'button press=labelChat');
@@ -50,5 +50,6 @@ test.each([
   const drawn = draw(row, app.eval, locals).map(d => d.node);
   const texts = drawn.filter(n => n.code.startsWith('text ')).map(n => app.eval(content(n), locals));
   expect(texts).toEqual(detail ? [title, detail] : [title]);
+  expect(app.eval(attr(row, 'aria-label')!, locals)).toBe(detail ? `${title}, ${detail}` : title);
   expect(app.eval(attr(drawn.find(n => n.code.startsWith('view '))!, 'flex-direction')!, locals)).toBe(direction);
 });

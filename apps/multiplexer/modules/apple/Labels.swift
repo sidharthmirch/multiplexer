@@ -17,7 +17,7 @@ extension Matrix {
                  "unread": rooms.filter { label.contains($0) && !$0.isHidden && $0.foldedInto == nil && $0.isLoudlyUnread }.count] as [String: Any]
             }, "rows": rows]
         }
-        guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's labels") }
+        guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's spaces") }
         if let owner = request["owner"] as? String, try account.userId != owner {
             throw ExactNativeRefusal("the account that asked for this has signed out")
         }
@@ -44,7 +44,7 @@ extension Matrix {
                 guard let kind = (request["kind"] as? String).flatMap(LabelRowKind.init(rawValue:)),
                       let hidden = request["hidden"] as? Bool else { throw LabelError.invalidRowSetting }
                 try await account.setLabelRowHidden(kind: kind, id: id, hidden: hidden)
-            default: throw ExactNativeRefusal("unknown label action")
+            default: throw ExactNativeRefusal("unknown space action")
             }
             if let action = request["action"] as? String, ["assign", "delete"].contains(action) {
                 try await account.refreshGroupMutes(kind: "label", deletedLabel: action == "delete" ? id : nil)
