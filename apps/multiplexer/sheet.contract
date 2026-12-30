@@ -223,7 +223,7 @@ component InboxSheet
         if hiddenDestinations.length > 0
           button appearance="none" press=toggleHidden aria-expanded=hiddenExpanded testId="inboxes-hidden"
             display="flex" align-items="center" gap=8 min-height=46 padding="6px 14px" margin="0 10px"
-            image (hiddenExpanded ? "symbol:chevron.down" : "symbol:chevron.right") color="-exact-secondary-label" aria-hidden=true
+            image (hiddenExpanded ? "symbol:icon.chevron-down" : "symbol:forward-chevron") color="-exact-secondary-label" aria-hidden=true
             text "Hidden" font="-exact-body" color="-exact-label"
             text hiddenDestinations.length.toString() font="-exact-body" color="-exact-secondary-label" testId="inboxes-hidden-count"
           if hiddenExpanded
@@ -257,12 +257,12 @@ fn hasScopeMenu(kind: string): bool = kind == "label" or kind == "space" or kind
 // ScopeSettings resolves individual WhatsApp numbers first, then labels and spaces together,
 // then the network. Check member rooms (including folded members) with this scope's vote removed.
 fn roomInScope(room: Room, kind: string, id: string, labels: ChatLabel[]): bool = kind == "label" ? labels.filter(l => l.id == id and l.rooms.includes(room.id)).length > 0 : room.spaces.includes(id)
-fn inheritsRoomMute(room: Room, peers: InboxOverride[], overrides: InboxOverride[]): bool = scopeMute(overrides, "number", room.id) == "inherit" and
+fn inheritsRoomMute(room: Room, peers: InboxOverride[], overrides: InboxOverride[]): bool = (scopeMute(overrides, "number", room.id) == "inherit" and
   peers.filter(o => o.mute == "unmuted").length == 0 and
-  (peers.filter(o => o.mute == "muted").length > 0 or scopeMute(overrides, "network", room.network) == "muted")
-fn scopeInheritsMute(overrides: InboxOverride[], labels: ChatLabel[], rooms: Room[], kind: string, id: string): bool = overrides.filter(o => o.mute == "muted" and o.kind != "number" and (o.kind != kind or o.id != id)).length > 0 and
+  (peers.filter(o => o.mute == "muted").length > 0 or scopeMute(overrides, "network", room.network) == "muted"))
+fn scopeInheritsMute(overrides: InboxOverride[], labels: ChatLabel[], rooms: Room[], kind: string, id: string): bool = (overrides.filter(o => o.mute == "muted" and o.kind != "number" and (o.kind != kind or o.id != id)).length > 0 and
   rooms.filter(r => r.mergeRooms.length == 0 and roomInScope(r, kind, id, labels) and inheritsRoomMute(r,
-    overrides.filter(o => (o.kind == "label" or o.kind == "space") and (o.kind != kind or o.id != id) and o.mute != "inherit" and roomInScope(r, o.kind, o.id, labels)), overrides)).length > 0
+    overrides.filter(o => (o.kind == "label" or o.kind == "space") and (o.kind != kind or o.id != id) and o.mute != "inherit" and roomInScope(r, o.kind, o.id, labels)), overrides)).length > 0)
 
 component ScopeMuteChoice
   props

@@ -18,7 +18,7 @@ function filterApp(settings: ReturnType<typeof setting>[] = [], extraCommunities
   const app = contract({
     session: { userId: 'owner' }, scopeNetwork: '', scopeCommunity: '', scheduledShown: [], requestsShown: [],
     roomList: {
-      owner: 'owner', rooms: [], inboxOverrides: [], networks: [network('whatsapp'), network('matrix')],
+      owner: 'owner', rooms: [], pinned: [], inboxOverrides: [], networks: [network('whatsapp'), network('matrix')],
       communities: [space('joined', 'A Bridge', false), space('owned', 'beacon', true), space('group', 'Beta Bridge', false), ...extraCommunities],
       unread: 0, archiveUnread: 0, reminders: 0, lowPriorityUnread: 0,
     },
@@ -91,6 +91,26 @@ test('compact menus open Space Settings for private spaces and keep the network 
     const app = press('openScopeRules', `openScopeRules("${kind}",`, locals);
     const nav = app.read('nav') as { name: string; params: string[] }[];
     expect(nav.slice(-2).map(e => [e.name, ...e.params])).toEqual([['inboxes'], ['scopeRules', kind, id]]);
+  }
+});
+
+test('network and shared space rules use only the current account’s overrides', () => {
+  const sheet = view('app.contract', 'ScopeRulesSheet(');
+  for (const [kind, id] of [['network', 'whatsapp'], ['space', 'joined']]) {
+    for (const [owner, expected] of [
+      ['owner', ['dms', 'unmuted']],
+      ['previous-owner', ['default', 'inherit']],
+    ] as const) {
+      const app = contract({
+        session: { userId: 'owner' },
+        roomList: { owner, inboxOverrides: [{ kind, id, mode: 'dms', mute: 'unmuted' }] },
+      });
+      app.act('openInboxes');
+      app.act('openScopeRules', kind, id);
+      expect(app.route()).toBe('scopeRules');
+      const locals = { e: { params: { kind, scope: id } } };
+      expect(['current', 'currentMute'].map(prop => app.eval(attr(sheet, prop)!, locals))).toEqual(expected);
+    }
   }
 });
 
@@ -365,7 +385,8 @@ test('Space Settings presents a named hero, capped chat avatars, rules and the c
   const faces = draw(byId(hub, 'space-settings-avatars'), app.eval, { avatars: app.eval(avatars, { rooms, memberIds }) })
     .filter(d => d.node.code.startsWith('Face('));
   expect(faces.map(d => app.eval(attr(d.node, 'picture')!, d.locals))).toEqual(['avatar-one', 'avatar-two', 'avatar-three']);
-  expect(paths(hub, code => /^text "(Chats|Inbox & Notifications)"$/.test(code))).toHaveLength(3);
+  expect(paths(byId(hub, 'space-settings-chats'), code => code.startsWith('text "Chats"'))).toHaveLength(1);
+  expect(paths(hub, code => code === 'text "Inbox & Notifications"')).toHaveLength(1);
   expect(paths(hub, code => /Snooze|Active Hours/i.test(code))).toEqual([]);
 
   const press = (testId: string, prop: string) => app.press(attr(byId(hub, testId), 'press')!, {
@@ -419,7 +440,8 @@ test('space chat search and checkboxes add and remove individual rooms while the
   const component = view('labels.contract', 'component SpaceChatsSheet');
   const bound = view('app.contract', 'SpaceChatsSheet(');
   const listView = view('labels.contract', 'list id="private-space-chats"');
-  app.act('openSpaceChats');
+  app.act('openPrivateSpaceChats');
+  expect(app.route()).toBe('privateSpaceChats');
   app.act(attr(bound, 'typeQuery')!, '  OTHER  ');
   const roomChoices = () => {
     const props = Object.fromEntries(['rooms', 'memberIds', 'query', 'saving', 'available', 'loadFailed', 'problem']

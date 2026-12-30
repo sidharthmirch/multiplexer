@@ -2563,7 +2563,7 @@ component Multiplexer
               SpaceSettings(route=`${e.id}`, label=l, icon=labelRowIcon(labelRowSettings, l.id), color=labelRowColor(labelRowSettings, l.id),
                 memberIds=spaceMembers, rooms=spaceSettingsRooms, inbox=scopeMode(spaceSettingsOverrides, "label", l.id),
                 mute=scopeMute(spaceSettingsOverrides, "label", l.id), savingRules=pending(scopeChanged), deleting=pending(labelDeleted),
-                rulesProblem=scopeProblem, deleteProblem=labelDeleteError, edit=editSpaceNameAndIcon, manageChats=openSpaceChats,
+                rulesProblem=scopeProblem, deleteProblem=labelDeleteError, edit=editSpaceNameAndIcon, manageChats=openPrivateSpaceChats,
                 changeScope=changeScope, deleteLabel=askDeleteLabel, close=closeSpaceSettings)
             case none
               column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0
@@ -2737,8 +2737,8 @@ component Multiplexer
             close=closeArrangeSpaces, retry=retryLabels, saving=(not arrangeCurrent or arrangeSaving), savingVisibility=pending(rowHidden),
             loadFailed=failed(labelList), orderProblem=arrangeProblem, visibilityProblem=rowVisibilityError, largeText=viewport.accessibilityTextSize)
         if e.name == "scopeRules"
-          ScopeRulesSheet(route=`${e.id}`, kind=e.params.kind, scopeId=e.params.scope, current=scopeMode(roomList.inboxOverrides, e.params.kind, e.params.scope),
-            currentMute=scopeMute(roomList.inboxOverrides, e.params.kind, e.params.scope), changeScope=changeScope, saving=pending(scopeChanged), problem=scopeProblem, close=back)
+          ScopeRulesSheet(route=`${e.id}`, kind=e.params.kind, scopeId=e.params.scope, current=scopeMode(spaceSettingsOverrides, e.params.kind, e.params.scope),
+            currentMute=scopeMute(spaceSettingsOverrides, e.params.kind, e.params.scope), changeScope=changeScope, saving=pending(scopeChanged), problem=scopeProblem, close=back)
         // a held message's sheets: every emoji, half height and pulled up to full; the chats to forward to.
         if e.name == "reactions"
           EmojiSheet(route=`${e.id}`, rows=emojiRows, query=emojiQuery, group=emojiGroup, columns=emojiColumns, search=searchEmoji,

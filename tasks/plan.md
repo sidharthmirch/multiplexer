@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Spaces slice 2 review fixes (2026-12-30, `w43/sp-02-spaces-2`).** Private chat management opens from Space Settings. Network and shared-space rules read only the signed-in account’s overrides. The menu symbols and route allowlist match the authored sheets. [Verification](todo.md#spaces-slice-2-review-fixes-2026-12-30) covers the Contract compiler and Bun suites.
+
 **Instant iPhone text send trial (2026-12-30, `w43/send-instant`).** In a visible live chat at its end, an ordinary iPhone text send displays the existing optimistic row in the transcript. The row settles by four points over 110 ms, or appears in place with Reduce Motion. [Checks](todo.md#instant-iphone-text-send-trial-2026-12-30) cover placement, receipt continuity and durable drafts. Native rendering still needs verification.
 
 **Search, composer and file label candidate (2026-12-30, `w43/ship-split-vcf`).** Search backfill waits for the inbox list and cancels when the login ends. Preview names and receipts use the store while the list settles. Login expiry cancels active preview-name requests and blocks queued and fresh ones. Outgoing sends request background time, the composer is at least 48 points tall at medium text size, and wrapping file labels use an explicit body size. [Verification](todo.md#search-composer-and-file-label-candidate-2026-12-30) compares ordering and chat deletion with `c9bd7ba5`.
