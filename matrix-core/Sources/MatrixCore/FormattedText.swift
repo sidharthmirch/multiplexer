@@ -3,11 +3,17 @@ import Foundation
 import MatrixRustSDK
 #endif
 
-/// a text message's words as the chat shows them. a bridge (Instagram's, WhatsApp's) writes its
-/// formatting into the html body and leaves markdown-like marks in the plain one (`**bold**`,
-/// `[link](link)`), so the html body, when there is one, is turned into plain text: its line breaks,
-/// paragraphs and list items kept, a link written as its text (and its address when that differs),
-/// a mention as its name, and the reply fallback dropped. the bubble finds the addresses itself.
+/// One part of a formatted timeline body. Literal text is an anchor whose destination was rejected.
+public struct MessageTextSpan: Equatable, Sendable {
+    public enum Kind: String, Sendable { case text, link, literal }
+
+    public let kind: Kind
+    public let text: String
+    public let href: String
+}
+
+/// A bridge's HTML body supplies visible text, line breaks, lists and anchor labels. The plain
+/// projection also spells out destinations when needed by callers that cannot display a link.
 enum FormattedText {
     static func plain(_ body: String, _ formatted: FormattedBody?) -> String {
         guard let formatted, case .html = formatted.format else { return body }
@@ -34,6 +40,79 @@ enum FormattedText {
     static func withoutReplyFallback(_ html: String) -> String { replace(html, Pattern.reply) { _ in "" } }
 
     static func plain(html: String) -> String {
+        render(html: html, anchors: Pattern.link) { match in
+            let href = decode(match[1]), text = decode(strip(match[2]))
+            if href.hasPrefix("https://matrix.to/") || text.isEmpty || text == href || "mailto:" + text == href
+                || href.hasSuffix(text) && text.contains(".")
+                // an address shown without its query, as Instagram's bridge writes a post's link.
+                || href.hasPrefix(text) && text.contains("://") { return text.isEmpty ? href : text }
+            return "\(text) (\(href))"
+        }
+    }
+
+    /// Timeline text with its original anchor boundaries, including rejected anchors whose labels
+    /// must stay inert when the app detects bare URLs in the surrounding text.
+    static func structured(html: String) -> [MessageTextSpan] {
+        guard html.range(of: "<a", options: .caseInsensitive) != nil else {
+            return [MessageTextSpan(kind: .text, text: plain(html: html), href: "")]
+        }
+        // Keep anchors out of the plain renderer's markup and whitespace passes, like code blocks.
+        let marker = "\u{E002}\(UUID().uuidString)\u{E003}"
+        var anchors: [MessageTextSpan] = []
+        let text = render(html: html, anchors: Pattern.anchor) { match in
+            let label = decode(strip(match[2]))
+            if let href = anchorHref(match[1]), let safe = allowedHref(href) {
+                anchors.append(MessageTextSpan(kind: .link, text: label.isEmpty ? safe : label, href: safe))
+            } else if !label.isEmpty {
+                anchors.append(MessageTextSpan(kind: .literal, text: label, href: ""))
+            } else {
+                return ""
+            }
+            return marker
+        }
+        var spans: [MessageTextSpan] = []
+        for (i, part) in text.components(separatedBy: marker).enumerated() {
+            if i > 0 { spans.append(anchors[i - 1]) }
+            if !part.isEmpty { spans.append(MessageTextSpan(kind: .text, text: part, href: "")) }
+        }
+        return spans
+    }
+
+    private static let asciiSpaceAndControl = CharacterSet(charactersIn:
+        (0...0x20).compactMap { Unicode.Scalar($0).map { String($0) } }.joined() + "\u{7F}")
+
+    /// Read the first href attribute, skipping anything inside another attribute's quoted value.
+    private static func anchorHref(_ attributes: String) -> String? {
+        let text = attributes as NSString
+        for match in Pattern.attribute?.matches(in: attributes, range: NSRange(location: 0, length: text.length)) ?? [] {
+            guard text.substring(with: match.range(at: 1)).lowercased() == "href" else { continue }
+            for index in 2...4 {
+                let range = match.range(at: index)
+                if range.location != NSNotFound { return decode(text.substring(with: range)) }
+            }
+            return nil
+        }
+        return nil
+    }
+
+    private static func allowedHref(_ decodedHref: String) -> String? {
+        let href = decodedHref.trimmingCharacters(in: asciiSpaceAndControl)
+        guard !href.unicodeScalars.contains(where: {
+            $0.value < 0x20 || $0.value == 0x7F
+        }), let colon = href.firstIndex(of: ":") else { return nil }
+        switch href[..<colon].lowercased() {
+        case "http", "https":
+            guard href[href.index(after: colon)...].hasPrefix("//"), !href.contains("\\"),
+                  let host = URLComponents(string: href)?.host, !host.isEmpty else { return nil }
+            return href
+        case "mailto", "tel":
+            return href
+        default:
+            return nil
+        }
+    }
+
+    private static func render(html: String, anchors: NSRegularExpression?, anchor: ([String]) -> String) -> String {
         var s = withoutReplyFallback(html)
         // a code block keeps its own lines and spaces: set aside here, put back at the end.
         var code: [String] = []
@@ -44,14 +123,7 @@ enum FormattedText {
         // as html is shown, a line break in its source is a space (Instagram's bridge writes a caption's
         // own line breaks into its bold title, which its plain body leaves out).
         s = replace(s, Pattern.spaces) { _ in " " }
-        s = replace(s, Pattern.link) { m in
-            let href = decode(m[1]), text = decode(strip(m[2]))
-            if href.hasPrefix("https://matrix.to/") || text.isEmpty || text == href || "mailto:" + text == href
-                || href.hasSuffix(text) && text.contains(".")
-                // an address shown without its query, as Instagram's bridge writes a post's link.
-                || href.hasPrefix(text) && text.contains("://") { return text.isEmpty ? href : text }
-            return "\(text) (\(href))"
-        }
+        s = replace(s, anchors, with: anchor)
         s = replace(s, Pattern.lineBreak) { _ in "\n" }
         // an item's mark: a dot, or its number in the numbered list it is in (the last open one).
         var numbers: [Int?] = []
@@ -90,6 +162,8 @@ enum FormattedText {
         static let codeBlock = regex(#"(?is)<pre[^>]*>(.*?)</pre>"#)
         static let spaces = regex(#"[ \t\r\n]+"#)
         static let link = regex(#"(?is)<a\s[^>]*href\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a>"#)
+        static let anchor = regex(#"(?is)<a(?=[\s>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>(.*?)</a\s*>"#)
+        static let attribute = regex(#"([^\s="'<>/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"#)
         static let lineBreak = regex(#"(?i)<br\s*/?>"#)
         static let list = regex(#"(?i)<(/?[ou]l|li)\b(?:[^>]*\sstart\s*=\s*["']?([0-9]+))?[^>]*>"#)
         static let blockStart = regex(#"(?i)<(p|div|blockquote|h[1-6]|tr|ul|ol)(\s[^>]*)?>"#)
@@ -138,6 +212,24 @@ enum FormattedText {
 
 #if !MATRIX_CORE_PURE_TESTS
 extension FormattedText {
+    /// Only timeline rendering consumes structured anchors. Preview and quote callers keep using words/preview.
+    static func spans(_ type: MessageType) -> [MessageTextSpan]? {
+        let formatted: FormattedBody?
+        switch type {
+        case .text(let c): formatted = c.formatted
+        case .notice(let c): formatted = c.formatted
+        case .emote(let c): formatted = c.formatted
+        case .image(let c) where c.caption != nil: formatted = c.formattedCaption
+        case .video(let c) where c.caption != nil: formatted = c.formattedCaption
+        case .file(let c) where c.caption != nil: formatted = c.formattedCaption
+        case .audio(let c) where c.caption != nil: formatted = c.formattedCaption
+        default: return nil
+        }
+        guard let formatted, case .html = formatted.format,
+              formatted.body.range(of: "<a", options: .caseInsensitive) != nil else { return nil }
+        return structured(html: formatted.body)
+    }
+
     /// a message's own words as every screen shows them: a text's, notice's or emote's, and a photo's,
     /// video's, file's or audio's caption ("" without one), each from its html when it has one; nil for
     /// any other kind, which keeps its body.

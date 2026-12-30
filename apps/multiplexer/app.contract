@@ -135,6 +135,7 @@ shape Message
   senderInitials: string
   senderPicture: string
   body: string
+  displayBody: string
   time: number
   isOwn: bool
   state: string
@@ -755,6 +756,12 @@ component Multiplexer
   // the held row as the transcript draws it, which names the oldest one shown too.
   derive heldSender = match first(transcriptRows.filter(m => isMessage(m, held))) { case some(m) => namedInside(m) ? m.senderName : "", case none => "" }
   derive heldText = match heldMessage { case some(m) => m.body, case none => "" }
+  derive heldLink = match heldMessage {
+    case some(m) => (
+      m.previewUrl != "" ? m.previewUrl
+        : (match first(m.runs.filter(r => r.kind == "link")) { case some(r) => r.href, case none => "" })
+    ),
+    case none => "" }
   derive heldEditText = match heldMessage { case some(m) => m.editText, case none => "" }
   // Prefer the live row once it arrives, even if the edit began off the page.
   derive editRows = match editFound { case some(r) => r.room == openRoom and editSought == roomVisit ? thread.messages.concat(r.messages) : thread.messages, case none => thread.messages }
@@ -783,7 +790,7 @@ component Multiplexer
   derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => within(m.deleteUntil, shown), case none => true })
   derive replyOpen = editing == "" and composerReady
   derive heldCanReply = match heldMessage { case some(m) => canReply(m, replyOpen), case none => false }
-  derive heldRows = 1 + (heldCanReply ? 1 : 0) + (heldEvent != "" ? 1 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
+  derive heldRows = 1 + (heldCanReply ? 1 : 0) + (heldEvent != "" ? 1 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldLink != "" ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
   // the menu's height, so a message low on the screen moves up and the menu fits under it.
   derive heldMenuHeight = heldRows * (viewport.accessibilityTextSize ? 64 : 44) + 12 + (heldCanEdit or heldCanDelete ? 13 : 0)
   // at the largest text sizes the lifted copy is shorter (a photo shrinks to fit), so the menu
@@ -1696,6 +1703,10 @@ component Multiplexer
       send copiedPhoto = copyPhoto(openRoom, held)
     else
       copyText(heldText)
+    letGo()
+  action copyHeldLink
+    if heldLink != ""
+      copyText(heldLink)
     letGo()
   // a text goes to the share sheet as it is; a photo or a file is downloaded first (shareFetched).
   action shareHeld
@@ -2934,14 +2945,14 @@ component Multiplexer
                                         hold=hold(m.id, m.isOwn),
                                         label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.linkSite}` : m.linkSite), m.state), identifier=`bubble-${m.id}`)
                                         LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=true, site=m.linkSite, preview=p, outgoing=m.isOwn,
-                                          sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender), dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=m.body, open=openLink)
+                                          sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender), dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=m.displayBody, open=openMessageLink)
                                   case none
                                     // a swipe right answers it; a long press opens its reactions and actions. The bubble
                                     // follows the finger and, with the transition, springs back when it lets go.
                                     box id=`bubble-${m.id}` testId=`bubble-${m.id}` tabindex=0 retainFocus=true user-select="none" max-width="100%"
                                       position="relative" touch-action=(canReply(m, replyOpen) ? "pan-y" : "auto") transition="translate -exact-spring(300, 30, 1)"
                                       opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id)
-                                      contextmenu=hold(m.id, m.isOwn) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state)
+                                      contextmenu=hold(m.id, m.isOwn) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state)
                                       // the reply arrow, left of the bubble's middle: unseen at rest, it grows in as the
                                       // swipe nears the 64 points that answer. On release it leaves faster than the bubble
                                       // springs back, so it is gone before it reaches a sender's picture. It grows with the
@@ -2952,7 +2963,7 @@ component Multiplexer
                                           transition="opacity -exact-spring(900, 60, 1), scale -exact-spring(900, 60, 1)"
                                           image "symbol:icon.arrowshape-turn-up-left" font-size="min(-exact-body, 28px)" color="-exact-secondary-label"
                                       if m.bigEmoji
-                                        BigEmoji(body=m.body, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state))
+                                        BigEmoji(body=m.displayBody, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state))
                                       else
                                         // a link with a preview fetched on the phone shows its card; until then, or when
                                         // the page gives none, the plain link (links-members.contract).
@@ -2960,11 +2971,11 @@ component Multiplexer
                                           case some(p)
                                             LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite,
                                               preview=p, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender),
-                                              label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), open=openLink)
+                                              label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state), open=openMessageLink)
                                           case none
                                             RichBalloon(appearance=appearance, runs=m.runs, outgoing=m.isOwn, dimmed=(m.state == "sending"),
-                                              identifier=`message-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state),
-                                              open=openLink, shift=0, shiftMotion="none",
+                                              identifier=`message-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state),
+                                              open=openMessageLink, shift=0, shiftMotion="none",
                                               sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender))
                               if m.isEdited
                                 text "Edited" font="-exact-caption2" color="-exact-secondary-label" padding=(m.isOwn ? "0 1px 0 0" : "0 0 0 12px") testId=`edited-${m.id}`
@@ -3036,13 +3047,13 @@ component Multiplexer
                         VoiceStill(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=true, speed=voiceSpeed,
                           dimmed=false, stacked=viewport.accessibilityTextSize, identifier="flying-message", label=m.body)
                       else if m.bigEmoji
-                        BigEmoji(body=m.body, dimmed=false, identifier="flying-message", label=m.body)
+                        BigEmoji(body=m.displayBody, dimmed=false, identifier="flying-message", label=m.displayBody)
                       else if not replying and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready"
                         LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite, preview=previewCard(m.card, m.previewUrl, linkPreviews.items),
-                          outgoing=true, dimmed=false, identifier="flying-message", label=m.body, open=openLink, sender="", senderColor="")
+                          outgoing=true, dimmed=false, identifier="flying-message", label=m.displayBody, open=openMessageLink, sender="", senderColor="")
                       else
                         RichBalloon(appearance=appearance, runs=m.runs, outgoing=true, dimmed=false,
-                          identifier="flying-message", label=m.body, open=openLink, shift=flightShift, shiftMotion=narrowMotion, sender="", senderColor="")
+                          identifier="flying-message", label=m.displayBody, open=openMessageLink, shift=flightShift, shiftMotion=narrowMotion, sender="", senderColor="")
             // the reply bar and the composer float over the transcript's end, as Beeper's do: the
             // messages under them use the same soft edge as the home bottom bar (one material plus
             // chat.edge-bottom), fading in above the bar and reaching under the home indicator.
@@ -3139,14 +3150,14 @@ component Multiplexer
                                 identifier=`focused-voice-${m.id}`)
                             if not m.isAudio or m.body != ""
                               button appearance="none" press=revealOriginal(m.event) retainFocus=true disabled=(m.event == "")
-                                testId=`show-in-chat-${m.id}` aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.isDeleted ? "Message deleted" : (m.waitingForKey ? "Waiting for this message" : messageLine(m))}, show in chat`, m.state) max-width="100%" min-width=0
+                                testId=`show-in-chat-${m.id}` aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.isDeleted ? "Message deleted" : (m.waitingForKey ? "Waiting for this message" : (m.displayBody != "" ? m.displayBody : messageLine(m)))}, show in chat`, m.state) max-width="100%" min-width=0
                                 display="flex" flex-direction="column" align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2 text-align="start"
                                 if m.waitingForKey or m.isDeleted
                                   BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`focused-text-${m.id}`)
                                     text (m.isDeleted ? "Message deleted" : "Waiting for this message") color="-exact-secondary-label"
                                       font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                                 else if m.bigEmoji
-                                  BigEmoji(body=m.body, dimmed=false, identifier=`focused-emoji-${m.id}`, label=m.body)
+                                  BigEmoji(body=m.displayBody, dimmed=false, identifier=`focused-emoji-${m.id}`, label=m.displayBody)
                                 else
                                   if m.isVideo
                                     VideoPoster(poster=m.image, width=m.photoWidth, ratio=(m.imageWidth > 0 and m.imageHeight > 0 ? `${m.imageWidth} / ${m.imageHeight}` : "16 / 9"), seconds=m.seconds, dimmed=false)
@@ -3155,8 +3166,8 @@ component Multiplexer
                                       border-radius=(m.isSticker ? 0 : 18) object-fit="contain" aria-label=messageLine(m)
                                   else if m.isFile
                                     FileBubble(appearance=appearance, name=m.fileName, label=m.fileName, size=m.fileSize, outgoing=m.isOwn, progress=m.progress, opening=false, stacked=viewport.accessibilityTextSize)
-                                  if m.body != "" or ((m.isImage or m.isSticker) and m.image == "")
-                                    Balloon(appearance=appearance, outgoing=m.isOwn, dimmed=false, body=messageLine(m), identifier=`focused-text-${m.id}`, label=messageLine(m))
+                                  if m.displayBody != "" or ((m.isImage or m.isSticker) and m.image == "")
+                                    Balloon(appearance=appearance, outgoing=m.isOwn, dimmed=false, body=(m.displayBody != "" ? m.displayBody : messageLine(m)), identifier=`focused-text-${m.id}`, label=(m.displayBody != "" ? m.displayBody : messageLine(m)))
                             if m.isAudio and m.body == ""
                               button appearance="none" press=revealOriginal(m.event) retainFocus=true testId=`show-in-chat-${m.id}` min-height=44 margin="-8px 10px"
                                 disabled=(m.event == "") aria-hidden=(m.event == "") opacity=(m.event == "" or (flying and flightId == m.presentationId) ? 0 : 1)
@@ -3391,7 +3402,7 @@ component Multiplexer
                           view
                   else if heldBig
                     column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth testId="held-emoji"
-                      BigEmoji(body=heldText, dimmed=false, identifier="held-big-emoji",
+                      BigEmoji(body=(match heldMessage { case some(m) => m.displayBody, case none => "" }), dimmed=false, identifier="held-big-emoji",
                         label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.body, m.state), case none => "" }))
                   else
                     // a bubble cut at the cap keeps round corners where it is cut. no contextMagnify: menuLift ends at the
@@ -3405,18 +3416,27 @@ component Multiplexer
                           match (previewCard(hm.card, hm.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(hm.card, hm.previewUrl, linkPreviews.items)) : none)
                             case some(p)
                               LinkBalloon(appearance=appearance, runs=hm.runs, linkOnly=hm.linkOnly, site=hm.linkSite,
-                                preview=p, outgoing=heldOwn, dimmed=false, identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.body, hm.state), open=letGoLink, sender=heldSender, senderColor=senderColor(hm.sender))
+                                preview=p, outgoing=heldOwn, dimmed=false, identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.displayBody, hm.state), open=letGoLink, sender=heldSender, senderColor=senderColor(hm.sender))
                             case none
                               RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, dimmed=false,
-                                identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.body, hm.state), open=letGoLink, shift=0, shiftMotion="none", sender=heldSender, senderColor=senderColor(hm.sender))
+                                identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.displayBody, hm.state), open=letGoLink, shift=0, shiftMotion="none", sender=heldSender, senderColor=senderColor(hm.sender))
                         case none
                           view
                   // the emoji sheet hides the actions, as Beeper's does: they would show through it.
                   if top(nav).name != "reactions"
-                    MessageActions(motion=menuPopMotion, origin=(heldOwn ? "100% 0%" : "0% 0%"), maxHeight=heldMenuRoom, canShare=heldCanShare, canForward=heldCanForward, canCopy=heldCanCopy, canEdit=heldCanEdit, canDelete=heldCanDelete,
+                    MessageActions(motion=menuPopMotion, origin=(heldOwn ? "100% 0%" : "0% 0%"), maxHeight=heldMenuRoom, canShare=heldCanShare, canForward=heldCanForward, canCopy=heldCanCopy, canCopyLink=(heldLink != ""), canEdit=heldCanEdit, canDelete=heldCanDelete,
                       canReply=heldCanReply, hasEvent=(heldEvent != ""), bookmarked=heldBookmarked,
-                      reply=startReply(held), share=shareHeld, forward=forwardHeld, copy=copyHeld, canTranscribe=heldCanTranscribe, transcribe=transcribeHeld,
+                      reply=startReply(held), share=shareHeld, forward=forwardHeld, copy=copyHeld, copyLink=copyHeldLink, canTranscribe=heldCanTranscribe, transcribe=transcribeHeld,
                       markUnread=markUnreadOpen, bookmark=toggleBookmarkHeld, edit=startEdit, delete=askDeleteMessage)
+      dialog id="confirm-link" role="alertdialog" aria-label="Open Link?" close=clearLinkConfirmation
+        text `Destination: ${confirmLinkDestination}`
+        text confirmLinkHref
+        button press=openConfirmedLink commandfor="confirm-link" command="close" testId="confirm-link-open"
+          text "Open"
+        button press=copyConfirmedLink commandfor="confirm-link" command="close" testId="confirm-link-copy"
+          text "Copy Link"
+        button commandfor="confirm-link" command="close" testId="confirm-link-cancel"
+          text "Cancel"
       // a choice of Send Later's menu the server refused.
       dialog id="later-refused" role="alertdialog" aria-label="Couldn’t Schedule"
         text laterProblem(laterRefused)
