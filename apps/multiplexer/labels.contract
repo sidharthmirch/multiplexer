@@ -65,20 +65,22 @@ component LabelEditor
   props
     appearance: Appearance
     route: string
-    editing: bool
+    labelId: string
     draft: string
     problem: string
     saving: bool
     typeName: action
     save: action
     close: action
+    editLook: action
+    deleteLabel: action
   view
     column navigationKey=route navigationPresentation="modal" navigationScroll="label-editor" position="absolute" inset=0
       display="flex" flex-direction="column" testId="label-editor"
       header
         button id="back" press=close disabled=saving testId="label-cancel"
           text "Cancel"
-        text (editing ? "Rename Label" : "Create Label") role="heading" aria-level=1
+        text (labelId != "" ? "Rename Label" : "Create Label") role="heading" aria-level=1
         button press=save disabled=(draft.trim() == "" or saving) buttonStyle="filled" color=((draft.trim() == "" or saving) ? "-exact-label" : appearance.onTint) testId="label-save"
           text (saving ? "Saving…" : "Save")
       list id="label-editor" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
@@ -89,6 +91,12 @@ component LabelEditor
           footer
             text (problem != "" ? problem : (draft.trim() == "" ? "Enter a name to save." : "Only you see your labels. They sync across your devices."))
               color=(problem != "" ? "-exact-system-red" : "-exact-secondary-label") testId="label-note"
+        if labelId != ""
+          section
+            button press=editLook(labelId) disabled=saving testId=`label-appearance-${labelId}`
+              text "Label Appearance…"
+            button press=deleteLabel(labelId) disabled=saving destructive=true testId=`label-delete-${labelId}`
+              text "Delete Label"
 
 component LabelLookPicker
   props

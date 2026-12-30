@@ -537,6 +537,16 @@ test('a label look write forwards the owner and only the fields selected in the 
   ]);
 });
 
+test('row visibility forwards hide and show through the existing label bridge for each scope', async () => {
+  const calls: unknown[] = [];
+  const native = { async later(request: unknown) { calls.push(request); return { ok: true, id: 'row', error: '' }; } };
+  const kinds = ['label', 'space', 'network'];
+  for (const kind of kinds) for (const hidden of [true, false])
+    await answer('updateRowVisibility', ['owner', kind, 'row', hidden], {} as never, {} as never, native as never);
+  expect(calls).toEqual(kinds.flatMap(kind => [true, false].map(hidden =>
+    ({ op: 'label', action: 'hide', owner: 'owner', kind, id: 'row', hidden }))));
+});
+
 test('space edits send only changed fields and always discard the compressed upload', async () => {
   const calls: unknown[] = [], removed: string[] = [];
   const storage = { fs: {
@@ -587,30 +597,34 @@ test('scope choices send only the inbox field and preserve native visibility on 
 });
 
 // layout only, with no behaviour to run: without these a long-press wrapper shrinks its row in the filter sheet.
-test('label and network popover wrappers stretch across the filter sheet', () => {
+test('label, space and network popover wrappers stretch across the filter sheet', () => {
   const wrapper = view('sheet.contract', 'view contextPopover=');
   const app = contract();
-  for (const kind of ['label', 'network'])
+  for (const kind of ['label', 'space', 'network'])
     expect(app.eval(attr(wrapper, 'contextPopover')!, { r: { kind, id: 'test' } })).toBe(`${kind}-menu-test`);
   expect(['display', 'flex-direction', 'flex', 'min-width'].map(name => attr(wrapper, name))).toEqual(['"flex"', '"column"', '1', '0']);
 });
 
 // structural: nothing here presses the button or lays the row out.
-test('a label row has an options button that opens the same menu as a long press', () => {
+test('label, space and network rows have a secondary-colour options button for the same menu as a long press', () => {
   const sheet = view('sheet.contract', 'component InboxSheet');
   const found = paths(sheet, code => code.startsWith('button ') && code.includes('testId=`${r.kind}-menu-button-'));
   expect(found).toHaveLength(1);
   const above = found[0]!.slice(0, -1), button = found[0]!.at(-1)!;
   const condition = above.at(-1)!, line = above.at(-2)!;
   const [wrapper] = paths(line, code => code.startsWith('view contextPopover=')).map(path => path.at(-1)!);
-  const app = contract(), locals = { r: { kind: 'label', id: 'trip', name: 'Trip' } };
-  const value = (node: typeof button, name: string) => app.eval(attr(node, name)!, locals);
-  expect(value(button, 'popovertarget')).toBe('label-menu-trip');
-  expect(value(wrapper!, 'contextPopover')).toBe('label-menu-trip');
-  expect(value(button, 'aria-label')).toBe('Options for Trip');
-  expect(value(button, 'testId')).toBe('label-menu-button-trip');
+  const app = contract();
+  for (const kind of ['label', 'space', 'network']) {
+    const locals = { r: { kind, id: 'trip', name: 'Trip' } };
+    const value = (node: typeof button, name: string) => app.eval(attr(node, name)!, locals);
+    expect(app.eval(condition.code.slice(3), locals)).toBe(true);
+    expect(value(button, 'popovertarget')).toBe(`${kind}-menu-trip`);
+    expect(value(wrapper!, 'contextPopover')).toBe(`${kind}-menu-trip`);
+    expect(value(button, 'aria-label')).toBe('Options for Trip');
+    expect(value(button, 'testId')).toBe(`${kind}-menu-button-trip`);
+  }
   expect([attr(button, 'width'), attr(button, 'height')]).toEqual(['44', '44']);
-  expect(button.children.map(n => n.code)).toEqual(['image "symbol:ellipsis"']);
+  expect(button.children.map(n => n.code)).toEqual(['image "symbol:ellipsis" color="-exact-secondary-label"']);
   // beside the row, not inside its button or its long-press wrapper, so it never opens the label.
   expect(attr(button, 'press')).toBeUndefined();
   expect([line.code, line.children.indexOf(condition)]).toEqual(['row align-items="center"', 1]);
@@ -651,7 +665,7 @@ test('the filter sheet footer keeps Settings and New Space outside the scroll', 
   expect([toSpace.read('spaceName'), toSpace.read('spacePictures'), toSpace.read('spaceAsked')]).toEqual(['', [], false]);
 });
 
-test('notification choices use the mute field for every scope', async () => {
+test('compact rules show Show in Inbox and three mute choices and send the selected field', async () => {
   const calls: unknown[] = [];
   const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };
   const app = contract();
@@ -663,34 +677,25 @@ test('notification choices use the mute field for every scope', async () => {
       app.eval(attr(d.node, 'press')!, { ...d.locals, changeScope: (...args: unknown[]) => { sent = args; } });
       const under = draw(d.node, app.eval, d.locals);
       return {
-        sent, chosen: app.eval(attr(d.node, chosenBy)!, d.locals), role: attr(d.node, 'role'),
+        sent, chosen: app.eval(attr(d.node, chosenBy)!, d.locals),
         label: app.eval(content(under.find(u => u.node.code.startsWith('text '))!.node), d.locals),
         checked: under.some(u => u.node.code.startsWith('image "symbol:checkmark"')),
       };
     });
   };
-  const inbox = ['default', 'all', 'none', 'dms'], mute = ['inherit', 'muted', 'unmuted'];
-  const expected = (kind: string, id: string, chosen: string[]) => [...inbox.map(m => ['inbox', m]), ...mute.map(m => ['mute', m])]
+  const mute = ['inherit', 'muted', 'unmuted'];
+  const expected = (kind: string, id: string, chosen: string[], inbox = ['default', 'all', 'none', 'dms']) => [...inbox.map(m => ['inbox', m]), ...mute.map(m => ['mute', m])]
     .map(([field, mode]) => ({ sent: [kind, id, field, mode], chosen: chosen.includes(mode!) }));
 
-  // the filter sheet's menus, one for each space, network and label.
-  const sheet = view('sheet.contract', 'component InboxSheet');
-  const menus = draw(paths(sheet, code => code === 'view')[0]!.at(-1)!, app.eval, {
-    communities: [{ id: 'space-id', isMine: false }], networks: [{ network: 'signal' }], labels: [{ id: 'label-id' }],
-    scopeProblem: '', list: '', chosen: '', community: '', activeLabel: '', largeText: false, destinations: [],
-    scopeMode: () => 'all', scopeMute: () => 'muted', networkName: (n: string) => n, overrides: [],
-  }).filter(d => d.node.code.startsWith('ScopeChoices('));
-  const scopes = menus.map(d => ['kind', 'scopeId', 'current', 'currentMute'].map(prop => app.eval(attr(d.node, prop)!, {
-    ...d.locals, scopeMode: () => 'all', scopeMute: () => 'muted',
-  }) as string));
-  expect(scopes).toEqual([['space', 'space-id', 'all', 'muted'], ['network', 'signal', 'all', 'muted'], ['label', 'label-id', 'all', 'muted']]);
-  const menu = paths(view('sheet.contract', 'component ScopeChoices'), code => code === 'view')[0]!.at(-1)!;
-  for (const [kind, scopeId, current, currentMute] of scopes) {
-    const shown = choices(menu, { kind, scopeId, current, currentMute, menu: 'm' }, 'aria-checked');
-    expect(shown.map(({ sent, chosen }) => ({ sent, chosen }))).toEqual(expected(kind!, scopeId!, ['all', 'muted']));
-    expect(shown.map(c => c.label)).toEqual(['Inbox: Default', 'Inbox: All', 'Inbox: None', 'Inbox: DMs', 'Mute: Default', 'Mute: On', 'Mute: Off']);
-    // a menu item draws its own checkmark.
-    expect(shown.filter(c => c.checked || c.role !== '"menuitemradio"')).toEqual([]);
+  const rules = view('sheet.contract', 'list id="scope-rules"');
+  expect(rules.children.map(section => [section.code, section.children[0]?.children[0]?.code])).toEqual([
+    ['section', 'text "Show in Inbox"'], ['section', 'text "Mute"'],
+  ]);
+  for (const kind of ['space', 'network']) {
+    const shown = choices(rules, { kind, scopeId: 'id', current: 'all', currentMute: 'muted', problem: '' }, 'aria-pressed');
+    expect(shown.map(({ sent, chosen }) => ({ sent, chosen }))).toEqual(expected(kind, 'id', ['all', 'muted'], ['default', 'all', 'dms', 'none']));
+    expect(shown.map(c => c.label)).toEqual(['Default', 'All', 'Only DMs', 'None', 'Default', 'On', 'Off']);
+    expect(shown.map(c => c.checked)).toEqual(shown.map(c => c.chosen as boolean));
   }
 
   // a number's choices are a page in its name sheet, which draws the checkmarks itself.
@@ -706,6 +711,49 @@ test('notification choices use the mute field for every scope', async () => {
     expect(app.sends.pop()).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: [kind, 'id', 'mute', value] });
     await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);
     expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
+  }
+});
+
+test('quick Unmute writes explicit off when clearing the scope would leave its chats muted', async () => {
+  const label = { id: 'trip', rooms: ['chat'] };
+  const room = { id: 'chat', network: 'signal', spaces: ['community'], mergeRooms: [] };
+  const rule = (kind: string, id: string, mute: string) => ({ kind, id, mode: 'default', mute });
+  const labelMute = rule('label', 'trip', 'muted');
+  const networkMute = rule('network', 'signal', 'muted');
+  const spaceMute = rule('space', 'community', 'muted');
+  const unrelatedMute = rule('network', 'matrix', 'muted');
+  const cases = [
+    { kind: 'label', id: 'trip', overrides: [networkMute], caption: 'Unmute', value: 'off', wire: 'unmuted' },
+    { kind: 'label', id: 'trip', overrides: [labelMute, networkMute], caption: 'Unmute', value: 'off', wire: 'unmuted' },
+    { kind: 'space', id: 'community', overrides: [labelMute], caption: 'Unmute', value: 'off', wire: 'unmuted' },
+    { kind: 'label', id: 'trip', overrides: [labelMute, unrelatedMute], caption: 'Unmute', value: 'inherit', wire: 'inherit' },
+    { kind: 'label', id: 'trip', overrides: [labelMute, networkMute, { ...spaceMute, mute: 'unmuted' }], caption: 'Unmute', value: 'inherit', wire: 'inherit' },
+    { kind: 'label', id: 'trip', overrides: [labelMute, networkMute, rule('number', 'chat', 'muted')], caption: 'Unmute', value: 'inherit', wire: 'inherit' },
+    { kind: 'label', id: 'trip', overrides: [{ ...labelMute, mute: 'unmuted' }, networkMute], caption: 'Mute', value: 'muted', wire: 'muted' },
+    { kind: 'network', id: 'signal', overrides: [networkMute, labelMute], caption: 'Unmute', value: 'inherit', wire: 'inherit' },
+    { kind: 'network', id: 'signal', overrides: [], caption: 'Mute', value: 'muted', wire: 'muted' },
+  ];
+  const button = view('sheet.contract', 'button press=changeScope(kind, scopeId, "mute", muted');
+  const sheet = view('sheet.contract', 'component InboxSheet');
+  const muteChoice = view('sheet.contract', 'component ScopeMuteChoice');
+  const muted = muteChoice.children.find(n => n.code.startsWith('derive muted = '))!.code.slice('derive muted = '.length);
+  const app = contract(), calls: unknown[] = [];
+  const native = { async later(request: unknown) { calls.push(request); return { ok: true }; } };
+  for (const { kind, id, overrides, caption, value, wire } of cases) {
+    const bound = paths(sheet, code => code.startsWith(`ScopeMuteChoice(kind="${kind}"`))[0]!.at(-1)!;
+    const locals = { labels: [label], rooms: [room], overrides, l: label, c: { id }, n: { network: id } };
+    const choice = {
+      kind, scopeId: id,
+      current: app.eval(attr(bound, 'current')!, locals),
+      inheritsMute: app.eval(attr(bound, 'inheritsMute')!, locals),
+    };
+    const display = { ...choice, muted: app.eval(muted, choice) };
+    expect(app.eval(content(button.children[0]!), display)).toBe(caption);
+    app.press(attr(button, 'press')!, { ...display, changeScope: (...args: unknown[]) => app.act('changeScope', ...args) });
+    const sent = app.sends.pop()!;
+    expect(sent).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: [kind, id, 'mute', value] });
+    await answer('setScope', [kind, id, 'mute', value], {} as never, {} as never, native as never);
+    expect(calls.pop()).toEqual({ op: 'scope', kind, id, field: 'mute', value: wire });
   }
 });
 

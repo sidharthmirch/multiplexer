@@ -28,6 +28,7 @@ members Multiplexer
   mutation labelAssigned as shape LabelWrite refreshes labelList, roomList then afterLabelAssign
   mutation labelDeleted as shape LabelWrite refreshes labelList, roomList then afterLabelDelete
   mutation labelLookSaved as shape LabelWrite refreshes labelList then afterSaveLabelLook
+  mutation rowHidden as shape LabelWrite refreshes labelList
   derive labelsShown = labelList.owner == session.userId ? labelList.labels : []
   derive labelRowSettings = labelList.owner == session.userId ? labelList.rows : []
   // keep the choice during loading; a label deleted on another device returns to the list.
@@ -43,6 +44,11 @@ members Multiplexer
   derive labelColorShown = match labelColorDraft { case some(v) => v, case none => labelRowColor(labelRowSettings, labelLookId) }
   derive labelLookDirty = labelIconDraft != none or labelColorDraft != none
   derive labelLookError = pending(labelLookSaved) ? "" : (failed(labelLookSaved) ? "Couldn’t save the label appearance. Try again." : (match labelLookSaved { case some(r) => r.error, case none => "" }))
+  derive rowVisibilityError = pending(rowHidden) ? "" : (failed(rowHidden) ? "Couldn’t change row visibility. Try again." : (match rowHidden { case some(r) => r.error, case none => "" }))
+
+  action setRowHidden(kind: string, id: string, hidden: bool)
+    if canChooseScope and not pending(rowHidden)
+      send rowHidden = updateRowVisibility(session.userId, kind, id, hidden)
 
   // chat info's labels: a merged chat's every room, a label on only some of them marked so.
   derive openLabelRooms = match openMerge { case some(m) => m.mergeRooms.map(t => t.id), case none => [openRoom] }
@@ -81,6 +87,8 @@ members Multiplexer
     labelEditing = id
     labelDraft = match first(labelsShown.filter(l => l.id == id)) { case some(l) => l.name, case none => "" }
     labelEdited = none
+    if not pending(labelDeleted)
+      labelDeleted = none
     nav = push(nav, path("labelEdit"))
   action typeLabelName(v: string)
     labelDraft = v
@@ -101,7 +109,7 @@ members Multiplexer
         labelRetry = made
         sendLabel(made, true)
   action closeLabelEditor
-    if not pending(labelEdited)
+    if not pending(labelEdited) and not pending(labelDeleted)
       nav = back(nav)
   action editLabelLook(id: string)
     labelLookId = id
@@ -184,4 +192,6 @@ members Multiplexer
       // a newer pick stays.
       if slotKind == "label" and slotId == labelContext
         forgetSlot()
+      if top(nav).name == "labelEdit" and labelEditing == labelContext
+        nav = back(nav)
       haptic("success")
