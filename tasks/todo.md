@@ -1,5 +1,13 @@
 # Mux: tasks
 
+## Spaces slice 2 review fixes (2026-12-30)
+
+- [x] Compile the sheet conditions and grouped-list footers. Use portable symbols for visibility, reorder controls and the Hidden disclosure.
+- [x] Open private and shared chat management through separate actions. Match the analytics allowlist to the authored route templates.
+- [x] Scope network and shared-space rules to the current account. The regression fails when the old bindings read another account’s overrides.
+- [x] Update Bun coverage for the private-to-shared creation path, delete confirmation, selectable hidden rows and the settings sections. App tests passed 662. Scripts passed 37 with seven archive or distribution checks skipped. One app case and 30 script cases require native builds or Simulator and were excluded.
+- [x] Run the prebuilt Contract error gate with seven frozen Exact packages. Exit 0, no errors or symbol warnings, and the lockfile checksum matched. Full diagnostics list five warnings about list layout or traversal, action reads and platform accent color.
+
 ## Search, composer and file label candidate (2026-12-30)
 
 - [x] Combine the search, list settling, preview, background send and composer changes with `w43/vcf-01` on `c9bd7ba5`. Keep the running-backfill cancellation and its fake SDK test from `46978e12`. Leave the provisional send ordering and timestamp correction out.

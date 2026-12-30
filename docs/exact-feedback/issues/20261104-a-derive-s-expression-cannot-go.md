@@ -30,3 +30,8 @@ Cost: about 2 minutes.
 ## Evidence
 
 Seen on 2026-11-03 at exact2 `ed43ad09a0`.
+
+On 2026-12-30 at `94b8671f70`, a wrapped ternary diagnostic showed how to use
+outer parentheses. Two function bodies and a derive with trailing `and` still
+reported only “expected an expression, found end of line.” The same outer
+parentheses fixed all three. Show that remedy for a trailing operator too.
