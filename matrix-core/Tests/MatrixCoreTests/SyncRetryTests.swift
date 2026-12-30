@@ -339,6 +339,21 @@ final class SyncRetryTests: XCTestCase {
         try await failing.signOut()
     }
 
+    func testWaitingForMoreChatsSkipsPreviewNameLookupsAfterExpiry() async throws {
+        let (account, client) = try made([])
+        let room = InboxRoom("!a:x")
+        room.isGroup = true
+        room.latest = .remote(timestamp: 50, sender: "@s:x", isOwn: false, profile: .pending, content: textContent("hello"))
+        client.knownRooms = [room]
+        account.waitForMoreChats()
+        await account.newestMessages.stop()
+        _ = try await account.storedRooms()
+        XCTAssertEqual(room.memberReads, 1)
+        await account.stopSync()
+        _ = try await account.storedRooms()
+        XCTAssertEqual(room.memberReads, 1, "an expired login started another member lookup")
+    }
+
     func testAnEndedLoginStopsPreviewNameLookups() async throws {
         let (account, _) = try made([])
         let names = account.previewNames

@@ -419,7 +419,7 @@ public final class MatrixAccount: @unchecked Sendable {
         let member = PreviewNames.Member(room: summary.id, user: sender)
         var name = previewNames.name(member)
         if name == nil {
-            if lock.withLock({ waitsForMoreChats }) { name = try? await room.memberDisplayName(userId: sender) } else { unnamed.append(member) }
+            if !Task.isCancelled, lock.withLock({ waitsForMoreChats && !loginEnded && !signingOut }) { name = try? await room.memberDisplayName(userId: sender) } else { unnamed.append(member) }
         }
         summary.fillPreviewSender(sender: sender, memberName: name)
     }
