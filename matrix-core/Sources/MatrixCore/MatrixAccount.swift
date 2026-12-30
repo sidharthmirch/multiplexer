@@ -102,6 +102,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private var listIsSettled = false
     /// Starts the search backfill once the list has settled.
     private var backfillStart: Task<Void, Never>?
+    var waitsForBackfill: Bool { lock.withLock { backfillStart != nil } }
     /// One live timeline for each chat that was opened, so a chat opened again does not page back.
     private var openChats: [String: OpenChat] = [:]
     private final class OpenChat: @unchecked Sendable {
@@ -963,6 +964,8 @@ public final class MatrixAccount: @unchecked Sendable {
         let sync = lock.withLock {
             loginEnded = true
             sendQueueWatchStart?.cancel()
+            backfillStart?.cancel()
+            backfillStart = nil
             updateBridgeHealthPoller()
             return self.sync
         }
@@ -1011,30 +1014,40 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         // the backfill pages back the chats it finds at its start: with the newest ones only, search would
         // miss the others until the next launch. It also slows the sync that brings them.
-        let backfill = Task { [weak self] in
-            await self?.listSettled(state, order)
-            guard !Task.isCancelled else { return }
-            self?.listHasSettled()
-            self?.startSearchBackfill()
+        lock.withLock {
+            guard !loginEnded, !signingOut else { return }
+            backfillStart = Task { [weak self] in
+                let step = 0.2
+                // counted in steps, so the time the app sleeps in the background is no time for the list.
+                var waited = 0.0
+                // the account is not held while this waits: the list may never run.
+                while let settled = self?.hasListSettled(state, order, after: &waited, step: step), !settled {
+                    do { try await Task.sleep(for: .seconds(step)) } catch { return }
+                }
+                self?.startBackfillOnceSettled()
+            }
         }
-        lock.withLock { backfillStart = backfill }
         accountDataWatch.start(client, initial: initial) { [weak self] types in self?.accountDataChanged(types) }
         // another member's read receipt changes no room in the room list: the watch tells the list.
         receiptWatch.start(self) { [weak self] in self?.notify(.rooms) }
     }
 
-    /// Waits until the server's list is whole here and quiet, or a while after its first pages: a list that
+    /// Whether the server's list is whole here and quiet, or a while has passed since its first pages: a list that
     /// never rests, or lacks a chat the server counts, must not hold search back for ever.
-    private func listSettled(_ state: RoomListState, _ order: RoomEntries) async {
-        let step = 0.2
-        // counted in steps, so the time the app sleeps in the background is no time for the list.
-        var waited = 0.0
-        while !Task.isCancelled {
-            // `running` comes with the second page; the later ones follow at once.
-            waited = state.current == .running ? waited + step : 0
-            if waited > listPatience || (waited > 0 && order.quietFor > .seconds(listQuiet) && !isLoading(client.rooms())) { return }
-            try? await Task.sleep(for: .seconds(step))
+    private func hasListSettled(_ state: RoomListState, _ order: RoomEntries, after waited: inout Double, step: Double) -> Bool {
+        // `running` comes with the second page; the later ones follow at once.
+        waited = state.current == .running ? waited + step : 0
+        return waited > listPatience || (waited > 0 && order.quietFor > .seconds(listQuiet) && !isLoading(client.rooms()))
+    }
+
+    private func startBackfillOnceSettled() {
+        let starts = lock.withLock {
+            // in one step with the look: none begins once the login has ended.
+            guard !loginEnded, !signingOut, !Task.isCancelled else { return false }
+            startSearchBackfill()
+            return true
         }
+        if starts { listHasSettled() }
     }
 
     var isListSettled: Bool { lock.withLock { listIsSettled } }
