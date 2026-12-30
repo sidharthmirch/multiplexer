@@ -12,7 +12,7 @@ use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, Fil
 use Room, rowUnread, BarItem, barItem, BottomBar, PinnedGrid, PinnedChat, TitleMenu, InboxHeader, ChooseMark, SelectTitle, SelectBar, emptyTitle, emptyMessage, listTitle, listEmptyTitle, listEmptyMessage, deleteMessage, deleteChatsTitle, deleteChatsMessage from "./inbox.contract"
 use NetworkBadge, NetworkBadges, networkName from "./network.contract"
 use InboxSheet, InboxOverride, ScopeRulesSheet, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
-use SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
+use ArrangeSheet, SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
@@ -378,6 +378,7 @@ routes nav
     newConversation "/conversations/new"
     inboxes "/inboxes"
       scopeRules "/inboxes/rules/:kind/:scope"
+      arrangeSpaces "/inboxes/edit"
     labelEdit "/labels/edit"
     spaceSettings "/labels/settings"
     privateSpaceChats "/labels/chats"
@@ -2075,6 +2076,7 @@ component Multiplexer
       labelDeleted = none
     if not pending(rowHidden)
       rowHidden = none
+    hiddenDestinationsExpanded = false
     nav = push(nav, path("inboxes"))
   action openScopeRules(kind: string, id: string)
     if top(nav).name == "inboxes"
@@ -2734,14 +2736,17 @@ component Multiplexer
         if e.name == "inboxes"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
-            InboxSheet(scopeProblem=scopeProblem, visibilityProblem=rowVisibilityError, overrides=(roomList.owner == session.userId ? roomList.inboxOverrides : []),
+            InboxSheet(orderedDestinations=inboxDestinations, scopeProblem=scopeProblem, visibilityProblem=rowVisibilityError, overrides=(roomList.owner == session.userId ? roomList.inboxOverrides : []),
               rooms=(roomList.owner == session.userId ? roomList.rooms : []), changeScope=changeScope, openScopeRules=openScopeRules, setRowHidden=setRowHidden,
-              savingScope=pending(scopeChanged), savingVisibility=pending(rowHidden), labels=labelsShown, settings=labelRowSettings, activeLabel=labelFilter, chooseLabel=selectLabel,
-              openSpaceSettings=openSpaceSettings, networks=roomList.networks, communities=roomList.communities, community=scopeCommunity, chooseCommunity=chooseCommunity,
-              requests=requestsShown.length, openRequests=openRequests, openSettings=showSettings, newSpace=newLabel, editSpace=openSpaceEdit, manageChats=openSpaceChats, unread=roomList.unread, archiveUnread=roomList.archiveUnread,
-              lowPriorityUnread=roomList.lowPriorityUnread, list=(labelFilter == "" ? chatList : "label"), chosen=scopeNetwork, choose=chooseNetwork,
-              chooseList=chooseList, reminders=roomList.reminders, scheduled=scheduledShown.length, openScheduled=chooseSendLater, openBookmarks=chooseBookmarks,
-              largeText=viewport.accessibilityTextSize)
+              savingScope=pending(scopeChanged), savingVisibility=pending(rowHidden), labels=labelsShown, settings=labelRowSettings, chooseLabel=selectLabel,
+              openSpaceSettings=openSpaceSettings, networks=sheetNetworks, communities=sheetCommunities, chooseCommunity=chooseCommunity,
+              openRequests=openRequests, openSettings=showSettings, newSpace=newLabel, openArrange=openArrangeSpaces, editSpace=openSpaceEdit, manageChats=openSpaceChats,
+              choose=chooseNetwork, chooseList=chooseList, openScheduled=chooseSendLater, openBookmarks=chooseBookmarks,
+              hiddenExpanded=hiddenDestinationsExpanded, toggleHidden=toggleHiddenDestinations, largeText=viewport.accessibilityTextSize)
+        if e.name == "arrangeSpaces"
+          ArrangeSheet(route=`${e.id}`, rows=arrangeShown, move=moveArrangeRow, dropRow=dropArrangeRow, setHidden=changeArrangeVisibility,
+            close=closeArrangeSpaces, retry=retryLabels, saving=(not arrangeCurrent or arrangeSaving), savingVisibility=pending(rowHidden),
+            loadFailed=failed(labelList), orderProblem=arrangeProblem, visibilityProblem=rowVisibilityError, largeText=viewport.accessibilityTextSize)
         if e.name == "scopeRules"
           ScopeRulesSheet(route=`${e.id}`, kind=e.params.kind, scopeId=e.params.scope, current=scopeMode(roomList.inboxOverrides, e.params.kind, e.params.scope),
             currentMute=scopeMute(roomList.inboxOverrides, e.params.kind, e.params.scope), changeScope=changeScope, saving=pending(scopeChanged), problem=scopeProblem, close=back)
