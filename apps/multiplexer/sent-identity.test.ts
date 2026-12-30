@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { contract } from './contract-harness.ts';
+import { attr, contract, paths, view } from './contract-harness.ts';
 
 // a message is named by its `presentationId` until the server has it, then by its event.
 const row = (more: Record<string, unknown> = {}) => ({ id: 'send-1', presentationId: 'send-1', event: '', state: 'sending', isOwn: true, senderName: 'You', body: 'Look', image: '/thumb.jpg', time: 5, ...more });
@@ -40,6 +40,35 @@ test('a menu held open while its message is sent stays on that message', () => {
   app.set({ thread: thread(row(sent)) });
   app.act('letGo');
   expect(app.calls).toContainEqual(['focus', 'photo-$1']);
+});
+
+test('the message menu uses the chosen timings and fades without lifting under Reduce Motion', () => {
+  const app = screen(row(sent), { viewport: { prefersReducedMotion: false } });
+  const menu = view('app.contract', 'column keycapture=menuKey');
+  const [close] = paths(menu, code => code.includes('testId="close-menu"')).map(path => path.at(-1)!);
+
+  expect(app.eval(attr(menu, '-exact-exit-animation')!)).toBe('menuOut 120ms ease-in both');
+  expect(app.eval(attr(close!, 'animation')!)).toBe('menuDim 160ms ease-out both');
+  expect(app.read('menuPopMotion')).toBe('menuPop 220ms cubic-bezier(0.3, 1.35, 0.5, 1) both');
+  expect(app.read('menuLiftMotion')).toBe('menuLift 220ms cubic-bezier(0.3, 1.35, 0.5, 1) both');
+
+  app.set({ viewport: { prefersReducedMotion: true } });
+  expect(app.read('menuPopMotion')).toBe('menuDim 160ms ease-out both');
+  expect(app.read('menuLiftMotion')).toBe('none');
+});
+
+test('the held message menu state can close and immediately reopen five times', () => {
+  const app = screen(row(sent));
+  app.act('hold', '$1', true);
+  expect(app.read('held')).toBe('$1');
+
+  for (let cycle = 0; cycle < 5; cycle++) {
+    app.act('letGo');
+    expect(app.read('held')).toBe('');
+    app.act('hold', '$1', true);
+    expect(app.read('held')).toBe('$1');
+  }
+  expect(app.calls.filter(([name]) => name === 'focus')).toEqual(Array(5).fill(['focus', 'bubble-$1']));
 });
 
 // after a relaunch the saved copy still has the last launch's `presentationId`, which nothing else knows.
