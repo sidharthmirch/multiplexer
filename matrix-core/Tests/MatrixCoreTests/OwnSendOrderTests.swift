@@ -103,6 +103,24 @@ final class OwnSendOrderTests: XCTestCase {
         XCTAssertEqual(cache.newest("!a")?.timestamp, 80_000)
     }
 
+    func testAnOvertakenLookupDoesNotReplaceAConfirmedSend() async throws {
+        for raw: UInt64 in [0, 90_000] {
+            let cache = NewestMessages(file: nil), gate = AsyncStream<Void>.makeStream()
+            let before = NewestMessages.Request(id: "!a", raw: raw)
+            let finished = FakeLocked(wrappedValue: false)
+            cache.ask([before], fetch: { _ in
+                for await _ in gate.stream {}
+                return found("$old", at: 50_000)
+            }, done: { finished.wrappedValue = true })
+            cache.sent("$new", at: 90_000, by: "@me", in: "!a")
+            try await cache.answer(.init(id: "!a", raw: 80_000), found("$new", at: 80_000, own: true))
+            gate.continuation.finish()
+            try await waitFor(2, "the overtaken lookup") { finished.wrappedValue }
+            XCTAssertEqual(cache.newest("!a")?.eventId, "$new", "raw \(raw)")
+            XCTAssertEqual(cache.newest("!a")?.seen, 80_000, "raw \(raw)")
+        }
+    }
+
     /// The device's clock can be ahead of the server's: its guess turns no answer away.
     func testTheServersAnswerReplacesTheGuessWhateverTheClocksSay() async throws {
         for behind: UInt64 in [0, 999, 1_000, 1_001, 2_500, 3_600_000] {
@@ -167,6 +185,32 @@ final class OwnSendOrderTests: XCTestCase {
                 try await waitFor(2, "the lookup, \(what)") { chats.account.newestMessages.newest("!a")?.isProvisional == false }
                 try await holds("on the server's time")
             }
+        }
+    }
+
+    func testAnArchiveOrDeleteRightAfterASendHoldsWhenTheLookupFails() async throws {
+        for delete in [false, true] {
+            let chats = try await chats(settled: true)
+            let queued = now - 500
+            chats.timeline.append(FakeItem("t1", own: true, timestamp: queued))
+            chats.mine.latest = local(at: queued, .hasBeenSent)
+            chats.client.queueListener?.onUpdate(roomId: "!a", update: .sentEvent(transactionId: "t1", eventId: "new"))
+            _ = try await chats.account.storedRooms()
+            if delete { try await chats.account.hide(roomId: "!a") } else { try await chats.account.archive(roomId: "!a") }
+
+            // The SDK's early remote copy has a slightly later time, and the lookup fails.
+            let raw = queued + 40
+            chats.mine.latest = message(at: raw, own: true)
+            let finished = FakeLocked(wrappedValue: false)
+            chats.account.newestMessages.ask([.init(id: "!a", raw: raw)], fetch: { _ in nil },
+                                            done: { finished.wrappedValue = true })
+            try await waitFor(2, "the failed lookup") { finished.wrappedValue }
+            let rooms = try await chats.account.storedRooms()
+            let row = try XCTUnwrap(rooms.first { $0.id == "!a" })
+            XCTAssertEqual([row.isArchived, row.isHidden, row.isTimeUnresolved], [!delete, delete, true], "delete \(delete)")
+            var marks = await chats.account.chatMarks()
+            marks.dropReturned(rooms)
+            XCTAssertEqual([marks.archived["!a"], marks.hidden["!a"]], delete ? [nil, queued] : [queued, nil])
         }
     }
 

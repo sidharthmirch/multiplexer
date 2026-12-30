@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Clean search, ordering and composer integration (2026-12-30, `w42b/clean`).** Search backfill waits for the inbox list and stops when the login ends. A delayed lookup preserves a confirmed send, and an unavailable message timestamp preserves a fresh archive or delete. Mobile sends can request background time and the composer is at least 48 points tall. Read and unread writes are the same as on `c9bd7ba5`. [Verification](todo.md#clean-search-ordering-and-composer-integration-2026-12-30).
+
 **Inbox slot review fixes (2026-12-30, `phone/jan1-a2`).** A missing community row starts a membership check against the homeserver before clearing its slot. The loaded label list can clear a deleted slot on the first launch after an upgrade. Scope selection and new spaces respect sign-out, and the inbox ignores a persisted scope that matches another account's slot. [Regression coverage](todo.md#inbox-slot-review-fixes-2026-12-30).
 
 **iPhone build 20 (2026-12-25).** Settings > Storage shipped from main at `0844987`. The [main AppDrop](https://appdrop.app/d/nb2nfrv68c) serves revision 18 with recipient signing. The paired iPhone 16 Pro received an in-place update from the same archive. CoreDevice reported build 20 under the original bundle ID. Mux stayed closed on the phone. [Release checks](todo.md#iphone-build-20-2026-12-25).

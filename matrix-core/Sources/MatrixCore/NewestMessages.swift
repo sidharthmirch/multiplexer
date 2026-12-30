@@ -71,8 +71,10 @@ final class NewestMessages: @unchecked Sendable {
     /// What holds the chat's place until the request is answered.
     func pending(_ request: Request) -> Found? {
         lock.withLock {
-            guard !failed.contains(request), let previous = found[request.id], (previous.seen ?? 0) > 0 || previous.isProvisional else { return nil }
-            return previous
+            guard let previous = found[request.id] else { return nil }
+            // A failed lookup leaves an accepted send without a server time. Keep its queued time for marks.
+            if previous.isProvisional { return previous }
+            return !failed.contains(request) && (previous.seen ?? 0) > 0 ? previous : nil
         }
     }
 
@@ -174,8 +176,8 @@ final class NewestMessages: @unchecked Sendable {
             guard !stopped else { return false }
             let known = found[request.id], seen = known?.seen ?? 0, number = asked[request] ?? 0
             let isLate = number <= overtaken[request.id] ?? 0
-            if let known, known.isProvisional, isLate, let message, message.eventId != known.eventId {
-                // The chat's message before this device's: the same raw time can be asked for once more.
+            if isLate, let known, !known.isProvisional || message?.eventId != known.eventId {
+                // A send or a newer lookup overtook this answer. The same raw time can be asked for again.
                 asked[request] = nil
                 return true
             }

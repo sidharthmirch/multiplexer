@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Clean search, ordering and composer integration (2026-12-30)
+
+- [x] Apply the ten requested patches on `c9bd7ba5`. Compare each patch with its source and verify that the four read/unread commits and `attach.contract` are absent from the branch changes.
+- [x] Reproduce a stale lookup replacing a confirmed send and a failed lookup revealing a freshly archived or deleted row. Both regression tests failed on the cherry-picked branch and passed with the ordering fix.
+- [x] Check the contract build, 634 app tests, 64 script tests and 258 macOS MatrixCore tests. Nine script tests and one authenticated MatrixCore test skipped. Four sandbox-sensitive fixtures passed on focused reruns. The existing SDK revision-string mismatch remains.
+- [ ] Verify the composer and background send on iOS. Xcode reported an invalid CoreSimulatorService connection and denied access to its simulator log in this sandbox.
+
 ## Inbox slot review fixes (2026-12-30)
 
 - [x] Cover a missing community row with confirmed membership, a server-confirmed departure, and a deleted legacy label. Hold pending, failed and cached answers out of slot removal. Keep a newer selection made while a label deletion is pending.
