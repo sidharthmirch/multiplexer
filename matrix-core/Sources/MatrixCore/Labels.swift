@@ -97,7 +97,12 @@ enum LabelStore {
 
     // A row's settings live in separate records, even when the user sets both look fields.
     struct RowField: Codable, Equatable, Sendable {
-        static let icons: Set<String> = ["tag", "star", "heart", "book", "bookmark", "folder", "people", "calendar", "bolt", "bell", "house", "sparkles"]
+        static let icons: Set<String> = [
+            "tag", "star", "heart", "book", "bookmark", "folder", "people", "calendar", "bolt", "bell", "house", "sparkles",
+            "briefcase", "school", "chat", "phone", "mail", "globe", "airplane", "car", "game", "music",
+            "film", "camera", "cart", "card", "gift", "food", "leaf", "paw", "dumbbell", "health",
+            "moon", "sun", "cloud", "flame", "pin", "flag", "lock", "key", "wrench", "paintbrush",
+        ]
         static let colors: Set<String> = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"]
 
         var kind: LabelRowKind
