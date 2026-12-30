@@ -96,6 +96,24 @@ final class OutgoingSendsTests: XCTestCase {
         chat.time.assertGivenBackOnce()
     }
 
+    /// The first messages wait for the network, with no time and no end of it to hear of.
+    func testASendAfterARefusalAsksAgain() async throws {
+        let chat = try Chat(self)
+        chat.time.refuses = true
+        for n in 1...2 {
+            _ = try await chat.send(.text)
+            chat.update(.sendError(transactionId: "t\(n)", error: .genericApiError(msg: ""), isRecoverable: true))
+            XCTAssertEqual([chat.time.requests, chat.time.held], [n, 0], "the refusal still counts")
+        }
+        chat.time.refuses = false
+        _ = try await chat.send(.text)
+        XCTAssertEqual([chat.time.requests, chat.time.held], [3, 1])
+        chat.update(.sentEvent(transactionId: "t3", eventId: "$3"))
+        XCTAssertEqual(chat.time.held, 0, "the messages from before still hold the time")
+        chat.update(.sentEvent(transactionId: "t1", eventId: "$1"))
+        chat.time.assertGivenBackOnce()
+    }
+
     func testTheEndOfALoginGivesTheTimeBack() async throws {
         for end in [{ try await $0.signOut() }, { await $0.stopSync() }] as [(MatrixAccount) async throws -> Void] {
             let chat = try Chat(self)
@@ -165,10 +183,12 @@ private final class FakeTime: @unchecked Sendable {
     @FakeLocked private var expirations: [@Sendable () -> Void] = []
     @FakeLocked var expiresAtOnce = false
     @FakeLocked var refuses = false
+    @FakeLocked var requests = 0
     var asked: Int { ends.count }
     var held: Int { ends.filter { $0 == 0 }.count }
     var ask: BackgroundTime {
         { [self] expired in
+            _ = _requests.next()
             if refuses { return nil }
             expirations.append(expired)
             let number = _ends.appendIndex(0)

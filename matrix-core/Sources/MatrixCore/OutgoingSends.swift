@@ -43,13 +43,17 @@ final class OutgoingSends: @unchecked Sendable {
         }
         guard let ask else { return call }
         // the system can say the time is up before it has answered.
-        let giveBack = ask { [weak self] in self?.end { $0.held == number } }
+        guard let giveBack = ask({ [weak self] in self?.end { $0.held == number } }) else {
+            // none given: the next send asks again.
+            end { $0.held == number }
+            return call
+        }
         let late = lock.withLock {
             guard held == number else { return true }
             self.giveBack = giveBack
             return false
         }
-        if late { giveBack?() }
+        if late { giveBack() }
         return call
     }
 
