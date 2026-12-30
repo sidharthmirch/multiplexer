@@ -1,5 +1,11 @@
 # Mux: tasks
 
+## Instant iPhone text send trial (2026-12-30)
+
+- [x] Check the native phone idiom and both ends before sending plain text. Use phase zero and instant scroll positioning for the matching optimistic row. Keep the existing send path for other devices and composer modes.
+- [x] Verify first-render styles, Reduce Motion, delayed echoes, stable row IDs, navigation, receipt continuity and draft recovery. All 664 Bun tests passed with the Swift fixture excluded. The prebuilt Contract check reported zero errors and the same two warnings as the base after staging seven frozen packages.
+- [ ] Verify first-frame visibility, settle timing and keyboard state on an iPhone when native verification is authorized.
+
 ## Search, composer and file label candidate (2026-12-30)
 
 - [x] Combine the search, list settling, preview, background send and composer changes with `w43/vcf-01` on `c9bd7ba5`. Keep the running-backfill cancellation and its fake SDK test from `46978e12`. Leave the provisional send ordering and timestamp correction out.
