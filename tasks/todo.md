@@ -1,5 +1,11 @@
 # Mux: tasks
 
+## Send queue rate limits (2026-12-30)
+
+- [x] Reproduce nine HTTP 429 responses and one success on a single transaction with the pinned SDK and a loopback homeserver. The base showed a failed transcript row between attempts. The fixed queue received three recoverable updates, reached its ninth rate limit after 36.26 seconds, and accepted one event. Cover HTTP 403, manual Try Now and Delete, the active tab of a merge, the merged inbox preview, and legacy saved transcript rows.
+- [x] Check both HTTP delay formats. SDK 26.10.27 honors Retry-After or retry_after_ms between its three HTTP attempts per round. A valid header takes precedence. Its Swift queue error drops the structured delay at exhaustion, so the app uses 10, 20, then 30 seconds between rounds. A controlled wait checks those intervals and ensures foreground recovery leaves the affected queue alone. Loopback probes with both 120-second hints confirm the SDK keeps the request in flight past its default retry interval.
+- [x] Run macOS MatrixCore (228 passed, one skipped, one known SDKLinkTests revision-string mismatch), app tests (636 passed), scripts tests (64 passed, nine skipped) and Contract build (zero errors, two warnings). The loopback fixture uses a synthetic account.
+
 ## Inbox slot review fixes (2026-12-30)
 
 - [x] Cover a missing community row with confirmed membership, a server-confirmed departure, and a deleted legacy label. Hold pending, failed and cached answers out of slot removal. Keep a newer selection made while a label deletion is pending.

@@ -25,8 +25,8 @@ public struct RoomSummary: Equatable, Sendable {
     public var lastTimestamp: UInt64
     // Native only. The time may be an edit's, until the message behind it is looked up: no mark is dropped on it.
     var isTimeUnresolved = false
-    /// An own newest message's receipt: "sent", "delivered" (a bridge's report, known by an open chat),
-    /// "seen" (another member's read receipt), or "" (not own, sending, failed or deleted).
+    /// An own newest message's status: "waiting", "failed", "sent", "delivered" or "seen".
+    /// Empty when the message is incoming, deleted or unavailable.
     public var lastStatus: String = ""
     /// The file name of the room's picture for `MatrixAccount.avatarFile`; "" when it has none.
     public var avatarName: String = ""

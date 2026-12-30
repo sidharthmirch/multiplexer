@@ -416,8 +416,14 @@ function rememberThread(roomId: string, answer: MessagesAnswer) {
 // the chat's kept copy: this session's, else the one on disk.
 async function keptThread(native: Native, store: string, roomId: string): Promise<MessagesAnswer | undefined> {
   if (!store) return undefined;
-  const saved = await readSnapshot<MessagesAnswer>(native, store, roomId);
+  const saved = await readSnapshot<MessagesAnswer & { distinguishesWaiting?: boolean }>(native, store, roomId);
   if (saved && Array.isArray(saved.messages) && saved.messages.length && !threadCopies.has(roomId)) {
+    // Old copies used "failed" even for recoverable sends. The live timeline will settle which it is.
+    if (!saved.distinguishesWaiting) {
+      for (const message of saved.messages) {
+        if (message.isOwn && !message.event && message.state === 'failed') message.state = 'waiting';
+      }
+    }
     rememberThread(roomId, saved);
   }
   return threadCopies.get(roomId);
@@ -429,7 +435,7 @@ function keepThread(native: Native, store: string, roomId: string, answer: Messa
   const recent = answer.messages.length > 2 * MESSAGE_COUNT
     ? { ...answer, atStart: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
   rememberThread(roomId, recent);
-  saveSnapshot(native, store, roomId, recent);
+  saveSnapshot(native, store, roomId, { ...recent, distinguishesWaiting: true });
 }
 
 /** While the first answer still fills (it holds the newest messages only), the copy's older

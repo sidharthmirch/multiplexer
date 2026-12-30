@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'bun:test';
 import { onDevice } from './native-stand-in.ts';
+import { attr, contract as harness, view } from './contract-harness.ts';
 import type { Result, Write } from './app.contract.d.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -35,6 +36,29 @@ test('an own pending message says sending with no receipt, even if delivery meta
 
 test('a failed message leaves the status line empty for the retry controls', () => {
   expect(statusOf({ ...own, state: 'failed' }, false)).toEqual({ status: '', statusTime: 0, ticks: 0 });
+});
+
+test('a waiting message has retry and delete controls without a refusal label', () => {
+  const app = harness();
+  const controls = app.read('canRetrySend') as (state: string) => boolean;
+  const label = app.read('sendIssueLabel') as (state: string) => string;
+  expect(controls('waiting')).toBe(true);
+  expect(controls('failed')).toBe(true);
+  expect(controls('sent')).toBe(false);
+  expect(label('waiting')).toBe('Waiting to send');
+  expect(label('failed')).toBe('Not Delivered');
+  const retry = view('app.contract', 'button press=retry(m.id) disabled=pending(retried) testId=`retry-${m.id}`');
+  const remove = view('app.contract', 'button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`');
+  expect([attr(retry, 'press'), attr(remove, 'press')]).toEqual(['retry(m.id)', 'discard(m.id)']);
+  const merged = harness({
+    nav: [{ id: 1, name: 'home', params: [] }, { id: 2, name: 'room', params: { id: '!child:server' } }],
+    roomList: { rooms: [{ id: '!child:server', foldedInto: 'merged' }, { id: 'merge:merged', mergeId: 'merged' }] },
+  });
+  merged.act('retry', 'waiting-message');
+  merged.act('discard', 'waiting-message');
+  expect(merged.sends.map(s => [s.source, ...s.args])).toEqual([
+    ['retryMessage', '!child:server', 'waiting-message'], ['discardMessage', '!child:server', 'waiting-message'],
+  ]);
 });
 
 test("another person's message never has an outgoing receipt", () => {

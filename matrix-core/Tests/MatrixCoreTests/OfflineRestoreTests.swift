@@ -35,15 +35,20 @@ final class OfflineRestoreTests: XCTestCase {
 }
 
 /// Just enough of a homeserver to sign in to: its versions, its login, and nothing else.
-private final class LoginServer: @unchecked Sendable {
+final class LoginServer: @unchecked Sendable {
+    struct Response {
+        var status = "200 OK"
+        var body = "{}"
+        var headers = ""
+    }
     private let listener: NWListener
     private let queue = DispatchQueue(label: "login-server")
 
-    init() throws {
+    init(route: @escaping @Sendable (String, String) -> Response? = { _, _ in nil }) throws {
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { [queue] connection in
             connection.start(queue: queue)
-            Self.serve(connection, Data())
+            Self.serve(connection, Data(), route: route)
         }
         listener.start(queue: queue)
     }
@@ -58,18 +63,19 @@ private final class LoginServer: @unchecked Sendable {
 
     func stop() { listener.cancel() }
 
-    private static func serve(_ connection: NWConnection, _ read: Data) {
+    private static func serve(_ connection: NWConnection, _ read: Data,
+                              route: @escaping @Sendable (String, String) -> Response?) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, done, error in
             let request = read + (data ?? Data())
             let text = String(decoding: request, as: UTF8.self)
             guard let end = text.range(of: "\r\n\r\n") else {
                 if done || error != nil { return connection.cancel() }
-                return serve(connection, request)
+                return serve(connection, request, route: route)
             }
             let head = text[..<end.lowerBound].lowercased()
             let length = head.components(separatedBy: "content-length:").dropFirst().first
                 .flatMap { Int($0.prefix { $0 != "\r" }.trimmingCharacters(in: .whitespaces)) } ?? 0
-            if text[end.upperBound...].utf8.count < length { return serve(connection, request) }
+            if text[end.upperBound...].utf8.count < length { return serve(connection, request, route: route) }
             let path = text.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             var status = "200 OK", body = "{}"
             if path.contains("/versions") {
@@ -82,7 +88,8 @@ private final class LoginServer: @unchecked Sendable {
                 status = "404 Not Found"
                 body = #"{"errcode":"M_UNRECOGNIZED","error":"no"}"#
             }
-            let response = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+            let reply = route(path, String(text[end.upperBound...])) ?? Response(status: status, body: body)
+            let response = "HTTP/1.1 \(reply.status)\r\nContent-Type: application/json\r\nContent-Length: \(reply.body.utf8.count)\r\n\(reply.headers)Connection: close\r\n\r\n\(reply.body)"
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
         }
     }

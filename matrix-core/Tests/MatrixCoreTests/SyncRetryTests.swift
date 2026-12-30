@@ -172,8 +172,11 @@ final class SyncRetryTests: XCTestCase {
     func testQueuedMessagesGoAtTheStartAndAtTheServersReturn() async throws {
         let service = FakeSyncService(.ready)
         let (offline, client) = try made([service])
+        let room = FakeRoom("!a")
+        client.knownRooms = [room]
         try await offline.startSync(timeout: 1)
         try await client.assertSendQueueStarts(1)
+        room.sendQueueEnabled = false
         service.outcome = .timeout
         service.fail()
         try await waitFor(3, "the sync with no server") { service.starts == 2 }
@@ -182,7 +185,8 @@ final class SyncRetryTests: XCTestCase {
         service.outcome = .ready
         service.fail()
         try await waitFor(4, "the sync once the server is back") { service.starts == 3 }
-        try await client.assertSendQueueStarts(2)
+        try await waitFor(1, "the room resumes") { room.sendQueueResumes == 1 }
+        try await client.assertSendQueueStarts(1)
         try await offline.signOut()
     }
 
@@ -225,21 +229,27 @@ final class SyncRetryTests: XCTestCase {
     // and not for an ended login.
     func testAReturnToTheFrontStartsTheQueuesOnce() async throws {
         let (resumed, client) = try made([FakeSyncService(.ready)])
+        let room = FakeRoom("!a")
+        client.knownRooms = [room]
         try await resumed.startSync(timeout: 1)
         try await client.assertSendQueueStarts(1)
+        room.sendQueueEnabled = false
         resumed.setForeground(true)
-        try await client.assertSendQueueStarts(2)
+        try await waitFor(1, "the room resumes") { room.sendQueueResumes == 1 }
+        room.sendQueueEnabled = false
         resumed.setForeground(true)
         try await Task.sleep(nanoseconds: 100_000_000)
-        try await client.assertSendQueueStarts(2)
+        XCTAssertEqual(room.sendQueueResumes, 1)
         resumed.setForeground(false)
         resumed.setForeground(true)
-        try await client.assertSendQueueStarts(3)
+        try await waitFor(1, "the room resumes again") { room.sendQueueResumes == 2 }
         await resumed.stopSync()
+        room.sendQueueEnabled = false
         resumed.setForeground(false)
         resumed.setForeground(true)
         try await Task.sleep(nanoseconds: 100_000_000)
-        try await client.assertSendQueueStarts(3)
+        XCTAssertEqual(room.sendQueueResumes, 2)
+        try await client.assertSendQueueStarts(1)
         try await resumed.signOut()
     }
 

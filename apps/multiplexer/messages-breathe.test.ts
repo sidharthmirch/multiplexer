@@ -378,6 +378,32 @@ test('a saved row number gives way to the event key when there is no send identi
   expect(thread.messages.map(m => m.presentationId)).toEqual(['$ev-0', 'm-1']);
 });
 
+test('a legacy failure waits for live confirmation while a saved permanent refusal stays failed', async () => {
+  const messages = [{ ...makeMessages(1)[0], event: '', isOwn: true, state: 'failed', body: 'Queued text' }];
+  let store = 'legacy-send-state';
+  let distinguishesWaiting = false;
+  const native = {
+    available: true, watch() {},
+    call: () => ({ userId: '@me:server', store }),
+    later: async ({ op }: { op: string }) => op === 'readSnapshot'
+      ? { text: JSON.stringify({ messages, atStart: true, distinguishesWaiting }) }
+      : {},
+  };
+  const params = [{} as never, {} as never, native as never] as const;
+  const open = async () => {
+    await answer('currentSession', [], ...params);
+    return answer('loadMessages', ['!send:server', true, 'Chat', 0, 'matrix', 'peek'], ...params);
+  };
+  const legacy = await open();
+  expect(legacy.messages[0]).toMatchObject({ state: 'waiting', body: 'Queued text' });
+  await answer('signOut', [], ...params);
+  store = 'current-send-state';
+  distinguishesWaiting = true;
+  const current = await open();
+  expect(current.messages[0]).toMatchObject({ state: 'failed', body: 'Queued text' });
+  await answer('signOut', [], ...params);
+});
+
 test('cached rows pick up a preview filled after the first batch without asking for kept cards', async () => {
   const url = 'https://example.com/mid-build';
   const messages = makeMessages(41);

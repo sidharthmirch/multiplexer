@@ -392,8 +392,9 @@ routes nav
     merge "/merge"
     editMerge "/merge/edit"
 
+fn hasPreviewReceipt(r: Room): bool = r.lastIsOwn and (r.lastStatus == "sent" or r.lastStatus == "delivered" or r.lastStatus == "seen")
 // a group chat names who wrote the last message; a one-to-one chat does not.
-fn preview(r: Room): string = r.lastIsOwn ? (r.lastStatus != "" ? r.lastMessage : `You: ${r.lastMessage}`) : (r.isDirect or r.lastSender == "" or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
+fn preview(r: Room): string = r.lastIsOwn ? (canRetrySend(r.lastStatus) ? `${sendIssueLabel(r.lastStatus)} · ${r.lastMessage}` : (hasPreviewReceipt(r) ? r.lastMessage : `You: ${r.lastMessage}`)) : (r.isDirect or r.lastSender == "" or r.lastSender == r.name ? r.lastMessage : `${r.lastSender.replaceAll(":", ":\u200B").replaceAll(".", ".\u200B")}: ${r.lastMessage}`)
 // the small icon before a preview's line for a media message; "" for text, a place or a poll.
 fn previewSymbol(kind: string): string = kind == "photo" or kind == "sticker" ? "symbol:icon.photos" : (kind == "video" ? "symbol:icon.video" : (kind == "voice" or kind == "audio" ? "symbol:icon.waveform" : (kind == "file" ? "symbol:icon.folder" : "")))
 // an unread chat that is not muted: its name is bolder and its time in the accent.
@@ -430,7 +431,9 @@ fn canReply(m: Message, open: bool): bool = open and m.event != "" and m.state =
 // message or large emoji has no text bubble to hold it, so the name stays above.
 fn namedInside(m: Message): bool = m.showName and m.balloon and not (m.isImage or m.isVideo or m.isSticker or m.isFile or m.isAudio)
 fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo" : (m.isVideo ? "Video" : (m.isSticker ? "Sticker" : (m.isFile ? m.fileName : (m.isAudio ? "Voice message" : "")))))
-fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${state == "failed" ? ", not delivered" : (state == "sending" ? ", sending" : "")}`
+fn canRetrySend(state: string): bool = state == "waiting" or state == "failed"
+fn sendIssueLabel(state: string): string = state == "waiting" ? "Waiting to send" : "Not Delivered"
+fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${canRetrySend(state) ? `, ${sendIssueLabel(state).toLowerCase()}` : (state == "sending" ? ", sending" : "")}`
 // a chat's composer: the one touched in this launch, else the draft kept in the account's store
 // (saved, once it is this chat's), else an empty one.
 // the alert's title for a chat change ("archive:!room") that failed.
@@ -2988,11 +2991,11 @@ component Multiplexer
                                 press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
                             else
                               ReplyCount(count=m.replyCount, outgoing=m.isOwn, indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), press=showReplies(m.event, m.isOwn ? "You" : m.senderName, messageLine(m)), message=m.id)
-                          if m.state == "failed"
+                          if canRetrySend(m.state)
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
-                              text "Not Delivered" font="-exact-footnote" color="-exact-system-red" testId=`failed-${m.id}`
+                              text sendIssueLabel(m.state) font="-exact-footnote" color=(m.state == "failed" ? "-exact-system-red" : "-exact-secondary-label") testId=`${m.state}-${m.id}`
                               button press=retry(m.id) disabled=pending(retried) testId=`retry-${m.id}`
-                                text "Try Again"
+                                text (m.state == "waiting" ? "Try Now" : "Try Again")
                               button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`
                                 text "Delete"
                             if m.id == holdsQueue
@@ -3162,11 +3165,13 @@ component Multiplexer
                                 disabled=(m.event == "") aria-hidden=(m.event == "") opacity=(m.event == "" or (flying and flightId == m.presentationId) ? 0 : 1)
                                 transition=(viewport.prefersReducedMotion ? "none" : "opacity 180ms ease-out")
                                 text "Show in Chat" font="-exact-caption1" color="AccentColor"
-                          if m.state == "failed"
+                          if canRetrySend(m.state)
                             row gap=12 flex-wrap="wrap" justify-content=(m.isOwn ? "flex-end" : "flex-start") align-items="center"
-                              text "Not Delivered" font="-exact-footnote" color="-exact-system-red"
+                              text sendIssueLabel(m.state) font="-exact-footnote" color=(m.state == "failed" ? "-exact-system-red" : "-exact-secondary-label")
                               button press=retry(m.id) disabled=pending(retried) testId=`focus-retry-${m.id}`
-                                text "Try Again"
+                                text (m.state == "waiting" ? "Try Now" : "Try Again")
+                              button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`focus-discard-${m.id}`
+                                text "Delete"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks,
                             indent=0, identifier=`focus-status-${m.presentationId}`,
                             readGap=(m.focusTicks == 3 and not thread.group and (match replyRows.at(i + 1) { case some(n) => n.isOwn and not separateTimes(m.time, n.time, time.utcOffset), case none => false }) ? 1 : 0),
@@ -3547,7 +3552,7 @@ component RoomFace
           // the receipt sits before an outgoing preview, with wrapped lines aligned under the text.
           // a word longer than the line (a link) breaks where it must, so the ellipsis ends it in its box.
           row flex=1 min-width=0 gap="0.3em" align-items="baseline" font="-exact-subheadline"
-            if r.lastIsOwn and r.lastStatus != "" and r.lastMessage != ""
+            if hasPreviewReceipt(r) and r.lastMessage != ""
               // the baseline sets the mark's bottom on the text's, which puts its centre 0.12em above
               // the line's: it drops by that, without moving anything else.
               row position="relative" top="0.12em" flex-shrink=0

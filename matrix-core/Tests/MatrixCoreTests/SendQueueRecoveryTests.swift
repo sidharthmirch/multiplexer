@@ -258,13 +258,13 @@ final class SendQueueRecoveryTests: XCTestCase {
         try await account.send(roomId: room, text: "second")
         XCTAssertFalse(sdkRoom.isSendQueueEnabled(), "adding another message must respect the backoff")
         try await waitUntil { sdkRoom.isSendQueueEnabled() }
-        XCTAssertGreaterThanOrEqual(firstPause.duration(to: .now), .milliseconds(4700))
+        XCTAssertGreaterThanOrEqual(firstPause.duration(to: .now), .milliseconds(9700))
 
         try await waitUntil { !sdkRoom.isSendQueueEnabled() }
         let secondPause = ContinuousClock.now
         _ = try await control("pass")
         try await waitUntil { sdkRoom.isSendQueueEnabled() }
-        XCTAssertGreaterThanOrEqual(secondPause.duration(to: .now), .milliseconds(9700))
+        XCTAssertGreaterThanOrEqual(secondPause.duration(to: .now), .milliseconds(19700))
         try await expectDelivery(account, room, ["first", "second"])
     }
 
@@ -280,7 +280,7 @@ final class SendQueueRecoveryTests: XCTestCase {
 
         try await account.retry(roomId: room, messageId: waiting.id)
         try await waitUntil { try await serverBodies(account, room).contains("retried by hand") }
-        XCTAssertLessThan(paused.duration(to: .now), .seconds(4), "the automatic retry comes after 5 s")
+        XCTAssertLessThan(paused.duration(to: .now), .seconds(4), "the automatic retry comes after 10 s")
         try await expectDelivery(account, room, ["retried by hand"])
     }
 

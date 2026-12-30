@@ -60,6 +60,18 @@ test('the Room shape carries both fields as strings', () => {
 const sender = view('app.contract', 'if not r.isDirect and not r.lastIsOwn');
 const kind = view('app.contract', 'if previewSymbol(r.lastKind) != ""');
 
+test('waiting previews keep their text without a sent receipt, including a merged row', () => {
+  const app = harness();
+  const preview = app.read('preview') as (r: object) => string;
+  const receipt = app.read('hasPreviewReceipt') as (r: object) => boolean;
+  for (const id of ['chat', 'merge:person']) {
+    const room = { id, lastIsOwn: true, lastMessage: 'Hello', lastStatus: 'waiting' };
+    expect(preview(room)).toBe('Waiting to send · Hello');
+    expect(receipt(room)).toBe(false);
+    expect(receipt({ ...room, lastStatus: 'sent' })).toBe(true);
+  }
+});
+
 test('only another person in a group shows a sender picture, 16 points round', () => {
   const app = harness();
   const room = { isDirect: false, lastIsOwn: false, lastSender: 'sam', lastMessage: 'Photo', lastSenderAvatar: '' };

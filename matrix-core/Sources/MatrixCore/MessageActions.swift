@@ -138,11 +138,13 @@ extension MatrixAccount {
             try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
         } catch {
             // a sent message is not in the queue, so what waits there goes. one still waiting would be sent.
-            if case .eventId = itemId { try? await room(roomId, timeout: timeout).enableSendQueue(enable: true) }
+            if case .eventId = itemId, let target = try? await room(roomId, timeout: timeout) {
+                resumeAfterUserAction(target, item: itemId)
+            }
             throw error
         }
         // only now: a queue started before would send the message being deleted.
-        try await room(roomId, timeout: timeout).enableSendQueue(enable: true)
+        resumeAfterUserAction(try await room(roomId, timeout: timeout), item: itemId)
     }
 
     /// Sends a copy of a message to another chat, through that chat's send queue: its text, or its

@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Send queue rate limits (2026-12-30, NET-02 Part 1).** Recoverable sends show Waiting to send with Try Now and Delete. The affected room keeps its retry schedule through foreground and sync recovery. Latest outgoing previews show the waiting state in the inbox, including merged rows. The pinned SDK uses server hints within an HTTP round, then the app spaces out fresh rounds on the same transaction. [Verification and SDK limits](todo.md#send-queue-rate-limits-2026-12-30).
+
 **Inbox slot review fixes (2026-12-30, `phone/jan1-a2`).** A missing community row starts a membership check against the homeserver before clearing its slot. The loaded label list can clear a deleted slot on the first launch after an upgrade. Scope selection and new spaces respect sign-out, and the inbox ignores a persisted scope that matches another account's slot. [Regression coverage](todo.md#inbox-slot-review-fixes-2026-12-30).
 
 **iPhone build 20 (2026-12-25).** Settings > Storage shipped from main at `0844987`. The [main AppDrop](https://appdrop.app/d/nb2nfrv68c) serves revision 18 with recipient signing. The paired iPhone 16 Pro received an in-place update from the same archive. CoreDevice reported build 20 under the original bundle ID. Mux stayed closed on the phone. [Release checks](todo.md#iphone-build-20-2026-12-25).
