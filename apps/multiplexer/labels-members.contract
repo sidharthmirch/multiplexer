@@ -1,4 +1,5 @@
-use ChatLabel, LabelList, LabelWrite, labelRowIcon, labelRowColor from "./labels.contract"
+use ArrangeRow, ChatLabel, LabelList, LabelWrite, labelRowIcon, labelRowColor from "./labels.contract"
+use listDestination, labelDestination, spaceDestination, networkDestination, filterDestinations, filterRank, filterVisible from "./sheet.contract"
 
 members Multiplexer
   state activeLabel = "" persist
@@ -29,6 +30,9 @@ members Multiplexer
   state labelEditOwner = ""
   state labelEditVisit = ""
   state labelRetry = ""
+  state hiddenDestinationsExpanded = false
+  state arrangeOwner = ""
+  state arrangeKeys: string[] = []
   resource labelList = loadLabels(session.userId) as shape LabelList else empty()
   mutation labelEdited as shape LabelWrite refreshes labelList, roomList then afterLabelEdit
   mutation labelAssigned as shape LabelWrite refreshes labelList, roomList then afterLabelAssign
@@ -36,6 +40,7 @@ members Multiplexer
   mutation labelDeleted as shape LabelWrite refreshes labelList, roomList then afterLabelDelete
   mutation labelLookSaved as shape LabelWrite refreshes labelList then afterSaveLabelLook
   mutation rowHidden as shape LabelWrite refreshes labelList
+  mutation rowsOrdered as shape LabelWrite refreshes labelList
   derive labelsShown = labelList.owner == session.userId ? labelList.labels : []
   derive labelRowSettings = labelList.owner == session.userId ? labelList.rows : []
   // keep the choice during loading; a label deleted on another device returns to the list.
@@ -64,9 +69,68 @@ members Multiplexer
   derive spaceChatProblem = pending(spaceChatAssigned) ? "" : (failed(spaceChatAssigned) ? "Couldn’t update this chat. Try again." : (match spaceChatAssigned { case some(r) => r.error, case none => "" }))
   derive rowVisibilityError = pending(rowHidden) ? "" : (failed(rowHidden) ? "Couldn’t change row visibility. Try again." : (match rowHidden { case some(r) => r.error, case none => "" }))
 
+  derive sheetList = labelFilter == "" ? chatList : "label"
+  derive sheetLists = [
+    listDestination("inbox", "Inbox", "symbol:icon.tray", roomList.unread, "unread", "a", sheetList == "inbox" and scopeNetwork == "" and scopeCommunity == ""),
+    listDestination("archive", "Archive", "symbol:icon.archive", roomList.archiveUnread, "unread", "b", sheetList == "archive"),
+    listDestination("reminders", "Reminders", "symbol:icon.alarm", roomList.reminders, "chats", "d", sheetList == "reminders"),
+    listDestination("scheduled", "Send Later", "symbol:icon.clock", scheduledShown.length, "scheduled", "e", false),
+    listDestination("bookmarks", "Bookmarks", "symbol:bookmark", 0, "", "f", false),
+    listDestination("requests", "Requests", "symbol:icon.person-badge-plus", requestsShown.length, "waiting", "g", false),
+    listDestination("lowPriority", "Low Priority", "symbol:icon.arrow-down-circle", roomList.lowPriorityUnread, "unread", "h", sheetList == "lowPriority")]
+  derive sheetNetworks = roomList.owner == session.userId ? roomList.networks : []
+  derive sheetCommunities = roomList.owner == session.userId ? roomList.communities : []
+  derive sheetShared = labelsShown.map(l => labelDestination(l, labelFilter)).concat(sheetCommunities.filter(c => c.isMine).map(c => spaceDestination(c, scopeCommunity)))
+  derive sheetOthers = sheetNetworks.map(n => networkDestination(n, scopeNetwork)).concat(sheetCommunities.filter(c => not c.isMine).map(c => spaceDestination(c, scopeCommunity)))
+  derive inboxDestinations = filterDestinations(sheetLists, sheetShared, sheetOthers, labelRowSettings)
+  derive arrangeRows = inboxDestinations.filter(r => r.group != "a").map(r => ArrangeRow(kind=r.kind, id=r.id, name=r.name, key=`${r.kind}:${r.id}`,
+    order=filterRank(r, labelRowSettings), hidden=not filterVisible(r, labelRowSettings)))
+  derive arrangeCurrent = canChooseScope and arrangeOwner == session.userId and top(nav).name == "arrangeSpaces"
+  derive arrangeSaving = pending(rowsOrdered) or pending(labelList) or failed(labelList) or not labelsLoaded
+  derive showArrangedOrder = arrangeOwner == session.userId and arrangeKeys.length > 0 and
+    (pending(rowsOrdered) or (pending(labelList) and (match rowsOrdered { case some(r) => r.ok, case none => false })))
+  derive arrangeShown = showArrangedOrder ? sortBy(arrangeRows, r => arrangeKeys.includes(r.key) ? arrangeKeys.indexOf(r.key) : arrangeKeys.length) : arrangeRows
+  derive arrangeProblem = failed(rowsOrdered) ? "Couldn’t change the order. Try again." : (match rowsOrdered { case some(r) => r.error, case none => "" })
+
   action setRowHidden(kind: string, id: string, hidden: bool)
-    if canChooseScope and not pending(rowHidden)
+    if canChooseScope and not pending(rowHidden) and not (kind == "list" and id == "inbox")
       send rowHidden = updateRowVisibility(session.userId, kind, id, hidden)
+
+  action toggleHiddenDestinations
+    if top(nav).name == "inboxes"
+      hiddenDestinationsExpanded = not hiddenDestinationsExpanded
+  action openArrangeSpaces
+    if canChooseScope and top(nav).name == "inboxes"
+      if arrangeOwner != session.userId
+        arrangeKeys = []
+      arrangeOwner = session.userId
+      if not pending(rowsOrdered)
+        rowsOrdered = none
+      nav = push(nav, path("arrangeSpaces"))
+  action closeArrangeSpaces
+    if top(nav).name == "arrangeSpaces"
+      nav = back(nav)
+  action changeArrangeVisibility(kind: string, id: string, hidden: bool)
+    if arrangeCurrent and not arrangeSaving
+      setRowHidden(kind, id, hidden)
+  action moveArrangeRow(key: string, delta: number)
+    let fromIndex = arrangeRows.map(r => r.key).indexOf(key)
+    reorderArrangeRow(fromIndex, fromIndex + delta)
+  action dropArrangeRow(key: string, before: option<string>)
+    let keys = arrangeRows.map(r => r.key)
+    let fromIndex = keys.indexOf(key)
+    let target = match before { case some(next) => keys.indexOf(next), case none => keys.length }
+    reorderArrangeRow(fromIndex, target > fromIndex ? target - 1 : target)
+  action reorderArrangeRow(fromIndex: number, toIndex: number)
+    if arrangeCurrent and not arrangeSaving and fromIndex >= 0 and toIndex >= 0 and fromIndex != toIndex and fromIndex < arrangeRows.length and toIndex < arrangeRows.length
+      let keys = arrangeRows.map(r => r.key)
+      let remaining = keys.slice(0, fromIndex).concat(keys.slice(fromIndex + 1))
+      arrangeKeys = remaining.slice(0, toIndex).concat(keys.slice(fromIndex, fromIndex + 1)).concat(remaining.slice(toIndex))
+      send rowsOrdered = saveRowOrder(session.userId, arrangeRows, fromIndex, toIndex)
+  task arrangeSettled when arrangeKeys.length > 0 and not pending(rowsOrdered) and not pending(labelList)
+    after(1, clearArrangeKeys)
+  action clearArrangeKeys
+    arrangeKeys = []
 
   // chat info's labels: a merged chat's every room, a label on only some of them marked so.
   derive openLabelRooms = match openMerge { case some(m) => m.mergeRooms.map(t => t.id), case none => [openRoom] }

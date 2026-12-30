@@ -1,33 +1,62 @@
-import { expect, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import { attr, content, contract, draw, paths, view } from './contract-harness.ts';
+
+mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
+mock.module('@exact/notifications', () => ({
+  clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
+  setAppBadge: async () => {}, showNotification: async () => {},
+}));
+const { answer } = await import('./app.ts');
 
 const label = (id: string, name: string, rooms: string[] = []) => ({ id, name, rooms, unread: 0 });
 const space = (id: string, name: string, isMine: boolean) => ({ id, name, isMine, avatar: '', unread: 0 });
 const network = (id: string) => ({ network: id, disconnected: false, unread: 0 });
 const setting = (kind: string, id: string, order: string, hidden = false) => ({ kind, id, order, hidden, icon: '', color: '' });
 
-function sheet(settings: ReturnType<typeof setting>[] = [], extraCommunities: ReturnType<typeof space>[] = []) {
-  const app = contract();
+function filterApp(settings: ReturnType<typeof setting>[] = [], extraCommunities: ReturnType<typeof space>[] = []) {
+  const list = { value: { owner: 'owner', labels: [label('z', 'zulu'), label('a', 'Alpine')], rows: settings }, pending: false };
+  const app = contract({
+    session: { userId: 'owner' }, scopeNetwork: '', scopeCommunity: '', scheduledShown: [], requestsShown: [],
+    roomList: {
+      owner: 'owner', rooms: [], inboxOverrides: [], networks: [network('whatsapp'), network('matrix')],
+      communities: [space('joined', 'A Bridge', false), space('owned', 'beacon', true), space('group', 'Beta Bridge', false), ...extraCommunities],
+      unread: 0, archiveUnread: 0, reminders: 0, lowPriorityUnread: 0,
+    },
+  }, { labelList: list });
+  return { app, list };
+}
+
+function drawSheet(app: ReturnType<typeof contract>) {
   const component = view('sheet.contract', 'component InboxSheet');
-  const props: Record<string, unknown> = {
-    labels: [label('z', 'zulu'), label('a', 'Alpine')], activeLabel: '',
-    networks: [network('whatsapp'), network('matrix')], chosen: '',
-    communities: [space('joined', 'A Bridge', false), space('owned', 'beacon', true), space('group', 'Beta Bridge', false), ...extraCommunities],
-    community: '', list: 'inbox', settings, scopeProblem: '', visibilityProblem: '', largeText: false,
-    unread: 0, archiveUnread: 0, reminders: 0, scheduled: 0, requests: 0, lowPriorityUnread: 0,
-  };
+  const bound = view('app.contract', 'InboxSheet(');
+  const props: Record<string, unknown> = { largeText: false };
+  for (const prop of ['labels', 'networks', 'communities', 'orderedDestinations', 'settings', 'scopeProblem', 'visibilityProblem', 'hiddenExpanded']) {
+    props[prop] = app.eval(attr(bound, prop)!);
+  }
   for (const node of component.children) {
     const derived = /^derive (\w+) = (.*)$/.exec(node.code);
     if (derived) props[derived[1]!] = app.eval(derived[2]!, props);
   }
   const drawn = draw(component.children.find(node => node.code === 'view')!, (code, more) => app.eval(code, { ...props, ...more }));
-  const rows = drawn.filter(d => d.node.code.startsWith('SheetRow('));
+  return { drawn, props };
+}
+
+function sheet(settings: ReturnType<typeof setting>[] = [], extraCommunities: ReturnType<typeof space>[] = []) {
+  const { app } = filterApp(settings, extraCommunities);
+  const { drawn, props } = drawSheet(app);
+  const row = view('sheet.contract', 'component FilterSheetRow');
+  const rowView = row.children.find(n => n.code === 'view')!;
+  const rowContents = drawn.filter(d => d.node.code.startsWith('FilterSheetRow(')).flatMap(d =>
+    draw(rowView, app.eval, {
+      ...props, ...d.locals, hasMenu: app.eval(attr(d.node, 'hasMenu')!, { ...props, ...d.locals }),
+    }));
+  const rows = rowContents.filter(d => d.node.code.startsWith('SheetRow('));
   const value = (row: typeof rows[number], prop: string) => app.eval(attr(row.node, prop)!, { ...props, ...row.locals });
   return {
     names: rows.map(row => value(row, 'name')),
     ranks: (props.destinations as { group: string }[]).map(r => r.group),
     looks: rows.filter(row => value(row, 'kind') === 'label').map(row => [value(row, 'picture'), value(row, 'color')]),
-    options: drawn.filter(d => attr(d.node, 'width') === '44' && attr(d.node, 'height') === '44')
+    options: rowContents.filter(d => attr(d.node, 'width') === '44' && attr(d.node, 'height') === '44')
       .map(d => app.eval(attr(d.node, 'testId')!, d.locals)),
   };
 }
@@ -129,6 +158,189 @@ const spaceApp = () => {
 
 const byId = (component: ReturnType<typeof view>, testId: string) =>
   paths(component, code => code.includes(`testId="${testId}"`))[0]!.at(-1)!;
+
+test('Edit opens the large arrange sheet with Inbox locked above the ranked rows', () => {
+  const { app } = filterApp([setting('label', 'z', 'ab', true)]);
+  const switcher = view('sheet.contract', 'component InboxSheet');
+  const bound = view('app.contract', 'InboxSheet(');
+  const edit = byId(switcher, 'inboxes-edit');
+  const footer = paths(switcher, code => code === edit.code)[0]!.at(-2)!;
+  expect(footer.children.map(n => attr(n, 'aria-label'))).toEqual(['"Settings"', '"New Space"', '"Edit"']);
+  expect(footer.children.map(n => attr(n, 'min-height'))).toEqual(['46', '46', '46']);
+  expect(app.eval(attr(footer, 'flex-direction')!, { largeText: true })).toBe('column');
+  app.act('openInboxes');
+  app.press(attr(edit, 'press')!, { openArrange: () => app.act(attr(bound, 'openArrange')!) });
+  expect(app.route()).toBe('arrangeSpaces');
+  const sheet = view('labels.contract', 'component ArrangeSheet');
+  const locked = byId(sheet, 'arrange-inbox');
+  expect(attr(byId(sheet, 'arrange-sheet'), 'navigationDetent')).toBe('"large"');
+  expect(paths(sheet, code => code.startsWith('text "Edit Spaces"'))).toHaveLength(1);
+  expect(locked.children.map(n => content(n))).toEqual(['"Inbox"', '"symbol:lock"']);
+  expect(paths(locked, code => code.startsWith('button') || code.includes('reorderFor='))).toEqual([]);
+  const route = view('app.contract', 'ArrangeSheet(');
+  const rows = app.eval(attr(route, 'rows')!) as { key: string; hidden: boolean }[];
+  expect(rows.slice(0, 3).map(r => r.key)).toEqual(['label:z', 'list:archive', 'label:a']);
+  expect(rows[0]!.hidden).toBe(true);
+  expect(rows.some(r => r.key === 'list:inbox')).toBe(false);
+  app.press(attr(byId(sheet, 'arrange-done'), 'press')!, { close: () => app.act(attr(route, 'close')!) });
+  expect(app.route()).toBe('inboxes');
+});
+
+test('Move Up, Move Down and drag send the smallest rank edits through the native order action', async () => {
+  const { app, list } = filterApp();
+  const bound = view('app.contract', 'ArrangeSheet(');
+  const collection = view('labels.contract', 'list id="arrange-rows"');
+  app.act('openInboxes');
+  app.act('openArrangeSpaces');
+  const rows = () => app.eval(attr(bound, 'rows')!) as { key: string }[];
+  const button = (id: string) => {
+    const shown = rows(), keys = shown.map(r => r.key);
+    return draw(collection, app.eval, { rows: shown, keys, saving: app.eval(attr(bound, 'saving')!) })
+      .find(({ node, locals }) => node.code.startsWith('button') && app.eval(attr(node, 'testId')!, locals) === id)!;
+  };
+  const nativeWrites: Record<string, unknown>[] = [];
+  const native = { later: async (request: Record<string, unknown>) => {
+    nativeWrites.push(request);
+    return { ok: true, id: request.id, error: '' };
+  } };
+  const save = async (id: string, order: string) => {
+    const sent = app.sends.at(-1)!;
+    expect([sent.mutation, sent.source]).toEqual(['rowsOrdered', 'saveRowOrder']);
+    const result = await answer(sent.source as never, sent.args as never, {} as never, {} as never, native as never);
+    expect(nativeWrites.splice(0)).toEqual([{ op: 'label', action: 'order', owner: 'owner', kind: 'label', id, order }]);
+    list.pending = true;
+    app.answer(sent.mutation, result);
+    const down = button('arrange-down-label:a');
+    expect(app.eval(attr(down.node, 'disabled')!, down.locals)).toBe(true);
+    list.value.rows = list.value.rows.filter(r => r.id !== id).concat(setting('label', id, order));
+    list.pending = false;
+  };
+  for (const [direction, order, index] of [['up', 'an', 0], ['down', 'bn', 1]] as const) {
+    const { node, locals } = button(`arrange-${direction}-label:a`);
+    expect([attr(node, 'width'), attr(node, 'height'), app.eval(attr(node, 'disabled')!, locals)]).toEqual(['44', '44', false]);
+    app.press(attr(node, 'press')!, { ...locals, move: (...args: unknown[]) => app.act(attr(bound, 'move')!, ...args) });
+    expect(rows()[index]!.key).toBe('label:a');
+    await save('a', order);
+    expect(rows()[index]!.key).toBe('label:a');
+  }
+  expect(attr(collection, 'virtualized')).toBe('true');
+  const drop = view('labels.contract', `action ${attr(collection, 'reorderdrop')}(`);
+  app.press(drop.children[0]!.code, {
+    key: 'label:a', before: 'list:archive', dropRow: (...args: unknown[]) => app.act(attr(bound, 'dropRow')!, ...args),
+  });
+  expect(rows()[0]!.key).toBe('label:a');
+  await save('a', 'an');
+  expect(app.sends).toHaveLength(3);
+});
+
+test('an interrupted rebalance stops sending and lets the arrange sheet reload the saved ranks', async () => {
+  const { app } = filterApp();
+  const writes: Record<string, unknown>[] = [];
+  const native = { later: async (request: Record<string, unknown>) => {
+    writes.push(request);
+    if (writes.length === 2) throw new Error('interrupted');
+    return { ok: true, id: request.id, error: '' };
+  } };
+  app.act('openInboxes');
+  app.act('openArrangeSpaces');
+  app.act('dropArrangeRow', 'list:reminders', 'label:z');
+  const sent = app.sends.at(-1)!;
+  expect(sent.source).toBe('saveRowOrder');
+  const result = await answer(sent.source as never, sent.args as never, {} as never, {} as never, native as never);
+  expect(writes.map(w => [w.action, w.id])).toEqual([['order', 'reminders'], ['order', 'z']]);
+  app.answer(sent.mutation, result);
+  expect(app.read('arrangeProblem')).toBe('Couldn’t finish changing the order. Try again.');
+  expect(app.read('showArrangedOrder')).toBe(false);
+  expect(view('labels-members.contract', 'mutation rowsOrdered').code).toContain('refreshes labelList');
+});
+
+test('arrange Hide and Show update visibility only and reject Inbox', async () => {
+  const { app, list } = filterApp();
+  const route = view('app.contract', 'ArrangeSheet(');
+  const collection = view('labels.contract', 'list id="arrange-rows"');
+  const nativeWrites: Record<string, unknown>[] = [];
+  const native = { later: async (request: Record<string, unknown>) => {
+    nativeWrites.push(request);
+    return { ok: true, id: request.id, error: '' };
+  } };
+  app.act('openInboxes');
+  app.act('openArrangeSpaces');
+  for (const hidden of [false, true]) {
+    const props = { rows: app.eval(attr(route, 'rows')!), saving: false, savingVisibility: false };
+    const toggle = draw(collection, app.eval, props).find(({ node, locals }) =>
+      node.code.startsWith('button') && app.eval(attr(node, 'testId')!, locals) === 'arrange-visibility-list:archive')!;
+    expect([attr(toggle.node, 'width'), attr(toggle.node, 'height')]).toEqual(['44', '44']);
+    expect(app.eval(attr(toggle.node, 'aria-label')!, toggle.locals)).toBe(hidden ? 'Show Archive' : 'Hide Archive');
+    app.press(attr(toggle.node, 'press')!, {
+      ...toggle.locals, setHidden: (...args: unknown[]) => app.act(attr(route, 'setHidden')!, ...args),
+    });
+    const sent = app.sends.at(-1)!;
+    expect(sent).toEqual({ mutation: 'rowHidden', source: 'updateRowVisibility', args: ['owner', 'list', 'archive', !hidden] });
+    app.answer(sent.mutation, await answer(sent.source as never, sent.args as never, {} as never, {} as never, native as never));
+    list.value.rows = [setting('list', 'archive', '', !hidden)];
+  }
+  app.act('setRowHidden', 'list', 'inbox', true);
+  expect(app.sends).toHaveLength(2);
+  expect(app.sends.filter(s => s.source === 'setScope')).toEqual([]);
+  expect(nativeWrites).toEqual([true, false].map(hidden =>
+    ({ op: 'label', action: 'hide', owner: 'owner', kind: 'list', id: 'archive', hidden })));
+});
+
+test('Hidden starts collapsed on each open and reveals selectable rows and their Show menu', () => {
+  const settings = [setting('list', 'archive', '', true), setting('label', 'a', '', true)];
+  const { app, list } = filterApp(settings);
+  const sheet = view('sheet.contract', 'component InboxSheet');
+  const bound = view('app.contract', 'InboxSheet(');
+  const disclosure = byId(sheet, 'inboxes-hidden');
+  const ancestors = paths(sheet, code => code === disclosure.code)[0]!;
+  expect(ancestors.filter(n => n.code.startsWith('scroll')).map(n => attr(n, 'id'))).toEqual(['"inboxes"']);
+  const expand = () => app.press(attr(disclosure, 'press')!, { toggleHidden: () => app.act(attr(bound, 'toggleHidden')!) });
+  const drawnRow = (id: string) => drawSheet(app).drawn.find(d =>
+    d.node.code.startsWith('FilterSheetRow(') && (d.locals.r as { id: string }).id === id);
+
+  app.act('openInboxes');
+  const collapsed = drawSheet(app);
+  expect(app.eval(attr(disclosure, 'aria-expanded')!, collapsed.props)).toBe(false);
+  expect(app.eval(content(byId(sheet, 'inboxes-hidden-count')), collapsed.props)).toBe('2');
+  expect(drawnRow('archive')).toBeUndefined();
+  expect(drawnRow('a')).toBeUndefined();
+  expand();
+  const archive = drawnRow('archive')!;
+  expect(drawnRow('a')).toBeDefined();
+  expect(attr(archive.node, 'hasMenu')).toBe('true');
+  const renderedRow = view('sheet.contract', 'component FilterSheetRow');
+  const menu = paths(renderedRow, code => code.startsWith('button popovertarget='))[0]!.at(-1)!;
+  expect(app.eval(attr(menu, 'popovertarget')!, archive.locals)).toBe('list-menu-archive');
+  const choice = view('sheet.contract', 'component ScopeVisibilityChoice');
+  const toggle = view('sheet.contract', 'button press=setRowHidden(');
+  const visibility = { kind: 'list', scopeId: 'archive', settings };
+  const hidden = app.eval(choice.children.find(n => n.code.startsWith('derive hidden = '))!.code.slice('derive hidden = '.length), visibility);
+  expect(app.eval(content(toggle.children[0]!), { hidden })).toBe('Show');
+  app.press(attr(toggle, 'press')!, {
+    ...visibility, hidden, setRowHidden: (...args: unknown[]) => app.act(attr(bound, 'setRowHidden')!, ...args),
+  });
+  expect(app.sends).toEqual([{ mutation: 'rowHidden', source: 'updateRowVisibility', args: ['owner', 'list', 'archive', false] }]);
+  app.answer('rowHidden', { ok: true, id: 'archive', error: '' });
+  list.value.rows = settings.slice(1);
+
+  const hiddenRow = drawnRow('a')!;
+  const row = view('sheet.contract', 'SheetRow(alert=r.alert');
+  const rowButton = view('sheet.contract', 'button appearance="none" press=choose(kind, value)');
+  const pick = view('sheet.contract', 'action pick(kind: string, id: string)');
+  const selectLabel = paths(pick, code => code === 'chooseLabel(id)')[0]!.at(-1)!;
+  app.press(attr(rowButton, 'press')!, {
+    kind: app.eval(attr(row, 'kind')!, hiddenRow.locals), value: app.eval(attr(row, 'value')!, hiddenRow.locals),
+    choose: (kind: string, id: string) => {
+      expect(app.eval(pick.children[0]!.code.slice('if '.length), { kind })).toBe(true);
+      app.press(selectLabel.code, { id, chooseLabel: (key: string) => app.act(attr(bound, 'chooseLabel')!, key) });
+    },
+  });
+  expect(app.read('activeLabel')).toBe('a');
+  expect(app.route()).toBe('room');
+  app.act('openInboxes');
+  expect(app.read('hiddenDestinationsExpanded')).toBe(false);
+  expect(drawnRow('a')).toBeUndefined();
+});
 
 test('Space Settings presents a named hero, capped chat avatars, rules and the chat-preserving delete dialog', () => {
   const { app, trip } = spaceApp();

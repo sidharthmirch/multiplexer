@@ -44,7 +44,7 @@ fn filterRank(row: FilterDestination, settings: LabelRowSettings[]): string = ro
 fn filterVisible(row: FilterDestination, settings: LabelRowSettings[]): bool = row.group == "a" or (match settingsForRow(settings, row.kind, row.id) { case some(s) => not s.hidden, case none => true })
 // The shared group uses a case-insensitive name and a stable ID tie-breaker. Other groups keep their incoming order.
 fn filterDestinations(builtIn: FilterDestination[], shared: FilterDestination[], others: FilterDestination[], settings: LabelRowSettings[]): FilterDestination[] = sortBy(
-  builtIn.concat(sortBy(sortBy(shared, r => `${r.kind}:${r.id}`), r => r.name.toLowerCase())).concat(others).filter(r => filterVisible(r, settings)), r => filterRank(r, settings))
+  builtIn.concat(sortBy(sortBy(shared, r => `${r.kind}:${r.id}`), r => r.name.toLowerCase())).concat(others), r => filterRank(r, settings))
 fn filterRowIdentifier(row: FilterDestination): string = row.kind == "label" ? `label-filter-${row.id}` : (row.kind == "space" ? `inboxes-community-${row.id}` : (row.id == "scheduled" ? "inboxes-send-later" : (row.id == "lowPriority" ? "inboxes-low-priority" : `inboxes-${row.id}`)))
 
 // one row: a symbol or a network's logo, a name, and the unread chats (none when 0). The row
@@ -107,34 +107,42 @@ component SheetRow
           text unread.toString() font="-exact-body" color="-exact-secondary-label" font-variant-numeric="tabular-nums"
             testId=`${identifier}-unread`
 
+component FilterSheetRow
+  props
+    r: FilterDestination
+    settings: LabelRowSettings[]
+    pick: action
+    hasMenu: bool
+    largeText: bool
+  view
+    row align-items="center"
+      view contextPopover=(hasMenu ? `${r.kind}-menu-${r.id}` : "") display="flex" flex-direction="column" flex=1 min-width=0
+        SheetRow(alert=r.alert, rounded=(r.kind == "space"), picture=(r.kind == "label" ? labelIcon(labelRowIcon(settings, r.id)) : r.picture),
+          color=(r.kind == "label" ? labelColor(labelRowColor(settings, r.id)) : "-exact-label"), logo=r.logo, name=r.name, unread=r.unread, noun=r.noun, chosen=r.selected,
+          value=r.id, kind=r.kind, choose=pick, largeText=largeText, identifier=filterRowIdentifier(r))
+      if hasMenu
+        button popovertarget=`${r.kind}-menu-${r.id}` width=44 height=44 aria-label=`Options for ${r.name}` testId=`${r.kind}-menu-button-${r.id}`
+          image "symbol:ellipsis" color="-exact-secondary-label" aria-hidden=true
+
 // A list's row shows every network. Networks, labels and communities choose their own chats.
 component InboxSheet
   props
+    orderedDestinations: FilterDestination[]
     labels: ChatLabel[]
     settings: LabelRowSettings[]
     rooms: Room[]
-    activeLabel: string
     chooseLabel: action
     openSpaceSettings: action
     overrides: InboxOverride[]
     networks: NetworkCount[]
     communities: CommunityCount[]
-    community: string
     chooseCommunity: action
-    unread: number
-    archiveUnread: number
-    lowPriorityUnread: number
-    list: string
-    chosen: string
     choose: action
     chooseList: action
-    // the chats with a reminder (Remind Me).
-    reminders: number
-    // the chats this account is invited to, and the list of them (Requests).
-    requests: number
     openRequests: action
     openSettings: action
     newSpace: action
+    openArrange: action
     editSpace: action
     manageChats: action
     changeScope: action
@@ -144,23 +152,14 @@ component InboxSheet
     savingVisibility: bool
     scopeProblem: string
     visibilityProblem: string
-    // messages waiting on the server, and the list of them (Send Later).
-    scheduled: number
     openScheduled: action
     // the saved messages (Bookmarks).
     openBookmarks: action
+    hiddenExpanded: bool
+    toggleHidden: action
     largeText: bool
-  derive builtIn = [
-    listDestination("inbox", "Inbox", "symbol:icon.tray", unread, "unread", "a", list == "inbox" and chosen == "" and community == ""),
-    listDestination("archive", "Archive", "symbol:icon.archive", archiveUnread, "unread", "b", list == "archive"),
-    listDestination("reminders", "Reminders", "symbol:icon.alarm", reminders, "chats", "d", list == "reminders"),
-    listDestination("scheduled", "Send Later", "symbol:icon.clock", scheduled, "scheduled", "e", false),
-    listDestination("bookmarks", "Bookmarks", "symbol:bookmark", 0, "", "f", false),
-    listDestination("requests", "Requests", "symbol:icon.person-badge-plus", requests, "waiting", "g", false),
-    listDestination("lowPriority", "Low Priority", "symbol:icon.arrow-down-circle", lowPriorityUnread, "unread", "h", list == "lowPriority")]
-  derive shared = labels.map(l => labelDestination(l, activeLabel)).concat(communities.filter(c => c.isMine).map(c => spaceDestination(c, community)))
-  derive others = networks.map(n => networkDestination(n, chosen)).concat(communities.filter(c => not c.isMine).map(c => spaceDestination(c, community)))
-  derive destinations = filterDestinations(builtIn, shared, others, settings)
+  derive destinations = orderedDestinations.filter(r => filterVisible(r, settings))
+  derive hiddenDestinations = orderedDestinations.filter(r => not filterVisible(r, settings))
   action pick(kind: string, id: string)
     if kind == "label"
       chooseLabel(id)
@@ -209,6 +208,9 @@ component InboxSheet
           text "Space Settings"
         hr
         ScopeVisibilityChoice(kind="label", scopeId=l.id, settings=settings, setRowHidden=setRowHidden, saving=savingVisibility)
+    for r in hiddenDestinations.filter(r => r.kind == "list") key=r.id
+      column id=`list-menu-${r.id}` popover="auto" role="menu"
+        ScopeVisibilityChoice(kind="list", scopeId=r.id, settings=settings, setRowHidden=setRowHidden, saving=savingVisibility)
     // up and down only, as the chat list (R01).
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
@@ -217,14 +219,16 @@ component InboxSheet
         if visibilityProblem != ""
           text visibilityProblem font-size="1rem" color="-exact-system-red" padding="0 16px" role="alert"
         for r in destinations key=`${r.kind}:${r.id}`
-          row align-items="center"
-            view contextPopover=(hasScopeMenu(r.kind) ? `${r.kind}-menu-${r.id}` : "") display="flex" flex-direction="column" flex=1 min-width=0
-              SheetRow(alert=r.alert, rounded=(r.kind == "space"), picture=(r.kind == "label" ? labelIcon(labelRowIcon(settings, r.id)) : r.picture),
-                color=(r.kind == "label" ? labelColor(labelRowColor(settings, r.id)) : "-exact-label"), logo=r.logo, name=r.name, unread=r.unread, noun=r.noun, chosen=r.selected,
-                value=r.id, kind=r.kind, choose=pick, largeText=largeText, identifier=filterRowIdentifier(r))
-            if hasScopeMenu(r.kind)
-              button popovertarget=`${r.kind}-menu-${r.id}` width=44 height=44 aria-label=`Options for ${r.name}` testId=`${r.kind}-menu-button-${r.id}`
-                image "symbol:ellipsis" color="-exact-secondary-label"
+          FilterSheetRow(r=r, settings=settings, pick=pick, hasMenu=hasScopeMenu(r.kind), largeText=largeText)
+        if hiddenDestinations.length > 0
+          button appearance="none" press=toggleHidden aria-expanded=hiddenExpanded testId="inboxes-hidden"
+            display="flex" align-items="center" gap=8 min-height=46 padding="6px 14px" margin="0 10px"
+            image (hiddenExpanded ? "symbol:chevron.down" : "symbol:chevron.right") color="-exact-secondary-label" aria-hidden=true
+            text "Hidden" font="-exact-body" color="-exact-label"
+            text hiddenDestinations.length.toString() font="-exact-body" color="-exact-secondary-label" testId="inboxes-hidden-count"
+          if hiddenExpanded
+            for r in hiddenDestinations key=`${r.kind}:${r.id}`
+              FilterSheetRow(r=r, settings=settings, pick=pick, hasMenu=true, largeText=largeText)
     row flex-shrink=0 flex-direction=(largeText ? "column" : "row") gap=4 padding="4px 10px"
       border-top="1px solid -exact-separator" padding-bottom="calc(4px + env(safe-area-inset-bottom))"
       button appearance="none" press=openSettings aria-label="Settings" testId="inboxes-settings"
@@ -235,6 +239,10 @@ component InboxSheet
         display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
         image "symbol:add" font-size=22 color="-exact-label" aria-hidden=true
         text "New Space" font="-exact-body" color="-exact-label"
+      button appearance="none" press=openArrange aria-label="Edit" testId="inboxes-edit"
+        display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
+        image "symbol:pencil" font-size=22 color="-exact-label" aria-hidden=true
+        text "Edit" font="-exact-body" color="-exact-label"
 
 shape InboxOverride
   kind: string
