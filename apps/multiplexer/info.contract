@@ -394,11 +394,11 @@ component InfoPage
                 image "symbol:open-app"
             button press=addToSpace testId="info-add-space"
               image "symbol:people"
-              text "Add to Space" color="-exact-label"
-            button press=labelChat testId="info-labels" aria-label=(labelDetail == "" ? "Add to Label" : `Labels, ${labelDetail}`)
+              text "Add to Shared Space" color="-exact-label"
+            button press=labelChat testId="info-labels" aria-label=(labelDetail == "" ? "Add to Space" : `Spaces, ${labelDetail}`)
               image "symbol:icon.tag"
               view display="flex" flex=1 min-width=0 gap=4 flex-direction=(largeText ? "column" : "row")
-                text (labelDetail == "" ? "Add to Label" : "Labels") flex-shrink=0
+                text (labelDetail == "" ? "Add to Space" : "Spaces") flex-shrink=0
                 if labelDetail != ""
                   text labelDetail flex=(largeText ? "0 1 auto" : "1 1 0") min-width=0 text-align=(largeText ? "start" : "end")
                     color="-exact-secondary-label" overflow-wrap="break-word" testId="info-label-names"

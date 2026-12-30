@@ -371,7 +371,7 @@ component LabelPicker
     column navigationKey=route navigationPresentation="modal" navigationScroll="label-picker" position="absolute" inset=0
       display="flex" flex-direction="column" testId="label-picker"
       header
-        text "Labels" role="heading" aria-level=1
+        text "Spaces" role="heading" aria-level=1
         button press=close disabled=saving testId="labels-done"
           text "Done"
       list id="label-picker" testId="labels-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
@@ -379,22 +379,22 @@ component LabelPicker
           header
             text (chatCount == 1 ? "1 Chat" : `${chatCount} Chats`)
           if loadFailed
-            text "Couldn’t load labels. Check your connection and try again." color="-exact-system-red" testId="labels-load-error"
+            text "Couldn’t load spaces. Check your connection and try again." color="-exact-system-red" testId="labels-load-error"
             button press=retry testId="labels-retry"
               text "Try Again"
           else if not loaded
-            progress aria-label="Loading labels"
+            progress aria-label="Loading spaces"
           else if labels.length == 0
-            text "No Labels Yet" font-weight=600 testId="labels-empty"
-            text (chatCount == 1 ? "Create a label and this chat is added to it." : "Create a label and these chats are added to it.") color="-exact-secondary-label"
+            text "No Spaces Yet" font-weight=600 testId="labels-empty"
+            text (chatCount == 1 ? "Create a space and this chat is added to it." : "Create a space and these chats are added to it.") color="-exact-secondary-label"
           for l in labels key=l.id
             LabelChoice(label=l, rooms=rooms, saving=(saving or loadFailed), choose=toggle)
         section
           button press=create("pick") disabled=saving testId="labels-create"
             image "symbol:add"
-            text "New Label"
+            text "New Space"
           footer
-            text (saving ? "Saving…" : problem != "" ? problem : "Changes save as you choose. A chat can have more than one label.")
+            text (saving ? "Saving…" : problem != "" ? problem : "Changes save as you choose. A chat can belong to more than one space.")
               color=(problem != "" ? "-exact-system-red" : "-exact-secondary-label") testId="labels-note"
 
 component LabelChoice

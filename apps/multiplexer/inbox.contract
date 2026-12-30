@@ -469,7 +469,7 @@ component SelectBar
         column id="select-more" popover="auto" role="menu" pointer-events="auto"
           button press=labelChats disabled=off popovertarget="select-more" popovertargetaction="hide" testId="select-label"
             image "symbol:icon.tag"
-            text "Label…"
+            text "Space…"
           button press=change(lowPriority ? "inbox" : "lowPriority") popovertarget="select-more" popovertargetaction="hide"
             testId="select-low-priority"
             image (lowPriority ? "symbol:icon.tray" : "symbol:icon.low-priority")
