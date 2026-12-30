@@ -73,12 +73,12 @@ final class ServerAccountData: @unchecked Sendable {
 }
 
 /// A global account data event's content on the server (`GET /user/{userId}/account_data/{type}`),
-/// as JSON; nil for none. A proxy's or login page's answer throws, so it cannot replace what is saved.
-func accountDataOnServer(_ type: String, session: SavedSession) async throws -> String? {
+/// or a room's (`room`), as JSON; nil for none. A proxy's or login page's answer throws, so it cannot replace what is saved.
+func accountDataOnServer(_ type: String, room: String? = nil, session: SavedSession) async throws -> String? {
     guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
-    let url = base.appendingPathComponent("_matrix/client/v3/user").appendingPathComponent(session.userId)
-        .appendingPathComponent("account_data").appendingPathComponent(type)
-    var request = URLRequest(url: url, timeoutInterval: 10)
+    let account = base.appendingPathComponent("_matrix/client/v3/user").appendingPathComponent(session.userId)
+    let path = (room.map { ["rooms", $0] } ?? []) + ["account_data", type]
+    var request = URLRequest(url: path.reduce(account) { $0.appendingPathComponent($1) }, timeoutInterval: 10)
     request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
     let (data, response) = try await URLSession.shared.data(for: request)
     let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

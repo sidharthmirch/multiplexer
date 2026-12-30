@@ -529,6 +529,137 @@ final class ReadClearTests: XCTestCase {
         }
     }
 
+    /// A clear whose answer was lost, its retry, a newer mark, and only then the first clear.
+    func testALostClearThatLandsAfterANewerMarkIsPutRight() async throws {
+        let (account, room, client) = try await lostClear()
+        let server = FakeHomeserverState.shared
+        XCTAssertEqual(room.onServer, true)
+        server.events[room.key] = server.puts[0]
+        try await waitFor(3, "the mark to be put back") { room.onServer == true }
+        try await waitFor(3, "the watch to end") { !account.chats.lateFlags.isWatching }
+        room.sync()
+        try await expect(account, [0, 0, 1])
+        try await expect(try fakeAccount(client, in: self), [0, 0, 1], "after a relaunch")
+    }
+
+    /// The other way round, also when the mark's last try was refused.
+    func testALostMarkThatLandsAfterANewerReadIsPutRight() async throws {
+        for answers in [[504], [504, 403]] {
+            let (account, room, client) = try flagged(true)
+            let server = FakeHomeserverState.shared
+            account.chats.lateFlags.pause = 0.05
+            try await account.setMarkedUnread(roomId: "!a", false)
+            server.lostPuts = answers
+            let mark = await Task { try await account.setMarkedUnread(roomId: "!a", true) }.result
+            XCTAssertEqual((try? mark.get()) == nil, answers.count > 1)
+            try await account.markRead(roomId: "!a")
+            XCTAssertEqual(room.onServer, false, "\(answers)")
+            server.events[room.key] = server.puts[0]
+            try await waitFor(3, "the read to be put back") { room.onServer == false }
+            room.sync()
+            try await expect(account, [0, 0, 0], "\(answers)")
+            try await expect(try fakeAccount(client, in: self), [0, 0, 0], "after a relaunch: \(answers)")
+        }
+    }
+
+    /// The sdk's own writes have no name: the flag's, and the clear that comes with a receipt.
+    func testALostWriteOfTheSDKsThatLandsLateIsPutRight() async throws {
+        for receipt in [false, true] {
+            let (account, room, _) = try flagged(true)
+            account.chats.lateFlags.pause = 0.05
+            if receipt {
+                room.receiptFails = URLError(.timedOut)
+                let read = await Task { try await account.markRead(roomId: "!a") }.result
+                XCTAssertNil(try? read.get())
+            } else {
+                room.flagFails = URLError(.timedOut)
+                let clear = await Task { try await account.setMarkedUnread(roomId: "!a", false) }.result
+                XCTAssertNil(try? clear.get())
+                room.flagFails = nil
+            }
+            try await account.setMarkedUnread(roomId: "!a", true)
+            XCTAssertEqual(room.onServer, true, "receipt \(receipt)")
+            FakeHomeserverState.shared.events[room.key] = #"{"unread":false}"#
+            try await waitFor(3, "the mark to be put back, receipt \(receipt)") { room.onServer == true }
+            try await waitFor(3, "the watch to end") { !account.chats.lateFlags.isWatching }
+            // a write lands once: what comes next is another device's.
+            FakeHomeserverState.shared.events[room.key] = #"{"unread":false}"#
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(room.onServer, false, "another device's read was undone, receipt \(receipt)")
+        }
+    }
+
+    func testAnotherDevicesChangeStaysWhileALostClearCanLand() async throws {
+        let (account, room, _) = try await lostClear()
+        for content in [#"{"unread":false}"#, #"{"save":"other","unread":false}"#] {
+            FakeHomeserverState.shared.events[room.key] = content
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(room.onServer, false, "another device's read was undone")
+        }
+        XCTAssertTrue(account.chats.lateFlags.isWatching)
+    }
+
+    func testPuttingALateClearRightEndsAfterSomeTriesAndAfterItsTime() async throws {
+        let server = FakeHomeserverState.shared
+        let (account, room, _) = try await lostClear()
+        let before = server.puts.count
+        server.lostPuts = Array(repeating: 500, count: 50)
+        server.events[room.key] = server.puts[0]
+        try await waitFor(5, "the watch to give up") { !account.chats.lateFlags.isWatching }
+        XCTAssertEqual(server.puts.count - before, LateFlags.maxRestores)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(server.puts.count - before, LateFlags.maxRestores, "it went on")
+
+        // nothing lands.
+        let (quiet, _, _) = try await lostClear(patience: 1.5)
+        try await waitFor(5, "the watch to end") { !quiet.chats.lateFlags.isWatching }
+        let reads = server.reads
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(server.reads, reads, "it still reads")
+    }
+
+    func testTheEndOfALoginEndsTheWatchForLateWrites() async throws {
+        for end in [{ try await $0.signOut() }, { await $0.stopSync() }] as [(MatrixAccount) async throws -> Void] {
+            let server = FakeHomeserverState.shared, room: FlagRoom
+            var account: MatrixAccount?
+            do {
+                let made = try await lostClear()
+                (account, room) = (made.0, made.1)
+            }
+            let late = account!.chats.lateFlags
+            try await end(account!)
+            XCTAssertFalse(late.isWatching)
+            // one look can be on its way.
+            try await Task.sleep(for: .milliseconds(100))
+            let (reads, puts) = (server.reads, server.puts.count)
+            server.events[room.key] = server.puts[0]
+            // nor does a later write start it again.
+            late.unanswered("!a", false, id: "late")
+            late.saved("!a", true)
+            late.watch { XCTFail("a login that is over watches") }
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual([server.reads, server.puts.count], [reads, puts], "the ended login still asks")
+            XCTAssertEqual(room.onServer, false)
+            weak var gone = account
+            account = nil
+            try await waitFor(3, "the account to go") { gone == nil }
+        }
+    }
+
+    /// A chat marked unread after a clear whose first try got no answer.
+    private func lostClear(patience: TimeInterval = 60) async throws -> (MatrixAccount, FlagRoom, FakeClient) {
+        let (account, room, client) = try flagged(false)
+        (account.chats.lateFlags.pause, account.chats.lateFlags.patience) = (0.05, patience)
+        try await account.setMarkedUnread(roomId: "!a", true)
+        FakeHomeserverState.shared.lostPuts = [504]
+        try await account.setMarkedUnread(roomId: "!a", false)
+        XCTAssertEqual(FakeHomeserverState.shared.puts.count, 2, "the clear was not tried again")
+        XCTAssertEqual(room.onServer, false)
+        try await account.setMarkedUnread(roomId: "!a", true)
+        XCTAssertTrue(account.chats.lateFlags.isWatching)
+        return (account, room, client)
+    }
+
     /// A mark waits for as long as the clear before it takes: its own patience starts with its write.
     func testAMarkWaitingBehindASlowClearDoesNotExpire() async throws {
         let (account, room, read, gate) = try await clearing()
@@ -674,7 +805,9 @@ private final class FlagRoom: FakeRoom, @unchecked Sendable {
         holds[step] = nil
         await hold()
     }
-    private var key: String { roomId + "/m.marked_unread" }
+    /// The failure of a write of the flag, which does not reach the server.
+    @FakeLocked var flagFails: Error?
+    var key: String { roomId + "/m.marked_unread" }
     /// The flag on the server; nil when none was written.
     var onServer: Bool? { FakeHomeserverState.shared.events[key].map { $0.contains("true") } }
     func sync() { marked = onServer ?? marked }
@@ -702,6 +835,7 @@ private final class FlagRoom: FakeRoom, @unchecked Sendable {
     }
     override func setUnreadFlag(newValue: Bool) async throws {
         let sends = marked != newValue
+        if let flagFails { throw flagFails }
         if newValue { marks += 1; await marking?() }
         if sends { write(newValue) }
     }

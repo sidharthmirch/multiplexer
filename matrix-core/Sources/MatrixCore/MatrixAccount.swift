@@ -806,6 +806,8 @@ public final class MatrixAccount: @unchecked Sendable {
             defer { chats.endedReceipt(roomId) }
             try await target.markAsRead(receiptType: .read)
         } catch {
+            // the sdk's clear of the mark, which came with the receipt, can still land.
+            if case ClientError.MatrixApi = error {} else { chats.lateFlags.unanswered(roomId, false, id: nil) }
             chats.refusedRead(read, of: roomId)
             notify(.rooms)
             // it can have cleared the mark and failed.
@@ -863,6 +865,7 @@ public final class MatrixAccount: @unchecked Sendable {
             return syncStart
         }
         outgoing.stop()
+        chats.lateFlags.stop()
         // Drain startup before tearing down any observers it may be installing.
         start?.cancel()
         _ = await start?.result
@@ -970,6 +973,7 @@ public final class MatrixAccount: @unchecked Sendable {
             return self.sync
         }
         outgoing.stop()
+        chats.lateFlags.stop()
         sync?.connection.cancel()
         stopSendQueueWatch()
         await sync?.keeper.stop()

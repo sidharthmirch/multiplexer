@@ -202,11 +202,15 @@ final class FakeHomeserverState: @unchecked Sendable {
     @FakeLocked var reads = 0
     /// What a proxy or a login page in front of the server answers instead of it.
     @FakeLocked var foreign: (status: Int, body: String)?
+    /// The writes sent, and the answers to the next ones, which do not reach the server now: the test lands one later.
+    @FakeLocked var puts: [String] = []
+    @FakeLocked var lostPuts: [Int] = []
     /// Run when the push rules are read.
     @FakeLocked var readingPushRules: () -> Void = {}
 
     func reset() {
         (events, muted, deleted, down, token, reads, foreign, readingPushRules) = ([:], [], [], false, "t", 0, nil, {})
+        (puts, lostPuts) = ([], [])
     }
 }
 
@@ -223,7 +227,16 @@ final class FakeHomeserver: URLProtocol {
             stream.open()
             var body = Data(), bytes = [UInt8](repeating: 0, count: 4096)
             while case let n = stream.read(&bytes, maxLength: bytes.count), n > 0 { body.append(contentsOf: bytes[..<n]) }
-            server.events[type] = String(decoding: body, as: UTF8.self)
+            let content = String(decoding: body, as: UTF8.self)
+            server.puts.append(content)
+            if let status = server.lostPuts.first {
+                server.lostPuts.removeFirst()
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!,
+                                    cacheStoragePolicy: .notAllowed)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
+            server.events[type] = content
         }
         if request.httpMethod == "DELETE" { server.deleted.append(type) }
         var content = server.events[type]

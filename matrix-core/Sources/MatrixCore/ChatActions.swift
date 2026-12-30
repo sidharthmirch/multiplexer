@@ -49,9 +49,13 @@ extension MatrixAccount {
             var refused = (error as? MarksNotSaved)?.mayLand == false
             if case ClientError.MatrixApi = error { refused = true }
             if refused { chats.savedFlag(roomId, before, since: receipts) }
+            // `putFlag` tells of its own tries.
+            else if !(error is MarksNotSaved) { chats.lateFlags.unanswered(roomId, unread, id: nil) }
             throw error
         }
         chats.savedFlag(roomId, [unread], since: receipts)
+        chats.lateFlags.saved(roomId, unread)
+        watchLateFlags()
     }
 
     private func putFlag(_ roomId: String, _ unread: Bool) async throws {
@@ -59,7 +63,7 @@ extension MatrixAccount {
         var refreshed = false
         while true {
             do {
-                return try await putAccountData(["rooms", roomId, "account_data", "m.marked_unread"], #"{"unread":\#(unread)}"#, session: savedSession())
+                return try await putFlagOnce(roomId, unread)
             } catch let error as MarksNotSaved where error.isForNow && Date() < deadline {
                 if error.status == 401 {
                     if refreshed { throw error }
@@ -70,6 +74,49 @@ extension MatrixAccount {
                     try await Task.sleep(for: .seconds(min(max(0, deadline.timeIntervalSinceNow), max(1, error.retryAfter))))
                 }
             }
+        }
+    }
+
+    /// Each try has a name of its own in the content: `LateFlags` knows it again by that.
+    private func putFlagOnce(_ roomId: String, _ unread: Bool) async throws {
+        let id = UUID().uuidString
+        do {
+            try await putAccountData(["rooms", roomId, "account_data", Self.flagType], #"{"\#(LateSaves.key)":"\#(id)","unread":\#(unread)}"#, session: savedSession())
+        } catch let error as MarksNotSaved {
+            if error.mayLand { chats.lateFlags.unanswered(roomId, unread, id: id) }
+            throw error
+        }
+    }
+
+    private static let flagType = "m.marked_unread"
+
+    /// While a flag's write that got no answer can still land over a later one that did, reads the flag every few
+    /// seconds, and writes the later one again if it did. Ends with the login.
+    private func watchLateFlags() {
+        chats.lateFlags.watch { [weak self, late = chats.lateFlags] in
+            while true {
+                try? await Task.sleep(for: .seconds(late.pause))
+                let rooms = late.roomsToCheck()
+                guard !rooms.isEmpty else { return }
+                for roomId in rooms {
+                    guard !Task.isCancelled, let self else { return }
+                    guard let session = try? self.savedSession(),
+                          let found = try? await accountDataOnServer(Self.flagType, room: roomId, session: session),
+                          late.hasLanded(roomId, found) else { continue }
+                    try? await self.restoreFlag(roomId, found)
+                }
+            }
+        }
+    }
+
+    /// In turn with the flag's other writes: one that ended meanwhile is the one to restore.
+    private func restoreFlag(_ roomId: String, _ found: String) async throws {
+        try await chats.serially(\.flagWrites[roomId]) {
+            guard let unread = self.chats.lateFlags.restoring(roomId, found) else { return }
+            let (_, receipts) = self.chats.savingFlag(roomId, unread)
+            try await self.putFlagOnce(roomId, unread)
+            self.chats.savedFlag(roomId, [unread], since: receipts)
+            self.chats.lateFlags.restored(roomId, found)
         }
     }
 
@@ -736,6 +783,117 @@ final class LateSaves: @unchecked Sendable {
     }
 }
 
+/// Writes of the chats' unread flags that got no answer. One can still land, over a later write that the server took.
+final class LateFlags: @unchecked Sendable {
+    private struct Write {
+        /// Its name in the content; nil for the sdk's, which has none.
+        let id: String?
+        let unread: Bool, until: Date
+        /// The server took a write after it: what this one asked for no longer counts.
+        var isOld = false
+    }
+    private struct Chat {
+        var writes: [Write] = []
+        /// What the server took last, since the first of `writes`.
+        var saved: Bool?
+        var restores = 0
+        /// A write that can still land asks for something else than what was asked for last.
+        var isAtRisk: Bool { writes.contains { $0.isOld && $0.unread != saved } }
+    }
+
+    /// How long a write can still land, how long to wait between two looks, and how often a chat's flag is
+    /// written again for one change by hand.
+    var patience: TimeInterval = 60
+    var pause: TimeInterval = 3
+    static let maxRestores = 5
+    private let lock = NSLock()
+    private var chats: [String: Chat] = [:]
+    private var watching: Task<Void, Never>?
+    private var stopped = false
+
+    /// A write got no answer; `id`: its name.
+    func unanswered(_ roomId: String, _ unread: Bool, id: String?) {
+        lock.withLock {
+            guard !stopped else { return }
+            chats[roomId, default: Chat()].writes.append(Write(id: id, unread: unread, until: Date().addingTimeInterval(patience)))
+        }
+    }
+
+    /// The server took a write, so those before it no longer count.
+    func saved(_ roomId: String, _ unread: Bool) {
+        lock.withLock {
+            guard var chat = chats[roomId] else { return }
+            for i in chat.writes.indices { chat.writes[i].isOld = true }
+            (chat.saved, chat.restores) = (unread, 0)
+            chats[roomId] = chat
+        }
+    }
+
+    /// Starts the one watch when a chat needs it and none runs.
+    func watch(_ run: @escaping @Sendable () async -> Void) {
+        lock.withLock {
+            guard !stopped, watching == nil, chats.values.contains(where: \.isAtRisk) else { return }
+            watching = Task(operation: run)
+        }
+    }
+
+    /// The chats a late write can still change; with none, the watch is over, and the next `watch` starts another.
+    func roomsToCheck() -> [String] {
+        lock.withLock {
+            for (id, chat) in chats {
+                let writes = chat.writes.filter { $0.until > Date() }
+                chats[id] = writes.isEmpty ? nil : Chat(writes: writes, saved: chat.saved, restores: chat.restores)
+            }
+            let rooms = stopped ? [] : chats.filter(\.value.isAtRisk).map(\.key)
+            if rooms.isEmpty { watching = nil }
+            return rooms
+        }
+    }
+
+    /// The write that `found`, the server's content, came from, when what was asked for last is something else.
+    /// Another device's change is none of these, and stays.
+    private func landed(_ roomId: String, _ found: String) -> Int? {
+        guard !stopped, let chat = chats[roomId], let content = try? LateSaves.object(found), let unread = content["unread"] as? Bool,
+              unread != chat.saved else { return nil }
+        let id = content[LateSaves.key] as? String
+        // the last of the sdk's: a newer one that nothing followed counts.
+        return chat.writes.lastIndex { $0.id == id && $0.unread == unread }.flatMap { chat.writes[$0].isOld ? $0 : nil }
+    }
+
+    func hasLanded(_ roomId: String, _ found: String) -> Bool { lock.withLock { landed(roomId, found) != nil } }
+
+    /// What to write over it, as one more try; nil when nothing is to be done, or it was tried too often.
+    func restoring(_ roomId: String, _ found: String) -> Bool? {
+        lock.withLock {
+            guard landed(roomId, found) != nil, let chat = chats[roomId] else { return nil }
+            guard chat.restores < Self.maxRestores else {
+                chats[roomId] = nil
+                return nil
+            }
+            chats[roomId]!.restores += 1
+            return chat.saved
+        }
+    }
+
+    /// The server took that: the late write is done with, as it lands once.
+    func restored(_ roomId: String, _ found: String) {
+        lock.withLock { if let i = landed(roomId, found) { chats[roomId]!.writes.remove(at: i) } }
+    }
+
+    var isWatching: Bool { lock.withLock { watching != nil } }
+
+    /// The login is over: nothing is read or written for it any more.
+    func stop() {
+        let task = lock.withLock {
+            stopped = true
+            chats = [:]
+            defer { watching = nil }
+            return watching
+        }
+        task?.cancel()
+    }
+}
+
 /// A chat read on this device: what the store counted unread then, its newest message and the account's receipt.
 struct ReadHere {
     let number: Int, unread: Int, mentions: Int, newest: UInt64, receipt: String
@@ -785,6 +943,7 @@ final class ChatStates: @unchecked Sendable {
     /// The change of marks under way. Its own, so a mute the server does not answer holds up no archive.
     fileprivate var savingMarks: Task<Void, Error>?
     fileprivate let lateSaves = LateSaves()
+    let lateFlags = LateFlags()
     /// How long a change of the marks is tried again before it fails.
     static let savePatience: TimeInterval = 15
     private var gaveUpAt: Date?

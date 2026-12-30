@@ -328,6 +328,11 @@ bridgev2 (v0.32.0, under mautrix-whatsapp v0.2610.0) can turn `m.tag` into a Wha
   late change counts, unless this device saved another one since; a mark that another device changed since stays,
   or moves only to a newer message. Not covered: what another device saves in the
   last 3 s before it lands, or while this device is offline or the app is closed or suspended.
+- **A write of the unread flag that lands late.** The same for `m.marked_unread`: a try with no answer can land after a
+  newer mark or read. Our own tries (`putFlagOnce`) carry a `save` name too; the sdk's have none, so an unnamed content counts as
+  the sdk's lost write once. `LateFlags` keeps them for 60 s per chat, reads the flag every 3 s while one asks for something
+  else than the last write the server took, and writes that one again, at most 5 times for one change by hand. It ends with
+  the login. Another device's change is left alone.
 - **Another device's archive or delete** reaches the list through the account's data watch
   (`AccountDataWatch`, `ListFreshness.swift`): the sdk tells no listener of a custom global
   account data event, so the watch reads the store every 2 s while the account syncs, and says
