@@ -601,21 +601,21 @@ test('label, space and network popover wrappers stretch across the filter sheet'
   const wrapper = view('sheet.contract', 'view contextPopover=');
   const app = contract();
   for (const kind of ['label', 'space', 'network'])
-    expect(app.eval(attr(wrapper, 'contextPopover')!, { r: { kind, id: 'test' } })).toBe(`${kind}-menu-test`);
+    expect(app.eval(attr(wrapper, 'contextPopover')!, { hasMenu: true, r: { kind, id: 'test' } })).toBe(`${kind}-menu-test`);
   expect(['display', 'flex-direction', 'flex', 'min-width'].map(name => attr(wrapper, name))).toEqual(['"flex"', '"column"', '1', '0']);
 });
 
 // structural: nothing here presses the button or lays the row out.
 test('label, space and network rows have a secondary-colour options button for the same menu as a long press', () => {
-  const sheet = view('sheet.contract', 'component InboxSheet');
-  const found = paths(sheet, code => code.startsWith('button ') && code.includes('testId=`${r.kind}-menu-button-'));
+  const row = view('sheet.contract', 'component FilterSheetRow');
+  const found = paths(row, code => code.startsWith('button ') && code.includes('testId=`${r.kind}-menu-button-'));
   expect(found).toHaveLength(1);
   const above = found[0]!.slice(0, -1), button = found[0]!.at(-1)!;
   const condition = above.at(-1)!, line = above.at(-2)!;
   const [wrapper] = paths(line, code => code.startsWith('view contextPopover=')).map(path => path.at(-1)!);
   const app = contract();
   for (const kind of ['label', 'space', 'network']) {
-    const locals = { r: { kind, id: 'trip', name: 'Trip' } };
+    const locals = { hasMenu: true, r: { kind, id: 'trip', name: 'Trip' } };
     const value = (node: typeof button, name: string) => app.eval(attr(node, name)!, locals);
     expect(app.eval(condition.code.slice(3), locals)).toBe(true);
     expect(value(button, 'popovertarget')).toBe(`${kind}-menu-trip`);
@@ -624,7 +624,7 @@ test('label, space and network rows have a secondary-colour options button for t
     expect(value(button, 'testId')).toBe(`${kind}-menu-button-trip`);
   }
   expect([attr(button, 'width'), attr(button, 'height')]).toEqual(['44', '44']);
-  expect(button.children.map(n => n.code)).toEqual(['image "symbol:ellipsis" color="-exact-secondary-label"']);
+  expect(button.children.map(n => n.code)).toEqual(['image "symbol:ellipsis" color="-exact-secondary-label" aria-hidden=true']);
   // beside the row, not inside its button or its long-press wrapper, so it never opens the label.
   expect(attr(button, 'press')).toBeUndefined();
   expect([line.code, line.children.indexOf(condition)]).toEqual(['row align-items="center"', 1]);

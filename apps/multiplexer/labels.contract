@@ -21,6 +21,14 @@ shape LabelRowSettings
   order: string
   hidden: bool
 
+shape ArrangeRow
+  kind: string
+  id: string
+  key: string
+  name: string
+  order: string
+  hidden: bool
+
 fn settingsForRow(rows: LabelRowSettings[], kind: string, id: string): option<LabelRowSettings> = first(rows.filter(r => r.kind == kind and r.id == id))
 
 shape LabelLookChoice
@@ -102,6 +110,60 @@ component SpaceBadge
     view width=size height=size border-radius=16 background-color="-exact-tertiary-fill" display="flex"
       align-items="center" justify-content="center" aria-hidden=true
       image labelIcon(icon) color=labelColor(color) font-size=(size * 0.45)
+
+component ArrangeSheet
+  props
+    route: string
+    rows: ArrangeRow[]
+    move: action
+    dropRow: action
+    setHidden: action
+    close: action
+    retry: action
+    saving: bool
+    savingVisibility: bool
+    loadFailed: bool
+    orderProblem: string
+    visibilityProblem: string
+    largeText: bool
+  derive keys = rows.map(r => r.key)
+  action dropped(key: string, before: option<string>)
+    dropRow(key, before)
+  view
+    column navigationKey=route navigationPresentation="modal" navigationDetent="large" navigationScroll="arrange-rows"
+      position="absolute" inset=0 display="flex" flex-direction="column" testId="arrange-sheet"
+      header
+        button id="back" press=close testId="arrange-done"
+          text "Done"
+        text "Edit Spaces" role="heading" aria-level=1
+      row min-height=46 align-items="center" gap=8 padding="6px 16px" testId="arrange-inbox"
+        text "Inbox" font="-exact-body" flex=1
+        image "symbol:lock" color="-exact-secondary-label" aria-label="Locked"
+      if orderProblem != ""
+        text orderProblem color="-exact-system-red" padding="4px 16px" role="alert"
+      if visibilityProblem != ""
+        text visibilityProblem color="-exact-system-red" padding="4px 16px" role="alert"
+      if loadFailed
+        button press=retry min-height=44 testId="arrange-retry"
+          text "Retry loading spaces"
+      list id="arrange-rows" appearance="none" virtualized=true reorderdrop=dropped flex=1 min-height=0 width="100%" overflow-x="hidden"
+        for r in rows key=r.key
+          row flex-direction=(largeText ? "column" : "row") align-items=(largeText ? "stretch" : "center")
+            min-height=46 padding="4px 12px" border-top="1px solid -exact-separator" testId=`arrange-row-${r.key}`
+            text r.name font="-exact-body" min-width=0 flex=(largeText ? 0 : 1)
+            row align-items="center" justify-content="flex-end"
+              button appearance="none" press=move(r.key, -1) width=44 height=44
+                disabled=(saving or keys.indexOf(r.key) == 0) aria-label=`Move Up, ${r.name}` testId=`arrange-up-${r.key}`
+                image "symbol:sf/arrow.up" aria-hidden=true
+              button appearance="none" press=move(r.key, 1) width=44 height=44
+                disabled=(saving or keys.indexOf(r.key) == keys.length - 1) aria-label=`Move Down, ${r.name}` testId=`arrange-down-${r.key}`
+                image "symbol:sf/arrow.down" aria-hidden=true
+              button appearance="none" press=setHidden(r.kind, r.id, not r.hidden) width=44 height=44
+                disabled=(saving or savingVisibility) aria-label=(r.hidden ? `Show ${r.name}` : `Hide ${r.name}`) testId=`arrange-visibility-${r.key}`
+                image (r.hidden ? "symbol:eye.slash" : "symbol:eye") aria-hidden=true
+              box reorderFor="arrange-rows" touch-action="none" disabled=saving
+                width=44 height=44 display="flex" align-items="center" justify-content="center" aria-hidden=true testId=`arrange-grip-${r.key}`
+                image "symbol:sf/line.3.horizontal" color="-exact-secondary-label"
 
 component SpaceSettings
   props

@@ -11,6 +11,7 @@ import { appLinkSources } from './app-links.ts';
 import { deleteUntil, editUntil, type RoomLimits } from './limits.ts';
 import { linkOf, noLink, runsFromSpans, type TextSpan } from './links.ts';
 import { sendViaChoices } from './send-via.ts';
+import { planReorder } from './space-rank.ts';
 
 // a link's kept preview (details.contract's LinkPreview); state "" while there is none.
 type Card = { url: string; title: string; image: string; width: number; height: number; state: string };
@@ -332,6 +333,10 @@ async function prepare(f: Chosen, photo: boolean, storage: Storage) {
 // the store changes even when the same user signs in again. never reuse an old
 // request or copy across that boundary. only the native module resolves paths.
 type Native = NonNullable<Parameters<Answer>[4]>;
+
+async function updateRowOrder(owner: string, kind: string, id: string, order: string, native: Native) {
+  return await native.later({ op: 'label', action: 'order', owner, kind, id, order }) as Result<'saveRowOrder'>;
+}
 const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
 // whose copies and cards this realm holds. a fresh realm holds none, so it never says who is signed in.
@@ -753,6 +758,18 @@ const sources: Sources = {
       ...(typeof icon === 'string' ? { icon } : {}), ...(typeof color === 'string' ? { color } : {}) }) as Result<'updateLabelLook'>,
   updateRowVisibility: async ([owner, kind, id, hidden], _store, _storage, native): Promise<Result<'updateRowVisibility'>> =>
     await native!.later({ op: 'label', action: 'hide', owner, kind, id, hidden }) as Result<'updateRowVisibility'>,
+  saveRowOrder: async ([owner, rows, from, to], _store, _storage, native): Promise<Result<'saveRowOrder'>> => {
+    try {
+      for (const { kind, id, order } of planReorder(rows, from, to)) {
+        const result = await updateRowOrder(owner, kind, id, order, native!);
+        if (!result.ok) return result;
+      }
+      return { ok: true, id: '', error: '' };
+    } catch {
+      // Refresh even after a partial write so the sheet returns to the saved order.
+      return { ok: false, id: '', error: 'Couldn’t finish changing the order. Try again.' };
+    }
+  },
   assignLabel: async ([id, rooms, included], _store, _storage, native): Promise<Result<'assignLabel'>> =>
     await native!.later({ op: 'label', action: 'assign', id, rooms, included }) as Result<'assignLabel'>,
   removeLabel: async ([id], _store, _storage, native): Promise<Result<'removeLabel'>> =>

@@ -28,8 +28,8 @@ test('each inbox header receives the notice and only network rows show the acces
   expect(shown(true, 'Signal is disconnected.')).toEqual([]);
   expect(shown(false, '')).toEqual([]);
 
-  const sheet = view('sheet.contract', 'component InboxSheet');
-  const alerts = paths(sheet, code => code.startsWith('SheetRow(')).map(p => attr(p.at(-1)!, 'alert'));
+  const filterRow = view('sheet.contract', 'component FilterSheetRow');
+  const alerts = paths(filterRow, code => code.startsWith('SheetRow(')).map(p => attr(p.at(-1)!, 'alert'));
   expect(alerts).toEqual(['r.alert']);
   const network = { network: 'signal', unread: 0 };
   expect(app.eval('networkDestination(n, "").alert', { n: { ...network, disconnected: true } })).toBe(true);
