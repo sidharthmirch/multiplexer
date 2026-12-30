@@ -50,19 +50,19 @@ members Multiplexer
   derive openLabelStatus = failed(labelList) and not pending(labelList) ? "Unavailable" : (labelsLoaded ? "" : "Loading…")
 
   action selectLabel(id: string)
-    activeLabel = id
-    labelOwner = session.userId
-    network = ""
-    community = ""
-    // the label's own list, and the one shown once it is cleared or deleted.
-    chatList = "inbox"
-    if not pending(signedOut)
+    if canChooseScope
+      activeLabel = id
+      labelOwner = session.userId
+      network = ""
+      community = ""
+      // the label's own list, and the one shown once it is cleared or deleted.
+      chatList = "inbox"
       slotKind = "label"
       slotId = id
       slotOwner = session.userId
-    nav = back(nav)
-    toTop()
-    haptic("selection")
+      nav = back(nav)
+      toTop()
+      haptic("selection")
   // a fresh list decides from here on: a later refresh must not bring these back.
   task labelsSettled when labelWritten.length > 0 and not pending(labelList) and not failed(labelList)
     after(1, forgetLabelWrites)

@@ -634,6 +634,7 @@ component Multiplexer
     after(1, forgetSavedRows)
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session then afterSignOut
+  derive canChooseScope = session.userId != "" and not pending(signedOut)
   mutation sent as shape SentMessage then textQueued
   mutation sentVia as shape SentMessage then afterSendViaText
   resource sendOrigin = sendOrigin(flightId) as shape SendOrigin else empty()
@@ -828,7 +829,7 @@ component Multiplexer
   task dropGoneSlot when session.userId != "" and slotGone key=slotKey
     after(1, forgetGoneSlot)
   // a label, network or community kept by an older version, which had no slot, becomes the slot's.
-  task adoptScope when session.userId != "" and not pending(signedOut) and slotKind == "" and (network != "" or community != "" or labelFilter != "")
+  task adoptScope when canChooseScope and slotKind == "" and (network != "" or community != "" or labelFilter != "")
     after(1, keepScope)
   derive labelRoomIds = match first(labelsShown.filter(l => l.id == labelFilter)) { case some(l) => l.rooms, case none => [] }
   derive scopedRooms = network == "" and spaceId == "" ? roomList.rooms : roomList.rooms.filter(r => spaceId != "" ? r.spaces.includes(spaceId) : r.networks.includes(network))
@@ -1203,6 +1204,7 @@ component Multiplexer
     slotKind = ""
     slotId = ""
     slotOwner = ""
+    spaceNewOwner = ""
   // drafts stay with the account that wrote them.
   // Settings' Sign Out: the sign-in screen shows in the inbox's place.
   action signOut
@@ -1218,6 +1220,7 @@ component Multiplexer
     slotKind = ""
     slotId = ""
     slotOwner = ""
+    spaceNewOwner = ""
     composers = []
     unsaved = ""
     savingEdit = none
@@ -2052,21 +2055,21 @@ component Multiplexer
   action changeScope(kind: string, id: string, field: string, value: string)
     send scopeChanged = setScope(kind, id, field, value)
   action chooseNetwork(n: string)
-    observe("inbox.network.selected")
-    activeLabel = ""
-    network = n
-    community = ""
-    // "" is an empty list's "Show Every Network" or "Show All Chats": the list and the slot stay.
-    if n != ""
-      chatList = "inbox"
-      if not pending(signedOut)
+    if canChooseScope
+      observe("inbox.network.selected")
+      activeLabel = ""
+      network = n
+      community = ""
+      // "" is an empty list's "Show Every Network" or "Show All Chats": the list and the slot stay.
+      if n != ""
+        chatList = "inbox"
         slotKind = "network"
         slotId = n
         slotOwner = session.userId
-    if top(nav).name == "inboxes"
-      nav = back(nav)
-    toTop()
-    haptic("selection")
+      if top(nav).name == "inboxes"
+        nav = back(nav)
+      toTop()
+      haptic("selection")
   // the first collection key reaches the top even when its row is outside the mounted window.
   action toTop
     if gridShown or listedRooms.length > 0
@@ -2075,30 +2078,34 @@ component Multiplexer
   // that is open (a label is left); its slot shows the normal chats of what it holds. a press on the
   // list shown goes back to its top.
   action toInbox
-    activeLabel = ""
-    network = ""
-    community = ""
-    chatList = "inbox"
-    toTop()
-  action toArchive
-    // an older version could keep a network or community under these lists: Archive opens whole.
-    if chatList == "reminders" or chatList == "lowPriority"
+    if canChooseScope
+      activeLabel = ""
       network = ""
       community = ""
-    activeLabel = ""
-    chatList = "archive"
-    toTop()
+      chatList = "inbox"
+      toTop()
+  action toArchive
+    if canChooseScope
+      // an older version could keep a network or community under these lists: Archive opens whole.
+      if chatList == "reminders" or chatList == "lowPriority"
+        network = ""
+        community = ""
+      activeLabel = ""
+      chatList = "archive"
+      toTop()
   action toSlot
-    activeLabel = slotKind == "label" ? slotId : ""
-    labelOwner = session.userId
-    network = slotKind == "network" ? slotId : ""
-    community = slotKind == "community" ? slotId : ""
-    chatList = "inbox"
-    toTop()
+    if canChooseScope and slotShown != ""
+      activeLabel = slotKind == "label" ? slotId : ""
+      labelOwner = session.userId
+      network = slotKind == "network" ? slotId : ""
+      community = slotKind == "community" ? slotId : ""
+      chatList = "inbox"
+      toTop()
   action keepScope
-    slotKind = community != "" ? "community" : (network != "" ? "network" : "label")
-    slotId = community != "" ? community : (network != "" ? network : activeLabel)
-    slotOwner = session.userId
+    if canChooseScope and slotKind == ""
+      slotKind = community != "" ? "community" : (network != "" ? "network" : "label")
+      slotId = community != "" ? community : (network != "" ? network : activeLabel)
+      slotOwner = session.userId
   action ownSlot
     slotOwner = session.userId
   action forgetGoneSlot
@@ -2114,28 +2121,29 @@ component Multiplexer
     slotOwner = ""
   // a community's row: its normal chats, as a network's row.
   action chooseCommunity(id: string)
-    activeLabel = ""
-    community = id
-    network = ""
-    chatList = "inbox"
-    if not pending(signedOut)
+    if canChooseScope
+      activeLabel = ""
+      community = id
+      network = ""
+      chatList = "inbox"
       slotKind = "community"
       slotId = id
       slotOwner = session.userId
-    if top(nav).name == "inboxes"
-      nav = back(nav)
-    toTop()
-    haptic("selection")
+      if top(nav).name == "inboxes"
+        nav = back(nav)
+      toTop()
+      haptic("selection")
   // the filter sheet's Inbox, Archive, Reminders and Low Priority rows: that list on every network.
   action chooseList(l: string)
-    activeLabel = ""
-    chatList = l
-    network = ""
-    community = ""
-    if top(nav).name == "inboxes"
-      nav = back(nav)
-    toTop()
-    haptic("selection")
+    if canChooseScope
+      activeLabel = ""
+      chatList = l
+      network = ""
+      community = ""
+      if top(nav).name == "inboxes"
+        nav = back(nav)
+      toTop()
+      haptic("selection")
   action aim(id: string)
     aimed = id
     // while choosing chats, a long press opens no menu.

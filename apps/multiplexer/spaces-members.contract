@@ -39,27 +39,27 @@ members Multiplexer
   action pickSpacePicture(files: Picked[])
     spacePictures = files
   action saveNewSpace
-    if spaceName.trim() != "" and not pending(spaceCreated)
+    if canChooseScope and spaceName.trim() != "" and not pending(spaceCreated)
       spaceAsked = true
       spaceVisit = `${top(nav).id}`
       spaceNewOwner = session.userId
       observe("space.create.requested")
       send spaceCreated = createSpace(spaceName.trim(), spacePictures)
   action newSpaceDone
-    if top(nav).name == "newSpace" and `${top(nav).id}` == spaceVisit
+    if canChooseScope and spaceNewOwner != "" and spaceNewOwner == session.userId and top(nav).name == "newSpace" and `${top(nav).id}` == spaceVisit
       let made = match spaceCreated { case some(s) => s.id, case none => "" }
       if not spaceForChat
         activeLabel = ""
         community = made
         network = ""
         chatList = "inbox"
-        if made != "" and not pending(signedOut)
+        if made != ""
           slotKind = "community"
           slotId = made
           slotOwner = session.userId
         nav = go(nav, path("home"))
         haptic("success")
-      else if spaceNewOwner == session.userId
+      else
         // back to Add to Space, which still has its chat.
         nav = back(nav)
         spaceNewId = made

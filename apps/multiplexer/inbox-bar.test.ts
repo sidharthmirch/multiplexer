@@ -492,10 +492,63 @@ test.each([
   app.act(pick, id);
   app.pass(10);
   expect(slot(app)).toEqual(['', '']);
+  expect([app.read('network'), app.read('community'), app.read('activeLabel')]).toEqual(['', '', '']);
   app.answer('signedOut', { ok: true });
   app.pass(10);
   expect(slot(app)).toEqual(['', '']);
   expect([app.read('network'), app.read('community'), app.read('activeLabel')]).toEqual(['', '', '']);
+});
+
+test.each([
+  ['chooseNetwork', 'whatsapp'], ['chooseCommunity', '!s'], ['selectLabel', 'friends'],
+])('%s during a failed sign-out leaves no scope to adopt', (pick, id) => {
+  const app = launch();
+  app.act('signOut');
+  app.act(pick, id);
+  app.fail('signedOut');
+  app.pass(10);
+  expect(slot(app)).toEqual(['', '']);
+  expect([app.read('network'), app.read('community'), app.read('activeLabel')]).toEqual(['', '', '']);
+});
+
+test('a new community requested during sign-out cannot write a late slot', () => {
+  const app = launch();
+  app.act('signOut');
+  app.act('openNewSpace', 'new');
+  app.act('typeSpaceName', 'Fixture');
+  app.act('saveNewSpace');
+  const creates = app.sends.filter(s => s.source === 'createSpace');
+  app.set({ session: { userId: '' } });
+  app.answer('signedOut', { ok: true });
+  app.answer('spaceCreated', { id: '!new' });
+  expect(slot(app)).toEqual(['', '']);
+  expect([app.read('community'), app.read('slotOwner')]).toEqual(['', '']);
+  expect(creates).toEqual([]);
+});
+
+test('sign-out invalidates a space creation already in flight', () => {
+  const app = launch();
+  app.act('openNewSpace', 'new');
+  app.act('typeSpaceName', 'Fixture');
+  app.act('saveNewSpace');
+  expect(app.read('spaceNewOwner')).toBe(me);
+  app.act('signOut');
+  expect(app.read('spaceNewOwner')).toBe('');
+  app.answer('signedOut', { ok: true });
+  app.answer('spaceCreated', { id: '!new' });
+  expect(slot(app)).toEqual(['', '']);
+});
+
+test('a space creation answer cannot apply after the session is gone', () => {
+  const app = launch();
+  app.act('openNewSpace', 'new');
+  app.act('typeSpaceName', 'Fixture');
+  app.act('saveNewSpace');
+  expect(app.eval('pending(spaceCreated)')).toBe(true);
+  app.set({ session: { userId: '' } });
+  app.answer('spaceCreated', { id: '!new' });
+  expect(slot(app)).toEqual(['', '']);
+  expect([app.read('community'), app.read('slotOwner')]).toEqual(['', '']);
 });
 
 test('the upgrade keeps and adopts the slot', () => {
