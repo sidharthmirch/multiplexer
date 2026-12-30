@@ -71,6 +71,7 @@ shape ClearedNotifications
 shape ComposerSurface
   groupedGlass: bool
   desktop: bool
+  phone: bool
 
 shape Session
   resolved: bool
@@ -637,7 +638,7 @@ component Multiplexer
   derive canChooseScope = session.userId != "" and not pending(signedOut)
   mutation sent as shape SentMessage then textQueued
   mutation sentVia as shape SentMessage then afterSendViaText
-  resource sendOrigin = sendOrigin(flightId) as shape SendOrigin else empty()
+  resource sendOrigin = sendOrigin(flightOriginId) as shape SendOrigin else empty()
   mutation sentMedia as shape MediaReply then mediaQueued
   mutation sentViaMedia as shape MediaReply then afterSendViaMedia
   derive sendViaBusy = pending(sentVia) or pending(sentViaMedia)
@@ -918,7 +919,7 @@ component Multiplexer
     after(1, readOpened)
   task markSeen when reading and not away and openUnread > 0 and newLineRoom == openRoom and readAsked != readKey key=readKey
     after(1000, readNow)
-  task endAfterSend when sentAway != "" and flightRoom == openRoom and flightMessage != none key=sentAway
+  task endAfterSend when sentAway != "" and flightRoom == openRoom and flightMessage != none and (not instantTextSend or positionInstantText) key=sentAway
     after(1, toSent)
   task reveal when revealing != "" key=revealing
     after(300, revealNow, wait=idle, max=1000)
@@ -1976,13 +1977,18 @@ component Multiplexer
       scrollIntoView("reply-list", lastReplyKey, offset=1000000, behavior="smooth")
     else
       scrollIntoView("transcript", lastKey, offset=1000000, behavior="smooth")
-  // a send with no flight (Reduce Motion): the chat goes to the sent row at once, when it is there.
+  // A send with no flight goes to its row at once, when it is there.
   action toSent
-    if replying
-      scrollIntoView("reply-list", lastReplyKey, offset=1000000, behavior="instant")
+    if instantTextSend
+      if positionInstantText and flightMessage != none
+        scrollIntoView("transcript", sentAway, offset=1000000, behavior="instant")
+        sentAway = ""
     else
-      scrollIntoView("transcript", lastKey, offset=1000000, behavior="instant")
-    sentAway = ""
+      if replying
+        scrollIntoView("reply-list", lastReplyKey, offset=1000000, behavior="instant")
+      else
+        scrollIntoView("transcript", lastKey, offset=1000000, behavior="instant")
+      sentAway = ""
   action revealNow
     let key = match first(thread.messages.filter(m => isMessage(m, revealing))) { case some(m) => m.presentationId, case none => revealing }
     scrollIntoView("transcript", key, block="nearest", behavior="smooth")
@@ -2808,7 +2814,8 @@ component Multiplexer
                 // bar's soft edge blurs real messages there, not empty page colour; padding clears
                 // the floating controls below the clock.
                 column flex=1 min-height=0 margin-bottom=(composerSurface.desktop ? 0 : -100) margin-top=(composerSurface.desktop ? 0 : -62)
-                  list id="transcript" inert=(held != "" or replying) appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=((catchingUp == "" or catchingUp != roomVisit) and not olderLanding) scroll-behavior=(viewport.prefersReducedMotion or awaitingNew ? "auto" : "smooth")
+                  list id="transcript" inert=(held != "" or replying) appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=((catchingUp == "" or catchingUp != roomVisit) and not olderLanding)
+                    scroll-behavior=(viewport.prefersReducedMotion or awaitingNew or positionInstantText ? "auto" : "smooth")
                     reachstart=loadOlder reachend=loadNewer scroll=scrolled flex=1 min-height=0 padding-top=transcriptTop
                     padding-bottom=(composerSurface.desktop ? 8 : 100)
                     // no UIKit edge effect: the chat bar and the composer draw their own soft edges; UIKit's
@@ -2818,7 +2825,9 @@ component Multiplexer
                     for m, i in transcriptRows key=m.presentationId
                       // a found message the chat opened at is marked a moment (search-members.contract).
                       column id=`row-${m.id}` intersect=sawMessage(m.id) align-items=(m.isOwn ? "flex-end" : "flex-start") padding="0 16px" padding-bottom=(m.endsRun and (thread.group or not m.isOwn) ? 15 : 2)
-                        background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent") transition="background-color 600ms ease"
+                        background-color=(m.id == jumpedTo ? "-exact-tertiary-fill" : "transparent")
+                        translate=(instantTextMotion and positionInstantText and m.presentationId == sentAway ? "0px 4px" : "0px 0px")
+                        transition=(instantTextMotion and m.presentationId == flightId ? "background-color 600ms ease, translate 110ms ease-out" : "background-color 600ms ease")
                         if m.id == "~older"
                           OlderLine(atStart=(thread.atStart and olderHidden == 0), failed=olderRetry, retry=retryOlder)
                         else if m.id == "~typing"

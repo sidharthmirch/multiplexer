@@ -41,10 +41,16 @@ function launch(kept: Draft[] = [], room = '!a', text = '') {
 }
 
 // a text on its way: Send's flight has begun.
-function sentText(text: string) {
+function sentText(text: string, instant = false) {
   const app = launch();
   app.act('editDraft', text);
-  app.set({ flightRoom: '!a', flightDraft: text, flightReply: '', flightVoice: false, beginSendFlight: () => {}, time: {}, viewport: {}, shown: 1, flightSerial: 1, frame: () => ({}) });
+  app.set({
+    flightRoom: '!a', flightDraft: text, flightReply: '', flightVoice: false, time: {}, viewport: {}, shown: 1, flightSerial: 1, frame: () => ({}),
+    ...(instant ? {
+      composerSurface: { phone: true, desktop: false }, page: { visibilityState: 'visible' },
+      thread: { room: '!a', atEnd: true, cached: false, messages: [] }, performanceNow: () => 0,
+    } : { beginSendFlight: () => {} }),
+  });
   app.act('post');
   expect(app.sends.at(-1)?.mutation).toBe('sent');
   return app;
@@ -148,6 +154,26 @@ test('a text that did not go waits under a newer draft, on disk, and says so', (
   expect(app.composer().text).toBe('Newer');
   expect(app.disk()).toEqual([{ ...blank('!a'), text: 'Going' }]);
   expect(app.calls.filter(c => c[0] === 'showModal')).toEqual([['showModal', 'send-via-refused']]);
+});
+
+test.each(['accepted', 'refused'] as const)('instant text is backed up until %s and preserves newer typing', outcome => {
+  const text = 'First line\nSecond line';
+  const app = sentText(text, true);
+  expect(app.read('instantTextSend')).toBe(true);
+  expect(app.composer().text).toBe('');
+  expect(app.sends.find(s => s.mutation === 'sent')?.args.at(-1)).toBe(true);
+  app.pass(10);
+  expect(app.sends.filter(s => s.source === 'saveUnsent').at(-1)?.args[6]).toEqual([{ ...blank('!a'), text }]);
+
+  app.act('editDraft', 'Newer typing');
+  if (outcome === 'accepted') app.answer('sent', { ok: true, id: 'native-1', room: '!a' });
+  else app.fail('sent');
+  app.pass(10);
+  const kept = app.disk();
+  expect(app.composer().text).toBe('Newer typing');
+  expect(app.sends.filter(s => s.source === 'saveDraft').at(-1)?.args).toEqual(['!a', 'Newer typing', '']);
+  expect(app.sends.filter(s => s.source === 'saveUnsent').at(-1)?.args[6]).toEqual([]);
+  expect(kept).toEqual(outcome === 'accepted' ? [] : [{ ...blank('!a'), text }]);
 });
 
 test('a text still going at sign-out never reaches the next account', () => {

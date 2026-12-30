@@ -618,7 +618,7 @@ const sources: Sources = {
     }
   },
   composerSurface: (_args, _store, _storage, native): Result<'composerSurface'> => {
-    if (!native?.available) return { groupedGlass: false, desktop: false };
+    if (!native?.available) return { groupedGlass: false, desktop: false, phone: false };
     return native.call({ op: 'composerSurface' }) as Result<'composerSurface'>;
   },
   updateDesktop: async ([userId, desktop, permission, enabled, openRoom, visibility], _store, _storage, native): Promise<Result<'updateDesktop'>> => {

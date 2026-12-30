@@ -32,7 +32,14 @@ members Multiplexer
   // sent while the reader was away from the chat's end: the flight waits (phase 1, the text still in
   // the field) until the chat has scrolled to its end, so the bubble lands where the reader looks.
   state flightHold = false
+  state instantTextSend = false
   derive sameFlight = flightId != "" and flightRoom == openRoom and flightRoute == `${top(nav).id}` and flightFocus == (replying ? composer.replyTo : "")
+  derive flightOriginId = instantTextSend ? "" : flightId
+  derive instantTextPending = instantTextSend and sentAway != "" and sentAway == flightId
+  derive instantTextHere = instantTextSend and sameFlight and reading
+  // The row starts shifted only until toSent consumes its ID, so it cannot replay on remount.
+  derive positionInstantText = instantTextPending and instantTextHere and not failed(sent)
+  derive instantTextMotion = instantTextHere and not viewport.prefersReducedMotion
   derive flightRows = (sameFlight and (flightPhase > 0 or not slowSend)) or sentAway != "" ? thread.messages.filter(m => m.presentationId == flightId) : []
   derive flightMessage = first(flightRows)
   derive flying = flightPhase > 0 and sameFlight
@@ -42,7 +49,7 @@ members Multiplexer
   derive flightHoldsField = not flightVoice and flying and flightPhase < 4
   state slowSend = false
   derive sendingHere = sameFlight and (match flightMessage { case some(m) => m.state == "sending", case none => false })
-  derive landing = not viewport.prefersReducedMotion and ((flying and flightPhase < 4) or (sendingHere and not slowSend))
+  derive landing = not viewport.prefersReducedMotion and (positionInstantText or (flying and flightPhase < 4) or (sendingHere and not slowSend))
   derive retainReceipt = landing and priorReceipt != ""
   // two deliveries share one line of space. a read marker keeps its own line.
   derive transferReceipt = retainReceipt and not thread.group and priorTicks < 3
@@ -59,17 +66,13 @@ members Multiplexer
   derive narrowMotion = flightPhase >= 3 ? "translate 200ms cubic-bezier(.54,0,.58,1)" : "none"
 
   action beginSendFlight(id: string, voice: bool)
-    let pageFrame = frame("conversation")
-    let pill = frame("composer-glass")
-    // a short list can grow without scrolling. its last scroll event may describe
-    // the smaller viewport from before the preceding multiline draft cleared.
-    let fits = replying and not frame("reply-list").unavailable and frame("reply-list").height < replyHeight - 1
-    let atEnd = replying ? (atReplyEnd or fits) : atTranscriptEnd
+    let instant = (composerSurface.phone and not composerSurface.desktop and not voice and reading and atTranscriptEnd
+      and composer.replyTo == "" and editing == "" and composer.attachments.length == 0 and replyRoom == "" and recording == "idle")
+    let previousInstantPending = instantTextPending
     flightRoom = openRoom
     flightRoute = `${top(nav).id}`
     flightFocus = replying ? composer.replyTo : ""
     flightRowHeight = 1
-    expandAtEnd = replying and atEnd
     targetAt = 0
     flightDraft = composer.text
     flightSerial = flightSerial + 1
@@ -87,21 +90,37 @@ members Multiplexer
       case none
         priorReceipt = ""
     flightAt = performanceNow()
-    // an action reads state as it was when it began, so what this one decides is bound first.
-    let flies = not (viewport.prefersReducedMotion or pageFrame.unavailable or pill.unavailable)
-    flightPhase = flies ? 1 : 0
-    flightHold = flies and not atEnd
-    flightBottom = pageFrame.y + pageFrame.height - pill.y - pill.height
-    fieldBottom = pill.y + pill.height
-    fieldX = pill.x
-    fieldRight = pill.x + pill.width
-    draftHeight = pill.height
-    // a short draft tucks farther to the right. keep multiline text readable.
-    flightScale = voice ? 0.95 : 0.7 + 0.2 * min(1, max(0, (pill.height - 48) / 100))
-    if not flies
+    instantTextSend = instant
+    if instant
+      flightPhase = 0
+      flightHold = false
+      expandAtEnd = false
       sentAway = id
-    else if not replying and atTranscriptEnd
-      scrollIntoView("transcript", id, offset=1000000, behavior="smooth")
+    else
+      let pageFrame = frame("conversation")
+      let pill = frame("composer-glass")
+      // a short list can grow without scrolling. its last scroll event may describe
+      // the smaller viewport from before the preceding multiline draft cleared.
+      let fits = replying and not frame("reply-list").unavailable and frame("reply-list").height < replyHeight - 1
+      let atEnd = replying ? (atReplyEnd or fits) : atTranscriptEnd
+      expandAtEnd = replying and atEnd
+      let flies = not (viewport.prefersReducedMotion or pageFrame.unavailable or pill.unavailable)
+      flightPhase = flies ? 1 : 0
+      flightHold = flies and not atEnd
+      flightBottom = pageFrame.y + pageFrame.height - pill.y - pill.height
+      fieldBottom = pill.y + pill.height
+      fieldX = pill.x
+      fieldRight = pill.x + pill.width
+      draftHeight = pill.height
+      // a short draft tucks farther to the right. keep multiline text readable.
+      flightScale = voice ? 0.95 : 0.7 + 0.2 * min(1, max(0, (pill.height - 48) / 100))
+      if not flies
+        sentAway = id
+      else
+        if previousInstantPending
+          sentAway = ""
+        if not replying and atTranscriptEnd
+          scrollIntoView("transcript", id, offset=1000000, behavior="smooth")
     flightSlide = 0
     flightShift = 0
     flightRise = 0
@@ -203,6 +222,11 @@ members Multiplexer
           flightPhase = 0
   task failedTextSend when failed(sent)
     after(1, restoreSendDraft)
+  task abandonedInstantText when instantTextPending and not positionInstantText key=sentAway
+    after(1, abandonInstantText)
+  action abandonInstantText
+    if instantTextPending and not positionInstantText
+      sentAway = ""
   // the sent row is in the list now: the chat scrolls to it, to the very end.
   task endBeforeFlight when flightHold and flying and flightMessage != none key=flightId
     after(1, toEnd)
