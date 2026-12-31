@@ -321,7 +321,7 @@ component NameAndIconSheet
             SpaceBadge(icon=icon, color=color, size=56)
           input value=draft input=typeName submit=save placeholder="Space name" aria-label="Space name"
             autocapitalize="words" testId="label-name" disabled=saving
-            width="100%" border-radius=999 padding="10px 16px" background-color="-exact-tertiary-fill"
+            width="100%" box-sizing="border-box" border-radius=999 padding="10px 16px" background-color="-exact-tertiary-fill"
           if problem != ""
             text problem font="-exact-footnote" color="-exact-system-red" role="alert" testId="name-and-icon-error"
           column gap=8
