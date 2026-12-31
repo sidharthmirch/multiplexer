@@ -639,7 +639,7 @@ component Multiplexer
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
   mutation signedOut as shape Reply refreshes session then afterSignOut
   derive canChooseScope = session.userId != "" and not pending(signedOut)
-  mutation sent as shape SentMessage then textQueued
+  mutation sent as shape SentMessage refreshes thread then textQueued
   mutation sentVia as shape SentMessage then afterSendViaText
   resource sendOrigin = sendOrigin(flightId) as shape SendOrigin else empty()
   mutation sentMedia as shape MediaReply then mediaQueued
