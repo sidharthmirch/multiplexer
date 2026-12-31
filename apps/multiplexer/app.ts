@@ -1367,8 +1367,12 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     if (write.source !== 'sendMessage' && write.source !== 'sendVoice') continue;
     const [room, content, replyTo, presentationId, sender, time] = write.args;
     if (room !== roomId || messages.some(m => m.presentationId === presentationId)) continue;
-    if (write.answered && !write.reply?.ok) continue;
-    if (write.answered) write.keep();
+    if (write.answered) {
+      if (!write.reply?.ok) continue;
+      // A matching text echo can still be in flight. Without its identity, end the projection at acknowledgment.
+      if (write.source === 'sendMessage' && (!presentationId || write.reply.id !== presentationId)) continue;
+      write.keep();
+    }
     const quote = replyTo ? messages.find(m => m.event === replyTo) ?? messages.find(m => m.id === replyTo || m.presentationId === replyTo) : undefined;
     const quoteBody = quote && quoteLine(quote);
     const raw: MessagesAnswer['messages'][number] = {

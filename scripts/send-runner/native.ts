@@ -36,8 +36,9 @@ console.log = console.error;
 const userId = '@sender:example.test';
 const files = new Map<string, Uint8Array>();
 const drafts = new Map<string, { text: string; replyTo: string }>();
-let rows: unknown[] = [];
-let send: Record<string, unknown> | undefined;
+const rows = new Map<string, unknown[]>();
+const sends: { room: string; text: string; presentationId: string; replyTo: string }[] = [];
+let echoTimedOut = false;
 let refused = false;
 let topics: string[] = [];
 
@@ -70,25 +71,28 @@ const native = {
     switch (request.op) {
       case 'readSnapshot': return { text: '' };
       case 'saveSnapshot': return {};
-      case 'messages': return { atStart: true, atEnd: true, settling: false, firstUnread: '', messages: rows };
+      case 'messages': return { atStart: true, atEnd: true, settling: false, firstUnread: '', messages: rows.get(room) ?? [] };
       case 'draft': return { room, text: '', replyTo: '', replyName: '', replyBody: '', ...drafts.get(room) };
       case 'saveDraft': drafts.set(room, { text: String(request.text), replyTo: String(request.replyTo) }); return {};
-      case 'send':
+      case 'send': {
         if (refused) throw Error('synthetic local send queue refusal');
-        send = request;
-        return { ok: true, id: 'sdk-local-echo' };
+        const { text, presentationId, replyTo } = request as { text: string; presentationId: string; replyTo: string };
+        sends.push({ room, text, presentationId, replyTo });
+        return { ok: true, id: echoTimedOut ? '' : presentationId };
+      }
       default: throw Error(`unexpected native request: ${request.op}`);
     }
   },
 };
 
 for await (const line of console) {
-  const { op, source, args, value, writes, room, refuse } = JSON.parse(line);
+  const { op, source, args, value, writes, room, refuse, timedOut, index, unmatched } = JSON.parse(line);
   try {
     topics = [];
     let result;
     if (op === 'answer') {
       refused = refuse;
+      echoTimedOut = timedOut;
       result = await answer(source, args, {} as never, storage as never, native);
     } else if (op === 'overlay') {
       const keep: number[] = [];
@@ -99,15 +103,19 @@ for await (const line of console) {
         keep,
       };
     } else if (op === 'echo') {
+      const send = sends[index];
       if (!send) throw Error('no accepted send to echo');
-      rows = [{
-        id: 'sdk-local-echo', presentationId: send.presentationId, event: '$sdk-event',
+      const id = `sdk-local-${index}`;
+      const event = `$sdk-event-${index}`;
+      const presentationId = unmatched ? `transaction-${index}` : send.presentationId;
+      rows.set(send.room, [...(rows.get(send.room) ?? []), {
+        id, presentationId, event,
         sender: userId, senderName: 'You', body: send.text, isOwn: true, state: 'sent',
         time: 1767225600000, senderPicture: '', isImage: false, image: '', imageWidth: 0, imageHeight: 0,
         waitingForKey: false, isEdited: false, isDeleted: false, isEditable: false, isSticker: false,
-        audio: {}, video: {}, file: {}, reply: {}, readers: [], reactions: [], progress: -1, poster: '',
-      }];
-      result = send.presentationId;
+        audio: {}, video: {}, file: {}, reply: { event: send.replyTo }, readers: [], reactions: [], progress: -1, poster: '',
+      }]);
+      result = { event, presentationId };
     } else if (op === 'draft') {
       result = drafts.get(room)?.text ?? '';
     } else {

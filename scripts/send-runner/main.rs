@@ -13,10 +13,18 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 const ROOM: &str = "!send:example.test";
+const OTHER_ROOM: &str = "!other:example.test";
 const ORIGINAL: &str = "original draft";
 const NEWER: &str = "newer draft";
 const BASE: &str = "mutation sent as shape SentMessage then textQueued";
 const PROJECTING: &str = "mutation sent as shape SentMessage refreshes thread then textQueued";
+
+#[repr(u16)]
+enum SendReply {
+    Matched = 200,
+    TimedOut = 202,
+    Refused = 409,
+}
 
 struct Fixture {
     child: Child,
@@ -155,7 +163,9 @@ impl DataSource for Fixture {
             panic!("{outcome:?}")
         };
         let reply = self.call(json!({
-            "op": "answer", "source": source, "args": self.args(source, args), "refuse": response.status == 409,
+            "op": "answer", "source": source, "args": self.args(source, args),
+            "refuse": response.status == SendReply::Refused as u16,
+            "timedOut": response.status == SendReply::TimedOut as u16,
         }));
         if let Some(error) = reply["error"].as_str() {
             assert_eq!(error, "Error: synthetic local send queue refusal");
@@ -235,17 +245,26 @@ fn post(runner: &mut Runner<Fixture>) -> u64 {
     requests[0].ticket
 }
 
-fn complete(runner: &mut Runner<Fixture>, ticket: u64, refused: bool) {
+fn complete(runner: &mut Runner<Fixture>, ticket: u64, reply: SendReply) {
     runner
         .fulfill(
             ticket,
             Outcome::Response(Response {
-                status: if refused { 409 } else { 200 },
+                status: reply as u16,
                 headers: Vec::new(),
                 body: Vec::new(),
             }),
         )
         .unwrap();
+}
+
+fn echo(runner: &mut Runner<Fixture>, index: usize, unmatched: bool) -> Json {
+    let result = runner
+        .data()
+        .call(json!({"op": "echo", "index": index, "unmatched": unmatched}));
+    assert!(result["error"].is_null(), "{result}");
+    runner.changed(&format!("thread:{ROOM}")).unwrap();
+    result["value"].clone()
 }
 
 fn tick(runner: &mut Runner<Fixture>, ms: f64) {
@@ -288,15 +307,22 @@ fn accepted(plan: &Plan, fixture: &Path, projecting: bool) {
         assert_eq!(runner.data_ref().projected, 0);
     }
 
-    complete(&mut runner, ticket, false);
+    complete(&mut runner, ticket, SendReply::Matched);
     tick(&mut runner, 20.0);
-    assert_eq!(row_list(&runner, true).len(), usize::from(projecting));
-    let id = runner.data().call(json!({"op": "echo"}))["value"].clone();
-    runner.changed(&format!("thread:{ROOM}")).unwrap();
+    let acknowledged = row_list(&runner, true);
+    assert_eq!(acknowledged.len(), usize::from(projecting));
+    if projecting {
+        assert_eq!(
+            acknowledged[0]["presentationId"],
+            shown[0]["presentationId"]
+        );
+        assert_eq!(acknowledged[0]["state"], "sending");
+    }
+    let native = echo(&mut runner, 0, false);
     let shown = row_list(&runner, true);
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0]["event"], "$sdk-event");
-    assert_eq!(shown[0]["presentationId"], id);
+    assert_eq!(shown[0]["event"], native["event"]);
+    assert_eq!(shown[0]["presentationId"], native["presentationId"]);
     assert_eq!(shown[0]["state"], "sent");
     assert_eq!(shown[0]["body"], ORIGINAL);
     assert!(runner.writes().is_empty());
@@ -309,6 +335,156 @@ fn accepted(plan: &Plan, fixture: &Path, projecting: bool) {
     );
 }
 
+fn assert_cleared(runner: &mut Runner<Fixture>) {
+    assert_eq!(
+        row_list(runner, true).len(),
+        0,
+        "an accepted timeout left a visible row"
+    );
+    assert!(runner.writes().is_empty());
+    assert_eq!(draft(runner), "");
+    draft_saved(runner, "");
+}
+
+fn assert_sent(row: &Json, native: &Json, body: &str) {
+    assert_eq!(row["event"], native["event"]);
+    assert_eq!(row["presentationId"], native["presentationId"]);
+    assert_eq!(row["state"], "sent");
+    assert_eq!(row["body"], body);
+}
+
+fn timed_out(plan: &Plan, fixture: &Path, late_echo: bool) {
+    let mut runner = boot(plan, fixture);
+    let ticket = post(&mut runner);
+    tick(&mut runner, 1001.0);
+    assert_eq!(row_list(&runner, true)[0]["state"], "sending");
+    complete(&mut runner, ticket, SendReply::TimedOut);
+    tick(&mut runner, 20.0);
+    assert_cleared(&mut runner);
+
+    tick(&mut runner, 5000.0);
+    assert_cleared(&mut runner);
+    if late_echo {
+        let native = echo(&mut runner, 0, true);
+        let rows = row_list(&runner, true);
+        assert_eq!(rows.len(), 1);
+        assert_sent(&rows[0], &native, ORIGINAL);
+        assert!(runner.writes().is_empty());
+    }
+    assert_eq!(draft(&runner), "");
+    draft_saved(&mut runner, "");
+    println!(
+        "{}",
+        json!({"case": "accepted with empty id", "late_echo": late_echo,
+        "sent_rows": row_list(&runner, true).len(), "stuck_pending": 0, "duplicates": 0,
+        "draft_restored": false, "failed_rows": 0, "remaining_writes": 0})
+    );
+}
+
+fn identical_sends(plan: &Plan, fixture: &Path) {
+    let mut runner = boot(plan, fixture);
+    let first = post(&mut runner);
+    let first_pending_id = row_list(&runner, true)[0]["presentationId"].clone();
+    tick(&mut runner, 1001.0);
+    complete(&mut runner, first, SendReply::TimedOut);
+    tick(&mut runner, 20.0);
+    assert_cleared(&mut runner);
+
+    act(&mut runner, "editDraft", ORIGINAL);
+    let second = post(&mut runner);
+    let pending_id = row_list(&runner, true)[0]["presentationId"].clone();
+    assert_ne!(pending_id, first_pending_id);
+    let first_echo = echo(&mut runner, 0, true);
+    let rows = row_list(&runner, true);
+    assert_eq!(rows.len(), 2);
+    assert_sent(&rows[0], &first_echo, ORIGINAL);
+    assert_eq!(rows[1]["presentationId"], pending_id);
+    assert_eq!(rows[1]["state"], "sending");
+
+    complete(&mut runner, second, SendReply::Matched);
+    tick(&mut runner, 20.0);
+    let second_echo = echo(&mut runner, 1, false);
+    let rows = row_list(&runner, true);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["presentationId"], rows[1]["presentationId"]);
+    assert_sent(&rows[0], &first_echo, ORIGINAL);
+    assert_sent(&rows[1], &second_echo, ORIGINAL);
+    assert_eq!(rows[1]["presentationId"], pending_id);
+    assert!(runner.writes().is_empty());
+    assert_eq!(draft(&runner), "");
+    draft_saved(&mut runner, "");
+    println!(
+        "{}",
+        json!({"case": "identical text sends, first timed out", "sent_rows": 2,
+        "distinct_identities": true, "duplicates": 0, "remaining_writes": 0})
+    );
+}
+
+fn switch_rooms(plan: &Plan, fixture: &Path) {
+    let mut runner = boot(plan, fixture);
+    let ticket = post(&mut runner);
+    assert_eq!(row_list(&runner, true)[0]["state"], "sending");
+    act(&mut runner, "openChat", OTHER_ROOM);
+    tick(&mut runner, 1001.0);
+    assert_eq!(runner.derive("openRoom"), Some(&Value::str(OTHER_ROOM)));
+    assert!(row_list(&runner, true).is_empty());
+    assert_eq!(runner.writes().len(), 1);
+    complete(&mut runner, ticket, SendReply::TimedOut);
+    tick(&mut runner, 20.0);
+    assert_cleared(&mut runner);
+
+    act(&mut runner, "openChat", ROOM);
+    tick(&mut runner, 20.0);
+    assert_eq!(runner.derive("openRoom"), Some(&Value::str(ROOM)));
+    assert_cleared(&mut runner);
+    let native = echo(&mut runner, 0, false);
+    let rows = row_list(&runner, true);
+    assert_eq!(rows.len(), 1);
+    assert_sent(&rows[0], &native, ORIGINAL);
+    assert!(runner.writes().is_empty());
+    println!(
+        "{}",
+        json!({"case": "switch rooms while sending and reopen", "leaked_rows": 0,
+        "sent_rows_after_reopen": 1, "duplicates": 0, "remaining_writes": 0})
+    );
+}
+
+fn reply_send(plan: &Plan, fixture: &Path) {
+    let mut runner = boot(plan, fixture);
+    let original = post(&mut runner);
+    complete(&mut runner, original, SendReply::Matched);
+    tick(&mut runner, 20.0);
+    let parent = echo(&mut runner, 0, false);
+    let target = parent["event"].as_str().unwrap();
+    act(&mut runner, "startReply", target);
+    act(&mut runner, "editDraft", NEWER);
+    let reply = post(&mut runner);
+    let rows = row_list(&runner, true);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["state"], "sending");
+    assert_eq!(rows[1]["replyEvent"], target);
+    assert_eq!(rows[1]["replyBody"], ORIGINAL);
+
+    complete(&mut runner, reply, SendReply::Matched);
+    tick(&mut runner, 20.0);
+    assert_eq!(row_list(&runner, true)[1]["replyEvent"], target);
+    let native = echo(&mut runner, 1, false);
+    let rows = row_list(&runner, true);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["replyCount"].as_f64(), Some(1.0));
+    assert_sent(&rows[1], &native, NEWER);
+    assert_eq!(rows[1]["replyEvent"], target);
+    assert_eq!(rows[1]["replyBody"], ORIGINAL);
+    assert!(runner.writes().is_empty());
+    assert_eq!(draft(&runner), "");
+    draft_saved(&mut runner, "");
+    println!(
+        "{}",
+        json!({"case": "reply send", "quote_preserved": true, "reply_count": 1,
+        "duplicates": 0, "remaining_writes": 0})
+    );
+}
+
 fn refused(plan: &Plan, fixture: &Path, next: &str) {
     let mut runner = boot(plan, fixture);
     let ticket = post(&mut runner);
@@ -316,7 +492,7 @@ fn refused(plan: &Plan, fixture: &Path, next: &str) {
     if next != "empty" {
         act(&mut runner, "editDraft", NEWER);
     }
-    complete(&mut runner, ticket, true);
+    complete(&mut runner, ticket, SendReply::Refused);
     assert!(row_list(&runner, true).is_empty());
     assert!(runner.writes().is_empty());
     tick(&mut runner, 20.0);
@@ -328,9 +504,8 @@ fn refused(plan: &Plan, fixture: &Path, next: &str) {
             act(&mut runner, "editDraft", "");
         } else {
             let next = post(&mut runner);
-            complete(&mut runner, next, false);
-            let _ = runner.data().call(json!({"op": "echo"}));
-            runner.changed(&format!("thread:{ROOM}")).unwrap();
+            complete(&mut runner, next, SendReply::Matched);
+            echo(&mut runner, 0, false);
         }
         tick(&mut runner, 1100.0);
     }
@@ -365,4 +540,9 @@ fn main() {
     for next in ["empty", "clear", "send"] {
         refused(&plan, fixture, next);
     }
+    timed_out(&plan, fixture, false);
+    timed_out(&plan, fixture, true);
+    identical_sends(&plan, fixture);
+    switch_rooms(&plan, fixture);
+    reply_send(&plan, fixture);
 }

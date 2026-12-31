@@ -18,7 +18,8 @@ const send = (token: string, body = 'Same text', room = 'room', replyTo = ''): W
   id: Number(token.slice(-1)), mutation: 'sent', source: 'sendMessage',
   args: [room, body, replyTo, token, '@test:example.org', 1000], answered: false, keep() {},
 });
-const project = (base: Result<'loadMessages'>, writes: Write[]) => overlay('loadMessages', [...args], base, writes) ?? base;
+const [, ...chatArgs] = args;
+const project = (base: Result<'loadMessages'>, writes: Write[]) => overlay('loadMessages', [base.room, ...chatArgs], base, writes) ?? base;
 const nativeMessage = (id: string) => ({
   id, event: '$' + id, sender: '@test:example.org', senderName: 'You', isOwn: true, time: 1000,
   state: 'sent', body: 'Hello', audio: {}, video: {}, file: {}, reply: {}, readers: [],
@@ -59,13 +60,37 @@ test('a native echo arriving before the send reply replaces only its matching pr
 
 test('a successful enqueue remains visible until its echo is in the read answer', () => {
   const keep = mock(() => {});
-  const queued = { ...send('send-1'), answered: true, reply: { ok: true, id: 'native-91', room: 'room' }, keep } as Write;
+  const queued = { ...send('send-1'), answered: true, reply: { ok: true, id: 'send-1', room: 'room' }, keep } as Write;
   const pending = project(empty, [queued]);
   expect(pending.messages).toHaveLength(1);
   expect(keep).toHaveBeenCalledTimes(1);
   const echo = { ...pending.messages[0], id: 'native-91' };
   expect(project({ ...empty, messages: [echo] }, [queued]).messages).toEqual([echo]);
   expect(keep).toHaveBeenCalledTimes(1);
+});
+
+test.each([undefined, '', 'another-id'])('an accepted send without its presentation id (%j) stops projecting at acknowledgment', async id => {
+  const keep = mock(() => {});
+  const write = send('send-1');
+  expect(project(empty, [write]).messages).toMatchObject([{ state: 'sending' }]);
+  const accepted = { ...write, answered: true, reply: { ok: true, id, room: 'room' }, keep } as Write;
+  expect(project(empty, [accepted])).toBe(empty);
+  const remote = await load([{ ...nativeMessage('remote'), body: 'Same text' }]);
+  expect(project(remote, [accepted])).toBe(remote);
+  expect(keep).not.toHaveBeenCalled();
+});
+
+test('a late echo for a timed-out send leaves the next identical send pending by id', async () => {
+  const timedOut = { ...send('send-1'), answered: true, reply: { ok: true, id: '', room: 'room' } } as Write;
+  const next = send('send-2');
+  const native = { ...nativeMessage('first'), presentationId: 'first-transaction', body: 'Same text' };
+  const base = await load([native]);
+  expect(project(base, [timedOut, next]).messages.map(m => [m.presentationId, m.state])).toEqual([
+    ['first-transaction', 'sent'], ['send-2', 'sending'],
+  ]);
+  const other = { ...empty, room: 'another-room' };
+  expect(project(other, [timedOut, next])).toBe(other);
+  expect(project(base, [timedOut]).messages).toEqual(base.messages);
 });
 
 test('a refused enqueue removes its placeholder and never alters another room', () => {
