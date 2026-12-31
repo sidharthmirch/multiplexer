@@ -215,7 +215,7 @@ component InboxSheet
     scroll id="inboxes" flex=1 min-height=0 overflow-x="hidden" testId="inboxes"
       column padding="14px 0" gap=4
         if scopeProblem != ""
-          text scopeProblem font-size="1rem" color="-exact-system-red" padding="0 16px" role="alert"
+          text scopeProblem font-size="1rem" color="-exact-system-red" padding="8px 16px" role="alert"
         if visibilityProblem != ""
           text visibilityProblem font-size="1rem" color="-exact-system-red" padding="0 16px" role="alert"
         for r in destinations key=`${r.kind}:${r.id}`
@@ -229,18 +229,18 @@ component InboxSheet
           if hiddenExpanded
             for r in hiddenDestinations key=`${r.kind}:${r.id}`
               FilterSheetRow(r=r, settings=settings, pick=pick, hasMenu=true, largeText=largeText)
-    row flex-shrink=0 flex-direction=(largeText ? "column" : "row") gap=4 padding="4px 10px"
+    row flex-shrink=0 flex-direction=(largeText ? "column" : "row") flex-wrap=(largeText ? "nowrap" : "wrap") gap=4 padding="4px 10px"
       border-top="1px solid -exact-separator" padding-bottom="calc(4px + env(safe-area-inset-bottom))"
       button appearance="none" press=openSettings aria-label="Settings" testId="inboxes-settings"
-        display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
+        display="flex" flex-grow=(largeText ? 0 : 1) flex-shrink=0 align-items="center" justify-content="center" gap=6 min-width=44 min-height=46 padding="6px 4px"
         image "symbol:settings" font-size=22 color="-exact-label" aria-hidden=true
         text "Settings" font="-exact-body" color="-exact-label"
       button appearance="none" press=newSpace("") aria-label="New Space" testId="inboxes-new-space"
-        display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
+        display="flex" flex-grow=(largeText ? 0 : 1) flex-shrink=0 align-items="center" justify-content="center" gap=6 min-width=44 min-height=46 padding="6px 4px"
         image "symbol:add" font-size=22 color="-exact-label" aria-hidden=true
-        text "New Space" font="-exact-body" color="-exact-label"
+        text "New Space" font="-exact-body" color="-exact-label" white-space=(largeText ? "normal" : "nowrap")
       button appearance="none" press=openArrange aria-label="Edit" testId="inboxes-edit"
-        display="flex" flex=(largeText ? 0 : 1) align-items="center" justify-content="center" gap=8 min-width=44 min-height=46 padding="6px 10px"
+        display="flex" flex-grow=(largeText ? 0 : 1) flex-shrink=0 align-items="center" justify-content="center" gap=6 min-width=44 min-height=46 padding="6px 4px"
         image "symbol:pencil" font-size=22 color="-exact-label" aria-hidden=true
         text "Edit" font="-exact-body" color="-exact-label"
 
