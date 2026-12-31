@@ -155,7 +155,7 @@ extension MatrixAccount {
             internalIdPrefix: prefix, dateDividerMode: .monthly, trackReadReceipts: .disabled, reportUtds: false))
         let items = TimelineItems(me: (try? client.userId()) ?? "")
         let handle = await timeline.addListener(listener: items)
-        items.onChange = { [weak self] in self?.notify(change) }
+        items.onChange = { [weak self] _ in self?.notify(change) }
         return MediaTimeline(timeline: timeline, items: items, handle: handle)
     }
 

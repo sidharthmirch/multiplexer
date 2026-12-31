@@ -85,7 +85,7 @@ public final class MatrixAccount: @unchecked Sendable {
     var hasSyncStart: Bool { lock.withLock { syncStart != nil } }
     private var waitsForMoreChats = false
     private let lock = NSLock()
-    private var changeHandler: (@Sendable (MatrixChange) -> Void)?
+    private var changeHandler: (@Sendable (MatrixChange, Bool) -> Void)?
     /// The room list's listener, kept so that it keeps listening, and the rooms in its order.
     private(set) var roomEntries: RoomListEntriesWithDynamicAdaptersResult?
     private(set) var roomOrder: RoomEntries?
@@ -235,11 +235,16 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Calls `handler`, from any thread, when the room list or an open chat changes.
     /// The room list is watched from the first `rooms()`, a chat from its first `messages()`.
     public func onChange(_ handler: @escaping @Sendable (MatrixChange) -> Void) {
+        onChange { change, _ in handler(change) }
+    }
+
+    /// Also says when a room's diff only adds matching local text echoes and virtual items.
+    public func onChange(_ handler: @escaping @Sendable (_ change: MatrixChange, _ localTextEcho: Bool) -> Void) {
         lock.withLock { changeHandler = handler }
     }
 
-    func notify(_ change: MatrixChange) {
-        lock.withLock { changeHandler }?(change)
+    func notify(_ change: MatrixChange, localTextEcho: Bool = false) {
+        lock.withLock { changeHandler }?(change, localTextEcho)
     }
 
     /// The chats this account has joined (no spaces), after the first sync, newest message first.
@@ -605,7 +610,7 @@ public final class MatrixAccount: @unchecked Sendable {
         if items.newestForPreview() == nil { try await live.pageBack(until: 1, quiet: 0.15) }
         live.show(last: limit)
         // from here on, a change is news: a message came, or one was sent, edited or removed.
-        items.onChange = { [weak self] in self?.notify(.room(roomId)) }
+        items.onChange = { [weak self] localTextEcho in self?.notify(.room(roomId), localTextEcho: localTextEcho) }
         // a sender's name comes with the room's members; until they load, a message shows the
         // sender's id. Their profiles arrive as timeline changes; a quote's and a reader's names
         // are looked up again.
@@ -1627,13 +1632,18 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     /// up to it do not show. 0 for none.
     private var cut: UInt64 = 0
     private var lastUpdate = ContinuousClock.now
-    private var changed: (@Sendable () -> Void)?
+    private var changed: (@Sendable (Bool) -> Void)?
     /// How many times the sdk cleared or reset the items: a sync with a gap can reset a timeline
     /// to its newest events, after which a page back is needed again.
     private var resets = 0
     private var echoes = SendEchoes()
     private let textSends = SendGate()
     private let voiceSends = SendGate()
+
+    private struct EchoBatch {
+        var matchedText = false
+        var otherChanges = false
+    }
 
     // serialize local enqueue and echo identification within each kind, never server delivery.
     func enqueue(_ kind: SendEchoes.Kind, body: String, presentationId: String, send: () async throws -> Void) async throws -> String? {
@@ -1664,34 +1674,43 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var resetCount: Int { lock.withLock { resets } }
 
     /// Called after each batch of diffs, from the sdk's task.
-    var onChange: (@Sendable () -> Void)? {
+    var onChange: (@Sendable (Bool) -> Void)? {
         get { lock.withLock { changed } }
         set { lock.withLock { changed = newValue } }
     }
 
     func onUpdate(diff: [TimelineDiff]) {
-        let (changed, refused) = lock.withLock {
-            for d in diff { apply(d) }
+        let (changed, refused, localTextEcho) = lock.withLock {
+            var batch = EchoBatch()
+            for d in diff { apply(d, batch: &batch) }
             lastUpdate = ContinuousClock.now
             defer { self.refused = [] }
-            return (self.changed, self.refused)
+            return (self.changed, self.refused, batch.matchedText && !batch.otherChanges)
         }
-        changed?()
+        changed?(localTextEcho)
         for (item, change) in refused { onRefused?(item, change) }
     }
 
-    private func apply(_ d: TimelineDiff) {
-        var values = d.values.map(load)
+    private func apply(_ d: TimelineDiff, batch: inout EchoBatch) {
+        var values = d.values.map { load($0, batch: &batch) }
         switch d {
-        case .append: items += values
+        case .append:
+            items += values
+            return
+        case .pushFront:
+            items.insert(values.removeFirst(), at: 0)
+            return
+        case .pushBack:
+            items += values
+            return
+        case .insert(let index, _):
+            items.insert(values.removeFirst(), at: Int(index))
+            return
         case .clear:
             items = []
             resets += 1
-        case .pushFront: items.insert(values.removeFirst(), at: 0)
-        case .pushBack: items += values
         case .popFront: if !items.isEmpty { items.removeFirst() }
         case .popBack: if !items.isEmpty { items.removeLast() }
-        case .insert(let index, _): items.insert(values.removeFirst(), at: Int(index))
         case .set(let index, _): items[Int(index)] = values.removeFirst()
         case .remove(let index):
             // the sdk clears a timeline that holds an unsent message row by row, to keep that message.
@@ -1703,6 +1722,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             items = values
             resets += 1
         }
+        batch.otherChanges = true
     }
 
     /// Waits until no diff has arrived for `quiet` seconds, counted from the call at the
@@ -1845,10 +1865,14 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     /// Reads an arriving item's event once. Called with the lock held.
-    private func load(_ item: TimelineItem) -> LoadedItem {
+    private func load(_ item: TimelineItem, batch: inout EchoBatch) -> LoadedItem {
         let event = item.asEvent(), loaded = LoadedItem(item, event: event)
         if let event {
-            remember(event, id: loaded.id)
+            if remember(event, id: loaded.id) {
+                batch.matchedText = true
+            } else {
+                batch.otherChanges = true
+            }
             // a refused edit waits to be told: its text is kept nowhere else (`refusedEdit`).
             refused += event.refusedChanges.filter { $0 != .edit || loaded.event?.refusedEdit == nil }
                 .map { (event.eventOrTransactionId, $0) }
@@ -1864,7 +1888,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         }
     }
 
-    private func remember(_ event: EventTimelineItem, id: String) {
+    private func remember(_ event: EventTimelineItem, id: String) -> Bool {
         if case .eventId(let eventId) = event.eventOrTransactionId {
             echoes.recordEvent(item: id, event: eventId)
         } else if !event.isRemote, event.isOwn,
@@ -1873,8 +1897,9 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
             if case .msgLike(let like) = event.content, case .message(let message) = like.kind {
                 (kind, body) = (Self.echoKind(message.msgType), message.body)
             }
-            echoes.recordLocal(kind, body: body, item: id, transaction: transaction)
+            return echoes.recordLocal(kind, body: body, item: id, transaction: transaction)
         }
+        return false
     }
 
     /// The event a reply answers: `replyTo` is a message's id in this chat, or an event id ("$…")

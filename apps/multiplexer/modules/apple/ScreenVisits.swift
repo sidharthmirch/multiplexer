@@ -56,6 +56,7 @@ import Foundation
 
     func isShown(_ visit: Int, on screen: String) -> Bool { visits[screen]?.id == visit }
     func isNewest(_ load: Int, of room: String) -> Bool { newest[room] == load }
+    func showsThread(_ room: String) -> Bool { visits["thread"]?.room == room }
 
     /// The session ended: the next account's screens open anew.
     func end() {

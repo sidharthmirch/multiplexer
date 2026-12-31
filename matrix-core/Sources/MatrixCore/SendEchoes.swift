@@ -48,7 +48,9 @@ struct SendEchoes {
     }
 
     // no reservation: the transaction names the item, also after a relaunch.
-    mutating func recordLocal(_ kind: Kind?, body: String, item: String, transaction: String) {
+    @discardableResult
+    mutating func recordLocal(_ kind: Kind?, body: String, item: String, transaction: String) -> Bool {
+        var matchedText = false
         // a retry or a replacement item with the same transaction consumes no new reservation.
         if transactions[transaction] == nil {
             var id = transaction
@@ -58,11 +60,15 @@ struct SendEchoes {
                 ?? pending.firstIndex(where: { $0.kind == kind && $0.body.hasSuffix(body) }) {
                 let reservation = pending.remove(at: index)
                 reservation.itemId = item
-                if !reservation.presentationId.isEmpty { id = reservation.presentationId }
+                if !reservation.presentationId.isEmpty {
+                    id = reservation.presentationId
+                    matchedText = reservation.kind == .text
+                }
             }
             transactions[transaction] = id
         }
         items[item] = transactions[transaction]
+        return matchedText
     }
 
     mutating func recordEvent(item: String, event: String) {

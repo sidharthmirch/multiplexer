@@ -4,6 +4,27 @@ import XCTest
 
 /// The background time that a send holds: asked for before it, and given back once whatever becomes of it. On a fake SDK.
 final class OutgoingSendsTests: XCTestCase {
+    func testOnlyAnIsolatedMatchingTextEchoQualifiesForImmediateRefresh() async throws {
+        let items = TimelineItems(me: "@a:home.test")
+        let changes = FakeLocked<[Bool]>(wrappedValue: [])
+        items.onChange = { changes.wrappedValue.append($0) }
+
+        let incoming = FakeItem("incoming", eventId: "$incoming")
+        let sent = FakeItem("sent", own: true)
+        items.onUpdate(diff: [.pushBack(value: incoming)])
+        _ = try await items.enqueue(.text, body: "hi", presentationId: "send-1") {
+            items.onUpdate(diff: [.pushBack(value: sent)])
+        }
+        items.onUpdate(diff: [.set(index: 1, value: sent)])
+        _ = try await items.enqueue(.text, body: "hi", presentationId: "send-2") {
+            let echo = FakeItem("second", own: true)
+            let remote = FakeItem("remote", eventId: "$remote")
+            items.onUpdate(diff: [.append(values: [echo, remote])])
+        }
+        items.onUpdate(diff: [.pushBack(value: FakeItem("unmatched", own: true))])
+        XCTAssertEqual(changes.wrappedValue, [false, true, false, false, false])
+    }
+
     func testEveryKindOfMessageHoldsTheTimeUntilTheServerHasIt() async throws {
         for kind in Kind.allCases {
             let chat = try Chat(self)

@@ -1306,8 +1306,19 @@ final class Matrix: ExactModule {
             return { app.endBackgroundTask(task) }
         }
         #endif
-        account.onChange { [weak self] change in
-            Task { @MainActor in self?.changed(change) }
+        account.onChange { [weak self, weak account] change, localTextEcho in
+            Task { @MainActor in
+                guard let self else { return }
+                let topic = self.topic(change)
+                // A reread would also reveal any incoming changes already waiting for this topic.
+                if localTextEcho, let account, self.lifecycleAccount === account,
+                   case .room(let roomId) = change, self.visits.showsThread(roomId),
+                   !self.changedTopics.contains(topic) {
+                    self.context.changed(topic)
+                } else {
+                    self.changed(topic: topic)
+                }
+            }
         }
     }
 
