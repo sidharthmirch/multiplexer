@@ -69,16 +69,24 @@ extension MatrixAccount {
         let levels = try? await target.getPowerLevels()
         let custom = await customNames()[roomId] ?? ""
         var summary = RoomSummary(id: roomId, name: "", isDirect: await target.isDirect(), lastMessage: "",
-                                  lastSenderName: "", lastIsOwn: false, lastTimestamp: 0)
-        // a chat the member count leaves open is asked of its bridge now, and kept for the list.
-        if summary.fillKind(info, pins: pins, kinds: roomKinds), let chat = await bridgedChat(roomId: roomId) {
-            let whatsapp = RoomNetwork.of(info, ownUserId: me) == "whatsapp"
-            roomKinds.remember(roomId, whatsapp && chat.kind != .group ? chat : BridgedChat(kind: chat.kind, limits: chat.limits))
-            summary.fillKind(info, pins: pins, kinds: roomKinds)
+                                  lastSenderName: "", lastIsOwn: false, lastTimestamp: 0,
+                                  network: RoomNetwork.of(info, ownUserId: me))
+        var iMessage = await iMessageDirect(target, info: info, ownUserId: me)
+        // Keep the bridge's answer for both chat info and the inbox.
+        if (summary.fillKind(info, pins: pins, kinds: roomKinds, iMessage: iMessage)
+            || needsIMessageState(info, isDirect: summary.isDirect, ownUserId: me)),
+           var chat = await bridgedChat(roomId: roomId) {
+            if summary.network != "whatsapp" || chat.kind == .group { chat.receiver = nil }
+            roomKinds.remember(roomId, chat)
+            iMessage = await iMessageDirect(target, info: info, ownUserId: me)
+            if iMessage != nil { notify(.rooms) }
+            summary.fillKind(info, pins: pins, kinds: roomKinds, iMessage: iMessage)
         }
-        summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
+        summary.counterpart = iMessage?.counterpart
+            ?? info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
         let roomName = RoomName.display(target.displayName(), roomId: roomId, oneToOne: summary.isOneToOne,
-                                        counterpart: summary.counterpart, canonicalAlias: info.canonicalAlias)
+                                        counterpart: summary.counterpart, canonicalAlias: info.canonicalAlias,
+                                        iMessage: iMessage, rawName: info.rawName)
         summary.name = roomName
         var named = [summary]
         fillContactNames(&named, custom: [:])
@@ -86,12 +94,14 @@ extension MatrixAccount {
         // `io.element.functional_members`) is left out only when it has joined. a room may name a
         // bot that is no member, and the count then said one fewer than the list showed.
         var joinedService: UInt64 = 0
-        for userId in info.serviceMembers where (try? await target.member(userId: userId))?.membership == .join {
+        let service = iMessage.map { [$0.bot] } ?? info.serviceMembers
+        for userId in service where (try? await target.member(userId: userId))?.membership == .join {
             joinedService += 1
         }
         return ChatInfo(id: roomId, name: custom.isEmpty ? named[0].name : custom, roomName: roomName, customName: custom,
-                        topic: info.topic ?? "", pictureUrl: await roomAvatar(target, info: info, oneToOne: summary.isOneToOne) ?? "",
-                        network: RoomNetwork.of(info, ownUserId: me), isOneToOne: summary.isOneToOne,
+                        topic: info.topic ?? "", pictureUrl: await roomAvatar(target, info: info, oneToOne: summary.isOneToOne,
+                                                                             iMessage: iMessage) ?? "",
+                        network: summary.network, isOneToOne: summary.isOneToOne,
                         memberCount: Int(info.joinedMembersCount > joinedService ? info.joinedMembersCount - joinedService : 0),
                         canRename: levels?.canOwnUserSendState(stateEvent: .roomName) ?? false,
                         canChangePicture: levels?.canOwnUserSendState(stateEvent: .roomAvatar) ?? false,
@@ -103,11 +113,16 @@ extension MatrixAccount {
         let target = try await room(roomId, timeout: timeout)
         let info = try await target.roomInfo()
         let me = try client.userId()
+        let iMessage = await iMessageDirect(target, info: info, ownUserId: me)
         let iterator = try await target.members()
         var members: [ChatMember] = []
         while let chunk = iterator.nextChunk(chunkSize: 200) {
-            for member in chunk where member.membership == .join && !member.isServiceMember
-                && !info.serviceMembers.contains(member.userId) {
+            for member in chunk where member.membership == .join {
+                if let iMessage {
+                    if member.userId == iMessage.bot { continue }
+                } else if member.isServiceMember || info.serviceMembers.contains(member.userId) {
+                    continue
+                }
                 let name = member.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? member.userId
                 members.append(ChatMember(userId: member.userId, name: name, pictureUrl: member.avatarUrl ?? "",
                                           isOwn: member.userId == me))

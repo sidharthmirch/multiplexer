@@ -1,5 +1,13 @@
 # Mux: tasks
 
+## Legacy iMessage direct chats (2027-01-01)
+
+- [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.
+- [x] Verify the bridge bot by its Matrix ID and direct portal state. Keep explicit room names and use the remaining participant for generated titles and search.
+- [x] Use the existing address-book lookup for numeric iMessage IDs and show a decoded number or email when the bridge profile supplies no name. Email matching and contact photos require extending the native contact payload and its consumers.
+- [x] Pass 22 focused MatrixCore simulator tests, three offline checks, the Contract error gate and all 22 authored iOS tests. The auth tests use loopback fixtures.
+- [x] Verify that both unnamed DM fixtures show their contact and iMessage badge in the inbox. Capture the legacy DM in search, chat and chat info. Both the iMessage and Matrix group controls keep their group headers and sender bylines.
+
 ## Spaces slice 2 review fixes (2026-12-30)
 
 - [x] Compile the sheet conditions and grouped-list footers. Use portable symbols for visibility, reorder controls and the Hidden disclosure.

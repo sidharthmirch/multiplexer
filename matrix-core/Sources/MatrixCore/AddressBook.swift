@@ -136,8 +136,9 @@ final class ContactBook: @unchecked Sendable {
             let exactMatches = matches(exact)
             var candidates = exactMatches.isEmpty ? matches(counterpart) : exactMatches
             if candidates.isEmpty {
-                if let number = PhoneNumber.inBridgeIdentifier(room.counterpart),
-                   let name = RoomName.visible(index.contact(number)?.name) {
+                let number = room.network == "imessage" ? IMessageHandle(room.counterpart)?.phone
+                    : PhoneNumber.inBridgeIdentifier(room.counterpart)
+                if let number, let name = RoomName.visible(index.contact(number)?.name) {
                     linked[room.id] = (name, [number])
                     continue
                 }

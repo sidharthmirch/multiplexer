@@ -193,7 +193,7 @@ that does not make the full iOS network/media suite portable to Mac.
 ## A chat's network
 
 `RoomSummary.network` is `whatsapp`, `instagram`, `messenger`, `telegram`, `signal`,
-`discord` or `linkedin`, or `matrix` when no bridge serves the room (`RoomNetwork.swift`).
+`discord`, `linkedin`, `imessage`, or `matrix` when no bridge serves the room (`RoomNetwork.swift`).
 
 - **The sdk cannot read `m.bridge`.** A mautrix bridge puts `m.bridge` and
   `uk.half-shot.bridge` in each room it makes (mautrix-go `bridgev2/portal.go`,
@@ -215,6 +215,14 @@ that does not make the full iOS network/media suite portable to Mac.
   `<word>bot` or starts with `<word>_` (a ghost, `@discord_123:<server>`). Synapse sends heroes
   only for a room with no name, so this covers one-to-one chats and the chat with a bridge's
   bot.
+- **Legacy iMessage DMs.** mautrix-imessage can join its bot without setting
+  `io.element.functional_members`, `m.direct`, or a room name. A local hero or service ID
+  with the iMessage prefix can queue a bridge-state read. The room becomes an iMessage DM
+  when the state identifies the same bot Matrix ID among its two other active members and
+  declares a DM (legacy `iMessage;-;…` channel GUID or a direct room type). The inbox uses
+  the remaining contact for generated titles, search and chat layout. An explicit room name
+  takes precedence. Numeric ghost IDs feed the existing address-book lookup. When the bridge
+  gives the contact no display name, the title can show the decoded phone or email handle.
 - **The words** are the playbook's default bot and ghost names: `whatsapp`, `instagram`,
   `messenger` (also `facebook`), `telegram`, `signal`, `discord`, `linkedin`. A server that
   gives its bridges other names shows `matrix`.

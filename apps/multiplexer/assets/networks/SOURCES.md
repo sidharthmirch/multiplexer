@@ -21,5 +21,7 @@ Colours: Simple Icons' brand colours (WhatsApp `#25D366`, Telegram `#26A5E4`, Si
 Discord `#5865F2`), LinkedIn's `#0A66C2`, and gradients close to Instagram's and Messenger's app
 icons.
 
+`imessage.png` is ours: a white speech bubble on iOS blue (`#007AFF`) for verified iMessage chats.
+
 The logos are their owners' trademarks. The licences above cover the drawings, not the marks.
 The app shows a logo only to say which network a chat comes from.

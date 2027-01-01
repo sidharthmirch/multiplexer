@@ -194,7 +194,7 @@ final class InboxRoom: NewestRoom, @unchecked Sendable {
     }
 }
 
-private final class FakeMembers: RoomMembersIterator, @unchecked Sendable {
+final class FakeMembers: RoomMembersIterator, @unchecked Sendable {
     @FakeLocked private var left: [RoomMember] = []
     init(_ members: [RoomMember]) {
         super.init(noHandle: .init())

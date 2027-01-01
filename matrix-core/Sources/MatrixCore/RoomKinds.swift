@@ -40,11 +40,14 @@ struct BridgedChat: Codable, Equatable, Sendable {
     var receiver: String?
     // nil on pre-limits caches; non-nil once state has been read (fields nil when absent).
     var limits: RoomLimits?
+    // nil on old caches; empty once state has been read without a verified iMessage DM.
+    var iMessageBot: String?
 
-    init(kind: BridgedKind, receiver: String? = nil, limits: RoomLimits? = nil) {
+    init(kind: BridgedKind, receiver: String? = nil, limits: RoomLimits? = nil, iMessageBot: String? = nil) {
         self.kind = kind
         self.receiver = receiver
         self.limits = limits
+        self.iMessageBot = iMessageBot
     }
 
     init(from decoder: Decoder) throws {
@@ -54,7 +57,8 @@ struct BridgedChat: Codable, Equatable, Sendable {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             try self.init(kind: values.decode(BridgedKind.self, forKey: .kind),
                           receiver: values.decodeIfPresent(String.self, forKey: .receiver),
-                          limits: values.decodeIfPresent(RoomLimits.self, forKey: .limits))
+                          limits: values.decodeIfPresent(RoomLimits.self, forKey: .limits),
+                          iMessageBot: values.decodeIfPresent(String.self, forKey: .iMessageBot))
         }
     }
 
@@ -66,8 +70,8 @@ struct BridgedChat: Codable, Equatable, Sendable {
     static let stateTypes = ["m.bridge", "uk.half-shot.bridge", "com.beeper.room_features"]
 
     init(events: [[String: Any]]) {
-        let bridges = events.filter { ["m.bridge", "uk.half-shot.bridge"].contains($0["type"] as? String) }
-            .compactMap { $0["content"] as? [String: Any] }
+        let bridgeEvents = events.filter { ["m.bridge", "uk.half-shot.bridge"].contains($0["type"] as? String) }
+        let bridges = bridgeEvents.compactMap { $0["content"] as? [String: Any] }
         let receiver = bridges.compactMap { ($0["channel"] as? [String: Any])?["fi.mau.receiver"] as? String }
             .first { !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } } ?? ""
         let direct = bridges.contains { content in
@@ -87,7 +91,114 @@ struct BridgedChat: Codable, Equatable, Sendable {
             }.first
         }
         let limits = RoomLimits(edit: age("edit_max_age"), delete: age("delete_max_age"))
-        self.init(kind: bridges.isEmpty ? .unknown : (direct ? .direct : .group), receiver: receiver, limits: limits)
+        self.init(kind: bridges.isEmpty ? .unknown : (direct ? .direct : .group), receiver: receiver,
+                  limits: limits, iMessageBot: IMessageDirect.bot(in: bridgeEvents) ?? "")
+    }
+}
+
+struct IMessageDirect {
+    let bot: String
+    let counterpart: String
+    let contactName: String?
+    var handle: IMessageHandle? { IMessageHandle(counterpart) }
+
+    // Legacy mautrix can omit is_group for DMs. Its chat GUID carries '-' for a DM and '+' for
+    // a group. Modern portals can declare dm directly. All bridge events must agree on the bot.
+    static func bot(in events: [[String: Any]]) -> String? {
+        let bots = events.compactMap(bot(in:))
+        guard bots.count == events.count, let bot = bots.first, bots.allSatisfy({ $0 == bot }) else { return nil }
+        return bot
+    }
+
+    private static func bot(in event: [String: Any]) -> String? {
+        let protocols = ["imessage", "imessage-ios", "imessage-nosip", "imessagego"]
+        guard let content = event["content"] as? [String: Any],
+              let protocolId = (content["protocol"] as? [String: Any])?["id"] as? String,
+              protocols.contains(protocolId),
+              let bot = content["bridgebot"] as? String, bot.hasPrefix("@"),
+              let colon = bot.firstIndex(of: ":"), colon > bot.index(after: bot.startIndex),
+              colon < bot.index(before: bot.endIndex), !bot.contains(where: \.isWhitespace),
+              let sender = event["sender"] as? String else { return nil }
+        // A portal ghost may write the state on behalf of the bot.
+        let server = bot[colon...]
+        guard sender == bot || (sender == content["creator"] as? String
+            && sender.hasPrefix("@imessage_") && sender.drop(while: { $0 != ":" }) == server) else { return nil }
+        let channel = content["channel"] as? [String: Any]
+        let groupKey = "fi.mau.imessage.is_group"
+        let group = (channel?[groupKey] as? NSNumber)
+            .flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil }
+        if channel?[groupKey] != nil, group == nil { return nil }
+        let guid = (channel?["fi.mau.imessage.guid"] as? String)?.split(separator: ";", omittingEmptySubsequences: false)
+        let types = ["com.beeper.room_type", "com.beeper.room_type.v2"].compactMap { content[$0] }
+        guard group != true, !(guid?.count == 3 && guid?[1] == "+"),
+              types.allSatisfy({ $0 as? String == "dm" }) else { return nil }
+        let legacyDirect = guid?.count == 3 && guid?[0] == "iMessage" && guid?[1] == "-" && guid?[2].isEmpty == false
+        return !types.isEmpty || group == false || legacyDirect ? bot : nil
+    }
+
+    init?(bot: String, ownUserId: String, activeMembers: UInt64, others: [String: String]) {
+        // The active count includes us. A second participant or missing membership is ambiguous.
+        guard activeMembers == 3, !ownUserId.isEmpty, bot != ownUserId,
+              others.count == 2, others[bot] != nil,
+              let contact = others.first(where: { $0.key != bot && $0.key != ownUserId }) else { return nil }
+        self.bot = bot
+        self.counterpart = contact.key
+        self.contactName = RoomName.visible(contact.value)
+    }
+}
+
+enum IMessageHandle: Equatable {
+    case number(String)
+    case email(String)
+
+    var label: String {
+        switch self { case .number(let label), .email(let label): return label }
+    }
+
+    var phone: String? {
+        if case .number(let number) = self { return number }
+        return nil
+    }
+
+    init?(_ userId: String) {
+        let prefix = "@imessage_"
+        guard userId.hasPrefix(prefix), let colon = userId.firstIndex(of: ":"),
+              colon < userId.index(before: userId.endIndex) else { return nil }
+        let local = userId[..<colon].dropFirst(prefix.count)
+        // The bridge strips '+' from international numbers and Matrix-encodes email addresses.
+        if (8...15).contains(local.count), local.utf8.allSatisfy({ (48...57).contains($0) }) {
+            self = .number("+" + local)
+            return
+        }
+        guard let email = Self.decode(local), !email.contains(where: \.isWhitespace),
+              !email.unicodeScalars.contains(where: {
+                  $0.properties.generalCategory == .control || $0.properties.generalCategory == .format
+              }) else { return nil }
+        let parts = email.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        self = .email(email)
+    }
+
+    // Matrix localpart encoding escapes a byte as =hh, a capital as _a, and '_' as '__'.
+    private static func decode(_ local: Substring) -> String? {
+        var input = local.utf8.makeIterator()
+        var bytes: [UInt8] = []
+        while let byte = input.next() {
+            switch byte {
+            case 61:
+                guard let first = input.next(), let second = input.next(),
+                      let value = UInt8(String(decoding: [first, second], as: UTF8.self), radix: 16) else { return nil }
+                bytes.append(value)
+            case 95:
+                guard let next = input.next(), next == 95 || (97...122).contains(next) else { return nil }
+                bytes.append(next == 95 ? next : next - 32)
+            case 43, 45, 46, 48...57, 97...122:
+                bytes.append(byte)
+            default:
+                return nil
+            }
+        }
+        return String(bytes: bytes, encoding: .utf8)
     }
 }
 
@@ -141,13 +252,15 @@ final class RoomKinds: @unchecked Sendable {
     func kind(_ roomId: String) -> BridgedKind? { lock.withLock { kinds[roomId]?.kind } }
     func receiver(_ roomId: String) -> String? { lock.withLock { kinds[roomId]?.receiver } }
     func limits(_ roomId: String) -> RoomLimits? { lock.withLock { kinds[roomId]?.limits } }
+    func iMessageBot(_ roomId: String) -> String? { lock.withLock { kinds[roomId]?.iMessageBot } }
 
     /// Keeps a kind read now (the info page reads one at once).
     func remember(_ roomId: String, _ chat: BridgedChat) {
         let changed = lock.withLock { () -> Bool in
             let existing = kinds[roomId]
             let receiver = existing?.receiver?.isEmpty == false ? existing?.receiver : chat.receiver ?? existing?.receiver
-            let value = BridgedChat(kind: chat.kind, receiver: receiver, limits: chat.limits ?? existing?.limits)
+            let value = BridgedChat(kind: chat.kind, receiver: receiver, limits: chat.limits ?? existing?.limits,
+                                    iMessageBot: chat.iMessageBot ?? existing?.iMessageBot)
             guard existing != value else { return false }
             kinds[roomId] = value
             return true
@@ -161,7 +274,7 @@ final class RoomKinds: @unchecked Sendable {
     /// Asks for unknown room kinds: `fetchAll` by page, then `fetch` for each room it did not answer.
     /// `done` runs after each page, each eight successful fetches and the rest; a later ask retries failures.
     /// `refresh`: also rooms whose kept answer is from an earlier session (a failed read rests a minute).
-    func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [], refresh: Bool = false,
+    func ask(_ roomIds: [String], receivers: Set<String> = [], limits: Set<String> = [], iMessage: Set<String> = [], refresh: Bool = false,
              fetchAll: @escaping @Sendable ([String]) async -> [String: BridgedChat]? = { _ in nil },
              fetch: @escaping @Sendable (String) async -> BridgedChat?,
              resolved: @escaping @Sendable (String, BridgedKind) -> Void = { _, _ in }, done: @escaping @Sendable () -> Void) {
@@ -174,7 +287,8 @@ final class RoomKinds: @unchecked Sendable {
                 let chat = kinds[id]
                 let needsReceiver = receivers.contains(id) && chat?.kind != .group && chat?.receiver?.isEmpty != false
                     && now >= (receiverRetryAfter[id] ?? 0)
-                return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil) || refresh)
+                return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil)
+                        || (iMessage.contains(id) && chat?.iMessageBot == nil) || refresh)
                     && inFlight.insert(id).inserted
             }
             if refresh { for id in todo { refreshAfter[id] = now + 60 } }
@@ -250,7 +364,8 @@ final class RoomKinds: @unchecked Sendable {
                 kinds[id] = BridgedChat(
                     kind: chat.kind,
                     receiver: receiver,
-                    limits: limits.contains(id) ? (chat.limits ?? existing?.limits) : existing?.limits
+                    limits: limits.contains(id) ? (chat.limits ?? existing?.limits) : existing?.limits,
+                    iMessageBot: chat.iMessageBot ?? existing?.iMessageBot
                 )
             }
             inFlight.remove(id)
@@ -278,12 +393,44 @@ final class RoomKinds: @unchecked Sendable {
 }
 
 extension MatrixAccount {
+    func needsIMessageState(_ info: RoomInfo, isDirect: Bool, ownUserId: String) -> Bool {
+        roomKinds.iMessageBot(info.id) == nil && mayBeIMessage(info, isDirect: isDirect, ownUserId: ownUserId)
+    }
+
+    private func mayBeIMessage(_ info: RoomInfo, isDirect: Bool, ownUserId: String) -> Bool {
+        info.activeMembersCount == 3 && (isDirect || RoomNetwork.mayBeIMessage(
+            serviceMembers: info.serviceMembers, heroes: info.heroes.map(\.userId), ownUserId: ownUserId))
+    }
+
+    func iMessageDirect(_ room: Room, info: RoomInfo, ownUserId: String) async -> IMessageDirect? {
+        guard info.activeMembersCount == 3, let bot = roomKinds.iMessageBot(info.id), !bot.isEmpty else { return nil }
+        var others: [String: String] = [:]
+        for hero in info.heroes where hero.userId != ownUserId {
+            others[hero.userId] = hero.displayName ?? ""
+        }
+        if let direct = IMessageDirect(bot: bot, ownUserId: ownUserId, activeMembers: info.activeMembersCount, others: others) {
+            return direct
+        }
+        // Named rooms can have no heroes. Consult the SDK's local memberships.
+        guard let members = try? await room.membersNoSync() else { return nil }
+        others.removeAll()
+        while let chunk = members.nextChunk(chunkSize: 32) {
+            for member in chunk where member.userId != ownUserId && (member.membership == .join || member.membership == .invite) {
+                others[member.userId] = member.displayName ?? ""
+            }
+            if others.count > 2 { return nil }
+        }
+        return IMessageDirect(bot: bot, ownUserId: ownUserId, activeMembers: info.activeMembersCount, others: others)
+    }
+
     /// Avoid downloading the full state of a large unbridged room on open.
     func openingFeatures(roomId: String) async -> BridgedChat? {
         let kind = roomKinds.kind(roomId)
         if kind != .direct && kind != .group {
             guard let room = try? client.getRoom(roomId: roomId), let info = try? await room.roomInfo(),
-                  !info.serviceMembers.isEmpty || info.activeMembersCount <= 2 else { return nil }
+                  !info.serviceMembers.isEmpty || info.activeMembersCount <= 2
+                    || mayBeIMessage(info, isDirect: info.isDirect, ownUserId: (try? client.userId()) ?? "")
+            else { return nil }
         }
         // a large group's whole state holds every member: ask for the bridge's alone, as the inbox does,
         // and read it all only for a room that answer leaves out.

@@ -11,6 +11,6 @@ test('no page draws an svg, and every network has its logo', () => {
   const networks = join(import.meta.dir, 'assets/networks');
   expect(readdirSync(networks).filter((name) => name.endsWith('.svg'))).toEqual([]);
   expect(source.match(/assets\/networks\/\$\{[\w.]+\}(?!\.png`)/g) ?? []).toEqual([]);
-  for (const network of ['discord', 'instagram', 'linkedin', 'matrix', 'messenger', 'signal', 'telegram', 'whatsapp'])
+  for (const network of ['discord', 'imessage', 'instagram', 'linkedin', 'matrix', 'messenger', 'signal', 'telegram', 'whatsapp'])
     expect(existsSync(join(networks, network + '.png')), network).toBe(true);
 });

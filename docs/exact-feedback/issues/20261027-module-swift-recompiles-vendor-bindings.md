@@ -105,3 +105,10 @@ used the fast plan path, which avoided repeating that compilation.
 On 2026-12-20, two simulator builds with native view changes reported 91.5
 and 118.1 seconds in the arms stage. The Swift compiler processed the same
 generated vendor bindings on both runs.
+
+### Further evidence (2027-01-01)
+
+At Exact `94b8671`, an iOS Simulator build following a native data change took
+3 min 53 s. The log reported 95 copied Swift module files and stayed quiet for
+about three minutes after it announced their compilation. This is elapsed build
+time, with unchanged vendor bindings included in the module compilation.

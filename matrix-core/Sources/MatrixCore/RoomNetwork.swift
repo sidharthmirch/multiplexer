@@ -26,7 +26,16 @@ enum RoomNetwork {
 
     /// Every network, in the filter sheet's order: Matrix first, as Beeper lists its own
     /// network first, then the bridged ones.
-    static var all: [String] { [matrix] + words.map(\.network) }
+    static var all: [String] { [matrix] + words.map(\.network) + ["imessage"] }
+
+    // These IDs only queue a state lookup. A bot-like ID is no proof of a portal.
+    static func mayBeIMessage(serviceMembers: [String], heroes: [String], ownUserId: String) -> Bool {
+        let ownServer = server(ownUserId)
+        return (serviceMembers + heroes.filter { !ownServer.isEmpty && server($0) == ownServer }).contains {
+            let local = $0.prefix { $0 != ":" }
+            return local == "@imessagebot" || local.hasPrefix("@imessage_")
+        }
+    }
 
     /// A room's network, from the bridge bot it names as a service member (a mautrix bridge
     /// puts `io.element.functional_members` in each room it makes), else from its heroes: a

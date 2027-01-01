@@ -15,7 +15,11 @@ enum RoomName {
     }
 
     static func display(_ name: String?, roomId: String, oneToOne: Bool, counterpart: String,
-                        canonicalAlias: String?) -> String {
+                        canonicalAlias: String?, iMessage: IMessageDirect? = nil, rawName: String? = nil) -> String {
+        if let iMessage {
+            // An explicit Matrix room name is independent of the SDK's generated hero list.
+            return visible(rawName) ?? iMessage.contactName ?? iMessage.handle?.label ?? iMessage.counterpart
+        }
         if let name = visible(name) { return name }
         guard oneToOne else { return roomId }
         return PhoneNumber.inBridgeIdentifier(counterpart)

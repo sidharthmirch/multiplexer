@@ -279,6 +279,7 @@ public final class MatrixAccount: @unchecked Sendable {
         var unkinded: [String] = []
         var receivers = Set<String>()
         var limitsToAsk = Set<String>()
+        var iMessageToAsk = Set<String>()
         for room in joined {
             let info = try? await room.roomInfo()
             var summary = RoomSummary(id: room.id(), name: "", isDirect: await room.isDirect(),
@@ -286,26 +287,37 @@ public final class MatrixAccount: @unchecked Sendable {
                                       avatarName: room.avatarUrl().map(avatarFileName) ?? "",
                                       unreadCount: Int(info?.numUnreadMessages ?? 0),
                                       network: info.map { RoomNetwork.of($0, ownUserId: me) } ?? RoomNetwork.matrix)
+            let iMessage: IMessageDirect?
             if let info {
-                let needsKind = summary.fillKind(info, pins: pins, kinds: roomKinds)
+                iMessage = await iMessageDirect(room, info: info, ownUserId: me)
+                let needsKind = summary.fillKind(info, pins: pins, kinds: roomKinds, iMessage: iMessage)
+                if needsIMessageState(info, isDirect: summary.isDirect, ownUserId: me) {
+                    iMessageToAsk.insert(summary.id)
+                }
                 if summary.network == "whatsapp", summary.isOneToOne, roomKinds.receiver(summary.id)?.isEmpty != false {
                     receivers.insert(summary.id)
                 }
-                if (needsKind || receivers.contains(summary.id) || roomKinds.kind(summary.id) != nil),
+                if (needsKind || receivers.contains(summary.id) || iMessageToAsk.contains(summary.id)
+                    || roomKinds.kind(summary.id) != nil),
                    roomKinds.limits(summary.id) == nil {
                     limitsToAsk.insert(summary.id)
                 }
-                if needsKind || receivers.contains(summary.id) || limitsToAsk.contains(summary.id) { unkinded.append(summary.id) }
+                if needsKind || receivers.contains(summary.id) || limitsToAsk.contains(summary.id)
+                    || iMessageToAsk.contains(summary.id) { unkinded.append(summary.id) }
                 summary.fillActions(info, chats: chats)
                 if summary.isOneToOne {
-                    summary.counterpart = info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
-                    summary.phones = PhoneNumber.inBridgeIdentifier(summary.counterpart).map { [$0] } ?? []
+                    summary.counterpart = iMessage?.counterpart
+                        ?? info.heroes.map(\.userId).first { $0 != me && !info.serviceMembers.contains($0) } ?? ""
+                    let number = iMessage?.handle?.phone ?? PhoneNumber.inBridgeIdentifier(summary.counterpart)
+                    summary.phones = number.map { [$0] } ?? []
                 }
 
-                summary.avatarName = await roomAvatar(room, info: info, oneToOne: summary.isOneToOne).map(avatarFileName) ?? ""
-            }
+                summary.avatarName = await roomAvatar(room, info: info, oneToOne: summary.isOneToOne,
+                                                      iMessage: iMessage).map(avatarFileName) ?? ""
+            } else { iMessage = nil }
             summary.name = RoomName.display(room.displayName(), roomId: summary.id, oneToOne: summary.isOneToOne,
-                                            counterpart: summary.counterpart, canonicalAlias: info?.canonicalAlias)
+                                            counterpart: summary.counterpart, canonicalAlias: info?.canonicalAlias,
+                                            iMessage: iMessage, rawName: info?.rawName)
             let newest = await room.latestEvent()
             if case .none = newest {} else { newestMessages.hasLatest(summary.id) }
             switch newest {
@@ -377,7 +389,7 @@ public final class MatrixAccount: @unchecked Sendable {
             guard let self, !self.loginHasEnded, let room = try? self.client.getRoom(roomId: member.room) else { return nil }
             do { return try await room.memberDisplayName(userId: member.user) ?? "" } catch { return nil }
         }, done: { [weak self] in self?.notify(.rooms) })
-        roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk,
+        roomKinds.ask(unkinded, receivers: receivers, limits: limitsToAsk, iMessage: iMessageToAsk,
                       fetchAll: { [weak self] ids in
                           guard let self, let session = try? self.savedSession() else { return nil }
                           return await BridgeInfoServer(session: session).chats(ids)

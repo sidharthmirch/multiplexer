@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
+bot from iMessage bridge state and matches that Matrix ID against the room's members.
+The other participant supplies the generated title and counterpart, and the verified
+chat gets the DM layout and iMessage badge. Numeric identifiers use the existing address-book
+name match, and unnamed contacts can fall back to a number or decoded email. [Checks](todo.md#legacy-imessage-direct-chats-2027-01-01).
+
 **Spaces slice 2 review fixes (2026-12-30, `w43/sp-02-spaces-2`).** Private chat management opens from Space Settings. Network and shared-space rules read only the signed-in account’s overrides. The menu symbols and route allowlist match the authored sheets. [Verification](todo.md#spaces-slice-2-review-fixes-2026-12-30) covers the Contract compiler and Bun suites.
 
 **Rich link labels (2026-12-30, `w43/lnk-01-a`).** Timeline anchors retain their labels, Matrix mentions stay inert, and empty formatted bodies fall back to plain text. Suspicious labels disclose their destination, and deceptive addresses require confirmation. The message menu can copy the destination. [Verification](todo.md#rich-link-labels-2026-12-30) covers Bun and the prebuilt Contract compiler.

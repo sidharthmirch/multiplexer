@@ -4,7 +4,8 @@
 // a network's name, as the filter sheet shows it and VoiceOver says it.
 fn networkName(network: string): string = network == "whatsapp" ? "WhatsApp" : (network == "instagram" ? "Instagram"
   : (network == "messenger" ? "Messenger" : (network == "telegram" ? "Telegram" : (network == "signal" ? "Signal"
-  : (network == "discord" ? "Discord" : (network == "linkedin" ? "LinkedIn" : (network == "matrix" ? "Matrix" : network)))))))
+  : (network == "discord" ? "Discord" : (network == "linkedin" ? "LinkedIn" : (network == "imessage" ? "iMessage"
+  : (network == "matrix" ? "Matrix" : network))))))))
 
 // the logo sits in a ring of the list's background, so it stands apart from the picture under
 // it. The picture's parent places it: it is outside the picture's clipped box.

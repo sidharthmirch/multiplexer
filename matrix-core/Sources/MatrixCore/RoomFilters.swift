@@ -78,8 +78,17 @@ extension RoomSummary {
     /// bridge's word on what the chat is (`kinds`); true when the rule waits on that word and
     /// `kinds` has none yet (`RoomKinds.ask`).
     @discardableResult
-    mutating func fillKind(_ info: RoomInfo, pins: Pins, kinds: RoomKinds) -> Bool {
+    mutating func fillKind(_ info: RoomInfo, pins: Pins, kinds: RoomKinds, iMessage: IMessageDirect? = nil) -> Bool {
         isMarkedUnread = info.isMarkedUnread
+        isPinned = pins.isPinned(id, onServer: info.isFavourite)
+        if let iMessage {
+            isDirect = true
+            isOneToOne = true
+            isKindKnown = true
+            network = "imessage"
+            counterpart = iMessage.counterpart
+            return false
+        }
         // a bridge's bot is a service member (`io.element.functional_members`): a bridged chat
         // with one person on the other network has two other members, that person and the bot.
         // a chat marked direct (`m.direct`) with a third person in it is a group. the sdk's
@@ -89,7 +98,6 @@ extension RoomSummary {
         let kind = kinds.kind(id)
         channelSenders = RoomNetwork.channelSenders(serviceMembers: info.serviceMembers, isDirect: isDirect, groupPortal: kind == .group)
         isOneToOne = Self.isOneToOne(people: people, isDirect: isDirect, bridged: service > 0, kind: kind)
-        isPinned = pins.isPinned(id, onServer: info.isFavourite)
         isKindKnown = kind != nil || !Self.needsKind(people: people, isDirect: isDirect, bridged: service > 0)
         return !isKindKnown
     }
