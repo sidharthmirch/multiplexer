@@ -1,6 +1,6 @@
 // Merge Chats' state and actions (merge.contract): the sheet's picks, the merge, the chat bar's
 // network tabs and Unmerge.
-use MergeReply, MergeCandidate, MergeSuggestionList, suggestionTaken from "./merge.contract"
+use MergeReply, MergeCandidate, PersonLinkList, PersonLinkReply, suggestionTaken from "./merge.contract"
 
 members Multiplexer
   state mergeRoute = ""
@@ -13,13 +13,29 @@ members Multiplexer
   state mergeDefault = ""
   state mergeDefaultChanged = false
   state mergeQuery = ""
-  // read only while the sheet is open, from the rooms MatrixCore already has.
-  resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge") as shape MergeSuggestionList else empty()
+  state personReview = false
+  state personSuggested = false
+  state personAnchor = ""
+  state personLinkId = ""
+  state personConfirmUnlink = false
+  resource mergeSuggestionList = loadPersonLinkReview(session.userId, top(nav).name == "merge", personAnchor, "") as shape PersonLinkList else empty()
   mutation merged as shape MergeReply refreshes roomList, mergeSuggestionList then afterMerge
-  // those whose chats are all still unmerged.
-  derive mergeSuggestionsShown = mergeSuggestionList.owner == session.userId ? mergeSuggestionList.suggestions.filter(s => s.rooms.filter(id => roomList.rooms.filter(r => r.id == id and r.merge == "" and not r.numberHidden).length > 0).length == s.rooms.length) : []
+  mutation personLinkChanged as shape PersonLinkReply refreshes roomList, mergeSuggestionList, newPersonLinks then afterPersonLink
+  derive personReviewReady = mergeSuggestionList.owner == session.userId and mergeSuggestionList.anchor == personAnchor
+  derive mergeSuggestionsShown = personReviewReady ? mergeSuggestionList.suggestions.filter(s => s.rooms.filter(id => roomList.rooms.filter(r => r.id == id and r.merge == "" and not r.numberHidden).length > 0).length == s.rooms.length) : []
+  derive linkedPeopleShown = personReviewReady ? mergeSuggestionList.linked : []
+  derive dismissedPeopleShown = personReviewReady ? mergeSuggestionList.dismissed : []
+  derive personEligible = personReviewReady ? mergeSuggestionList.eligible : []
+  derive personLinkedMerge = match first(linkedPeopleShown.filter(p => p.id == personLinkId)) { case some(p) => p.merge, case none => "" }
+  derive canLinkPicked = mergePicked.length >= 2 and mergePicked.filter(id => personEligible.includes(id)).length == mergePicked.length
+  derive personLinkProblem = failed(personLinkChanged) ? "Couldn’t confirm the change. Try again." : (match personLinkChanged {
+    case some(r) => r.owner == session.userId and r.visit == `${top(nav).id}` ? r.problem : "",
+    case none => personReviewReady ? mergeSuggestionList.problem : ""
+  })
   // the chats a merge may take: not merged, those picked first, then the newest first; the search keeps those whose name holds it.
-  derive mergeShown = roomList.rooms.filter(r => r.merge == "" and not r.numberHidden and (mergePicked.includes(r.id) or mergeQuery.trim() == "" or r.name.toLowerCase().includes(mergeQuery.trim().toLowerCase())))
+  derive mergeShown = roomList.rooms.filter(r => not r.numberHidden and (personLinkId != "" ? mergePicked.includes(r.id) :
+    r.merge == "" and (not personReview or personEligible.includes(r.id)) and
+    (mergePicked.includes(r.id) or mergeQuery.trim() == "" or r.name.toLowerCase().includes(mergeQuery.trim().toLowerCase()))))
   derive mergeCandidates = mergeShown.filter(r => mergePicked.includes(r.id)).concat(mergeShown.filter(r => not mergePicked.includes(r.id))).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
 
   // the merge last asked for was refused, or failed (a failed one runs no `then`): the sheet says so.
@@ -34,6 +50,7 @@ members Multiplexer
 
   // the title menu's Merge Chats.
   action openMergeSheet
+    resetPersonReview()
     mergePicked = []
     mergeName = ""
     mergeAutoName = ""
@@ -41,9 +58,24 @@ members Multiplexer
     mergeQuery = ""
     merged = none
     nav = push(nav, path("merge"))
+  action resetPersonReview
+    personReview = false
+    personSuggested = false
+    personAnchor = ""
+    personLinkId = ""
+    personConfirmUnlink = false
+    personLinkChanged = none
+  action openPersonReview(anchor: string)
+    openMergeSheet()
+    personReview = true
+    personAnchor = anchor
+    mergePicked = anchor == "" ? [] : [anchor]
+    mergeDefault = anchor
+    blur()
   // Select Chats' Merge Chats: the sheet opens with the chosen chats picked, the first naming the
   // merge and its default; the select mode ends.
   action mergeChosen
+    resetPersonReview()
     let picks = chosenRooms.filter(r => r.merge == "")
     mergePicked = picks.map(r => r.id)
     let filled = match first(picks) { case some(r) => r.name, case none => "" }
@@ -60,10 +92,16 @@ members Multiplexer
   action pickMergeSuggestion(id: string)
     match first(mergeSuggestionsShown.filter(s => s.defaultRoom == id))
       case some(s)
+        personReview = true
+        personSuggested = true
+        personLinkId = ""
+        personConfirmUnlink = false
+        personLinkChanged = none
         let typed = mergeName.trim() != "" and mergeName.trim() != mergeAutoName.trim()
         if suggestionTaken(s, mergePicked)
           mergePicked = []
           mergeDefault = ""
+          personSuggested = false
           if not typed
             mergeName = ""
         else
@@ -74,6 +112,46 @@ members Multiplexer
             mergeAutoName = s.name
       case none
         haptic("error")
+  action pickLinkedPerson(id: string)
+    match first(linkedPeopleShown.filter(p => p.id == id))
+      case some(p)
+        personLinkId = id
+        personSuggested = false
+        personConfirmUnlink = false
+        personLinkChanged = none
+        mergeQuery = ""
+        mergePicked = p.rooms
+        mergeDefault = match first(p.rooms) { case some(r) => r, case none => "" }
+      case none
+        haptic("error")
+  action askPersonUnlink
+    personConfirmUnlink = not personConfirmUnlink
+  action undoPersonDismissal(id: string)
+    match first(dismissedPeopleShown.filter(s => s.defaultRoom == id))
+      case some(s)
+        if not pending(personLinkChanged)
+          send personLinkChanged = savePersonLink(session.userId, `${top(nav).id}`, "undo", s.rooms, "", "", true)
+      case none
+        haptic("error")
+  action changePersonLink(actionName: string)
+    if not pending(personLinkChanged) and (actionName == "unlink" ? personConfirmUnlink : canLinkPicked)
+      send personLinkChanged = savePersonLink(session.userId, `${top(nav).id}`, actionName, mergePicked, mergeDefault, personLinkId, personSuggested)
+  action afterPersonLink
+    match personLinkChanged
+      case some(r)
+        if r.owner == session.userId and r.visit == `${top(nav).id}` and top(nav).name == "merge"
+          haptic(r.problem == "" ? "success" : "error")
+          if r.problem != "" and r.id != ""
+            personLinkId = r.id
+            personSuggested = false
+          if r.problem == ""
+            personConfirmUnlink = false
+            personLinkId = ""
+            personSuggested = false
+            mergePicked = []
+            mergeDefault = ""
+      case none
+        haptic("error")
   action typeMergeName(v: string)
     mergeName = v
   action typeMergeQuery(v: string)
@@ -82,6 +160,8 @@ members Multiplexer
   action toggleMergePick(id: string)
     let next = mergePicked.includes(id) ? mergePicked.filter(x => x != id) : mergePicked.concat([id])
     mergePicked = next
+    if next.length == 0
+      personSuggested = false
     // a pick names the merge; an unpick leaves the naming to the first chat still picked.
     if mergeName.trim() == ""
       let namingChat = next.includes(id) ? id : (match first(next) { case some(f) => f, case none => "" })
@@ -117,7 +197,7 @@ members Multiplexer
   // the info page's More: the merged chat's rooms show as their own chats again.
   action unmergeOpen
     observe("conversation.merge_change.requested")
-    send unmerged = unmergeChat(openChatId)
+    send unmerged = unmergeChat(openChatId, session.userId)
   action afterUnmerge
     if match unmerged { case some(r) => r.ok, case none => false }
       haptic("success")

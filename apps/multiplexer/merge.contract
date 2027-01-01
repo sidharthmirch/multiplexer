@@ -17,16 +17,34 @@ shape MergeCandidate
   avatar: string
   initials: string
 
-// chats that share a phone number on two or more networks (MatrixCore's MergeSuggestions): the newest
-// names the suggestion and is its default network.
+// Chats that match the same authorized contact card.
 shape MergeSuggestion
   name: string
   defaultRoom: string
   rooms: string[]
 
-shape MergeSuggestionList
+shape LinkedPerson
+  id: string
+  name: string
+  rooms: string[]
+  merge: string
+
+shape PersonLinkList
   owner: string
+  anchor: string
+  query: string
   suggestions: MergeSuggestion[]
+  dismissed: MergeSuggestion[]
+  linked: LinkedPerson[]
+  eligible: string[]
+  emailRooms: string[]
+  problem: string
+
+shape PersonLinkReply
+  owner: string
+  visit: string
+  id: string
+  problem: string
 
 // the networks a suggestion's chats are on, as the sheet's chats say them.
 fn suggestionNetworks(s: MergeSuggestion, chats: MergeCandidate[]): string = chats.filter(c => s.rooms.includes(c.id)).map(c => networkName(c.network)).join(", ")
@@ -45,6 +63,15 @@ component MergeSheet
     route: string
     chats: MergeCandidate[]
     suggestions: MergeSuggestion[]
+    dismissed: MergeSuggestion[]
+    linked: LinkedPerson[]
+    privateReview: bool
+    suggested: bool
+    canLink: bool
+    linkId: string
+    linkedMerge: string
+    confirmUnlink: bool
+    linkProblem: string
     picked: string[]
     name: string
     defaultRoom: string
@@ -53,12 +80,16 @@ component MergeSheet
     // the last save was refused or failed.
     refused: bool
     pickSuggestion: action
+    pickLinked: action
+    undoDismissal: action
     typeName: action
     typeQuery: action
     toggle: action
     chooseDefault: action
     close: action
     save: action
+    changeLink: action
+    askUnlink: action
   derive chosen = chats.filter(c => picked.includes(c.id))
   // picked chats stay listed, so none matching is not an empty list.
   derive unmatched = query.trim() != "" and chats.filter(c => c.name.toLowerCase().includes(query.trim().toLowerCase())).length == 0
@@ -68,23 +99,28 @@ component MergeSheet
       header display="flex" align-items="center"
         button id="back" press=close testId="merge-cancel"
           text "Cancel"
-        text "Merge Chats" role="heading" aria-level=1 flex=1
-        button press=save disabled=(picked.length < 2 or name.trim() == "" or saving) buttonStyle="filled" color=((picked.length < 2 or name.trim() == "" or saving) ? "-exact-label" : appearance.onTint) testId="merge-save"
-          text "Merge"
+        text (privateReview ? "Link Chats" : "Merge Chats") role="heading" aria-level=1 flex=1
+        if not privateReview
+          button press=save disabled=(picked.length < 2 or name.trim() == "" or saving) buttonStyle="filled" color=((picked.length < 2 or name.trim() == "" or saving) ? "-exact-label" : appearance.onTint) testId="merge-save"
+            text "Merge"
       list id="merge-sheet" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
-        section
-          row
-            input value=name input=typeName placeholder="Chat Name" aria-label="Chat Name" autocapitalize="words"
-              testId="merge-name" flex=1 min-width=0
-          footer
-            text (refused ? "Couldn’t merge these chats. Check the connection and try again." : "The name the merged chat shows. Each chat keeps its own on its network.")
-              color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="merge-note"
+        if not privateReview
+          section
+            row
+              input value=name input=typeName placeholder="Chat Name" aria-label="Chat Name" autocapitalize="words"
+                testId="merge-name" flex=1 min-width=0
+            footer
+              text (refused ? "Couldn’t merge these chats. Check the connection and try again." : "The name the merged chat shows. Each chat keeps its own on its network.")
+                color=(refused ? "-exact-system-red" : "-exact-secondary-label") testId="merge-note"
+        if linkProblem != ""
+          section
+            text linkProblem role="alert" color="-exact-system-red" testId="person-link-problem"
         if suggestions.length > 0 and query.trim() == ""
           section
             header
               text "Suggested"
             for s in suggestions key=s.defaultRoom
-              button role="checkbox" aria-checked=(suggestionTaken(s, picked)) press=pickSuggestion(s.defaultRoom) testId=`merge-suggestion-${s.defaultRoom}`
+              button role="checkbox" aria-checked=(suggestionTaken(s, picked)) press=pickSuggestion(s.defaultRoom) disabled=saving testId=`merge-suggestion-${s.defaultRoom}`
                 aria-label=`${s.name}, ${suggestionNetworks(s, chats)}`
                 display="flex" flex-direction="row" align-items="center" gap=12
                 text s.name flex=1 min-width=0 line-clamp=1
@@ -94,13 +130,27 @@ component MergeSheet
                 if suggestionTaken(s, picked)
                   image "symbol:checkmark" color="AccentColor" aria-hidden=true
             footer
-              text "Chats that share a phone number on more than one network."
-        if chosen.length >= 2
+              text "These chats match the same contact on this device."
+        if privateReview and linked.length > 0 and query.trim() == ""
+          section
+            header
+              text "Linked Contacts"
+            for person in linked key=person.id
+              button press=pickLinked(person.id) disabled=saving testId=`linked-contact-${person.id}`
+                text person.name
+        if privateReview and dismissed.length > 0 and query.trim() == ""
+          section
+            header
+              text "Kept Separate"
+            for s in dismissed key=s.defaultRoom
+              button press=undoDismissal(s.defaultRoom) disabled=saving testId=`undo-keep-separate-${s.defaultRoom}`
+                text `Undo for ${s.name}`
+        if chosen.length >= 2 and linkedMerge == ""
           section role="radiogroup" aria-label="Default Network"
             header
               text "Default Network"
             for c in chosen key=c.id
-              button role="radio" aria-checked=(c.id == defaultRoom) press=chooseDefault(c.id) testId=`merge-default-${c.id}`
+              button role="radio" aria-checked=(c.id == defaultRoom) press=chooseDefault(c.id) disabled=saving testId=`merge-default-${c.id}`
                 display="flex" flex-direction="row" align-items="center" gap=10
                 image `assets/networks/${c.network}.png` width=22 height=22 aria-hidden=true
                 text `${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}: ${c.name}` flex=1 min-width=0 line-clamp=2
@@ -111,13 +161,14 @@ component MergeSheet
         section
           header
             text "Chats"
-          row
-            input type="search" value=query input=typeQuery placeholder="Search" aria-label="Search chats" testId="merge-search"
-              flex=1 min-width=0
+          if linkId == ""
+            row
+              input type="search" value=query input=typeQuery placeholder="Search" aria-label="Search chats" testId="merge-search"
+                flex=1 min-width=0
           if unmatched
             text "No chats match" color="-exact-secondary-label" testId="merge-no-match"
           for c in chats key=c.id
-            button role="checkbox" aria-checked=picked.includes(c.id) press=toggle(c.id) testId=`merge-pick-${c.id}`
+            button role="checkbox" aria-checked=picked.includes(c.id) press=toggle(c.id) disabled=(saving or linkId != "") testId=`merge-pick-${c.id}`
               aria-label=`${c.name}, ${c.numberLabel != "" ? c.numberLabel : networkName(c.network)}`
               display="flex" flex-direction="row" align-items="center" gap=12
               view position="relative" flex-shrink=0
@@ -128,8 +179,29 @@ component MergeSheet
               text (c.numberLabel == "" ? c.name : `${c.name} · ${c.numberLabel}`) flex=1 min-width=0 line-clamp=2
               if picked.includes(c.id)
                 image "symbol:checkmark" color="AccentColor" aria-hidden=true
-          footer
-            text "Pick two or more chats with the same person."
+        if privateReview
+          section
+            if linkId == ""
+              button press=changeLink("link") disabled=(not canLink or saving) testId="person-link-save"
+                text "Link Contact"
+              if suggested
+                button press=changeLink("dismiss") disabled=(not canLink or saving) testId="person-link-dismiss"
+                  text "Keep Separate"
+            if linkedMerge == ""
+              button press=changeLink("merge") disabled=(not canLink or saving) testId="person-link-merge"
+                text (linkId == "" ? "Link & Merge Chats" : "Merge Linked Chats")
+            if linkId != ""
+              if confirmUnlink
+                text (linkedMerge == "" ? "This removes the contact link from this device." : "This removes the contact link and separates the merged chat on all devices.")
+                button press=changeLink("unlink") disabled=saving destructive=true testId="person-link-confirm-unlink"
+                  text "Unlink Contact"
+                button press=askUnlink disabled=saving
+                  text "Cancel"
+              else
+                button press=askUnlink disabled=saving destructive=true testId="person-link-unlink"
+                  text "Unlink…"
+            footer
+              text "Contact links stay on this device. Merging combines the inbox rows on all your devices."
 
 component EditMergeSheet
   props

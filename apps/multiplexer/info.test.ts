@@ -159,7 +159,7 @@ test('the circles are 78 points apart, two by two at the largest text sizes, in 
 });
 
 // the menu's entries and separators as they show, for one state of the chat.
-function moreEntries(state: { reminder: boolean; merged: boolean }) {
+function moreEntries(state: { reminder: boolean; merged: boolean; direct: boolean }) {
   const shown: string[] = [];
   let skip = false;
   for (const line of moreMenu.split('\n').slice(1)) {
@@ -169,6 +169,7 @@ function moreEntries(state: { reminder: boolean; merged: boolean }) {
       if (text === 'if reminder > 0') skip = !state.reminder;
       else if (text === 'else') skip = state.reminder;
       else if (text === 'if merged') skip = !state.merged;
+      else if (text === 'if info.isOneToOne or merged') skip = !state.direct && !state.merged;
       else skip = false;
       if (text === 'hr') shown.push('hr');
     }
@@ -181,12 +182,15 @@ function moreEntries(state: { reminder: boolean; merged: boolean }) {
 test('More keeps every action, with no doubled, leading or trailing separator', () => {
   for (const reminder of [false, true]) {
     for (const merged of [false, true]) {
-      expect(moreEntries({ reminder, merged })).toEqual([
-        'info-more-pin', 'info-low-priority', 'info-more-read', 'hr',
-        reminder ? 'info-more-clear-reminder' : 'info-more-remind',
-        ...(merged ? ['info-more-edit-merge', 'info-more-unmerge'] : []),
-        'hr', 'info-more-delete',
-      ]);
+      for (const direct of [false, true]) {
+        expect(moreEntries({ reminder, merged, direct })).toEqual([
+          'info-more-pin', 'info-low-priority', 'info-more-read', 'hr',
+          reminder ? 'info-more-clear-reminder' : 'info-more-remind',
+          ...(direct || merged ? ['info-more-link-chats'] : []),
+          ...(merged ? ['info-more-edit-merge', 'info-more-unmerge'] : []),
+          'hr', 'info-more-delete',
+        ]);
+      }
     }
   }
   expect(moreMenu).toContain('text (pinned ? "Unpin" : "Pin")');

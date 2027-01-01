@@ -12,11 +12,13 @@ public struct BookContact: Equatable, Sendable {
     public var name: String
     /// the numbers as the address book keeps them, in any format.
     public var phones: [String]
+    public var emails: [String]
 
-    public init(id: String, name: String, phones: [String]) {
+    public init(id: String, name: String, phones: [String], emails: [String] = []) {
         self.id = id
         self.name = name
         self.phones = phones
+        self.emails = emails
     }
 }
 
@@ -57,6 +59,7 @@ struct BridgePerson: Equatable, Sendable {
     var name: String
     var network: String
     var accountId: String
+    var login = ""
     /// its numbers as `tel:` identifiers give them ("+14155550101").
     var phones: [String]
     /// its direct chat; "" for none.
@@ -74,9 +77,11 @@ final class ContactBook: @unchecked Sendable {
     private var peopleAt: Date?
     private var retryAfter: Date?
     private var fetching = false
+    private var identityRevision = 0
 
     func set(_ contacts: [BookContact]?) {
         lock.withLock {
+            if book != contacts { identityRevision += 1 }
             book = contacts
 
         }
@@ -84,6 +89,18 @@ final class ContactBook: @unchecked Sendable {
 
     func snapshot() -> (book: [BookContact], people: [BridgePerson])? {
         lock.withLock { (book ?? [], people) }
+    }
+
+    func identitySnapshot() -> (index: PersonEndpoints, revision: Int) {
+        let (cards, bridge, revision) = lock.withLock { (book ?? [], people, identityRevision) }
+        return (PersonEndpoints(book: cards, people: bridge), revision)
+    }
+
+    func confirmIdentity<T>(_ revision: Int, _ work: () throws -> T) throws -> T {
+        try lock.withLock {
+            guard identityRevision == revision else { throw PersonLinkError.changed }
+            return try work()
+        }
     }
 
     /// whether the bridges' lists should be asked again; marks the asking begun.
@@ -109,6 +126,7 @@ final class ContactBook: @unchecked Sendable {
             let combined = found.people + retained
             let changed = combined != people
             people = combined
+            if changed { identityRevision += 1 }
             return changed
         }
     }
@@ -130,14 +148,26 @@ final class ContactBook: @unchecked Sendable {
             }
         }
         var linked: [String: (name: String, phones: [String])] = [:]
+        lazy var verified = ContactIdentityIndex(book)
         for room in rooms where room.isOneToOne || byRoom[room.id] != nil {
+            if room.network == "imessage" {
+                guard !room.hasExplicitIMessageRoomName, let handle = room.verifiedIMessageHandle else { continue }
+                let phones = handle.phone.map { [$0] } ?? []
+                let name: String?
+                switch verified.match(phones: phones, emails: handle.email.map { [$0] } ?? []) {
+                case .matched(let match): name = RoomName.visible(match.contact.name)
+                case .ambiguous: name = nil
+                case .unmatched: name = RoomName.visible(handle.phone.flatMap { index.contact($0)?.name })
+                }
+                if let name { linked[room.id] = (name, phones) }
+                continue
+            }
             let exact = inFixedOrder(byRoom[room.id] ?? [])
             let counterpart = room.counterpart.isEmpty ? [] : inFixedOrder(byUser[room.counterpart] ?? [])
             let exactMatches = matches(exact)
             var candidates = exactMatches.isEmpty ? matches(counterpart) : exactMatches
             if candidates.isEmpty {
-                let number = room.network == "imessage" ? IMessageHandle(room.counterpart)?.phone
-                    : PhoneNumber.inBridgeIdentifier(room.counterpart)
+                let number = PhoneNumber.inBridgeIdentifier(room.counterpart)
                 if let number, let name = RoomName.visible(index.contact(number)?.name) {
                     linked[room.id] = (name, [number])
                     continue
@@ -294,7 +324,7 @@ extension ConversationResolved {
     func person(source: ConversationSource) -> BridgePerson? {
         let user = mxid.flatMap { $0.isEmpty ? nil : $0 } ?? source.account.id + ":" + id
         let phones = (identifiers ?? []).compactMap { $0.hasPrefix("tel:") ? String($0.dropFirst(4)) : nil }
-        return BridgePerson(userId: user, identifier: mxid ?? id, name: name ?? "", network: source.account.network, accountId: source.account.id,
+        return BridgePerson(userId: user, identifier: mxid ?? id, name: name ?? "", network: source.account.network, accountId: source.account.id, login: source.login,
                             phones: phones, room: dm_room_mxid ?? "")
     }
 }
@@ -336,6 +366,7 @@ extension MatrixAccount {
     /// the contact's name, and search finds contacts. the book stays in memory only.
     public func setAddressBook(_ contacts: [BookContact]?) {
         contactBook.set(contacts)
+        invalidateContactSearchRooms()
         notify(.rooms)
         refreshPeople()
     }
@@ -368,9 +399,10 @@ extension MatrixAccount {
 
     /// the people `text` finds who have no chat in the list, and the chats of those who have one.
     public func people(_ text: String, in chats: [RoomSummary]) -> (people: [FoundPerson], chats: [RoomSummary]) {
+        let byId = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let rooms = roomsForContactEmail(text, in: chats) { return ([], rooms.compactMap { byId[$0] }) }
         let snapshot = contactBook.snapshot() ?? (book: [], people: [])
         let found = ContactBook.find(text, book: snapshot.book, people: snapshot.people, chats: chats)
-        let byId = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return (found.people, found.chatIds.compactMap { byId[$0] })
     }
 

@@ -768,15 +768,31 @@ const sources: Sources = {
     const result = await native.later({ op: 'labels' }) as Omit<Result<'loadLabels'>, 'owner'>;
     return { owner: userId, labels: result.labels, rows: result.rows ?? [] };
   },
-  // Merge Chats' suggestions, read only while its sheet is open; any failure is no suggestion.
-  loadMergeSuggestions: async ([userId, active], _store, _storage, native): Promise<Result<'loadMergeSuggestions'>> => {
-    if (userId === '' || !active || !native?.available) return { owner: userId, suggestions: [] };
+  loadPersonLinkReview: async ([owner, active, anchor, query], _store, _storage, native): Promise<Result<'loadPersonLinkReview'>> => {
+    const empty = { owner, anchor, query, suggestions: [], dismissed: [], linked: [], eligible: [], emailRooms: [], problem: '' };
+    if (!owner || !active || !native?.available) return empty;
     native.watch('rooms');
+    native.watch('contacts');
     try {
-      const { suggestions } = await native.later({ op: 'mergeSuggestions' }) as Pick<Result<'loadMergeSuggestions'>, 'suggestions'>;
-      return { owner: userId, suggestions };
+      const store = storeNow(native);
+      const review = await native.later({ op: 'personLinkReview', owner, store, anchor, query }) as
+        Pick<Result<'loadPersonLinkReview'>, 'suggestions' | 'dismissed' | 'linked' | 'eligible' | 'emailRooms'>;
+      sameStore(native, store);
+      return { ...empty, ...review };
     } catch {
-      return { owner: userId, suggestions: [] };
+      return { ...empty, problem: 'Couldn’t load contact links. Try again.' };
+    }
+  },
+  savePersonLink: async ([owner, visit, action, rooms, defaultRoom, linkId, suggested], _store, _storage, native): Promise<Result<'savePersonLink'>> => {
+    if (!owner || !visit || !native?.available) return { owner: '', visit, id: '', problem: 'Sign in to change contact links.' };
+    try {
+      const store = storeNow(native);
+      const answer = await native.later({ op: 'changePersonLink', owner, store, action, rooms, defaultRoom, linkId, suggested }) as
+        Pick<Result<'savePersonLink'>, 'id' | 'problem'>;
+      sameStore(native, store);
+      return { owner, visit, id: answer.id, problem: answer.problem };
+    } catch {
+      return { owner, visit, id: '', problem: 'Couldn’t confirm the change. Review the current chats and try again.' };
     }
   },
   editLabel: async ([id, name], _store, _storage, native): Promise<Result<'editLabel'>> =>
@@ -817,8 +833,8 @@ const sources: Sources = {
   // Merge Chats: kept in the account's data (MatrixCore's Merges.swift); id is the merged chat's.
   mergeChats: async ([name, rooms, defaultRoom], _store, _storage, native): Promise<Result<'mergeChats'>> =>
     (await native!.later({ op: 'merge', name, rooms, defaultRoom })) as { ok: boolean; id: string },
-  unmergeChat: async ([id], _store, _storage, native): Promise<Result<'unmergeChat'>> =>
-    (await native!.later({ op: 'unmerge', id })) as { ok: boolean; id: string },
+  unmergeChat: async ([id, owner], _store, _storage, native): Promise<Result<'unmergeChat'>> =>
+    (await native!.later({ op: 'unmerge', id, owner })) as { ok: boolean; id: string },
   editMerge: async ([id, defaultRoom, always], _store, _storage, native): Promise<Result<'editMerge'>> =>
     (await native!.later({ op: 'editMerge', id, defaultRoom: defaultRoom || null, always })) as { ok: boolean; id: string },
   // Remind Me (B7, B20): when is "tomorrow", "monday" or a picked time without a zone, as Send
@@ -909,7 +925,10 @@ const sources: Sources = {
       if (part !== 'people') native.watch(part === 'chats' ? 'searchChats' : 'searchMedia');
       if (query === '' && kind === '') native.watch('rooms');
     }
-    const answer = (await native.later({ op: 'search', query, kind, recent, room, part, visit })) as SearchAnswer;
+    const peopleSearch = part === 'people';
+    if (peopleSearch) native.watch('contacts');
+    const answer = (await native.later({ op: 'search', query, kind, recent, room, part, visit,
+      ...(peopleSearch ? { owner: userId } : {}) })) as SearchAnswer;
     return { owner: userId, visit, room, query, kind, ...searchFound(answer, query, initials, room !== '') };
   },
   // Send Later (send-later-members.contract): the open chat can have it once it is known not to be

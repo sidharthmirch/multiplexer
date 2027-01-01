@@ -23,7 +23,7 @@ test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
     // cannot tell the production build from this offline build.
     const sources = ['Reminders', 'ChatActions', 'RoomSummary', 'SavedSession', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'Labels', 'GroupMute',
       'ScopeSettings', 'PushRulesServer', 'MessageExpiry', 'MessageWindow', 'SendEchoes', 'AddressBook', 'Search', 'FormattedText',
-      'EditableText', 'RoomName']
+      'EditableText', 'RoomName', 'ContactIdentity', 'PersonEndpoints', 'PersonLinks']
       .map(name => join(core, 'Sources/MatrixCore', name + '.swift'));
     // without its account extension, which fetches from the server.
     const roomKinds = join(directory, 'RoomKinds.swift');

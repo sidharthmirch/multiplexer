@@ -29,6 +29,16 @@
 - Mac verification remains to sync the pinned SDK and MatrixCore copies, run Swift tests and iOS verification, then check default and accessibility text sizes using synthetic events, including encrypted media and failed fetches. Measure the reference width and check scroll position when the image arrives.
 - ADS-01 remains open. SSH host-key verification blocked inspection of the deployed bridge. Upstream’s structured notice alone does not establish that the required Telegram placement, media, reporting and view handling can be preserved.
 
+## Private contact links PEOPLE-01 (2027-01-01)
+
+- [x] Match existing verified direct endpoints to a unique authorized card using exact international numbers or exact email. Suppress shared identifiers, conflicting evidence and uncertain endpoints.
+- [x] Review suggestions from New Conversation or Chat Info. Support manual links, dismissal and undo, Link & Merge, and unlink. Keep local writes account-scoped and reconcile merge retries with the existing serialized server-side operation.
+- [x] Match verified iMessage email in local search. Preserve explicit chat titles and keep contact photos deferred pending a revocable in-memory image source.
+- [x] Rebase onto HIDE-01 and apply its number visibility to suggestions and saves. On Windows, the Contract error gate returned zero errors and Bun passed 704 app tests with one existing skip. Bun ran from an LF-normalized scratch copy because the Contract harness parses fixed newline patterns.
+- [x] On the Build G base, the Windows Contract error gate and 170 targeted Bun checks passed with one Swift-backed fixture skipped. The picker regression covers hidden numbers in manual merges, private contact reviews and existing links.
+- [ ] On Mac, run the offline Swift fixtures and the focused MatrixCore suite. Compile the refreshed SDK copy and verify native iOS and macOS flows with synthetic contacts, including permission narrowing, account-switch rejection, relaunch, merge failure/retry, Unmerge, and largest text size.
+- [ ] Upgrade in place from the previous signed build with a synthetic account. Check login, drafts, Spaces and existing manual merges. Confirm link and dismissal persistence across relaunch, isolation across accounts and sign-out, atomic recovery after a failed write, and the protected, backup-excluded local store. Inspect persisted records for raw contact data and run the storage soak, memory comparison and 15-run timings before recommending the build.
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.
