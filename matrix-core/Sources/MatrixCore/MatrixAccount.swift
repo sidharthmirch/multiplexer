@@ -343,6 +343,7 @@ public final class MatrixAccount: @unchecked Sendable {
                                             counterpart: summary.counterpart, canonicalAlias: info?.canonicalAlias,
                                             iMessage: iMessage, rawName: info?.rawName)
             let newest = await room.latestEvent()
+            let liveItems = readyTimeline(summary.id)?.items
             if case .none = newest {} else { newestMessages.hasLatest(summary.id) }
             var confirmedPreview: NewestMessages.Found?
             var mentionPreview: String?
@@ -365,10 +366,16 @@ public final class MatrixAccount: @unchecked Sendable {
                         break
                     case .msgLike, .roomMembership, .profileChange, .state,
                          .failedToParseMessageLike, .failedToParseState:
+                        // The inbox preview has no ID. A confirmed local transaction in the live
+                        // timeline can establish that this raw time belongs to a new own message.
+                        let ownEcho: Bool
+                        if isOwn, case .msgLike = content {
+                            ownEcho = liveItems?.hasNewestSendEcho(at: timestamp) == true
+                        } else { ownEcho = false }
                         if let found = newestMessages.newest(summary.id), found.seen == timestamp {
                             if case .msgLike = content {
                                 // The fetched event may still contain the text before an edit.
-                                summary.lastTimestamp = found.timestamp
+                                if !ownEcho { summary.lastTimestamp = found.timestamp }
                                 if found.timestamp == timestamp, found.sender == sender,
                                    found.preview == summary.lastMessage, (found.kind ?? "") == summary.lastKind {
                                     confirmedPreview = found
@@ -381,9 +388,11 @@ public final class MatrixAccount: @unchecked Sendable {
                         } else {
                             let request = NewestMessages.Request(id: summary.id, raw: timestamp)
                             // An edit changes the raw time. Keep the resolved time for both order and receipts.
-                            let held = newestMessages.pendingTime(request)
-                            summary.lastTimestamp = held ?? timestamp
-                            summary.isTimeUnresolved = held == nil
+                            if !ownEcho {
+                                let held = newestMessages.pendingTime(request)
+                                summary.lastTimestamp = held ?? timestamp
+                                summary.isTimeUnresolved = held == nil
+                            }
                             unknown.append(request)
                         }
                     }
@@ -412,7 +421,7 @@ public final class MatrixAccount: @unchecked Sendable {
             case .remoteInvite:
                 break
             }
-            if let live = readyTimeline(summary.id), let newest = live.items.newestForPreview() {
+            if let newest = liveItems?.newestForPreview() {
                 summary.fillDeleted(newest)
             }
             if hasRemotePreview, summary.lastIsOwn, !summary.lastMessage.isEmpty, summary.lastMessage != "Message deleted" {
@@ -1924,6 +1933,16 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
                 return message
             }
             return nil
+        }
+    }
+
+    /// The most recent remote message is the server echo of a local transaction.
+    func hasNewestSendEcho(at timestamp: UInt64) -> Bool {
+        lock.withLock {
+            guard let event = items.reversed().lazy.compactMap(\.event).first(where: {
+                $0.isRemote && $0.isMessage && $0.timestamp > cut
+            }), event.canBeUnread, event.sender == me, event.timestamp == timestamp, !event.eventId.isEmpty else { return false }
+            return !echoes.presentationId(item: "", event: event.eventId).isEmpty
         }
     }
 

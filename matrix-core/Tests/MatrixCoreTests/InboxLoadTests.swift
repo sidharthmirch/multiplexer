@@ -23,6 +23,27 @@ final class InboxLoadTests: XCTestCase {
         XCTAssertEqual(account.newestMessages.newest(room.roomId)?.seen, 50)
     }
 
+    func testOwnEchoDoesNotFallBackToThePreviousPreviewTime() async throws {
+        let (account, room) = try inbox()
+        room.time = 50
+        room.latest = .remote(timestamp: 50, sender: "@s:x", isOwn: false, profile: .pending, content: textContent("previous"))
+        _ = try await account.storedRooms()
+        try await waitFor(2, "the previous preview") { account.newestMessages.newest(room.roomId)?.seen == 50 }
+
+        room.timelineFake = FakeChatTimeline([FakeItem("old", eventId: "$old", timestamp: 50)])
+        let live = try await account.liveTimeline(room.roomId, limit: 20, timeout: 2)
+        live.items.onUpdate(diff: [.append(values: [FakeItem("local", own: true, timestamp: 98)])])
+        live.items.onUpdate(diff: [.set(index: 1, value: FakeItem("local", eventId: "$sent", own: true, timestamp: 100))])
+        room.latest = .remote(timestamp: 100, sender: "@a:home.test", isOwn: true, profile: .pending, content: textContent("hi"))
+        let sent = try await account.storedRooms().first
+        XCTAssertEqual(sent?.lastTimestamp, 100, "a stale lookup must not move the confirmed send back")
+        XCTAssertEqual(sent?.lastMessage, "hi")
+
+        live.items.onUpdate(diff: [.append(values: [FakeItem("other-device", eventId: "$different", own: true, timestamp: 101)])])
+        XCTAssertFalse(live.items.hasNewestSendEcho(at: 101), "same sender and text do not establish a local echo")
+        XCTAssertFalse(live.items.hasNewestSendEcho(at: 100), "an older echo must not override a newer event")
+    }
+
     func testAChatThatStaysWithoutALatestEventIsLookedUpAfterAWhile() async throws {
         for settled in [true, false] {
             let (account, room) = try inbox()
