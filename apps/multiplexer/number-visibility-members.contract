@@ -1,0 +1,60 @@
+use ManagedNumbers, NumberVisibilitySaved from "./number-visibility.contract"
+
+members Multiplexer
+  state selectedNumbers: string[] = []
+  state includePinnedNumbers = false
+  state hiddenLine = ""
+  resource managedNumbers = loadManagedNumbers(session.userId, top(nav).name == "manageNumbers" or top(nav).name == "manageNumber") as shape ManagedNumbers else empty()
+  mutation savedNumberVisibility as shape NumberVisibilitySaved refreshes roomList, managedNumbers then didSaveNumberVisibility
+  derive shownNumbers = managedNumbers.owner == session.userId ? managedNumbers : ManagedNumbers(owner="", store="", lines=[], unresolvedGroups=0)
+  derive numberVisibilityProblem = failed(managedNumbers) ? "Couldn’t load your numbers. Try again." : (failed(savedNumberVisibility) ? "Couldn’t save the change. Your selection is still here. Try again." : "")
+
+  action openManageNumbers
+    selectedNumbers = []
+    includePinnedNumbers = false
+    hiddenLine = ""
+    savedNumberVisibility = none
+    nav = push(nav, path("manageNumbers"))
+  action reloadNumbers
+    refresh managedNumbers
+  action toggleNumberSelection(id: string)
+    selectedNumbers = selectedNumbers.includes(id) ? selectedNumbers.filter(n => n != id) : selectedNumbers.concat([id])
+  action includeNumberPins(on: bool)
+    includePinnedNumbers = on
+  action toggleHiddenLine(id: string)
+    hiddenLine = hiddenLine == id ? "" : id
+  action saveNumberVisibility(hidden: bool)
+    if shownNumbers.store != "" and selectedNumbers.length > 0 and not pending(savedNumberVisibility)
+      send savedNumberVisibility = setNumberVisibility(session.userId, shownNumbers.store, selectedNumbers, hidden, includePinnedNumbers)
+  action didSaveNumberVisibility
+    selectedNumbers = []
+    includePinnedNumbers = false
+    haptic("success")
+  action editManagedNumber(id: string)
+    match first(shownNumbers.lines.filter(n => n.id == id))
+      case some(n)
+        infoAsked = false
+        numberNamed = none
+        if not pending(scopeChanged)
+          scopeChanged = none
+        customDraft = n.hasCustomName ? n.label : ""
+        nav = push(nav, path("manageNumber", id))
+      case none
+        refresh managedNumbers
+  action changeManagedScope(kind: string, room: string, field: string, value: string)
+    if shownNumbers.store != "" and kind == "number"
+      send scopeChanged = setScope(kind, room, field, value, shownNumbers.store, top(nav).params.line)
+  action saveManagedNumber
+    match first(shownNumbers.lines.filter(n => n.id == top(nav).params.line))
+      case some(n)
+        infoAsked = true
+        send numberNamed = nameNumber(n.roomId, customDraft, shownNumbers.store, n.id)
+      case none
+        refresh managedNumbers
+  action resetManagedNumber
+    match first(shownNumbers.lines.filter(n => n.id == top(nav).params.line))
+      case some(n)
+        infoAsked = true
+        send numberNamed = nameNumber(n.roomId, "", shownNumbers.store, n.id)
+      case none
+        refresh managedNumbers

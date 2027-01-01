@@ -57,7 +57,7 @@ extension Community {
     func includingMergedChats(_ chats: [RoomSummary]) -> Community {
         var community = self
         for chat in chats where rooms.contains(chat.id) {
-            if let merged = chat.foldedInto { community.rooms.insert(MergeStore.prefix + merged) }
+            if let merged = chat.foldedInto, !chat.isNumberHidden { community.rooms.insert(MergeStore.prefix + merged) }
         }
         return community
     }
@@ -85,7 +85,7 @@ extension Inbox {
     public func counts(of communities: [Community]) -> [CommunityCount] {
         communities.map { c in
             CommunityCount(id: c.id, name: c.name, avatarName: c.avatarName, isMine: c.isMine,
-                           unread: chats.filter { c.rooms.contains($0.id) && $0.isInInbox && $0.isLoudlyUnread }.count)
+                           unread: chats.filter { c.rooms.contains($0.id) && $0.isInInbox && !$0.isNumberHidden && $0.isLoudlyUnread }.count)
         }
     }
 }

@@ -96,6 +96,20 @@ final class ReadClearTests: XCTestCase {
         try await read.value
     }
 
+    func testMergeReadSelectorCannotFallBackToANumberHiddenRoom() {
+        func chat(_ id: String, numberHidden: Bool, archived: Bool = false) -> RoomSummary {
+            var room = RoomSummary(id: id, name: id, isDirect: true, lastMessage: "", lastSenderName: "",
+                                   lastIsOwn: false, lastTimestamp: 10)
+            room.isArchived = archived
+            room.isNumberHidden = numberHidden
+            room.isInboxHidden = numberHidden
+            return room
+        }
+        let hidden = [chat("work", numberHidden: true), chat("personal", numberHidden: true)]
+        XCTAssertEqual(MergeStore.listedMembers(hidden).map(\.id), [])
+        XCTAssertEqual(MergeStore.listedMembers(hidden + [chat("visible", numberHidden: false, archived: true)]).map(\.id), ["visible"])
+    }
+
     func testARefusedReceiptBringsTheBadgeBack() async throws {
         for failure in [FakeReceiptRefused(status: 403), FakeReceiptRefused(status: 429), FakeReceiptRefused(status: 500), URLError(.notConnectedToInternet)] as [Error] {
             let (account, room) = try account(unread: 3, mentions: 1, marked: true)

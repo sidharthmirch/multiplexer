@@ -148,7 +148,8 @@ extension MatrixAccount {
     /// Sends a copy of a message to another chat, through that chat's send queue: its text, or its
     /// photo or file with its caption, from the same media on the server (no new upload). The copy
     /// answers no message, and Matrix has no mark for a forwarded message.
-    public func forward(roomId: String, messageId: String, to targetRoomId: String, timeout: TimeInterval = 30) async throws {
+    public func forward(roomId: String, messageId: String, to targetRoomId: String, timeout: TimeInterval = 30,
+                        beforeDispatch: (@Sendable () async throws -> Void)? = nil) async throws {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         guard let event = await event(of: messageId, in: live, roomId: roomId, timeout: timeout), case .msgLike(let like) = event.content,
               case .message(let message) = like.kind else {
@@ -158,9 +159,11 @@ extension MatrixAccount {
         let target = try await sendingTimeline(targetRoomId, timeout: timeout)
         if let kind = TimelineItems.echoKind(message.msgType) {
             _ = try await target.items.enqueue(kind, body: message.body, presentationId: "") {
+                try await beforeDispatch?()
                 _ = try await target.timeline.send(msg: content)
             }
         } else {
+            try await beforeDispatch?()
             _ = try await target.timeline.send(msg: content)
         }
     }

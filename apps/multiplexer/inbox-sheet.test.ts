@@ -429,7 +429,7 @@ test('Space Settings shows all inbox and mute modes and forwards explicit Off to
       app.eval(action.children[0]!.code, {
         label: trip, mode, changeScope: (...args: unknown[]) => app.act(attr(bound, 'changeScope')!, ...args),
       });
-      expect(app.sends.pop()).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: ['label', 'trip', field, mode] });
+      expect(app.sends.pop()).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: ['label', 'trip', field, mode, '', ''] });
       app.answer('scopeChanged', { problem: '' });
     }
   }

@@ -50,6 +50,8 @@
         "/inboxes",
         "/inboxes/edit",
         "/inboxes/rules/:kind/:scope",
+        "/inboxes/numbers",
+        "/inboxes/numbers/:line",
         "/labels/edit",
         "/labels/settings",
         "/labels/chats",

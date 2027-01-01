@@ -231,6 +231,7 @@ final class Matrix: ExactModule {
                                 "now": UInt64(Date().timeIntervalSince1970 * 1000)])
                 case "rooms":
                     let started = Date(), account = try await signedIn()
+                    let visibilityRevision = roomVisibilityRevision
                     if try sendsReadReceipts(account) { account.enableGroupMuteReconciliation() }
                     let filter = RoomFilter(rawValue: request["filter"] as? String ?? "") ?? .all
                     let inbox = try await account.scopedInbox(filter: filter)
@@ -260,8 +261,9 @@ final class Matrix: ExactModule {
                        "pinned": inbox.pinned.map(\.id), "inboxOverrides": settings?.inboxOverrides(for: rooms) ?? [],
                        "unread": rooms.filter { !$0.isInboxHidden && $0.list == .inbox && $0.isLoudlyUnread }.count,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
-                       "reminders": rooms.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
-                       "connections": connections, "loginEnded": account.loginHasEnded, "now": UInt64(Date().timeIntervalSince1970 * 1000),
+                       "reminders": rooms.filter { !$0.isHidden && !$0.isNumberHidden && $0.foldedInto == nil && $0.reminderAt != nil }.count,
+                       "connections": connections, "loginEnded": account.loginHasEnded, "visibilityRevision": visibilityRevision,
+                       "now": UInt64(Date().timeIntervalSince1970 * 1000),
                        "networks": inbox.networks.map { ["network": $0.network, "unread": $0.unread, "disconnected": bad.contains($0.network)] },
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread, "isMine": c.isMine,
@@ -284,14 +286,42 @@ final class Matrix: ExactModule {
                     reply.send(["ok": true])
                 case "scope":
                     let account = try await signedIn()
+                    let store = currentStore
+                    guard request["store"] == nil || store == request["store"] as? String else {
+                        throw ExactNativeRefusal("the session changed")
+                    }
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
                     do {
                         try await account.setScope(kind: request["kind"] as? String ?? "", id: request["id"] as? String ?? "",
-                                                   field: request["field"] as? String ?? "", value: request["value"] as? String ?? "")
+                                                   field: request["field"] as? String ?? "", value: request["value"] as? String ?? "",
+                                                   lineId: request["line"] as? String)
+                        if request["kind"] as? String == "number", request["field"] as? String == "inbox" {
+                            clearVisibilitySnapshot(store: store)
+                        }
                         reply.send(["problem": ""])
                     } catch let limit as GroupMuteBatchLimit {
                         reply.send(["problem": limit.localizedDescription])
                     }
+                case "whatsAppLines":
+                    let account = try await signedIn()
+                    guard currentStore == request["store"] as? String, try account.userId == request["owner"] as? String else {
+                        throw ExactNativeRefusal("the session changed")
+                    }
+                    let result = try await account.whatsAppLines()
+                    reply.send(["unresolvedGroups": result.unresolvedGroups, "lines": result.lines.map { line in
+                        ["id": line.id, "label": line.label, "hasCustomName": line.hasCustomName, "roomId": line.roomId,
+                         "inbox": line.inbox, "mute": line.mute, "includesPinned": line.includesPinned,
+                         "chats": line.chats.map { ["id": $0.id, "name": $0.name, "pinned": $0.isPinned, "hidden": $0.isNumberHidden] }]
+                    }])
+                case "setWhatsAppVisibility":
+                    let account = try await signedIn()
+                    guard currentStore == request["store"] as? String, try account.userId == request["owner"] as? String,
+                          try sendsReadReceipts(account) else { throw ExactNativeRefusal("scope change is unavailable") }
+                    try await account.setNumberVisibility(lineIds: request["ids"] as? [String] ?? [],
+                                                          hidden: request["hidden"] as? Bool == true,
+                                                          includePinned: request["includePinned"] as? Bool == true)
+                    clearVisibilitySnapshot(store: request["store"] as? String ?? "")
+                    reply.send(["ok": true])
                 case "labels", "label":
                     reply.send(try await labelRequest(request))
                 case "listShown":
@@ -303,7 +333,7 @@ final class Matrix: ExactModule {
                 case "pin", "unpin":
                     // a merged chat pins or unpins each of its rooms.
                     let chatId = request["roomId"] as? String ?? "", account = try await signedIn()
-                    for roomId in await account.roomsOf(chatId) {
+                    for roomId in try await account.eligibleRoomsOf(chatId) {
                         if request["op"] as? String == "pin" { try await account.pin(roomId: roomId) } else { try await account.unpin(roomId: roomId) }
                     }
                     reply.send(["ok": true])
@@ -458,7 +488,9 @@ final class Matrix: ExactModule {
                 case "markRead":
                     // the screen asks once the reader has seen the chat's newest message; a load does not.
                     let account = try await signedIn()
-                    if try sendsReadReceipts(account) { try await account.markRead(roomId: request["roomId"] as? String ?? "") }
+                    if try sendsReadReceipts(account) {
+                        try await account.markRead(roomId: request["roomId"] as? String ?? "", mergeId: request["merge"] as? String ?? "")
+                    }
                     reply.send(["ok": true])
                 case "draft":
                     // the chat's kept draft, as the view's composer holds one; "" for none.
@@ -505,9 +537,12 @@ final class Matrix: ExactModule {
                 case "send":
                     // the message shows in the chat at once; its state says how the sending goes.
                     let replyTo = request["replyTo"] as? String ?? ""
-                    let id = try await signedIn().send(roomId: request["roomId"] as? String ?? "", text: request["text"] as? String ?? "",
+                    let account = try await signedIn()
+                    let roomId = request["roomId"] as? String ?? ""
+                    let id = try await account.send(roomId: roomId, text: request["text"] as? String ?? "",
                                               replyTo: replyTo.isEmpty ? nil : replyTo, presentationId: request["presentationId"] as? String ?? "",
-                                              keepDraft: request["keepDraft"] as? Bool == true)
+                                              keepDraft: request["keepDraft"] as? Bool == true,
+                                              beforeDispatch: destinationCheck(request, roomId: roomId, account: account))
                     reply.send(["ok": true, "id": id ?? ""])
                 case "sendMedia":
                     // the photo or file shows in the chat at once; its state and progress say how the upload goes.
@@ -547,8 +582,27 @@ final class Matrix: ExactModule {
                 case "forward":
                     let account = try await signedIn()
                     guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive forwards only as a test user") }
-                    let failed = try await account.forward(roomId: request["roomId"] as? String ?? "", messageId: request["messageId"] as? String ?? "",
-                                                           to: request["to"] as? [String] ?? [])
+                    let to = request["to"] as? [String] ?? []
+                    let routes = request["routes"] as? [String] ?? []
+                    let checked = request["routes"] != nil
+                    var failed: [String] = []
+                    for (i, target) in to.enumerated() {
+                        do {
+                            let check: (@Sendable () async throws -> Void)?
+                            if checked, i < routes.count {
+                                let merge = routes[i]
+                                check = {
+                                    guard try await account.permitsAutomaticDestination(target, mergeId: merge, useDefault: true) else {
+                                        throw MatrixCoreError.automaticDestinationUnavailable
+                                    }
+                                }
+                            } else if checked {
+                                throw MatrixCoreError.automaticDestinationUnavailable
+                            } else { check = nil }
+                            try await account.forward(roomId: request["roomId"] as? String ?? "",
+                                                      messageId: request["messageId"] as? String ?? "", to: target, beforeDispatch: check)
+                        } catch { failed.append(target) }
+                    }
                     reply.send(["ok": failed.isEmpty, "failed": failed])
                 case "edit", "withdrawEdit", "deleteMessage", "resetEmojis":
                     // a held message's actions (MatrixCore's MessageActions.swift); a drive makes them
@@ -604,6 +658,11 @@ final class Matrix: ExactModule {
                     let directory = current.directory
                     let room = request["roomId"] as? String ?? ""
                     let text = request["text"] as? String
+                    if room.isEmpty, text != nil,
+                       (request["visibilityRevision"] as? NSNumber)?.intValue != roomVisibilityRevision {
+                        reply.send(["text": ""])
+                        return
+                    }
                     snapshots.async {
                         do {
                             let result = try Self.snapshot(in: directory, room: room, saving: text)
@@ -770,10 +829,18 @@ final class Matrix: ExactModule {
 
     // serialize reads and atomic replacements off main. never recreate a signed-out store.
     private let snapshots = DispatchQueue(label: "mux.snapshots", qos: .userInitiated)
+    @MainActor private var roomVisibilityRevision = 0
+
+    @MainActor private func clearVisibilitySnapshot(store: String) {
+        guard let current = try? stored(), current.session.store == store else { return }
+        roomVisibilityRevision += 1
+        let directory = current.directory
+        snapshots.async { _ = try? Self.snapshot(in: directory, room: "", saving: "") }
+    }
 
     private static func snapshot(in directory: URL, room: String, saving text: String?) throws -> String {
         let digest = SHA256.hash(data: Data(room.utf8)).map { String(format: "%02x", $0) }.joined()
-        let name = room.isEmpty ? "inbox-v1.json" : "thread-v1-\(digest).json"
+        let name = room.isEmpty ? "inbox-v2.json" : "thread-v1-\(digest).json"
         var file = directory.appendingPathComponent(name)
         let files = FileManager.default
         guard let text else {
@@ -830,7 +897,7 @@ final class Matrix: ExactModule {
     /// The store `stored` last found, "" for none or one not looked for yet: the Keychain is not read for
     /// each batch of a chat's rows.
     private var knownStore = ""
-    private var currentStore: String {
+    var currentStore: String {
         if knownStore.isEmpty { _ = try? stored() }
         return knownStore
     }
@@ -971,7 +1038,7 @@ final class Matrix: ExactModule {
     /// tells `topic`.
     @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = []) -> [String: Any] {
         downloads.rooms[room.id] = room.name
-        return ["inboxHidden": room.isInboxHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel,
+        return ["inboxHidden": room.isInboxHidden, "numberHidden": room.isNumberHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel,
          "hasCustomNumberName": room.hasCustomNumberName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
          "lastSender": room.lastSenderName, "lastIsOwn": room.lastIsOwn, "lastStatus": room.lastStatus, "lastTime": Double(room.lastTimestamp),
          "lastKind": room.lastKind,
@@ -984,9 +1051,20 @@ final class Matrix: ExactModule {
          "archived": room.isArchived, "reminder": Double(room.reminderAt ?? 0),
          // Merge Chats: every network, the room a merged chat opens, its merge (a folded room's too) and its rooms.
          "networks": room.networks, "open": room.opensRoom, "merge": room.mergeId ?? room.foldedInto ?? "",
-         "mergeDefault": room.mergeDefault, "mergeAlways": room.mergeAlways,
+         "mergeDefault": room.mergeDefault, "mergeDefaultHidden": room.mergeDefaultHidden, "mergeAlways": room.mergeAlways,
          "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network, "numberLabel": $0.numberLabel] },
          "avatar": cached(room.avatarName, topic: topic) { _ = try await account.avatarFile(roomId: room.id, directory: self.media) }]
+    }
+
+    @MainActor private func destinationCheck(_ request: [String: Any], roomId: String, account: MatrixAccount)
+        -> (@Sendable () async throws -> Void)? {
+        guard let merge = request["merge"] as? String, !merge.isEmpty else { return nil }
+        let useDefault = request["useDefault"] as? Bool == true
+        return {
+            guard try await account.permitsAutomaticDestination(roomId, mergeId: merge, useDefault: useDefault) else {
+                throw MatrixCoreError.automaticDestinationUnavailable
+            }
+        }
     }
 
     /// Send Later. `when` is "tomorrow", "monday" or a picked time without a zone
@@ -1006,7 +1084,8 @@ final class Matrix: ExactModule {
                 guard when > Date().addingTimeInterval(5) else { return ["id": "", "at": 0, "problem": "past"] }
                 let made = op == "sendLater"
                     ? try await account.sendLater(roomId: roomId, text: request["text"] as? String ?? "",
-                                                  replyTo: (request["replyTo"] as? String).flatMap { $0.isEmpty ? nil : $0 }, at: when)
+                                                  replyTo: (request["replyTo"] as? String).flatMap { $0.isEmpty ? nil : $0 }, at: when,
+                                                  beforeDispatch: destinationCheck(request, roomId: roomId, account: account))
                     : try await account.reschedule(id: id, at: when)
                 changed(.scheduled)
                 return ["id": made, "at": at(when), "problem": ""]
@@ -1030,6 +1109,7 @@ final class Matrix: ExactModule {
             switch error {
             case .scheduleEncrypted: problem = "encrypted"
             case .scheduleGone: problem = "gone"
+            case .automaticDestinationUnavailable: problem = "destination"
             case .scheduleRefused(let why): problem = why.contains("DELAY_TOO_LARGE") || why.contains("too large") ? "far" : (why.contains("past") ? "past" : "failed")
             default: throw error
             }
@@ -1190,9 +1270,11 @@ final class Matrix: ExactModule {
                                     thumbnail: thumbnail)
         let caption = request["caption"] as? String ?? "", replyTo = request["replyTo"] as? String ?? ""
         let roomId = request["roomId"] as? String ?? ""
-        let id = try await signedIn().sendAttachment(roomId: roomId, attachment: attachment,
+        let account = try await signedIn()
+        let id = try await account.sendAttachment(roomId: roomId, attachment: attachment,
                                                      caption: caption.isEmpty ? nil : caption, replyTo: replyTo.isEmpty ? nil : replyTo,
-                                                     keepDraft: request["keepDraft"] as? Bool == true)
+                                                     keepDraft: request["keepDraft"] as? Bool == true,
+                                                     beforeDispatch: destinationCheck(request, roomId: roomId, account: account))
         // the photo shows in the chat from its own thumbnail at once, before the send queue's copy is read.
         if let id, attachment.kind != .file, let shown = (small?["path"] as? String) ?? (request["path"] as? String) {
             shownThumbnails["\(roomId)/\(id)"] = shown
@@ -1219,8 +1301,10 @@ final class Matrix: ExactModule {
                              size: (request["size"] as? NSNumber)?.intValue ?? 0,
                              waveform: (request["waveform"] as? [NSNumber])?.map(\.doubleValue) ?? [])
         let replyTo = request["replyTo"] as? String ?? ""
-        try await account.sendVoice(roomId: request["roomId"] as? String ?? "", note: note,
-                                    replyTo: replyTo.isEmpty ? nil : replyTo, presentationId: request["presentationId"] as? String ?? "")
+        let roomId = request["roomId"] as? String ?? ""
+        try await account.sendVoice(roomId: roomId, note: note,
+                                    replyTo: replyTo.isEmpty ? nil : replyTo, presentationId: request["presentationId"] as? String ?? "",
+                                    beforeDispatch: destinationCheck(request, roomId: roomId, account: account))
         // the queue has its own copy after join. discard only this successful
         // take and its encoder output, never a draft or another queued source.
         let temp = context.temporary

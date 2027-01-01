@@ -230,6 +230,7 @@ public enum MatrixCoreError: Error, Equatable {
     case timedOut(String)
     /// The server no longer knows this login: only a new sign-in syncs again.
     case loginEnded
+    case automaticDestinationUnavailable
     case sendFailed(String)
     /// The message is not a photo, or not in the open chat.
     case noImage(String)

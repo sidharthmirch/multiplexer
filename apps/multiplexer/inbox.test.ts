@@ -148,6 +148,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
   expect(requests).toBe(2);
   // Old snapshots may have listed only one network, even under All.
   for (const stale of [{ ...saved, rooms: [{ ...saved.rooms[0], inboxHidden: undefined }] },
+    { ...saved, rooms: [{ ...saved.rooms[0], numberHidden: undefined, mergeDefaultHidden: undefined }] },
     { ...saved, rooms: [{ ...saved.rooms[0], numberLabel: undefined }] },
     { ...saved, rooms: [{ ...saved.rooms[0], mergeRooms: [{ id: 'child', network: 'whatsapp' }] }] },
     { ...saved, communities: [{ id: 'space', name: 'Old', avatar: '', unread: 0 }] },
@@ -158,7 +159,7 @@ test('a restart shows the saved inbox and the last message before asking Matrix 
     await answer('currentSession', [], ...params);
     expect((await inbox()).cached).toBe(false);
   }
-  expect(requests).toBe(9);
+  expect(requests).toBe(10);
 });
 
 test('a late reply cannot repopulate the cache after a session change', async () => {
@@ -387,7 +388,7 @@ test('a chat warmed in one JS realm opens in another from its copy, without the 
 test('fresh JS realms show the saved inbox and chat once, then the live ones, and save those', async () => {
   const saved = (body: string) => JSON.stringify({ atStart: true, settling: false, firstUnread: '', messages: [{ ...row('older'), time: 0 }, row(body)] });
   const inbox = { owner: 'owner', filter: 'all', communities: [], pinned: [], networks: [], rooms: [
-    { id: 'a', name: 'Saved', inboxHidden: false, spaces: [], numberLabel: '', mergeRooms: [] }] };
+    { id: 'a', name: 'Saved', inboxHidden: false, numberHidden: false, mergeDefaultHidden: false, spaces: [], numberLabel: '', mergeRooms: [] }] };
   const disk = new Map([['', JSON.stringify(inbox)], ['a', saved('saved')]]);
   const early: unknown[] = [];
   let settling = true;
@@ -708,7 +709,7 @@ test('compact rules show Show in Inbox and three mute choices and send the selec
 
   for (const kind of ['network', 'number', 'label', 'space']) for (const value of mute) {
     app.act('changeScope', kind, 'id', 'mute', value);
-    expect(app.sends.pop()).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: [kind, 'id', 'mute', value] });
+    expect(app.sends.pop()).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: [kind, 'id', 'mute', value, '', ''] });
     await answer('setScope', [kind, 'id', 'mute', value], {} as never, {} as never, native as never);
     expect(calls.pop()).toEqual({ op: 'scope', kind, id: 'id', field: 'mute', value });
   }
@@ -751,7 +752,7 @@ test('quick Unmute writes explicit off when clearing the scope would leave its c
     expect(app.eval(content(button.children[0]!), display)).toBe(caption);
     app.press(attr(button, 'press')!, { ...display, changeScope: (...args: unknown[]) => app.act('changeScope', ...args) });
     const sent = app.sends.pop()!;
-    expect(sent).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: [kind, id, 'mute', value] });
+    expect(sent).toEqual({ mutation: 'scopeChanged', source: 'setScope', args: [kind, id, 'mute', value, '', ''] });
     await answer('setScope', [kind, id, 'mute', value], {} as never, {} as never, native as never);
     expect(calls.pop()).toEqual({ op: 'scope', kind, id, field: 'mute', value: wire });
   }

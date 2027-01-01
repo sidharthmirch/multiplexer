@@ -108,6 +108,41 @@ final class AccountDataChangeTests: XCTestCase {
     func testEmojis() async throws { try await firstAndNextChange("emojis") }
     func testScopes() async throws { try await firstAndNextChange("scopes") }
 
+    func testNumberVisibilityRetriesAtomicallyAndKeepsConcurrentScopeEdits() async throws {
+        let server = FakeHomeserverState.shared
+        server.reset()
+        defer { server.reset() }
+        let client = FakeClient()
+        client.knownRooms = [NumberScopeRoom("!a:x"), NumberScopeRoom("!b:x")]
+        let account = try fakeAccount(client, in: self)
+        let known = expectation(description: "two confirmed direct-room receivers")
+        account.roomKinds.ask(["!a:x", "!b:x"], receivers: ["!a:x", "!b:x"], fetchAll: { _ in
+            ["!a:x": BridgedChat(kind: .direct, receiver: "15550101", limits: RoomLimits()),
+             "!b:x": BridgedChat(kind: .direct, receiver: "15550102", limits: RoomLimits())]
+        }, fetch: { _ in nil }, done: { known.fulfill() })
+        await fulfillment(of: [known], timeout: 2)
+        _ = try await account.storedRooms()
+        let ids = try await account.whatsAppLines().lines.map(\.id)
+        XCTAssertEqual(ids.count, 2)
+        let original = #"{"number":{"whatsapp:15550101":{"mute":"muted","next":3}}}"#
+        server.events[ScopeSettings.type] = original
+        for invalid in [ids + ["stale"], ids] {
+            server.down = invalid == ids
+            do {
+                try await account.setNumberVisibility(lineIds: invalid, hidden: true, includePinned: true)
+                XCTFail("invalid or offline write succeeded")
+            } catch {}
+            XCTAssertEqual(server.events[ScopeSettings.type], original)
+        }
+        server.down = false
+        client.writeDelay = 20_000_000
+        async let hide: Void = account.setNumberVisibility(lineIds: ids + ids, hidden: true, includePinned: false)
+        async let edit: Void = account.setScope(kind: "network", id: "signal", field: "inbox", value: "dms")
+        _ = try await (hide, edit)
+        let final = try XCTUnwrap(server.events[ScopeSettings.type])
+        XCTAssertEqual(final, #"{"network":{"signal":{"inbox":"dms"}},"number":{"whatsapp:15550101":{"inbox":"none","mute":"muted","next":3},"whatsapp:15550102":{"inbox":"none"}}}"#)
+    }
+
     private static func unmuteRules() throws -> String {
         let rules = ["!a", "!b"].map { room in
             ["rule_id": GroupMute.unmutePrefix + room, "enabled": true, "actions": [],
@@ -351,5 +386,13 @@ final class AccountDataChangeTests: XCTestCase {
         server.events[type] = Self.scopes(["old", "other"], "mute", "muted")
         try await account.clearGroupMutes()
         check("clearing mutes", type, Self.scopeIds, ["old", "other"])
+    }
+}
+
+private final class NumberScopeRoom: FakeRoom, @unchecked Sendable {
+    override func roomInfo() async throws -> RoomInfo {
+        var info = fakeRoomInfo(roomId)
+        info.serviceMembers = ["@whatsappbot:home.test"]
+        return info
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 #if canImport(MatrixRustSDK)
 import MatrixRustSDK
 #endif
@@ -12,6 +13,7 @@ public struct ScopeSettings: Sendable {
     private struct Rule: Sendable {
         var inbox: Inbox?
         var mute: Mute?
+        var includePinned: Bool
     }
 
     fileprivate let data: Data
@@ -27,8 +29,10 @@ public struct ScopeSettings: Sendable {
         rules = root.compactMapValues { group in
             (group as? Object)?.compactMapValues { entry in
                 guard let fields = entry as? Object else { return nil }
+                let pinned = fields["include_pinned"] as? NSNumber
                 return Rule(inbox: Inbox(rawValue: fields["inbox"] as? String ?? ""),
-                            mute: Mute(rawValue: fields["mute"] as? String ?? ""))
+                            mute: Mute(rawValue: fields["mute"] as? String ?? ""),
+                            includePinned: pinned.map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false)
             }
         }
     }
@@ -45,8 +49,8 @@ public struct ScopeSettings: Sendable {
             for (id, rule) in rules[kind] ?? [:] { append(kind, id, rule) }
         }
         if let numbers = rules["number"] {
-            for room in rooms where !room.receiver.isEmpty {
-                if let rule = numbers["whatsapp:" + room.receiver] { append("number", room.id, rule) }
+            for room in rooms {
+                if let key = Self.numberKey(room), let rule = numbers[key] { append("number", room.id, rule) }
             }
         }
         return result
@@ -79,9 +83,48 @@ public struct ScopeSettings: Sendable {
               var group = (root[kind] ?? Object()) as? Object,
               var entry = (group[id] ?? Object()) as? Object else { throw CocoaError(.propertyListReadCorrupt) }
         entry[field] = value
+        if kind == "number", field == "inbox", value != Inbox.none.rawValue {
+            entry["include_pinned"] = nil
+            entry["restore_inbox"] = nil
+        }
         group[id] = entry.isEmpty ? nil : entry
         root[kind] = group.isEmpty ? nil : group
         return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
+    }
+
+    func changingNumberVisibility(keys: Set<String>, hidden: Bool, includePinned: Bool) throws -> String {
+        guard var root = try JSONSerialization.jsonObject(with: data) as? Object,
+              var group = (root["number"] ?? Object()) as? Object else { throw CocoaError(.propertyListReadCorrupt) }
+        for key in keys {
+            guard var entry = (group[key] ?? Object()) as? Object else { throw CocoaError(.propertyListReadCorrupt) }
+            if hidden {
+                if entry["inbox"] as? String != Inbox.none.rawValue { entry["restore_inbox"] = entry["inbox"] }
+                entry["inbox"] = Inbox.none.rawValue
+                if includePinned { entry["include_pinned"] = true }
+            } else if entry["inbox"] as? String == Inbox.none.rawValue {
+                let original = entry.removeValue(forKey: "restore_inbox")
+                entry["inbox"] = original
+                entry["include_pinned"] = nil
+            }
+            group[key] = entry.isEmpty ? nil : entry
+        }
+        root["number"] = group.isEmpty ? nil : group
+        return String(decoding: try JSONSerialization.data(withJSONObject: root, options: .sortedKeys), as: UTF8.self)
+    }
+
+    static func numberKey(_ room: RoomSummary) -> String? {
+        guard room.network == "whatsapp", room.isOneToOne, !room.receiver.isEmpty else { return nil }
+        return "whatsapp:" + room.receiver
+    }
+
+    func hidesNumber(_ room: RoomSummary) -> Bool {
+        guard let key = Self.numberKey(room), let rule = rules["number"]?[key], rule.inbox == Inbox.none else { return false }
+        return !room.isPinned || rule.includePinned
+    }
+
+    func numberRule(_ key: String) -> (inbox: String, mute: String, includesPinned: Bool) {
+        let rule = rules["number"]?[key]
+        return (rule?.inbox?.rawValue ?? "default", rule?.mute?.rawValue ?? "inherit", rule?.includePinned == true)
     }
 
     func deletingLabel(_ id: String) throws -> String? {
@@ -112,7 +155,7 @@ public struct ScopeSettings: Sendable {
         func rules(_ kind: String, _ ids: [String]) -> [Rule] {
             ids.compactMap { settings.rules[kind]?[$0] }
         }
-        let numbers = room.receiver.isEmpty ? [] : ["whatsapp:" + room.receiver]
+        let numbers = numberKey(room).map { [$0] } ?? []
         let tiers = [rules("number", numbers), rules("label", labelsOf) + rules("space", spacesOf),
                      rules("network", [room.network])]
         // Each field inherits independently. An absent field casts no vote.
@@ -132,7 +175,12 @@ public struct ScopeSettings: Sendable {
                                 spaces: [String: [String]]) -> Set<String> {
         guard !settings.rules.isEmpty else { return [] }
         var hidden = Set<String>()
-        for room in rooms where !room.isPinned {
+        for room in rooms {
+            if settings.hidesNumber(room) {
+                hidden.insert(room.id)
+                continue
+            }
+            guard !room.isPinned else { continue }
             let labelsOf = labels.filter { $0.contains(room) }.map(\.id)
             let mode = resolve(room, settings: settings, labelsOf: labelsOf, spacesOf: spaces[room.id] ?? []).inbox
             if mode == .none || (mode == .dms && !room.isOneToOne) { hidden.insert(room.id) }
@@ -177,21 +225,67 @@ extension MatrixAccount {
             }
         }
         let hidden = ScopeSettings.hiddenFromInbox(rooms, settings: settings, labels: labels, spaces: spaces)
-        for i in rooms.indices { rooms[i].isInboxHidden = hidden.contains(rooms[i].id) }
+        for i in rooms.indices {
+            rooms[i].isNumberHidden = settings.hidesNumber(rooms[i])
+            rooms[i].isInboxHidden = hidden.contains(rooms[i].id)
+        }
     }
 
-    public func setScope(kind: String, id: String, field: String, value: String) async throws {
+    /// Refresh the fields an automatic action may have captured before a scope or pin changed.
+    func currentNumberVisibility(_ rooms: [RoomSummary]) async throws -> [RoomSummary] {
+        var result = rooms
+        for i in result.indices where result[i].network == "whatsapp" && result[i].isOneToOne {
+            let id = result[i].id
+            if let room = try? client.getRoom(roomId: id), let info = try? await room.roomInfo() {
+                result[i].isPinned = pins.isPinned(id, onServer: info.isFavourite)
+            }
+            result[i].receiver = roomKinds.receiver(id) ?? ""
+        }
+        guard result.contains(where: { ScopeSettings.numberKey($0) != nil }) else {
+            for i in result.indices { result[i].isNumberHidden = false }
+            return result
+        }
+        let settings = try await scopeSettings()
+        for i in result.indices { result[i].isNumberHidden = settings.hidesNumber(result[i]) }
+        return result
+    }
+
+    /// Apply one visibility change for all selected logins. Revalidate their opaque handles
+    /// against current room evidence after waiting for earlier writes.
+    public func setNumberVisibility(lineIds: [String], hidden: Bool, includePinned: Bool) async throws {
+        let selected = Set(lineIds)
+        guard !selected.isEmpty else { throw CocoaError(.coderInvalidValue) }
+        try await chats.serially {
+            try self.checkLogin()
+            let keys = self.numberSelections.keys(for: selected)
+            guard keys.count == selected.count else { throw CocoaError(.coderInvalidValue) }
+            let rooms = try await self.roomsForSearch()
+            let joined = Set(self.client.rooms().filter { $0.membership() == .joined }.map { $0.id() })
+            var available: Set<String> = []
+            for var summary in rooms where summary.network == "whatsapp" && summary.isOneToOne && !summary.isHidden && joined.contains(summary.id) {
+                summary.receiver = self.roomKinds.receiver(summary.id) ?? ""
+                if let key = ScopeSettings.numberKey(summary) { available.insert(key) }
+            }
+            guard keys.isSubset(of: available) else { throw CocoaError(.coderInvalidValue) }
+            let current = try ScopeSettings(json: try await self.accountDataForChange(ScopeSettings.type))
+            let json = try current.changingNumberVisibility(keys: keys, hidden: hidden, includePinned: includePinned)
+            try self.checkLogin()
+            try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
+            self.scopeStates.wrote(try ScopeSettings(json: json))
+            self.notify(.rooms)
+        }
+    }
+
+    public func setScope(kind: String, id: String, field: String, value: String, lineId: String? = nil) async throws {
         guard ["network", "label", "space", "number"].contains(kind), !id.isEmpty,
               (field == "inbox" && (value == "default" || ScopeSettings.Inbox(rawValue: value) != nil)) ||
               (field == "mute" && (value == "inherit" || ScopeSettings.Mute(rawValue: value) != nil)) else { throw CocoaError(.coderInvalidValue) }
         try await chats.serially {
+            try self.checkLogin()
             // The UI knows a room ID, never the private receiver or its mutable display name.
             let key: String
             if kind == "number" {
-                guard let room = try await self.roomsForSearch().first(where: { $0.id == id }),
-                      room.network == "whatsapp", room.isOneToOne, !room.receiver.isEmpty
-                else { throw MatrixCoreError.noRoom(id) }
-                key = "whatsapp:" + room.receiver
+                key = try await self.numberKey(roomId: id, lineId: lineId)
             } else {
                 key = id
             }
@@ -203,6 +297,7 @@ extension MatrixAccount {
             // a mute reads the push rules and rooms before it saves: apply the choice again then.
             let save = {
                 let json = try await changed()
+                try self.checkLogin()
                 try await self.client.setAccountData(eventType: ScopeSettings.type, content: json)
                 self.scopeStates.wrote(try ScopeSettings(json: json))
             }

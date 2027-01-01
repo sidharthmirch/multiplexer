@@ -83,3 +83,13 @@ restricted app worktree. `EXACT2` located the framework, and a worktree-local
 still pointed outside the isolated worktree. The prebuilt Contract compiler reported
 that `@exact/clipboard` was declared and not installed. Copying the framework packages
 into the worktree's `node_modules` let Contract build and type generation pass.
+
+## Evidence (2027-01-01, Windows)
+
+The frozen install still resolved local packages against the original relative paths when
+`EXACT2` pointed at a valid checkout. A junction at the expected location resolved the
+declared packages. During type checking the shared compiler cache attempted to keep
+`exact-web-js` without the Windows executable suffix and reported ENOENT. Selecting a
+worktree-local copy of `exact-web-js.exe` with its dependency file via `EXACT_WEB_COMPILER`
+let the Contract command finish. The package and compiler path adjustments took about
+three minutes combined.

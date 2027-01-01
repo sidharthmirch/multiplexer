@@ -59,7 +59,7 @@ extension RoomSummary {
     /// Whether `list` shows this chat under `filter`. A pinned chat leaves the inbox's list only
     /// when nothing is filtered. The app uses `scopedInbox` instead, and keeps pins above every filter.
     public func matches(_ filter: RoomFilter, in list: ChatList = .inbox) -> Bool {
-        guard self.list == list else { return false }
+        guard self.list == list, !isNumberHidden else { return false }
         return filter == .all ? list != .inbox || !isPinned : passes(filter)
     }
 
@@ -109,7 +109,7 @@ extension MatrixAccount {
     public func inbox(filter: RoomFilter = .all, list: ChatList = .inbox, timeout: TimeInterval = 30) async throws -> Inbox {
         let all = try await rooms(timeout: timeout)
         return Inbox(chats: all, listed: Set(all.filter { $0.matches(filter, in: list) }.map(\.id)),
-                     pinned: Self.inPinOrder(all).filter(\.isInInbox))
+                     pinned: Self.inPinOrder(all).filter { $0.isInInbox && !$0.isNumberHidden })
     }
 
     /// Every non-hidden chat under `filter`, across inbox, Archive and Low Priority. The app
@@ -122,7 +122,7 @@ extension MatrixAccount {
             all = try await storedRooms()
         }
         return Inbox(chats: all,
-                     listed: Set(all.filter { !$0.isHidden && $0.foldedInto == nil && $0.passes(filter) }.map(\.id)),
-                     pinned: Self.inPinOrder(all).filter { $0.list != nil })
+                     listed: Set(all.filter { !$0.isHidden && !$0.isNumberHidden && $0.foldedInto == nil && $0.passes(filter) }.map(\.id)),
+                     pinned: Self.inPinOrder(all).filter { $0.list != nil && !$0.isNumberHidden })
     }
 }

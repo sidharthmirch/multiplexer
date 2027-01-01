@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**WhatsApp number visibility (2027-01-01, `w43/hide-01`).** Manage Numbers applies one
+visibility rule to confirmed direct chats across inboxes, merged chat previews and automatic
+routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore preserves
+the previous number rule and pin order. WhatsApp groups stay outside this rollout pending
+reliable group receiver evidence. [Verification](todo.md#whatsapp-number-visibility-2027-01-01).
+
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified

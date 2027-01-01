@@ -18,7 +18,7 @@ test('the number-name sheet shows reset only for a custom number name', () => {
   expect(app).toMatch(/NumberNameSheet\([^\n]*hasCustomNumberName=openHasCustomNumberName[^)]*reset=resetNumberName/);
   const actions = contract('info-members');
   expect(actions).toMatch(/action editNumber\s+customDraft = openHasCustomNumberName \? openNumberLabel : ""/);
-  expect(actions).toMatch(/action resetNumberName\s+infoAsked = true\s+send numberNamed = nameNumber\(openRoom, ""\)/);
+  expect(actions).toMatch(/action resetNumberName\s+infoAsked = true\s+send numberNamed = nameNumber\(openRoom, "", "", ""\)/);
 });
 
 test('bridge cache, number labels, merges and native room payload without the SDK', () => {
@@ -67,6 +67,14 @@ struct Payload {
         let legacy = try bridge("uk.half-shot.bridge", b)
         let invalid = try bridge("m.bridge", UUID().uuidString)
         precondition(direct?.receiver == a && legacy?.receiver == b && invalid?.receiver == "")
+        let conflict = [
+            ["type": "m.bridge", "content": ["protocol": ["id": "whatsapp"], "channel": ["fi.mau.receiver": a]]],
+            ["type": "uk.half-shot.bridge", "content": ["protocol": ["id": "whatsapp"], "channel": ["fi.mau.receiver": b]]],
+        ]
+        for events in [conflict, Array(conflict.reversed())] {
+            let state = try JSONSerialization.data(withJSONObject: events)
+            precondition(BridgedChat.of(state: state)?.receiver == "")
+        }
         let file = URL(fileURLWithPath: CommandLine.arguments[1])
         try JSONEncoder().encode(["a": "direct"]).write(to: file)
         let cache = RoomKinds(file: file)

@@ -101,6 +101,7 @@ type SignInAnswer = { ok: boolean; problem: string; detail: string };
 // oneToOne: a chat with one other person.
 type RoomsAnswer = {
   now: number;
+  visibilityRevision?: number;
   rooms: (Omit<Result<'loadRoomsByRecency'>['rooms'][number], 'initials'> & { oneToOne: boolean; nameBeforeContacts?: string })[];
   pinned: string[];
   inboxOverrides: Result<'loadRoomsByRecency'>['inboxOverrides'];
@@ -377,9 +378,10 @@ async function readSnapshot<T>(native: Native, store: string, roomId: string): P
   } catch { /* missing or corrupt snapshots fall through to the live request */ }
 }
 
-function saveSnapshot(native: Native, store: string, roomId: string, answer: unknown) {
+function saveSnapshot(native: Native, store: string, roomId: string, answer: unknown, visibilityRevision?: number) {
   if (!store) return;
-  void native.later({ op: 'saveSnapshot', store, roomId, text: JSON.stringify(answer) }).catch(() => {});
+  void native.later({ op: 'saveSnapshot', store, roomId, text: JSON.stringify(answer),
+    ...(visibilityRevision === undefined ? {} : { visibilityRevision }) }).catch(() => {});
 }
 
 function rememberThread(roomId: string, answer: MessagesAnswer) {
@@ -650,7 +652,8 @@ const sources: Sources = {
       const saved = await readSnapshot<Result<'loadRoomsByRecency'>>(native, store, '');
       if (saved && saved.owner === userId && saved.filter === filter &&
           Array.isArray(saved.rooms) && Array.isArray(saved.rooms[0]?.spaces) &&
-          saved.rooms.every(room => typeof room?.inboxHidden === 'boolean' && typeof room.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
+          saved.rooms.every(room => typeof room?.inboxHidden === 'boolean' && typeof room.numberHidden === 'boolean' &&
+            typeof room.mergeDefaultHidden === 'boolean' && typeof room.numberLabel === 'string' && Array.isArray(room.mergeRooms) &&
             room.mergeRooms.every(tab => typeof tab?.numberLabel === 'string')) &&
           Array.isArray(saved.pinned) && saved.pinned.every(pin => typeof pin?.numberLabel === 'string') &&
           Array.isArray(saved.communities) && saved.communities.every(c => typeof c?.isMine === 'boolean')) {
@@ -684,12 +687,14 @@ const sources: Sources = {
     for (let i = 0; i < answer.rooms.length; i++) {
       if (i > 0 && i % 40 === 0) await breathe();
       const { oneToOne, nameBeforeContacts, ...room } = answer.rooms[i];
+      room.numberHidden = room.numberHidden === true;
+      room.mergeDefaultHidden = room.mergeDefaultHidden === true;
       if (nameBeforeContacts) originalNames.set(room.id, nameBeforeContacts);
       // only the merged chat schedules a reminder for its component rooms.
-      if (room.reminder > 0 && (room.merge === '' || room.id.startsWith('merge:'))) wanted.set(room.id, room);
+      if (!room.numberHidden && room.reminder > 0 && (room.merge === '' || room.id.startsWith('merge:'))) wanted.set(room.id, room);
       const avatarInitials = initials(room.name);
       rooms.push(Object.assign(room, { initials: avatarInitials }));
-      if (pinIds.has(room.id)) {
+      if (!room.numberHidden && pinIds.has(room.id)) {
         pins.set(room.id, {
           id: room.id, name: room.name, numberLabel: room.numberLabel, shortName: shortName(room.name, oneToOne),
           avatar: room.avatar, initials: avatarInitials, unread: room.unread > 0 || room.markedUnread,
@@ -722,7 +727,7 @@ const sources: Sources = {
         }),
       };
       saveSnapshot(native, store, '', { ...safe, connectionNotice: '',
-        networks: safe.networks.map(n => ({ ...n, disconnected: false })) });
+        networks: safe.networks.map(n => ({ ...n, disconnected: false })) }, answer.visibilityRevision);
     }
     return result;
   },
@@ -805,10 +810,30 @@ const sources: Sources = {
     await native!.later({ op: 'resetGroupMutes' });
     return { ok: true };
   },
-  setScope: async ([kind, id, field, value], _store, _storage, native): Promise<Result<'setScope'>> => {
+  setScope: async ([kind, id, field, value, store, line], _store, _storage, native): Promise<Result<'setScope'>> => {
+    if (kind === 'number' && field === 'inbox') latestRoomSnapshot = ++roomRequest;
     // Quick Unmute uses "off"; the native settings already store that choice as "unmuted".
-    const result = await native!.later({ op: 'scope', kind, id, field, value: field === 'mute' && value === 'off' ? 'unmuted' : value }) as Result<'setScope'>;
+    const result = await native!.later({ op: 'scope', kind, id, field, value: field === 'mute' && value === 'off' ? 'unmuted' : value,
+      ...(store ? { store, line } : {}) }) as Result<'setScope'>;
+    if (kind === 'number' && field === 'inbox' && !result.problem) latestRoomSnapshot = ++roomRequest;
     return { problem: result.problem ?? '' };
+  },
+  loadManagedNumbers: async ([owner, shown], _store, _storage, native): Promise<Result<'loadManagedNumbers'>> => {
+    if (!owner || !shown || !native?.available) return { owner, store: '', lines: [], unresolvedGroups: 0 };
+    native.watch('rooms');
+    const store = storeNow(native);
+    const answer = await native.later({ op: 'whatsAppLines', owner, store }) as Pick<Result<'loadManagedNumbers'>, 'lines' | 'unresolvedGroups'>;
+    sameStore(native, store);
+    return { owner, store, ...answer };
+  },
+  setNumberVisibility: async ([owner, store, ids, hidden, includePinned], _store, _storage, native): Promise<Result<'setNumberVisibility'>> => {
+    sameStore(native!, store);
+    latestRoomSnapshot = ++roomRequest;
+    const answer = await native!.later({ op: 'setWhatsAppVisibility', owner, store, ids, hidden, includePinned }) as { ok: boolean };
+    sameStore(native!, store);
+    if (!answer.ok) throw new Error('visibility could not be saved');
+    latestRoomSnapshot = ++roomRequest;
+    return { ok: true };
   },
   changeChat: ([roomId, action], _store, _storage, native): Promise<Result<'changeChat'>> => chatChange(native!, { roomId, action }),
   // archive, unarchive and delete. one that waited behind another through a sign-out is refused: owner asked for it.
@@ -934,8 +959,8 @@ const sources: Sources = {
   },
   // when: "tomorrow", "monday" or a picked time ("2026-11-04T09:30"), which the module reads in
   // the iPhone's zone. problem: "" when it waits, else why not (the module's words).
-  sendLater: async ([roomId, text, replyTo, when], _store, _storage, native): Promise<Result<'sendLater'>> =>
-    (await native!.later({ op: 'sendLater', roomId, text, replyTo, when })) as { id: string; at: number; problem: string },
+  sendLater: async ([roomId, text, replyTo, when, merge, useDefault], _store, _storage, native): Promise<Result<'sendLater'>> =>
+    (await native!.later({ op: 'sendLater', roomId, text, replyTo, when, ...(merge ? { merge, useDefault } : {}) })) as { id: string; at: number; problem: string },
   reschedule: async ([id, when], _store, _storage, native): Promise<Result<'reschedule'>> =>
     (await native!.later({ op: 'reschedule', id, when })) as { id: string; at: number; problem: string },
   // action: "send" (now) or "cancel".
@@ -1058,8 +1083,8 @@ const sources: Sources = {
     return await native.later({ op: 'clearChatNotifications' }) as Result<'clearChatNotifications'>;
   },
   // the view asks when the reader has seen the chat's newest message; loading a chat reads nothing.
-  markRead: async ([roomId], _store, _storage, native): Promise<Result<'markRead'>> => {
-    await native!.later({ op: 'markRead', roomId });
+  markRead: async ([roomId, merge], _store, _storage, native): Promise<Result<'markRead'>> => {
+    await native!.later({ op: 'markRead', roomId, ...(merge ? { merge } : {}) });
     return { ok: true };
   },
   // a chat's draft from the account's store, so it outlives the app; of the composer's photos and
@@ -1150,9 +1175,10 @@ const sources: Sources = {
     return { recording, ...answer, seconds: secondsOf(answer.duration), bars: barsOf(answer.waveform) };
   },
   // the voice message shows in the chat at once, as a photo does; a failure shows on it.
-  sendVoice: async ([roomId, draft, replyTo, presentationId], _store, _storage, native): Promise<Result<'sendVoice'>> => {
+  sendVoice: async ([roomId, draft, replyTo, presentationId, , , merge, useDefault], _store, _storage, native): Promise<Result<'sendVoice'>> => {
     const { path, duration, size, waveform } = draft;
-    await native!.later({ op: 'sendVoice', roomId, path, recording: draft.recording, duration, size, waveform, replyTo, presentationId });
+    await native!.later({ op: 'sendVoice', roomId, path, recording: draft.recording, duration, size, waveform, replyTo, presentationId,
+      ...(merge ? { merge, useDefault } : {}) });
     return { ok: true };
   },
   loadPhoto: async ([roomId, messageId], _store, _storage, native): Promise<Result<'loadPhoto'>> => {
@@ -1169,14 +1195,15 @@ const sources: Sources = {
   loadSendViaChoices: async ([roomId, tabs]): Promise<Result<'loadSendViaChoices'>> =>
     ({ room: roomId, choices: sendViaChoices(tabs, roomId) }),
   // a failure to send shows on the message itself (state "failed"), not as a refusal here.
-  sendMessage: async ([roomId, text, replyTo, presentationId, , , keepDraft], _store, _storage, native): Promise<Result<'sendMessage'>> => {
-    const answer = await native!.later({ op: 'send', roomId, text, replyTo, presentationId, keepDraft }) as { ok: boolean; id: string };
+  sendMessage: async ([roomId, text, replyTo, presentationId, , , keepDraft, merge, useDefault], _store, _storage, native): Promise<Result<'sendMessage'>> => {
+    const answer = await native!.later({ op: 'send', roomId, text, replyTo, presentationId, keepDraft,
+      ...(merge ? { merge, useDefault } : {}) }) as { ok: boolean; id: string };
     return { ok: answer.ok, id: answer.id, room: roomId };
   },
   // each photo or file goes in the chat's send queue in order and shows at once; the caption goes
   // with the last one, the reply with the first. A failure shows on the message, as for text.
   // A KLIPY GIF (staged under app:/tmp/gifs) tells KLIPY it was shared once it actually goes.
-  sendMedia: async ([roomId, items, caption, replyTo, keepDraft], _store, storage, native): Promise<Result<'sendMedia'>> => {
+  sendMedia: async ([roomId, items, caption, replyTo, keepDraft, merge, useDefault], _store, storage, native): Promise<Result<'sendMedia'>> => {
     for (const [i, item] of items.entries()) {
       try {
         // Take ownership of the staged files before awaiting so another send cannot share them.
@@ -1185,7 +1212,7 @@ const sources: Sources = {
         const ready = await pending;
         let queued = false;
         try {
-          const answer = await native!.later({ op: 'sendMedia', roomId, ...ready, keepDraft,
+          const answer = await native!.later({ op: 'sendMedia', roomId, ...ready, keepDraft, ...(merge ? { merge, useDefault } : {}),
             caption: i === items.length - 1 ? caption : '', replyTo: i === 0 ? replyTo : '' }) as { ok: boolean };
           queued = answer.ok;
           if (!queued) return { ok: false, queued: i };
@@ -1247,8 +1274,8 @@ const sources: Sources = {
     await native!.later({ op: 'deleteMessage', roomId, messageId });
     return { ok: true };
   },
-  forwardMessage: async ([roomId, messageId, to], _store, _storage, native): Promise<Result<'forwardMessage'>> => {
-    const answer = (await native!.later({ op: 'forward', roomId, messageId, to })) as { ok: boolean; failed: string[] };
+  forwardMessage: async ([roomId, messageId, to, routes], _store, _storage, native): Promise<Result<'forwardMessage'>> => {
+    const answer = (await native!.later({ op: 'forward', roomId, messageId, to, ...(routes ? { routes } : {}) })) as { ok: boolean; failed: string[] };
     return { ok: answer.ok, failed: answer.failed };
   },
   // Settings' Encryption: the account's recovery (on, off, key: this iPhone needs the recovery

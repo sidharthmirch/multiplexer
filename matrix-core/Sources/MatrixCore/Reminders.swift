@@ -48,12 +48,12 @@ enum ReminderStore {
         for i in rooms.indices {
             let room = rooms[i]
             guard let reminder = reminders[room.id] else { continue }
-            let chats = room.foldedInto.flatMap { members[$0] } ?? [room]
+            let chats = !room.isNumberHidden ? (room.foldedInto.flatMap { members[$0]?.filter { !$0.isNumberHidden } } ?? [room]) : [room]
             if chats.contains(where: reminder.isAnswered(by:)) {
                 answered.append(room.id)
             } else {
                 rooms[i].reminderAt = reminder.at
-                if let merge = room.foldedInto {
+                if let merge = room.foldedInto, !room.isNumberHidden {
                     soonest[merge] = min(soonest[merge] ?? reminder.at, reminder.at)
                 }
             }
@@ -135,8 +135,9 @@ extension MatrixAccount {
     /// deleted from this app shows nowhere. Narrowed to one `network` (nil: every network).
     public func reminderList(filter: RoomFilter = .all, network: String? = nil, timeout: TimeInterval = 30) async throws -> Inbox {
         let all = try await rooms(timeout: timeout)
-        let listed = all.filter { !$0.isHidden && $0.foldedInto == nil && $0.reminderAt != nil && $0.passes(filter) }
-        return Inbox(chats: all, listed: Set(listed.map(\.id)), pinned: Self.inPinOrder(all).filter(\.isInInbox)).on(network: network)
+        let listed = all.filter { !$0.isHidden && !$0.isNumberHidden && $0.foldedInto == nil && $0.reminderAt != nil && $0.passes(filter) }
+        return Inbox(chats: all, listed: Set(listed.map(\.id)),
+                     pinned: Self.inPinOrder(all).filter { $0.isInInbox && !$0.isNumberHidden }).on(network: network)
     }
 
     /// Each chat says when its reminder is due. One answered since it was asked for has none,

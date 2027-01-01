@@ -1,5 +1,14 @@
 # Mux: tasks
 
+## WhatsApp number visibility (2027-01-01)
+
+- [x] Apply confirmed WhatsApp DM number rules before inbox, pins, aggregate reads, reminders and merge projection. Keep individual hidden chats available through Manage Numbers and search.
+- [x] Offer one account-scoped bulk write with counts, Include pinned off, independent notification rules and retry after a failure. Validate selection handles against the signed-in store and current receiver evidence.
+- [x] Reject old inbox snapshots without number eligibility and prevent a projection from before a successful local visibility write from re-saving the inbox snapshot.
+- [x] Run the Contract build and type check, the Windows Bun app suite and the platform-independent number-name sheet check.
+- [ ] On a Mac, run SDK setup, the focused MatrixCore tests (including AccountDataChange, RoomKinds, ScopeSettings, Merges and ReadClear), the Swift-backed chat-numbers script and the native iOS suite. Drive the switcher and sheet on synthetic iPhone data. Check both pin choices, the all-hidden merge, open drafts and explicit hidden-chat navigation, badges and offline relaunch.
+- [ ] Group receiver evidence remains unresolved. Validate trusted identifiers for real bridge metadata with a non-private test fixture before expanding coverage.
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.
