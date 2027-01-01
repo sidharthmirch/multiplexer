@@ -56,6 +56,8 @@ test('a direct reply keeps the outgoing marker and a fast acknowledgement transf
   expect(await statuses()).toEqual(['Delivered', '']);
   messages.push(second);
   expect(await statuses()).toEqual(['Delivered', '', 'Sending…']);
+  second.state = 'waiting';
+  expect(await statuses()).toEqual(['Delivered', '', '']);
   second.state = 'failed';
   expect(await statuses()).toEqual(['Delivered', '', '']);
   second.state = 'sent';
@@ -78,6 +80,15 @@ test('leaving the foreground stops the typing listener without sending a typing 
 const raw = (id: string, isOwn = true) => ({
   ...own, id, event: id, isOwn, sender: isOwn ? 'me' : 'other', senderName: isOwn ? 'Me' : 'Ana',
   time: 4000, isDelivered: isOwn, body: 'Hello', audio: {}, video: {}, file: {}, reply: {},
+});
+
+test('a waiting photo and voice note retain their media without a receipt', async () => {
+  const photo = { ...raw('photo'), event: '', state: 'waiting', isImage: true, image: 'preview', progress: -1 };
+  const voice = { ...raw('voice'), event: '', state: 'waiting', body: '', audio: { duration: 1500 }, progress: -1 };
+  expect(await transcript('queued-media', [photo, voice])()).toMatchObject([
+    { state: 'waiting', isImage: true, image: 'preview', progress: -1, ticks: 0 },
+    { state: 'waiting', isAudio: true, seconds: 2, focusTicks: 0, ticks: 0 },
+  ]);
 });
 const transcript = (room: string, messages: ReturnType<typeof raw>[], direct = true) => {
   const native = { available: true, watch() {}, later: async () => ({ atStart: true, settling: false, firstUnread: '', messages }) };

@@ -121,8 +121,8 @@ members Multiplexer
       handOffSend()
     else if (flightVoice ? failed(sentVoice) : failed(sent))
       flightPhase = 0
-    else if match flightMessage { case some(m) => m.state == "failed", case none => false }
-      // refused with its bubble in the chat: the bubble holds the text now.
+    else if match flightMessage { case some(m) => m.state == "failed" or m.state == "waiting", case none => false }
+      // The bubble already holds the queued text or voice note.
       flightPhase = 0
       handOffSend()
     else if flightHold

@@ -109,7 +109,7 @@ shape CommunityMembership
   id: string
   joined: bool
 
-// state: "sending", "sent" or "failed". startsGroup: the day and time show above it (a new day, or
+// state: "sending", "waiting", "sent" or "failed". startsGroup: the day and time show above it (a new day, or
 // an hour after the message before). endsRun: the
 // sender's next message is not next, so their picture sits beside this bubble and more space follows it.
 // showName: the sender's name shows above it. A photo (isImage) has its size in pixels
@@ -447,7 +447,7 @@ fn canReply(m: Message, open: bool): bool = open and m.event != "" and m.state =
 // message or large emoji has no text bubble to hold it, so the name stays above.
 fn namedInside(m: Message): bool = m.showName and m.balloon and not (m.isImage or m.isVideo or m.isSticker or m.isFile or m.isAudio)
 fn messageLine(m: Message): string = m.body != "" ? m.body : (m.isImage ? "Photo" : (m.isVideo ? "Video" : (m.isSticker ? "Sticker" : (m.isFile ? m.fileName : (m.isAudio ? "Voice message" : "")))))
-fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${state == "failed" ? ", not delivered" : (state == "sending" ? ", sending" : "")}`
+fn bubbleLabel(sender: string, content: string, state: string): string = `${sender != "" ? `${sender}, ` : ""}${content}${state == "failed" ? ", not delivered" : (state == "waiting" ? ", waiting to send" : (state == "sending" ? ", sending" : ""))}`
 // a chat's composer: the one touched in this launch, else the draft kept in the account's store
 // (saved, once it is this chat's), else an empty one.
 // the alert's title for a chat change ("archive:!room") that failed.
@@ -911,8 +911,8 @@ component Multiplexer
   // the chat is in front, not behind its photo viewer, and the app is too.
   // a chat's kept copy is not what is new on it: reading waits for the live answer (it comes at once).
   derive liveChat = top(nav).name == "room" and threadShown and not thread.cached and page.visibilityState == "visible"
-  // a chat's messages go in order: the first one that failed holds every later one, also after a relaunch.
-  derive holdsQueue = thread.messages.filter(m => m.state == "sending").length > 0 ? (match first(thread.messages.filter(m => m.state == "failed")) { case some(m) => m.id, case none => "" }) : ""
+  // A refusal holds later queued messages until the user acts. Recoverable sends resume automatically.
+  derive holdsQueue = thread.messages.filter(m => m.state == "sending" or m.state == "waiting").length > 0 ? (match first(thread.messages.filter(m => m.state == "failed")) { case some(m) => m.id, case none => "" }) : ""
   derive reading = liveChat and thread.atEnd and not replying
   // a chat shown from its kept copy asks for the live answer at once (R04).
   task freshenThread when threadShown and thread.cached key=openRoom
@@ -3109,6 +3109,11 @@ component Multiplexer
                                 text "Delete"
                             if m.id == holdsQueue
                               text "Later messages wait until you try again or delete this one." font="-exact-footnote" color="-exact-secondary-label" text-align=(m.isOwn ? "right" : "left") testId=`holds-${m.id}`
+                          if m.state == "waiting"
+                            row gap=12 flex-wrap="wrap" justify-content="flex-end" align-items="center"
+                              text "Waiting to Send" font="-exact-footnote" color="-exact-secondary-label" testId=`waiting-${m.id}`
+                              button press=discard(m.id) disabled=pending(discarded) testId=`discard-waiting-${m.id}`
+                                text "Delete"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.status, m.statusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.ticks,
                             indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), identifier=`status-${m.presentationId}`,
                             prior=(retainReceipt and m.presentationId == priorReceipt ? seenText(priorLabel, priorTime, shown, time.utcOffset) : ""),
@@ -3279,6 +3284,11 @@ component Multiplexer
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red"
                               button press=retry(m.id) disabled=pending(retried) testId=`focus-retry-${m.id}`
                                 text "Try Again"
+                          if m.state == "waiting"
+                            row gap=12 flex-wrap="wrap" justify-content="flex-end" align-items="center"
+                              text "Waiting to Send" font="-exact-footnote" color="-exact-secondary-label" testId=`focus-waiting-${m.id}`
+                              button press=discard(m.id) disabled=pending(discarded) testId=`focus-discard-waiting-${m.id}`
+                                text "Delete"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks,
                             indent=0, identifier=`focus-status-${m.presentationId}`,
                             readGap=(m.focusTicks == 3 and not thread.group and (match replyRows.at(i + 1) { case some(n) => n.isOwn and not separateTimes(m.time, n.time, time.utcOffset), case none => false }) ? 1 : 0),

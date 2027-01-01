@@ -86,6 +86,27 @@ final class SendQueueTests: XCTestCase {
         try await removesAWaitingMessage { try await $0.discard(roomId: "!a", messageId: "unwanted") }
     }
 
+    func testAWaitingDeleteHoldsTheRoomWhileASecondSendQueues() async throws {
+        let room = QueueRoom()
+        let timeline = QueueTimeline(room, [FakeItem("unwanted", own: true)])
+        let account = try account(room, timeline)
+        _ = try await account.messages(roomId: "!a", limit: 20)
+        room.waiting = ["unwanted"]
+        let entered = FakeLocked(wrappedValue: false), release = AsyncStream<Void>.makeStream()
+        timeline.whileRedacting = {
+            entered.wrappedValue = true
+            for await _ in release.stream {}
+        }
+        let deleting = Task { try await account.delete(roomId: "!a", messageId: "unwanted") }
+        defer { release.continuation.finish() }
+        try await waitFor(2, "delete entered") { entered.wrappedValue }
+        try await account.send(roomId: "!a", text: "keep waiting")
+        XCTAssertTrue(room.server.isEmpty)
+        release.continuation.finish()
+        try await deleting.value
+        XCTAssertEqual(room.server, ["send 1"])
+    }
+
     private func removesAWaitingMessage(_ remove: (MatrixAccount) async throws -> Void) async throws {
         let room = QueueRoom()
         room.waiting = ["unwanted", "later"]
@@ -175,6 +196,7 @@ private final class SendLog: @unchecked Sendable {
 private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
     unowned let room: QueueRoom
     @FakeLocked var refuses = false
+    @FakeLocked var whileRedacting: (() async -> Void)?
     private let log: SendLog?
     init(_ room: QueueRoom, _ opening: [TimelineItem] = [], log: SendLog? = nil) {
         self.room = room
@@ -191,6 +213,7 @@ private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
     override func send(msg: RoomMessageEventContentWithoutRelation) async throws -> SendHandle { try put() }
     override func sendReply(msg: RoomMessageEventContentWithoutRelation, eventId: String) async throws -> SendHandle { try put() }
     override func redactEvent(eventOrTransactionId: EventOrTransactionId, reason: String?) async throws {
+        await whileRedacting?()
         if refuses { throw Refused() }
         if case .transactionId(let id) = eventOrTransactionId { room.waiting.removeAll { $0 == id } }
     }
