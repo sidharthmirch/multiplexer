@@ -49,9 +49,10 @@ members Multiplexer
   derive laterMonday = weekdayOf(shown, time.utcOffset) != 0
   derive laterNote = "It waits on your server and goes at this time, even with the phone off."
 
-  // a long press on Send notes nothing: the menu says what to do.
+  // acknowledge a hold when there is a menu to show.
   action holdSend
-    haptic("impact-light")
+    if canHoldSend
+      haptic("impact-light")
   action sendLaterAt(choice: string)
     laterFor = ""
     laterText = composer.text.trim()

@@ -322,7 +322,7 @@ component DraftBar
   derive shown = scrub >= 0 ? max(0, ceil(seconds * (1 - scrub))) : (current and time > 0 ? max(0, ceil(seconds - time)) : seconds)
   view
     row align-items="center" gap=6 min-height=48 padding="0 10px 0 8px" border-radius=24 testId="voice-draft"
-      button appearance="none" press=play aria-label=(playing ? "Pause" : "Play") testId="voice-draft-play" min-width=36 min-height=44
+      button appearance="none" press=play aria-label=(playing ? "Pause" : "Play") testId="voice-draft-play" min-width=44 min-height=44 margin="0 -4px"
         display="flex" align-items="center" justify-content="center" flex-shrink=0
         VoicePlayMark(playing=playing, loading=false, ink="AccentColor", fill="-exact-background", size=28)
       VoiceScrub(bars=bars, played=played, ink="AccentColor", scrubbing=(scrub >= 0), enabled=(seconds > 0 and bars.length > 0), down=scrubDown,

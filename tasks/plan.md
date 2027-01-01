@@ -18,6 +18,8 @@ reliable group receiver evidence. [Verification](todo.md#whatsapp-number-visibil
 
 **Article link cards (2027-01-01, branch).** LNK-02 puts the article card above authored text, including in the lifted copy. Matching article metadata is scoped to its message, and attached images use the Matrix SDK. ADS-01 is deferred until the deployed bridge and Telegram’s required display, reporting and view handling can be verified. [Windows and pending Mac checks](todo.md#article-link-cards-2027-01-01).
 
+**Message menu and composer (2027-01-01, `w43/nf-mc`).** A message's actions are grouped, quick reactions show the account's own emoji, and lifted media shares the text preview's entrance. Scheduled messages use the reply bar styling. Holding Send gives feedback when it opens a menu. [Windows results and pending Apple checks](todo.md#message-menu-and-composer-2027-01-01).
+
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified

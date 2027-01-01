@@ -76,12 +76,14 @@ component ScheduledBar
   view
     button appearance="none" press=open testId="scheduled-bar"
       aria-label=`${messagesText(count)} scheduled. The first goes ${formatDay(first, now, offset, "day-time")}`
-      display="flex" flex-direction="row" align-items="center" gap=8 margin="6px 12px 0" padding="2px 0 2px 12px"
-      border-left="2px solid AccentColor" text-align="start"
-      column flex=1 min-width=0
-        text `${messagesText(count)} scheduled` font="-exact-caption1" font-weight=600 color="AccentColor"
+      display="flex" flex-direction="row" align-items="center" gap=10 margin="6px 12px 0" padding="6px 2px 6px 10px"
+      min-height=44 border-radius=18 backgroundMaterial="thin" text-align="start"
+      view width=3 align-self="stretch" margin="3px 0" border-radius=1.5 background-color="AccentColor" flex-shrink=0 aria-hidden=true
+      column flex=1 min-width=0 gap=1
+        text `${messagesText(count)} scheduled` font="-exact-caption1" font-weight=600 color="AccentColor" line-clamp=2
         text `Sends ${formatDay(first, now, offset, "day-time")}` font="-exact-footnote" color="-exact-secondary-label" line-clamp=1
-      image "symbol:forward-chevron" font="-exact-footnote" color="-exact-tertiary-label" aria-hidden=true
+      view width=44 flex-shrink=0 display="flex" align-items="center" justify-content="center" aria-hidden=true
+        image "symbol:forward-chevron" font="-exact-footnote" color="-exact-tertiary-label"
 
 // every waiting message, the soonest first, in its chat's look; a tap on one offers Send Now,
 // Change Time and Cancel.

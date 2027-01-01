@@ -443,6 +443,9 @@ fn rowId(messages: Message[], id: string): string = match first(messages.filter(
 // a reply attaches only to a sent message the server has, while the composer is free to answer: the
 // swipe, its arrow and the held menu's Reply are offered only then (`open`: ready, and not editing).
 fn canReply(m: Message, open: bool): bool = open and m.event != "" and m.state == "sent" and not m.isDeleted
+
+// Matrix toggles the exact key. The quick heart can remove either presentation of an existing heart.
+fn quickReactionKey(key: string, mine: string[]): string = key == "❤️" and not mine.includes(key) and mine.includes("❤") ? "❤" : key
 // a group sender's name sits in the first bubble of their run; a photo, video, sticker, file, voice
 // message or large emoji has no text bubble to hold it, so the name stays above.
 fn namedInside(m: Message): bool = m.showName and m.balloon and not (m.isImage or m.isVideo or m.isSticker or m.isFile or m.isAudio)
@@ -776,6 +779,7 @@ component Multiplexer
   // caption or a photo (the picture, as Messages copies it), Edit and Delete on your own while its
   // network still takes them.
   derive heldMessage = first(thread.messages.concat(heldBefore).filter(m => isMessage(m, held)))
+  derive heldMine = match heldMessage { case some(m) => m.reactions.filter(r => r.isMine).map(r => r.key), case none => [] }
   // the held row as the transcript draws it, which names the oldest one shown too.
   derive heldSender = match first(transcriptRows.filter(m => isMessage(m, held))) { case some(m) => namedInside(m) ? m.senderName : "", case none => "" }
   derive heldText = match heldMessage { case some(m) => m.body, case none => "" }
@@ -813,9 +817,10 @@ component Multiplexer
   derive heldCanDelete = heldOwn and (match heldMessage { case some(m) => within(m.deleteUntil, shown), case none => true })
   derive replyOpen = editing == "" and composerReady
   derive heldCanReply = match heldMessage { case some(m) => canReply(m, replyOpen), case none => false }
-  derive heldRows = 1 + (heldCanReply ? 1 : 0) + (heldEvent != "" ? 1 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldLink != "" ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
+  derive heldPrimaryRows = (heldCanReply ? 1 : 0) + (heldCanTranscribe ? 1 : 0) + (heldCanShare ? 1 : 0) + (heldCanForward ? 1 : 0) + (heldCanCopy ? 1 : 0) + (heldLink != "" ? 1 : 0)
+  derive heldRows = heldPrimaryRows + 1 + (heldEvent != "" ? 1 : 0) + (heldCanEdit ? 1 : 0) + (heldCanDelete ? 1 : 0)
   // the menu's height, so a message low on the screen moves up and the menu fits under it.
-  derive heldMenuHeight = heldRows * (viewport.accessibilityTextSize ? 64 : 44) + 12 + (heldCanEdit or heldCanDelete ? 13 : 0)
+  derive heldMenuHeight = heldRows * (viewport.accessibilityTextSize ? 64 : 44) + 12 + (heldPrimaryRows > 0 ? 13 : 0) + (heldCanEdit or heldCanDelete ? 13 : 0)
   // at the largest text sizes the lifted copy is shorter (a photo shrinks to fit), so the menu
   // has room under it; what it still lacks, it scrolls.
   derive heldCap = viewport.accessibilityTextSize ? 200 : 320
@@ -3457,8 +3462,10 @@ component Multiplexer
                     transform-origin=(heldOwn ? "100% 100%" : "0% 100%") animation=menuPopMotion
                     for k in quickReactions key=k
                       // fixed as Beeper's, a little larger at the largest text sizes, so the bar fits the screen.
-                      button appearance="none" press=react(k) min-width=44 min-height=44 border-radius=22 aria-label=k testId=`react-${k}`
+                      button appearance="none" press=react(quickReactionKey(k, heldMine)) min-width=44 min-height=44 border-radius=22 aria-label=k testId=`react-${k}`
                         display="flex" align-items="center" justify-content="center"
+                        aria-pressed=heldMine.includes(quickReactionKey(k, heldMine)) -exact-press-haptic="selection"
+                        background-color=(heldMine.includes(quickReactionKey(k, heldMine)) ? "-exact-tertiary-fill" : "transparent")
                         text k font-size="min(-exact-title1, 30px)"
                     button appearance="none" press=openReactions min-width=44 min-height=44 border-radius=22 aria-label="More Reactions"
                       testId="react-more" display="flex" align-items="center" justify-content="center" background-color="-exact-tertiary-fill"
@@ -3470,7 +3477,7 @@ component Multiplexer
                     view pointer-events="auto" contextTarget=`${heldKind}-${heldId}` contextMagnify=true width=(heldWidth * heldScale) height=(heldHeight * heldScale)
                       max-width="100%" border-radius=(heldKind == "sticker" ? 0 : 18) overflow="hidden" position="relative"
                       background-color=(heldKind == "sticker" ? "transparent" : (heldKind == "video" ? "media.backdrop" : "-exact-secondary-background"))
-                      margin-bottom=14 testId="held-photo"
+                      margin-bottom=14 testId="held-photo" animation=menuLiftMotion
                       match heldMessage
                         case some(m)
                           if m.image != ""
@@ -3486,6 +3493,7 @@ component Multiplexer
                             image "symbol:play-fill" font-size="min(-exact-title2, 24px)" color="media.ink" margin-left=3
                   else if heldKind == "file"
                     column pointer-events="auto" contextTarget=`file-${heldId}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-file"
+                      animation=menuLiftMotion
                       match heldMessage
                         case some(m)
                           FileBubble(appearance=appearance, name=m.fileName, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.fileName, m.state),
@@ -3495,6 +3503,7 @@ component Multiplexer
                           view
                   else if heldKind == "voice"
                     column pointer-events="auto" contextTarget=`voice-${heldId}` contextMagnify=true width=heldWidth max-width="100%" margin-bottom=6 testId="held-voice"
+                      animation=menuLiftMotion
                       match heldMessage
                         case some(m)
                           VoiceStill(appearance=appearance, bars=m.bars, seconds=m.seconds, outgoing=m.isOwn, speed=voiceSpeed, dimmed=false,
@@ -3504,6 +3513,7 @@ component Multiplexer
                           view
                   else if heldBig
                     column pointer-events="auto" contextTarget=`message-${heldId}` contextMagnify=true max-width=heldWidth testId="held-emoji"
+                      animation=menuLiftMotion
                       BigEmoji(body=(match heldMessage { case some(m) => m.displayBody, case none => "" }), dimmed=false, identifier="held-big-emoji",
                         label=(match heldMessage { case some(m) => bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state), case none => "" }))
                   else
@@ -3527,7 +3537,7 @@ component Multiplexer
                   // the emoji sheet hides the actions, as Beeper's does: they would show through it.
                   if top(nav).name != "reactions"
                     MessageActions(motion=menuPopMotion, origin=(heldOwn ? "100% 0%" : "0% 0%"), maxHeight=heldMenuRoom, canShare=heldCanShare, canForward=heldCanForward, canCopy=heldCanCopy, canCopyLink=(heldLink != ""), canEdit=heldCanEdit, canDelete=heldCanDelete,
-                      canReply=heldCanReply, hasEvent=(heldEvent != ""), bookmarked=heldBookmarked,
+                      canReply=heldCanReply, hasPrimaryActions=(heldPrimaryRows > 0), hasEvent=(heldEvent != ""), bookmarked=heldBookmarked,
                       reply=startReply(held), share=shareHeld, forward=forwardHeld, copy=copyHeld, copyLink=copyHeldLink, canTranscribe=heldCanTranscribe, transcribe=transcribeHeld,
                       markUnread=markUnreadOpen, bookmark=toggleBookmarkHeld, edit=startEdit, delete=askDeleteMessage)
       dialog id="confirm-link" role="alertdialog" aria-label="Open Link?" close=clearLinkConfirmation

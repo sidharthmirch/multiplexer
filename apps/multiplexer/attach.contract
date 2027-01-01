@@ -80,7 +80,7 @@ component AddPanel
       // GIFs from KLIPY (gif.contract), named as Beeper names the row.
       button appearance="none" press=gifs testId="panel-gifs" display="flex" flex-direction="row" align-items="center"
         gap=16 min-height=52 padding="0px 24px" text-align="start"
-        image "symbol:icon.number" font="-exact-title3" width="2rem" color="-exact-label" aria-hidden=true
+        image "symbol:search" font="-exact-title3" width="2rem" color="-exact-label" aria-hidden=true
         text "Search KLIPY" color="-exact-label"
 
 // what the next send takes, above the composer's text: a photo as itself, a file as its name and size.
