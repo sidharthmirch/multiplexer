@@ -49,6 +49,29 @@ test('a group draws GroupQuote in place of Quote, also under its parent; a one-t
   expect(at('GroupQuote(')).toBeLessThan(at('row position="relative" max-width="78.4%"'));
 });
 
+test('three consecutive group replies use compact chips until their originals resolve', () => {
+  const replies = ['Ana', 'Bo', 'Cy'].map((senderName, i) => native(`reply-${i}`, {
+    sender: `@member${i}:s`, senderName, time: 3000 + i, reply: { event: `$original-${i}` },
+  }));
+  const app = contract();
+  const row = view('app.contract', 'column id=`row-${m.id}`');
+  const quotePaths = paths(row, code => /^(Group)?Quote\(/.test(code));
+  const quotes = (fixture: ReturnType<typeof thread>) => fixture.messages.map(m => {
+    const locals = { thread: fixture, m };
+    return quotePaths
+      .filter(path => path.every(node => !node.code.startsWith('if ') || app.eval(node.code.slice(3), locals)))
+      .map(path => {
+        const node = path.at(-1)!;
+        return [node.code.split('(')[0], app.eval(attr(node, 'body')!, locals), app.eval(attr(node, 'note')!, locals)];
+      });
+  });
+  expect(quotes(thread(replies))).toEqual(Array.from({ length: 3 }, () => [['GroupQuote', '', 'Reply']]));
+  const original = native('original-1', { time: 2000, body: 'Meet at noon' });
+  expect(quotes(thread([original, ...replies]))).toEqual([
+    [], [['GroupQuote', '', 'Reply']], [['GroupQuote', 'Meet at noon', 'Reply']], [['GroupQuote', '', 'Reply']],
+  ]);
+});
+
 test('a group reply breaks no run before it; a one-to-one reply does', () => {
   const messages = [native('first'), native('second', { reply: { event: '$first', body: 'Hello' } })];
   expect(thread(messages).messages.map(m => m.endsRun)).toEqual([false, true]);
