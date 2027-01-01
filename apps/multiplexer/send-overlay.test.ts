@@ -12,7 +12,7 @@ const answer = onDevice(app.answer);
 const { overlay } = app;
 const args = ['room', true, 'Test room', 0, 'matrix', 'thread'] as const;
 const empty: Result<'loadMessages'> = {
-  room: 'room', atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: { message: '', text: '' }, messages: [],
+  room: 'room', atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, expiredSendThrough: 0, refusedEdit: { message: '', text: '' }, messages: [],
 };
 const send = (token: string, body = 'Same text', room = 'room', replyTo = ''): Write => ({
   id: Number(token.slice(-1)), mutation: 'sent', source: 'sendMessage',
@@ -69,7 +69,7 @@ test('a successful enqueue remains visible until its echo is in the read answer'
   expect(keep).toHaveBeenCalledTimes(1);
 });
 
-test.each([undefined, '', 'another-id'])('an accepted send without its presentation id (%j) stops projecting at acknowledgment', async id => {
+test.each([undefined, 'another-id'])('an accepted send without a usable identity or deadline (%j) stops projecting', async id => {
   const keep = mock(() => {});
   const write = send('send-1');
   expect(project(empty, [write]).messages).toMatchObject([{ state: 'sending' }]);
@@ -80,17 +80,49 @@ test.each([undefined, '', 'another-id'])('an accepted send without its presentat
   expect(keep).not.toHaveBeenCalled();
 });
 
-test('a late echo for a timed-out send leaves the next identical send pending by id', async () => {
-  const timedOut = { ...send('send-1'), answered: true, reply: { ok: true, id: '', room: 'room' } } as Write;
-  const next = send('send-2');
+const timedOut = (write: Write, echoUntil = Date.now() + 12_000, keep = mock(() => {})) =>
+  ({ ...write, answered: true, reply: { ok: true, id: '', room: 'room', echoUntil }, keep }) as Write;
+
+test('an accepted send with a late echo keeps the same row and position through acknowledgment', () => {
+  const write = send('send-31', 'Late text');
+  const pending = project(empty, [write]);
+  const acknowledged = timedOut(write);
+  expect(project(empty, [acknowledged])).toEqual(pending);
+  expect(acknowledged.keep).toHaveBeenCalledTimes(1);
+  const echo = { ...pending.messages[0], id: '$late', event: '$late', state: 'sent' };
+  expect(project({ ...empty, messages: [echo] }, [acknowledged]).messages).toEqual([echo]);
+});
+
+test('a missing echo stops projecting when its grace period has elapsed', () => {
+  const write = send('send-32', 'No echo');
+  expect(project(empty, [write]).messages).toHaveLength(1);
+  const expired = timedOut(write, 13_000);
+  const refreshed = { ...empty, expiredSendThrough: 13_000 };
+  expect(project(refreshed, [expired])).toBe(refreshed);
+  expect(expired.keep).not.toHaveBeenCalled();
+});
+
+test('a new native row without a shared id replaces at most one identical timed-out send', async () => {
+  const first = send('send-33');
+  const second = send('send-34');
+  const alreadySent = { ...nativeMessage('old'), presentationId: 'old-transaction', body: 'Same text' };
+  const original = await load([alreadySent]);
+  expect(project(original, [first, second]).messages).toHaveLength(3);
+  const old = timedOut(first);
+  const next = timedOut(second);
+  expect(project(original, [old, next]).messages.map(m => m.presentationId)).toEqual([
+    'old-transaction', 'send-33', 'send-34',
+  ]);
   const native = { ...nativeMessage('first'), presentationId: 'first-transaction', body: 'Same text' };
-  const base = await load([native]);
-  expect(project(base, [timedOut, next]).messages.map(m => [m.presentationId, m.state])).toEqual([
-    ['first-transaction', 'sent'], ['send-2', 'sending'],
+  const base = await load([alreadySent, native]);
+  expect(project(base, [old, next]).messages.map(m => [m.presentationId, m.state])).toEqual([
+    ['old-transaction', 'sent'], ['first-transaction', 'sent'], ['send-34', 'sending'],
+  ]);
+  expect(project(base, [next]).messages.map(m => m.presentationId)).toEqual([
+    'old-transaction', 'first-transaction', 'send-34',
   ]);
   const other = { ...empty, room: 'another-room' };
-  expect(project(other, [timedOut, next])).toBe(other);
-  expect(project(base, [timedOut]).messages).toEqual(base.messages);
+  expect(project(other, [old, next])).toBe(other);
 });
 
 test('a refused enqueue removes its placeholder and never alters another room', () => {

@@ -232,6 +232,7 @@ shape Thread
   // cached: this is the chat's last answer kept in this session, and the live one is asked for.
   settling: bool
   cached: bool
+  expiredSendThrough: number
   refusedEdit: RefusedEdit
   messages: Message[]
 
@@ -268,6 +269,7 @@ shape SentMessage
   ok: bool
   id: string
   room: string
+  echoUntil: number
 
 shape Reply
   ok: bool

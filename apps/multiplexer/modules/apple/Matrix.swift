@@ -109,6 +109,8 @@ final class Matrix: ExactModule {
     }
     /// Topics that changed and app.ts has not heard of yet: a burst of changes becomes one ask.
     private var changedTopics: Set<String> = []
+    // A quiet timeline needs a new read value when a late-echo grace period ends.
+    private var expiredSendThrough: Double = 0
     @MainActor lazy var downloads = MediaDownloads(cache: context.cache)
     @MainActor func didClearMedia() {
         shownThumbnails = shownThumbnails.filter { $0.value.hasPrefix("app:/tmp/") }
@@ -439,7 +441,9 @@ final class Matrix: ExactModule {
                     let opening = try await account.opening(roomId: roomId, limit: request["limit"] as? Int ?? 20,
                                                             early: request["early"] as? Bool ?? true)
                     downloads.observe(opening.messages, room: roomId, account: account, directory: media)
-                    reply.send(threadRecord(account, roomId: roomId, opening))
+                    var record = threadRecord(account, roomId: roomId, opening)
+                    record["expiredSendThrough"] = expiredSendThrough
+                    reply.send(record)
                 case "warmThreads":
                     try await warmThreads(request)
                     reply.send(["ok": true])
@@ -504,11 +508,27 @@ final class Matrix: ExactModule {
                     reply.send(try await voice(request))
                 case "send":
                     // the message shows in the chat at once; its state says how the sending goes.
+                    let roomId = request["roomId"] as? String ?? ""
                     let replyTo = request["replyTo"] as? String ?? ""
-                    let id = try await signedIn().send(roomId: request["roomId"] as? String ?? "", text: request["text"] as? String ?? "",
-                                              replyTo: replyTo.isEmpty ? nil : replyTo, presentationId: request["presentationId"] as? String ?? "",
-                                              keepDraft: request["keepDraft"] as? Bool == true)
-                    reply.send(["ok": true, "id": id ?? ""])
+                    let presentationId = request["presentationId"] as? String ?? ""
+                    let signed = try await signedIn()
+                    let id = try await signed.send(roomId: roomId, text: request["text"] as? String ?? "",
+                                                   replyTo: replyTo.isEmpty ? nil : replyTo, presentationId: presentationId,
+                                                   keepDraft: request["keepDraft"] as? Bool == true)
+                    var echoUntil: Double = 0
+                    if id == nil, !presentationId.isEmpty {
+                        // The send was queued. Give the timeline time to deliver its local row,
+                        // and reread once when that grace period ends even if the chat is quiet.
+                        let grace: TimeInterval = 12
+                        let deadline = clock().addingTimeInterval(grace).timeIntervalSince1970 * 1000
+                        echoUntil = deadline
+                        DispatchQueue.main.asyncAfter(deadline: .now() + grace) { [weak self, weak signed] in
+                            guard let self, let signed, lifecycleAccount === signed else { return }
+                            expiredSendThrough = max(expiredSendThrough, deadline)
+                            changed(.room(roomId))
+                        }
+                    }
+                    reply.send(["ok": true, "id": id ?? "", "echoUntil": echoUntil])
                 case "sendMedia":
                     // the photo or file shows in the chat at once; its state and progress say how the upload goes.
                     reply.send(["ok": try await sendMedia(request)])

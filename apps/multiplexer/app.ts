@@ -177,6 +177,7 @@ const shortName = (name: string, oneToOne: boolean): string =>
 type MessagesAnswer = {
   atStart: boolean;
   atEnd?: boolean; // absent in older snapshots, which always ended at the newest row
+  expiredSendThrough?: number;
   // more is on its way (the rest of the chat's first screen, or its "New" line further back): the
   // native side says so on the chat's topic when it is in.
   settling: boolean;
@@ -339,6 +340,16 @@ async function updateRowOrder(owner: string, kind: string, id: string, order: st
 }
 const threadCopies = new Map<string, MessagesAnswer>();
 const cards = new Map<string, Card>();
+// While an accepted send has no native ID, only new rows in its room can answer it.
+// Keep a claimed row's identity briefly so a second identical send cannot claim it on the next read.
+const textProjections = new Map<string, {
+  room: string;
+  presentationId: string;
+  before: Set<string>;
+  tail?: { presentationId: string; time: number };
+  observedAt: number;
+  replacement?: string;
+}>();
 // whose copies and cards this realm holds. a fresh realm holds none, so it never says who is signed in.
 let copiesOf = '';
 function useStore(store: string) {
@@ -346,6 +357,7 @@ function useStore(store: string) {
   copiesOf = store;
   threadCopies.clear();
   cards.clear();
+  textProjections.clear();
 }
 // one of a chat's actions. a failed request runs no `then`: a refusal is an answer that names the change,
 // so its row (rowChanges) stops waiting.
@@ -525,7 +537,8 @@ export function threadOf(answer: MessagesAnswer, roomId: string, isDirect: boole
   const { group, confirmed, lastRead } = threadMeta(answer, isDirect, roomName, chatKind);
   const rows = answer.messages.map((_, i) => messageRowOf(answer.messages, i, group, confirmed, lastRead, utcOffset, network, answer.limits));
   return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
-    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages: focusReceipts(withReplyThreads(rows), group) };
+    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, expiredSendThrough: answer.expiredSendThrough ?? 0,
+    refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages: focusReceipts(withReplyThreads(rows), group) };
 }
 
 /** Builds a large chat's rows across turns so long histories stay within the turn budget. */
@@ -545,7 +558,7 @@ async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: b
   if (answer.messages.length >= MESSAGE_BATCH) await turn();
   const messages = focusReceipts(threaded, group);
   return { room: roomId, atStart: answer.atStart, atEnd: answer.atEnd !== false, group, firstUnread: answer.firstUnread,
-    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached,
+    openAtUnread: opening && answer.firstUnread !== '', settling: answer.settling, cached, expiredSendThrough: answer.expiredSendThrough ?? 0,
     refusedEdit: (!cached && answer.refusedEdit) || noEdit, messages };
 }
 
@@ -984,7 +997,8 @@ const sources: Sources = {
   loadMessages: async ([roomId, isDirect, roomName, utcOffset, network, screen, chatKind = ''], _store, _storage, native) => {
     if (roomId === '' || !native?.available) {
       if (native?.available) native.call({ op: 'threadShow', screen, roomId: '' });
-      return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false, refusedEdit: noEdit, messages: [] };
+      return { room: roomId, atStart: true, atEnd: true, group: false, firstUnread: '', openAtUnread: false, settling: false, cached: false,
+        expiredSendThrough: 0, refusedEdit: noEdit, messages: [] };
     }
     native.watch(`thread:${roomId}`);
     const store = openStore(native);
@@ -1170,8 +1184,8 @@ const sources: Sources = {
     ({ room: roomId, choices: sendViaChoices(tabs, roomId) }),
   // a failure to send shows on the message itself (state "failed"), not as a refusal here.
   sendMessage: async ([roomId, text, replyTo, presentationId, , , keepDraft], _store, _storage, native): Promise<Result<'sendMessage'>> => {
-    const answer = await native!.later({ op: 'send', roomId, text, replyTo, presentationId, keepDraft }) as { ok: boolean; id: string };
-    return { ok: answer.ok, id: answer.id, room: roomId };
+    const answer = await native!.later({ op: 'send', roomId, text, replyTo, presentationId, keepDraft }) as { ok: boolean; id: string; echoUntil?: number };
+    return { ok: answer.ok, id: answer.id, room: roomId, echoUntil: answer.echoUntil ?? 0 };
   },
   // each photo or file goes in the chat's send queue in order and shows at once; the caption goes
   // with the last one, the reply with the first. A failure shows on the message, as for text.
@@ -1358,22 +1372,64 @@ export const answer: Answer = (source, args, store, storage, native) =>
   sources[source](args, store, storage, native);
 
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
-  if (source !== 'loadMessages') return undefined;
+  if (source !== 'loadMessages' || !writes.length) return undefined;
   const [roomId, isDirect, roomName, utcOffset, network, , chatKind = ''] = args as Parameters<Sources['loadMessages']>[0];
   const thread = answer as Result<'loadMessages'>;
   if (thread.atEnd === false) return undefined;
+  const latestSend = writes.reduce((latest, write) =>
+    write.source === 'sendMessage' ? Math.max(latest, write.args[5]) : latest, thread.expiredSendThrough);
+  const observedIds = new Set(writes.flatMap(w => w.source === 'sendMessage' && w.args[0] === roomId ? [w.args[3]] : []));
+  for (const [key, projection] of textProjections) {
+    if (latestSend - projection.observedAt > 60_000) textProjections.delete(key);
+    else if (projection.room === roomId) {
+      observedIds.add(projection.presentationId);
+      if (projection.replacement) observedIds.add(projection.replacement);
+    }
+  }
   let messages = thread.messages;
   for (const write of writes) {
     if (write.source !== 'sendMessage' && write.source !== 'sendVoice') continue;
     const [room, content, replyTo, presentationId, sender, time] = write.args;
-    if (room !== roomId || messages.some(m => m.presentationId === presentationId)) continue;
-    if (write.answered) {
-      if (!write.reply?.ok) continue;
-      // A matching text echo can still be in flight. Without its identity, end the projection at acknowledgment.
-      if (write.source === 'sendMessage' && (!presentationId || write.reply.id !== presentationId)) continue;
-      write.keep();
+    if (room !== roomId) continue;
+    const key = `${room}/${presentationId}`;
+    if (messages.some(m => m.presentationId === presentationId)) {
+      textProjections.get(key)?.before.clear();
+      continue;
     }
     const quote = replyTo ? messages.find(m => m.event === replyTo) ?? messages.find(m => m.id === replyTo || m.presentationId === replyTo) : undefined;
+    if (write.source === 'sendMessage' && !write.answered && !thread.cached && presentationId) {
+      if (!textProjections.has(key)) {
+        const tail = thread.messages.at(-1);
+        textProjections.set(key, {
+          room, presentationId, observedAt: time, before: new Set(thread.messages.filter(m => m.isOwn).map(m => m.presentationId)),
+          tail: tail && { presentationId: tail.presentationId, time: tail.time },
+        });
+      }
+      observedIds.add(presentationId);
+    }
+    if (write.answered) {
+      if (!write.reply?.ok) {
+        if (write.source === 'sendMessage') textProjections.delete(key);
+        continue;
+      }
+      if (write.source === 'sendMessage' && write.reply.id !== presentationId) {
+        const projection = textProjections.get(key);
+        if (!presentationId || write.reply.id || !projection || projection.replacement || !(write.reply.echoUntil > thread.expiredSendThrough)) continue;
+        const parent = quote?.event || (replyTo.startsWith('$') ? replyTo : '');
+        const anchor = thread.messages.findIndex(m => m.presentationId === projection.tail?.presentationId);
+        const replacement = thread.messages.find((m, index) =>
+          index > anchor && (anchor >= 0 || !projection.tail || m.time >= projection.tail.time) &&
+          m.isOwn && m.sender === sender && !m.isDeleted && !m.isAudio && !m.isVideo && !m.isImage && !m.isFile && !m.isSticker &&
+          m.body === content && m.replyEvent === parent && !projection.before.has(m.presentationId) && !observedIds.has(m.presentationId));
+        if (replacement) {
+          projection.replacement = replacement.presentationId;
+          projection.observedAt = latestSend;
+          observedIds.add(replacement.presentationId);
+          continue;
+        }
+      }
+      write.keep();
+    }
     const quoteBody = quote && quoteLine(quote);
     const raw: MessagesAnswer['messages'][number] = {
       id: presentationId, presentationId, event: '', sender, senderName: 'You', senderPicture: '',

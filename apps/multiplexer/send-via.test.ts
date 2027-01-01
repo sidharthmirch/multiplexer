@@ -415,7 +415,7 @@ test('send sources carry the destination draft flag into native calls and report
     return { ok: request.op === 'send', id: 'event' };
   } } as never;
   await expect(answer('sendMessage', ['!sig', 'hi', '', 'presentation', '@me', 0, true], {} as never, {} as never, native))
-    .resolves.toEqual({ ok: true, id: 'event', room: '!sig' });
+    .resolves.toEqual({ ok: true, id: 'event', room: '!sig', echoUntil: 0 });
   await expect(answer('sendMedia', ['!sig', [file, file], 'caption', '', true], {} as never, {} as never, native))
     .resolves.toEqual({ ok: false, queued: 0 });
   expect(calls).toMatchObject([

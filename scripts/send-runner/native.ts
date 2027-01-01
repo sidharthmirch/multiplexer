@@ -41,6 +41,8 @@ const sends: { room: string; text: string; presentationId: string; replyTo: stri
 let echoTimedOut = false;
 let refused = false;
 let topics: string[] = [];
+let now = Date.now();
+let expiredSendThrough = 0;
 
 const storage = { fs: {
   mkdir: async () => {},
@@ -71,14 +73,14 @@ const native = {
     switch (request.op) {
       case 'readSnapshot': return { text: '' };
       case 'saveSnapshot': return {};
-      case 'messages': return { atStart: true, atEnd: true, settling: false, firstUnread: '', messages: rows.get(room) ?? [] };
+      case 'messages': return { atStart: true, atEnd: true, settling: false, firstUnread: '', expiredSendThrough, messages: rows.get(room) ?? [] };
       case 'draft': return { room, text: '', replyTo: '', replyName: '', replyBody: '', ...drafts.get(room) };
       case 'saveDraft': drafts.set(room, { text: String(request.text), replyTo: String(request.replyTo) }); return {};
       case 'send': {
         if (refused) throw Error('synthetic local send queue refusal');
         const { text, presentationId, replyTo } = request as { text: string; presentationId: string; replyTo: string };
         sends.push({ room, text, presentationId, replyTo });
-        return { ok: true, id: echoTimedOut ? '' : presentationId };
+        return { ok: true, id: echoTimedOut ? '' : presentationId, echoUntil: echoTimedOut ? now + 12_000 : 0 };
       }
       default: throw Error(`unexpected native request: ${request.op}`);
     }
@@ -86,7 +88,7 @@ const native = {
 };
 
 for await (const line of console) {
-  const { op, source, args, value, writes, room, refuse, timedOut, index, unmatched } = JSON.parse(line);
+  const { op, source, args, value, writes, room, refuse, timedOut, index, unmatched, elapsed } = JSON.parse(line);
   try {
     topics = [];
     let result;
@@ -116,6 +118,11 @@ for await (const line of console) {
         audio: {}, video: {}, file: {}, reply: { event: send.replyTo }, readers: [], reactions: [], progress: -1, poster: '',
       }]);
       result = { event, presentationId };
+    } else if (op === 'clock') {
+      now += elapsed;
+      result = now;
+    } else if (op === 'expiredSendThrough') {
+      result = expiredSendThrough = now;
     } else if (op === 'draft') {
       result = drafts.get(room)?.text ?? '';
     } else {

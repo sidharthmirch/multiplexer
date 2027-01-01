@@ -268,6 +268,7 @@ fn echo(runner: &mut Runner<Fixture>, index: usize, unmatched: bool) -> Json {
 }
 
 fn tick(runner: &mut Runner<Fixture>, ms: f64) {
+    runner.data().call(json!({"op": "clock", "elapsed": ms}));
     runner.advance(runner.now_ms() + ms).unwrap();
 }
 
@@ -356,26 +357,35 @@ fn assert_sent(row: &Json, native: &Json, body: &str) {
 fn timed_out(plan: &Plan, fixture: &Path, late_echo: bool) {
     let mut runner = boot(plan, fixture);
     let ticket = post(&mut runner);
+    let pending = row_list(&runner, true);
     tick(&mut runner, 1001.0);
     assert_eq!(row_list(&runner, true)[0]["state"], "sending");
     complete(&mut runner, ticket, SendReply::TimedOut);
     tick(&mut runner, 20.0);
-    assert_cleared(&mut runner);
+    assert_eq!(row_list(&runner, true), pending);
 
-    tick(&mut runner, 5000.0);
-    assert_cleared(&mut runner);
+    tick(&mut runner, 7000.0);
+    runner.changed(&format!("thread:{ROOM}")).unwrap();
+    assert_eq!(row_list(&runner, true), pending);
     if late_echo {
-        let native = echo(&mut runner, 0, true);
+        let native = echo(&mut runner, 0, false);
         let rows = row_list(&runner, true);
         assert_eq!(rows.len(), 1);
         assert_sent(&rows[0], &native, ORIGINAL);
+        assert_eq!(rows[0]["presentationId"], pending[0]["presentationId"]);
         assert!(runner.writes().is_empty());
+    } else {
+        tick(&mut runner, 5000.0);
+        // The native module notifies this topic when the grace period ends.
+        runner.data().call(json!({"op": "expiredSendThrough"}));
+        runner.changed(&format!("thread:{ROOM}")).unwrap();
+        assert_cleared(&mut runner);
     }
     assert_eq!(draft(&runner), "");
     draft_saved(&mut runner, "");
     println!(
         "{}",
-        json!({"case": "accepted with empty id", "late_echo": late_echo,
+        json!({"case": "accepted with empty id", "late_echo": late_echo, "retained_through_8s": true,
         "sent_rows": row_list(&runner, true).len(), "stuck_pending": 0, "duplicates": 0,
         "draft_restored": false, "failed_rows": 0, "remaining_writes": 0})
     );
@@ -388,11 +398,11 @@ fn identical_sends(plan: &Plan, fixture: &Path) {
     tick(&mut runner, 1001.0);
     complete(&mut runner, first, SendReply::TimedOut);
     tick(&mut runner, 20.0);
-    assert_cleared(&mut runner);
+    assert_eq!(row_list(&runner, true)[0]["presentationId"], first_pending_id);
 
     act(&mut runner, "editDraft", ORIGINAL);
     let second = post(&mut runner);
-    let pending_id = row_list(&runner, true)[0]["presentationId"].clone();
+    let pending_id = row_list(&runner, true)[1]["presentationId"].clone();
     assert_ne!(pending_id, first_pending_id);
     let first_echo = echo(&mut runner, 0, true);
     let rows = row_list(&runner, true);
@@ -401,8 +411,9 @@ fn identical_sends(plan: &Plan, fixture: &Path) {
     assert_eq!(rows[1]["presentationId"], pending_id);
     assert_eq!(rows[1]["state"], "sending");
 
-    complete(&mut runner, second, SendReply::Matched);
+    complete(&mut runner, second, SendReply::TimedOut);
     tick(&mut runner, 20.0);
+    assert_eq!(row_list(&runner, true)[1]["presentationId"], pending_id);
     let second_echo = echo(&mut runner, 1, false);
     let rows = row_list(&runner, true);
     assert_eq!(rows.len(), 2);
