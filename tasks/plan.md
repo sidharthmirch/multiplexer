@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Failed queued-message deletion (2027-01-01, DEL-02).** A paused room retries
+cancellation through a fresh SDK timeline and verifies queue membership before
+it resumes. Pending cancellations survive a relaunch. The room keeps the send
+order and any outstanding backoff for the remaining transactions.
+[Windows and Apple validation](todo.md#failed-queued-message-deletion-2027-01-01).
+
 **New Conversation search (2027-01-01, `w43/search-03`).** Compose uses Inbox
 Search's local chat and people results alongside the directory. Existing matches open
 the selected room. A phone-only contact goes through explicit account selection.

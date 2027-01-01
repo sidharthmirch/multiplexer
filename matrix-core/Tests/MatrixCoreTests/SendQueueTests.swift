@@ -116,20 +116,94 @@ final class SendQueueTests: XCTestCase {
         XCTAssertEqual(room.server, ["later"], "the messages behind it still wait")
     }
 
-    // a queue started while the message still waits in it would send what the person deleted.
-    func testADeleteTheServerRefusesStartsTheQueueOnlyForASentMessage() async throws {
-        for (item, id, sent) in [(FakeItem("m", eventId: "$m", own: true), "$m", ["later"]), (FakeItem("m", own: true), "m", [])] {
-            let room = QueueRoom()
-            room.waiting = ["later"]
-            let timeline = QueueTimeline(room, [item])
-            timeline.refuses = true
-            let account = try account(room, timeline)
+    func testARefusedRemoteDeleteStillStartsTheQueue() async throws {
+        let room = QueueRoom()
+        room.waiting = ["later"]
+        let timeline = QueueTimeline(room, [FakeItem("m", eventId: "$m", own: true)])
+        timeline.refuses = true
+        let account = try account(room, timeline)
+        do {
+            try await account.delete(roomId: "!a", messageId: "$m")
+            XCTFail("the refusal was lost")
+        } catch is Refused {}
+        XCTAssertEqual(room.server, ["later"])
+    }
+
+    func testALocalDeleteRecoversWhenTheChatTimelineThrows() async throws {
+        let room = QueueRoom()
+        room.waiting = ["unwanted", "later"]
+        room.timelineFailures = 1
+        let account = try account(room, QueueTimeline(room))
+        try await account.delete(roomId: "!a", messageId: "unwanted")
+        XCTAssertEqual(room.server, ["later"])
+        XCTAssertTrue(room.waiting.isEmpty)
+    }
+
+    func testALocalDeleteRecoversAfterRedactionThrowsAndAnotherSendsTimerExpires() async throws {
+        let client = FakeClient(), room = QueueRoom(), release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let timeline = QueueTimeline(room, [FakeItem("unwanted", own: true)])
+        room.timelineFake = timeline
+        client.knownRooms = [room]
+        let account = try fakeAccount(client, in: self)
+        _ = try await account.messages(roomId: "!a", limit: 20)
+        room.waiting = ["earlier", "unwanted", "later"]
+        let entered = FakeLocked(wrappedValue: false)
+        timeline.refuses = true
+        timeline.whileRedacting = {
+            entered.wrappedValue = true
+            for await _ in release.stream {}
+        }
+        let deleting = Task { try await account.delete(roomId: "!a", messageId: "unwanted") }
+        try await waitFor(2, "delete entered") { entered.wrappedValue }
+        let listener = try XCTUnwrap(client.queueListener)
+        listener.onUpdate(roomId: "!a", update: .sendError(transactionId: "earlier", error: .genericApiError(msg: "busy"), isRecoverable: true))
+        try await Task.sleep(for: .milliseconds(5200))
+        XCTAssertTrue(room.server.isEmpty)
+        release.continuation.finish()
+        try await deleting.value
+        XCTAssertEqual(room.server, ["earlier", "later"])
+        timeline.refuses = false
+        _ = try await account.send(roomId: "!a", text: "next")
+        XCTAssertEqual(room.server, ["earlier", "later", "send 1"])
+    }
+
+    func testAStillQueuedDeleteStaysPausedAcrossRelaunchUntilItCanBeCancelled() async throws {
+        let store = FileManager.default.temporaryDirectory.appendingPathComponent("mux-fake-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: store) }
+        let room = QueueRoom(), otherRoom = QueueRoom("!b")
+        let timeline = QueueTimeline(room, [FakeItem("unwanted", own: true), FakeItem("also-unwanted", own: true)])
+        room.timelineFake = timeline
+        room.waiting = ["unwanted", "also-unwanted", "later"]
+        otherRoom.waiting = ["other"]
+        timeline.refuses = true
+        timeline.refusesAbort = true
+        let client = FakeClient()
+        client.knownRooms = [room, otherRoom]
+        do {
+            let account = try MatrixAccount(client: client, storeDirectory: store)
             do {
-                try await account.delete(roomId: "!a", messageId: id)
+                try await account.delete(roomId: "!a", messageId: "unwanted")
                 XCTFail("the refusal was lost")
             } catch is Refused {}
-            XCTAssertEqual(room.server, sent, id)
+            XCTAssertTrue(room.server.isEmpty)
+            await account.stopSync()
         }
+
+        let resumedClient = FakeClient()
+        resumedClient.knownRooms = [room, otherRoom]
+        let account = try MatrixAccount(client: resumedClient, storeDirectory: store)
+        timeline.refuses = false
+        try await account.discard(roomId: "!a", messageId: "also-unwanted")
+        _ = try await account.send(roomId: "!a", text: "next")
+        XCTAssertEqual(room.waiting, ["unwanted", "later", "send 1"])
+        XCTAssertTrue(room.server.isEmpty)
+        XCTAssertEqual(otherRoom.server, ["other"])
+        try await resumedClient.assertSendQueueStarts(0)
+        timeline.refusesAbort = false
+        try await waitFor(8, "recovery drains only the remaining sends") { room.server == ["later", "send 1"] }
+        XCTAssertTrue(room.waiting.isEmpty)
     }
 
     // the saved copy shows a failed message before the live rows have it.
@@ -162,12 +236,22 @@ private final class QueueRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked var waiting: [String] = []
     @FakeLocked var server: [String] = []
     @FakeLocked var sends = 0
+    @FakeLocked var timelineFailures = 0
     init(_ id: String = "!a", running: Bool = false) {
         super.init(id)
         self.running = running
     }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }
     override func enableSendQueue(enable: Bool) { running = enable; flush() }
+    override func isSendQueueEnabled() -> Bool { running }
+    override func timeline() async throws -> Timeline {
+        if timelineFailures > 0 { timelineFailures -= 1; throw Refused() }
+        return try await super.timeline()
+    }
+    override func subscribeToSendQueueUpdates(listener: SendQueueListener) async throws -> TaskHandle {
+        for id in waiting { listener.onUpdate(update: .newLocalEvent(transactionId: id)) }
+        return FakeTaskHandle()
+    }
     override func clearComposerDraft(threadRoot: String?) async throws {}
     func put() {
         sends += 1
@@ -196,6 +280,7 @@ private final class SendLog: @unchecked Sendable {
 private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
     unowned let room: QueueRoom
     @FakeLocked var refuses = false
+    @FakeLocked var refusesAbort = false
     @FakeLocked var whileRedacting: (() async -> Void)?
     private let log: SendLog?
     init(_ room: QueueRoom, _ opening: [TimelineItem] = [], log: SendLog? = nil) {
@@ -216,6 +301,12 @@ private final class QueueTimeline: FakeChatTimeline, @unchecked Sendable {
         await whileRedacting?()
         if refuses { throw Refused() }
         if case .transactionId(let id) = eventOrTransactionId { room.waiting.removeAll { $0 == id } }
+    }
+    override func abortSend(itemId: EventOrTransactionId, target: SendTarget) async throws -> Bool {
+        if refusesAbort { throw Refused() }
+        guard case .transactionId(let id) = itemId, room.waiting.contains(id) else { return false }
+        room.waiting.removeAll { $0 == id }
+        return true
     }
     override func retrySend(itemId: EventOrTransactionId, target: SendTarget) async throws -> Bool { true }
 }

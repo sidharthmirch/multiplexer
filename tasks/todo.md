@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Failed queued-message deletion (2027-01-01)
+
+- [x] DEL-02: recover from an opening or redaction error while keeping the cancelled transaction out of later sends. Fence foreground, new sends and automatic retries until cancellation or absence is confirmed. Keep an unresolved cancellation across a relaunch.
+- [x] Windows: Contract build, focused Bun fixtures and Swift syntax parsing.
+- [ ] On a Mac, run `SendQueueTests` and `SendQueueRecoveryTests` under the MatrixCore lock. Refresh the native SDK copies before testing the app.
+- [ ] Before recommending a signed build, run the send checks with test accounts. Verify text, reply, photo, voice, rapid sends, a refused send, offline/reconnect, delete during backoff, and close or relaunch mid-send. Confirm the deleted transaction never reaches the server and later messages arrive once, in order. Run the sending soak before recommendation.
+
 ## New Conversation search (2027-01-01)
 
 - [x] Show saved matches during directory loading and failure. Keep separate login choices and open existing rooms directly, including explicit search for a hidden-number chat.

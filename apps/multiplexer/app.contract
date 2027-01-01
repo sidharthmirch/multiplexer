@@ -439,6 +439,7 @@ fn replyInset(m: Message, group: bool): number = not group and quotes(m) and m.r
 // a send changes a message's id (its `presentationId`, then its event). what the screen remembers is the id it had
 // when touched: isMessage finds its row by it, and rowId is that row's id now (the same id when no row has it).
 fn isMessage(m: Message, id: string): bool = id != "" and (m.id == id or m.presentationId == id)
+fn removalTarget(m: Message): string = m.event == "" and m.transaction != "" ? m.transaction : m.id
 fn rowId(messages: Message[], id: string): string = match first(messages.filter(m => isMessage(m, id))) { case some(m) => m.id, case none => id }
 // a reply attaches only to a sent message the server has, while the composer is free to answer: the
 // swipe, its arrow and the held menu's Reply are offered only then (`open`: ready, and not editing).
@@ -1975,7 +1976,7 @@ component Multiplexer
     unsentChanged = true
   // Delete asks first: it deletes the message for everyone.
   action askDeleteMessage
-    deleting = held
+    deleting = match heldMessage { case some(m) => removalTarget(m), case none => held }
     letGo()
     showModal("delete-message")
   action deleteNow
@@ -3111,14 +3112,14 @@ component Multiplexer
                               text "Not Delivered" font="-exact-footnote" color="-exact-system-red" testId=`failed-${m.id}`
                               button press=retry(m.id) disabled=pending(retried) testId=`retry-${m.id}`
                                 text "Try Again"
-                              button press=discard(m.id) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`
+                              button press=discard(removalTarget(m)) destructive=true disabled=pending(discarded) testId=`discard-${m.id}`
                                 text "Delete"
                             if m.id == holdsQueue
                               text "Later messages wait until you try again or delete this one." font="-exact-footnote" color="-exact-secondary-label" text-align=(m.isOwn ? "right" : "left") testId=`holds-${m.id}`
                           if m.state == "waiting"
                             row gap=12 flex-wrap="wrap" justify-content="flex-end" align-items="center"
                               text "Waiting to Send" font="-exact-footnote" color="-exact-secondary-label" testId=`waiting-${m.id}`
-                              button press=discard(m.id) disabled=pending(discarded) testId=`discard-waiting-${m.id}`
+                              button press=discard(removalTarget(m)) disabled=pending(discarded) testId=`discard-waiting-${m.id}`
                                 text "Delete"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.status, m.statusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.ticks,
                             indent=(replyInset(m, thread.group) + (thread.group and not m.isOwn ? senderGutter() : 0)), identifier=`status-${m.presentationId}`,
@@ -3293,7 +3294,7 @@ component Multiplexer
                           if m.state == "waiting"
                             row gap=12 flex-wrap="wrap" justify-content="flex-end" align-items="center"
                               text "Waiting to Send" font="-exact-footnote" color="-exact-secondary-label" testId=`focus-waiting-${m.id}`
-                              button press=discard(m.id) disabled=pending(discarded) testId=`focus-discard-waiting-${m.id}`
+                              button press=discard(removalTarget(m)) disabled=pending(discarded) testId=`focus-discard-waiting-${m.id}`
                                 text "Delete"
                           StatusLine(label=(transferReceipt and m.presentationId == flightId ? "" : seenText(m.focusStatus, m.focusTime, shown, time.utcOffset)), own=m.isOwn, ticks=m.focusTicks,
                             indent=0, identifier=`focus-status-${m.presentationId}`,

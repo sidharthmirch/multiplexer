@@ -108,7 +108,7 @@ test('normal and focused threads offer quiet status and Delete for queued sends'
     const waiting = paths(list, code => code === 'if m.state == "waiting"')[0]!.at(-1)!;
     const label = paths(waiting, code => code.startsWith('text "Waiting to Send"'))[0]!.at(-1)!;
     expect(attr(label, 'color')).toBe('"-exact-secondary-label"');
-    expect(paths(waiting, code => code.startsWith('button ')).map(path => attr(path.at(-1)!, 'press'))).toEqual(['discard(m.id)']);
+    expect(paths(waiting, code => code.startsWith('button ')).map(path => attr(path.at(-1)!, 'press'))).toEqual(['discard(removalTarget(m))']);
     const failed = paths(list, code => code === 'if m.state == "failed"')[0]!.at(-1)!;
     expect(paths(failed, code => code.startsWith('button press=retry(m.id)'))).toHaveLength(1);
   }

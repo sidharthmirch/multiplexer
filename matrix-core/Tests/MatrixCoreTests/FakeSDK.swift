@@ -433,7 +433,7 @@ func fakeAccount(_ client: FakeClient, in test: XCTestCase) throws -> MatrixAcco
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mux-fake-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     test.addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    return MatrixAccount(client: client, storeDirectory: directory)
+    return try MatrixAccount(client: client, storeDirectory: directory)
 }
 
 /// A timeline row with one text message from someone else, or of this account (`own`). No `eventId`

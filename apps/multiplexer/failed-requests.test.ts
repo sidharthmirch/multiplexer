@@ -194,6 +194,15 @@ test('a message action that failed says which, and a later one that fails is tol
   expect([app.read('opening'), app.read('sharing')]).toEqual(['', '']);
 });
 
+test('delete keeps the SDK transaction for a local message and the event ID for a sent one', () => {
+  for (const [id, event, expected] of [['display-id', '', 'txn-id'], ['$sent', '$sent', '$sent']]) {
+    const app = contract({ openRoom: '!a', held: id, heldMessage: { id, event, transaction: 'txn-id' } });
+    app.act('askDeleteMessage');
+    app.act('deleteNow');
+    expect(app.sends.at(-1)).toMatchObject({ mutation: 'deletedMessage', args: ['!a', expected] });
+  }
+});
+
 test('a chat action or a bookmark that failed says which, each time, and one that worked says nothing', () => {
   const app = contract(chat({ openChatId: '!a', openMuted: false, openPinned: false, openArchived: false, openLowPriority: false, openChatUnread: 0,
     waitingRows: [], aimed: '!a', session: { userId: '@me' }, aimedPinned: true, prepareNavigation: () => {}, heldEvent: '$1', heldBookmarked: false, letGo: () => {} }));

@@ -70,6 +70,10 @@ public final class MatrixAccount: @unchecked Sendable {
     /// themselves are not stored, so these echoes would otherwise look like fresh sends.
     private var restoredSends: [String: Set<String>] = [:]
     private var removingSends: Set<String> = []
+    private let sendRemovalFile: URL
+    private var pendingSendRemovals: [String: Set<String>]
+    private var sendRemovalRetries: [String: Task<Void, Never>] = [:]
+    private var startedUnblockedSendQueues = false
     private struct SendRetry {
         let transaction: String
         let delay: Duration
@@ -115,8 +119,15 @@ public final class MatrixAccount: @unchecked Sendable {
     private var lastRooms: [RoomSummary]?
     private var openingSearchRooms: Task<[RoomSummary], Error>?
 
-    init(client: Client, storeDirectory: URL) {
+    init(client: Client, storeDirectory: URL) throws {
         self.client = client
+        let removalFile = storeDirectory.appendingPathComponent("pending-send-removals.json")
+        sendRemovalFile = removalFile
+        do {
+            pendingSendRemovals = try JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: removalFile))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            pendingSendRemovals = [:]
+        }
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
         roomKinds = RoomKinds.stored(in: storeDirectory)
@@ -150,7 +161,7 @@ public final class MatrixAccount: @unchecked Sendable {
             let client = try await builder(storeDirectory, role: .app(searchIndexKey: searchIndexKey), sessionStorage: sessionStorage)
                 .serverNameOrHomeserverUrl(serverNameOrUrl: homeserver).build()
             try await client.login(username: user, password: password, initialDeviceName: deviceName, deviceId: nil)
-            let account = MatrixAccount(client: client, storeDirectory: storeDirectory)
+            let account = try MatrixAccount(client: client, storeDirectory: storeDirectory)
             // the sdk reads the session back from the storage (the cross-process lock): it must
             // hold the new one. the app's Keychain storage saves only into an item it already has;
             // the app writes its item right after.
@@ -172,8 +183,13 @@ public final class MatrixAccount: @unchecked Sendable {
             // the session names its sync; asking the server again would fail a launch without the network.
             .slidingSyncVersionBuilder(versionBuilder: .none)
             .homeserverUrl(url: saved.homeserverUrl).build()
+        let account = try MatrixAccount(client: client, storeDirectory: storeDirectory)
+        if !account.pendingSendRemovals.isEmpty {
+            await client.enableAllSendQueues(enable: false)
+            account.sendQueues = .held
+        }
         try await client.restoreSession(session: saved.sdkSession)
-        return MatrixAccount(client: client, storeDirectory: storeDirectory)
+        return account
     }
 
     /// Signs a session out on the server without its store (a reinstall lost it), through
@@ -587,7 +603,7 @@ public final class MatrixAccount: @unchecked Sendable {
         let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
         let target = try await room(roomId, timeout: timeout)
         lock.withLock {
-            if sendRetries[roomId] == nil { enableSendQueue(target, in: roomId) }
+            if !backsOffSending(in: roomId) { enableSendQueue(target, in: roomId) }
         }
         return live
     }
@@ -730,7 +746,7 @@ public final class MatrixAccount: @unchecked Sendable {
         // the person asks for it now: the automatic retry's wait (`sendRetries`) does not hold it.
         let target = try await room(roomId, timeout: timeout)
         try lock.withLock {
-            guard !removingSends.contains(roomId) else { throw CancellationError() }
+            guard !removingSends.contains(roomId), pendingSendRemovals[roomId] == nil else { throw CancellationError() }
             enableSendQueue(target, in: roomId)
         }
         _ = try await live.timeline.retrySend(itemId: itemId, target: .event)
@@ -821,46 +837,144 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     func removeMessage(roomId: String, messageId: String, onlyUnsent: Bool, timeout: TimeInterval) async throws {
-        let local = !messageId.hasPrefix("$")
+        if messageId.hasPrefix("$") {
+            let target = try await room(roomId, timeout: timeout)
+            let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+            guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
+            guard !onlyUnsent else { return }
+            defer { lock.withLock { if !backsOffSending(in: roomId) { enableSendQueue(target, in: roomId) } } }
+            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+            return
+        }
+
+        // Fence timers and new sends before opening a timeline, including during cold startup.
+        let starting: Task<Void, Never>? = try lock.withLock {
+            guard !loginEnded, !signingOut, removingSends.insert(roomId).inserted else { throw CancellationError() }
+            if case .starting(let task) = sendQueues { return task }
+            return nil
+        }
         var target: Room?
         var resumes = false
-        if local {
-            // Fence the timer, reconnect and new sends before opening or looking up the row.
-            let starting: Task<Void, Never>? = try lock.withLock {
-                guard !loginEnded, !signingOut, removingSends.insert(roomId).inserted else { throw CancellationError() }
-                if case .starting(let task) = sendQueues { return task }
-                return nil
-            }
-            await starting?.value
-        }
-        defer {
-            lock.withLock {
-                if local { removingSends.remove(roomId) }
-                if resumes, let target, sendRetries[roomId].map({ $0.due > .now }) != true {
-                    enableSendQueue(target, in: roomId)
-                }
-            }
-            // A cold cached row can be removed while startup is still holding the queues.
-            if local, resumes { Task { [weak self] in await self?.enableInitialSendQueues() } }
-        }
+        defer { finishSendRemoval(in: roomId, target: target, resume: resumes) }
+        await starting?.value
         let sdkRoom = try await room(roomId, timeout: timeout)
         target = sdkRoom
-        if local { sdkRoom.enableSendQueue(enable: false) }
-        let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
-        guard let itemId = live.items.eventOrTransactionId(of: messageId) else { throw MatrixCoreError.noMessage(messageId) }
-        if case .transactionId(let transaction) = itemId {
-            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
-            lock.withLock {
-                if sendRetries[roomId]?.transaction == transaction {
-                    sendRetries.removeValue(forKey: roomId)?.task.cancel()
-                }
-            }
-        } else if !onlyUnsent {
-            // A failed remote redaction does not hold a local message in the queue.
-            resumes = !local
-            try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+        resumes = sdkRoom.isSendQueueEnabled() || lock.withLock { sendRetries[roomId] != nil }
+        sdkRoom.enableSendQueue(enable: false)
+
+        var transaction = messageId
+        if case .transactionId(let known)? = readyTimeline(roomId)?.items.eventOrTransactionId(of: messageId) {
+            transaction = known
         }
-        resumes = local || !onlyUnsent
+        do {
+            // Save the intent before touching the SDK store so a relaunch can finish it safely.
+            try rememberSendRemoval(transaction, in: roomId)
+            let live = try await liveTimeline(roomId, limit: 20, timeout: timeout)
+            let itemId = live.items.eventOrTransactionId(of: messageId)
+                ?? sentEvent(transaction).map { .eventId(eventId: $0) }
+            guard let itemId else { throw MatrixCoreError.noMessage(messageId) }
+            if case .transactionId(let known) = itemId, known != transaction {
+                let provisional = transaction
+                transaction = known
+                try rememberSendRemoval(known, in: roomId, replacing: provisional)
+            }
+            if !onlyUnsent || itemId == .transactionId(transactionId: transaction) {
+                try await live.timeline.redactEvent(eventOrTransactionId: itemId, reason: nil)
+            }
+        } catch {
+            // Use a fresh SDK timeline. The chat timeline may have failed to open or lost the echo.
+            if let removed = try? await recoverSendRemoval(transaction, from: sdkRoom) {
+                forgetSendRemoval(transaction, in: roomId)
+                if removed {
+                    resumes = true
+                    return
+                }
+                if (error as? MatrixCoreError) != .noMessage(messageId) { resumes = true }
+            }
+            throw error
+        }
+        forgetSendRemoval(transaction, in: roomId)
+        resumes = true
+    }
+
+    private func rememberSendRemoval(_ transaction: String, in room: String, replacing provisional: String? = nil) throws {
+        try lock.withLock {
+            if let provisional { pendingSendRemovals[room]?.remove(provisional) }
+            pendingSendRemovals[room, default: []].insert(transaction)
+            try JSONEncoder().encode(pendingSendRemovals).write(to: sendRemovalFile, options: .atomic)
+        }
+    }
+
+    private func forgetSendRemoval(_ transaction: String, in room: String) {
+        lock.withLock {
+            pendingSendRemovals[room]?.remove(transaction)
+            if pendingSendRemovals[room]?.isEmpty == true { pendingSendRemovals[room] = nil }
+            // A stale intent is safe to replay. Absence will be verified again on the next launch.
+            try? JSONEncoder().encode(pendingSendRemovals).write(to: sendRemovalFile, options: .atomic)
+            restoredSends[room]?.remove(transaction)
+            if restoredSends[room]?.isEmpty == true { restoredSends[room] = nil }
+            if sendRetries[room]?.transaction == transaction { sendRetries.removeValue(forKey: room)?.task.cancel() }
+        }
+    }
+
+    private func finishSendRemoval(in room: String, target: Room?, resume: Bool) {
+        lock.withLock {
+            removingSends.remove(room)
+            if pendingSendRemovals[room] != nil { scheduleSendRemoval(in: room) }
+            if let target, resume || sendRetries[room] != nil, !backsOffSending(in: room) { enableSendQueue(target, in: room) }
+        }
+        Task { [weak self] in await self?.enableInitialSendQueues() }
+    }
+
+    /// True if cancelled, false if already absent. An error leaves the room fenced off.
+    private func recoverSendRemoval(_ transaction: String, from target: Room) async throws -> Bool {
+        let itemId = EventOrTransactionId.transactionId(transactionId: transaction)
+        if let timeline = try? await target.timeline(), (try? await timeline.abortSend(itemId: itemId, target: .event)) == true {
+            return true
+        }
+        let snapshot = PendingSendSnapshot(transaction)
+        let watch = try await target.subscribeToSendQueueUpdates(listener: snapshot)
+        watch.cancel()
+        guard !snapshot.containsTransaction else { throw MatrixCoreError.sendFailed(transaction) }
+        return false
+    }
+
+    /// Called with the account lock held. Retry an unresolved cancellation while its room stays paused.
+    private func scheduleSendRemoval(in room: String) {
+        guard !loginEnded, !signingOut, sendRemovalRetries[room] == nil else { return }
+        sendRemovalRetries[room] = Task { [weak self] in
+            var delay = Duration.seconds(5)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: delay) }
+                catch { return }
+                guard await self?.retrySendRemoval(in: room) == true else { return }
+                delay = min(delay * 2, .seconds(30))
+            }
+        }
+    }
+
+    /// Whether the retry task should keep trying.
+    private func retrySendRemoval(in room: String) async -> Bool {
+        let transaction: String? = lock.withLock {
+            guard !loginEnded, !signingOut, let transaction = pendingSendRemovals[room]?.first, removingSends.insert(room).inserted else {
+                sendRemovalRetries[room] = nil
+                return nil
+            }
+            return transaction
+        }
+        guard let transaction else { return false }
+        var resumedTarget: Room?
+        defer { finishSendRemoval(in: room, target: resumedTarget, resume: true) }
+        do {
+            let target = try await self.room(room, timeout: 5)
+            _ = try await recoverSendRemoval(transaction, from: target)
+            forgetSendRemoval(transaction, in: room)
+            lock.withLock { sendRemovalRetries[room] = nil }
+            resumedTarget = target
+            return false
+        } catch {
+            return true
+        }
     }
 
     /// Creates a private room and returns its id.
@@ -1146,6 +1260,16 @@ public final class MatrixAccount: @unchecked Sendable {
             case .started, .untouched: return nil
             case .starting(let task): return task
             case .held:
+                if !pendingSendRemovals.isEmpty {
+                    // The SDK's global switch cannot exclude a room with a saved cancellation.
+                    for room in pendingSendRemovals.keys { scheduleSendRemoval(in: room) }
+                    if !startedUnblockedSendQueues {
+                        startedUnblockedSendQueues = true
+                        for room in client.rooms() where !backsOffSending(in: room.id()) { enableSendQueue(room, in: room.id()) }
+                    }
+                    return nil
+                }
+                if startedUnblockedSendQueues, sendRetries.values.contains(where: { $0.due > .now }) { return nil }
                 let task = Task { [weak self, client] in
                     guard !Task.isCancelled else { return }
                     await client.enableAllSendQueues(enable: true)
@@ -1160,9 +1284,12 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// Called with the account lock held.
     private func enableSendQueue(_ target: Room, in room: String) {
-        guard !loginEnded, !signingOut, !removingSends.contains(room) else { return }
+        guard !loginEnded, !signingOut, !removingSends.contains(room), pendingSendRemovals[room] == nil else { return }
         target.enableSendQueue(enable: true)
     }
+
+    /// Called with the account lock held. A timer that expired during deletion is ready to run.
+    private func backsOffSending(in room: String) -> Bool { sendRetries[room].map { $0.due > .now } == true }
 
     private func waitingToSend(in room: String) -> Set<String> {
         lock.withLock {
@@ -1219,10 +1346,11 @@ public final class MatrixAccount: @unchecked Sendable {
             sendQueueWatchStart = nil
             guard !loginEnded, !signingOut else { return false }
             sendQueueWatch = watch
-            if case .started = sendQueues {
-                for room in restoredSends.keys {
-                    if let target = try? client.getRoom(roomId: room) { enableSendQueue(target, in: room) }
-                }
+            let startedGlobally: Bool
+            if case .started = sendQueues { startedGlobally = true } else { startedGlobally = false }
+            guard startedGlobally || startedUnblockedSendQueues else { return true }
+            for room in restoredSends.keys where startedGlobally || !backsOffSending(in: room) {
+                if let target = try? client.getRoom(roomId: room) { enableSendQueue(target, in: room) }
             }
             return true
         }
@@ -1242,6 +1370,8 @@ public final class MatrixAccount: @unchecked Sendable {
             if case .starting(let task) = sendQueues { task.cancel() }
             for retry in sendRetries.values { retry.task.cancel() }
             sendRetries.removeAll()
+            for retry in sendRemovalRetries.values { retry.cancel() }
+            sendRemovalRetries.removeAll()
             defer { sendQueueWatch = nil }
             return sendQueueWatch
         }
@@ -1333,6 +1463,20 @@ private final class SendQueueObserver: SendQueueRoomUpdateListener {
     init(_ update: @escaping @Sendable (String, RoomSendQueueUpdate) -> Void) { self.update = update }
 
     func onUpdate(roomId: String, update: RoomSendQueueUpdate) { self.update(roomId, update) }
+}
+
+/// The SDK replays every queued transaction to the listener before returning its subscription.
+private final class PendingSendSnapshot: SendQueueListener, @unchecked Sendable {
+    private let transaction: String
+    private let lock = NSLock()
+    private var found = false
+
+    init(_ transaction: String) { self.transaction = transaction }
+    var containsTransaction: Bool { lock.withLock { found } }
+
+    func onUpdate(update: RoomSendQueueUpdate) {
+        if case .newLocalEvent(let id) = update, id == transaction { lock.withLock { found = true } }
+    }
 }
 
 private func poll(timeout: TimeInterval, what: String, _ done: () async throws -> Bool) async throws {
@@ -1936,7 +2080,10 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     }
 
     func eventOrTransactionId(of messageId: String) -> EventOrTransactionId? {
-        event(of: messageId)?.eventOrTransactionId
+        lock.withLock {
+            let found = item(of: messageId) ?? echoes.presentationId(transaction: messageId).flatMap { item(of: $0) }
+            return found?.item.asEvent()?.eventOrTransactionId
+        }
     }
 
     func event(of messageId: String) -> EventTimelineItem? {
