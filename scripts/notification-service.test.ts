@@ -23,19 +23,27 @@ test('the actual service keeps account-scoped destinations on timeout and unavai
     writeFileSync(join(directory, 'Fixture.swift'), String.raw`
 import Foundation
 import UserNotifications
-struct SavedSession { var userId = "@test1:example.org"; var deviceId = "device" }
+struct SavedSession { var userId = "@test1:example.org"; var deviceId = "device"; var homeserverUrl = "https://127.0.0.1:9443" }
 enum StoreLocation { case group, local }
-struct StoredSession { var session = SavedSession(); var store = "store"; var storeLocation = StoreLocation.local }
+struct StoredSession {
+    var session = SavedSession(); var store = "store"; var storeLocation = StoreLocation.local
+    var homeserverRevision: UUID?
+    func usesSameRoute(as other: StoredSession) -> Bool {
+        store == other.store && session.userId == other.session.userId && session.deviceId == other.session.deviceId
+            && homeserverRevision == other.homeserverRevision && session.homeserverUrl == other.session.homeserverUrl
+    }
+}
 struct SessionKeychain {
     static var stored: StoredSession? = StoredSession()
     static var locked = false
-    init(service: String, accessGroup: String) {}
+    init(service: String, accessGroup: String, sharedContainer: URL? = nil) {}
     func read() throws -> StoredSession? {
         if Self.locked { throw MatrixCoreError.keychain(-25308) }
         return Self.stored
     }
     func write(_ value: StoredSession) throws {}
     func save(_ session: SavedSession) throws -> Bool { false }
+    func storage(store: String, revision: UUID?) -> SessionStorage { SessionStorage(load: { nil }, save: { _ in }) }
 }
 struct SessionStorage {
     init(load: @escaping () -> SavedSession?, save: @escaping (SavedSession) -> Void) {}
@@ -49,7 +57,13 @@ struct PushContent {
 enum MatrixPush {
     static func sharedStore(in container: URL, store: String) -> URL { URL(fileURLWithPath: NSTemporaryDirectory()) }
     static func content(session: SavedSession, storeDirectory: URL, roomId: String, eventId: String,
-                        sessionStorage: SessionStorage) async throws -> PushContent? { message }
+                        sessionStorage: SessionStorage) async throws -> PushContent? {
+        routes.append(session.homeserverUrl)
+        duringRead()
+        return message
+    }
+    static var routes: [String] = []
+    static var duringRead: () -> Void = {}
     static var message: PushContent?
     static var duringAvatar: () async -> Void = {}
     static func senderAvatar(session: SavedSession, url: String?) async -> Data? { await duringAvatar(); return nil }
@@ -118,6 +132,18 @@ final class Delivery {
                            withContentHandler: notice.append)
         for _ in 0..<100 where notice.values.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         precondition(notice.values.first?.title == "Alex Test", "a direct service notice lost its chat title")
+        MatrixPush.routes = []
+        MatrixPush.duringRead = {
+            SessionKeychain.stored?.session.homeserverUrl = "https://127.0.0.1:9444"
+            SessionKeychain.stored?.homeserverRevision = UUID()
+            MatrixPush.duringRead = {}
+        }
+        let movedDelivery = Delivery(), movedService = NotificationService()
+        movedService.didReceive(UNNotificationRequest(identifier: "route-changed", content: request, trigger: nil),
+                                withContentHandler: movedDelivery.append)
+        for _ in 0..<100 where movedDelivery.values.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        precondition(MatrixPush.routes == ["https://127.0.0.1:9443", "https://127.0.0.1:9444"])
+        precondition(movedDelivery.values.count == 1 && movedDelivery.values.first?.title == "Alex Test")
         MatrixPush.message = nil
         for expired in [true, false] {
             SessionKeychain.stored = StoredSession()

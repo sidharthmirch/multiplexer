@@ -33,16 +33,19 @@ final class Matrix: ExactModule {
     }
 
     // the agent's data is a fresh scratch tree, so it keeps its session apart from the app's.
-    lazy var keychain = SessionKeychain(service: IOSPushConfiguration.sessionService(agent: context.agent))
+    lazy var keychain = SessionKeychain(service: IOSPushConfiguration.sessionService(agent: context.agent),
+                                       sharedContainer: sharedContainer)
     private var signingOutPending = false
-    private var sessionStore: SessionStore {
+    private var sharedContainer: URL? {
         // the mac has no notification extension to share the store with, so no app group.
         #if os(macOS)
-        let group: URL? = nil
+        nil
         #else
-        let group = context.agent ? nil : FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: IOSPushConfiguration.appGroup)
+        context.agent ? nil : FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: IOSPushConfiguration.appGroup)
         #endif
-        return SessionStore(dataDirectory: context.data, groupContainer: group, agent: context.agent)
+    }
+    private var sessionStore: SessionStore {
+        SessionStore(dataDirectory: context.data, groupContainer: sharedContainer, agent: context.agent)
     }
     /// The signed-in account, made once and shared by every ask; nil when signed out or not restored yet.
     private var account: Task<MatrixAccount, Error>?
@@ -60,6 +63,11 @@ final class Matrix: ExactModule {
     private var listShown = true, inFront = true
     private var lifecycle: [NSObjectProtocol] = []
     @MainActor private weak var lifecycleAccount: MatrixAccount?
+    @MainActor private lazy var homeserverHandoff = HomeserverHandoff()
+    @MainActor private var homeserverCheck: Task<Void, Never>?
+    @MainActor private var homeserverFailurePending: Bool?
+    @MainActor private var lastHomeserverCheck: ContinuousClock.Instant?
+    @MainActor private var backgroundSince: ContinuousClock.Instant?
     @MainActor private func applyReceiptWatch() {
         let on = listShown && inFront
         Task { @MainActor in (try? await self.signedIn())?.watchPreviewReceipts(on) }
@@ -76,7 +84,7 @@ final class Matrix: ExactModule {
             guard let self else { return }
             self.inFront = NSApp.occlusionState.contains(.visible)
             self.applyReceiptWatch()
-            self.lifecycleAccount?.setForeground(NSApp.isActive)
+            self.updateAccountForeground(NSApp.isActive)
             self.context.changed("desktop")
         }
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
@@ -93,7 +101,7 @@ final class Matrix: ExactModule {
         #else
         // the observer's block is @Sendable and Matrix is not: it holds this main-actor closure instead.
         let activated: @MainActor @Sendable () -> Void = { [weak self] in
-            self?.lifecycleAccount?.setForeground(true)
+            self?.updateAccountForeground(true)
             self?.context.changed("chat-notifications")
         }
         lifecycle.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
@@ -103,7 +111,7 @@ final class Matrix: ExactModule {
         let changed: @MainActor @Sendable (Bool) -> Void = { [weak self] front in
             if front { self?.phoneContacts.invalidate() }
             self?.inFront = front
-            self?.lifecycleAccount?.setForeground(front)
+            self?.updateAccountForeground(front)
             self?.applyReceiptWatch()
         }
         for (name, front) in [(UIApplication.didEnterBackgroundNotification, false), (UIApplication.willEnterForegroundNotification, true)] {
@@ -197,6 +205,8 @@ final class Matrix: ExactModule {
 
     override func later(_ request: [String: Any], reply: ExactReply) {
         pushQueue.submit(request["op"] as? String) { [self] in
+            await homeserverHandoff.enter()
+            defer { homeserverHandoff.leave() }
             do {
                 let operation = request["op"] as? String
                 for room in [request["roomId"] as? String].compactMap({ $0 }) + (request["to"] as? [String] ?? []) { warming.use(room) }
@@ -979,10 +989,18 @@ final class Matrix: ExactModule {
     private func stored() throws -> (session: StoredSession, directory: URL)? {
         knownStore = ""
         guard let stored = try keychain.read() else { return nil }
-        switch try sessionStore.prepare(stored, persist: { try keychain.write($0) }) {
+        var migrated: StoredSession?
+        switch try sessionStore.prepare(stored, persist: { shared in
+            guard try keychain.update({ current in
+                guard current.usesSameRoute(as: stored) else { return false }
+                current.storeLocation = shared.storeLocation
+                migrated = current
+                return true
+            }) else { throw ExactNativeRefusal("the session changed") }
+        }) {
         case .available(let session, let directory):
             knownStore = session.store
-            return (session, directory)
+            return (migrated ?? session, directory)
         case .unavailable: return nil
         case .missing:
             try queueSignOut(stored)
@@ -1042,7 +1060,7 @@ final class Matrix: ExactModule {
             let signedIn = try await MatrixAccount.signIn(homeserver: server, user: user, password: password,
                                                           deviceName: context.agent ? "Mux test" : "Mux",
                                                           storeDirectory: directory, searchIndexKey: searchKey,
-                                                          sessionStorage: sessionStorage)
+                                                          sessionStorage: keychain.storage(store: store, revision: nil))
             do {
                 try keychain.write(StoredSession(session: try signedIn.savedSession(), store: store, searchKey: searchKey, storeLocation: location))
             } catch {
@@ -1050,9 +1068,9 @@ final class Matrix: ExactModule {
                 try? await signedIn.signOut()
                 throw error
             }
+            account = Task { signedIn }
             tellChanges(signedIn)
             logSearchIndex(signedIn)
-            account = Task { signedIn }
             return ["ok": true, "problem": "", "detail": ""]
         } catch {
             try? FileManager.default.removeItem(at: directory)
@@ -1069,6 +1087,7 @@ final class Matrix: ExactModule {
     }
 
     @MainActor func signedIn() async throws -> MatrixAccount {
+        await homeserverHandoff.waitForClient()
         if let account {
             let signed = try await account.value
             try? await phoneContacts.update(nil)
@@ -1080,11 +1099,17 @@ final class Matrix: ExactModule {
         // a session kept before the search index gets its key now; its index starts empty.
         if stored.searchKey == nil {
             stored.searchKey = SearchIndex.newKey()
-            try keychain.write(stored)
+            let keyed = stored
+            guard try keychain.update({ current in
+                guard current.usesSameRoute(as: keyed) else { return false }
+                current.searchKey = keyed.searchKey
+                stored = current
+                return true
+            }) else { throw ExactNativeRefusal("the session changed") }
         }
         let restoring = Task { [stored] in
             try await MatrixAccount.restore(stored.session, storeDirectory: resolved.directory, searchIndexKey: stored.searchKey,
-                                            sessionStorage: sessionStorage)
+                                            sessionStorage: keychain.storage(store: stored.store, revision: stored.homeserverRevision))
         }
         account = restoring
         do {
@@ -1098,15 +1123,6 @@ final class Matrix: ExactModule {
             account = nil
             throw error
         }
-    }
-
-    /// The session as the sdk keeps it for the notification extension too: the Keychain item,
-    /// whose session a refreshed token replaces.
-    private var sessionStorage: SessionStorage {
-        let keychain = self.keychain
-        return SessionStorage(load: { try? keychain.read()?.session }, save: { session in
-            _ = try? keychain.save(session)
-        })
     }
 
     /// Read receipts go out, except in a drive on an account that is not a test user: a drive
@@ -1481,7 +1497,7 @@ final class Matrix: ExactModule {
 
     /// Passes the account's changes to app.ts, as the topics its sources watch:
     /// `rooms`, and `thread:<room id>` for an open chat.
-    @MainActor private func tellChanges(_ account: MatrixAccount) {
+    @MainActor private func tellChanges(_ account: MatrixAccount, inspectHomeserver: Bool = true) {
         observeLifecycle()
         lifecycleAccount = account
         #if os(macOS)
@@ -1498,6 +1514,116 @@ final class Matrix: ExactModule {
         account.onChange { [weak self] change in
             Task { @MainActor in self?.changed(change) }
         }
+        account.onConnectionFailure { [weak self, weak account] persistent in
+            Task { @MainActor in
+                guard let self, let account, self.lifecycleAccount === account, self.backgroundSince == nil else { return }
+                self.checkHomeserver(account, discover: false, syncKeepsFailing: persistent)
+            }
+        }
+        if inspectHomeserver { checkHomeserver(account, discover: true) }
+    }
+
+    @MainActor private func updateAccountForeground(_ foreground: Bool) {
+        lifecycleAccount?.setForeground(foreground)
+        if foreground {
+            let since = backgroundSince
+            backgroundSince = nil
+            if let since, since.duration(to: .now) >= .seconds(300), let account = lifecycleAccount {
+                checkHomeserver(account, discover: true)
+            }
+        } else if backgroundSince == nil {
+            backgroundSince = .now
+        }
+    }
+
+    /// The old account remains usable while discovery and whoami run. A failed sync also
+    /// checks an already-moved route for rollback, at most once every 30 seconds.
+    @MainActor private func checkHomeserver(_ client: MatrixAccount, discover: Bool, syncKeepsFailing: Bool = false) {
+        guard !context.agent, !signingOut,
+              let stored = try? keychain.read(), discover || stored.fallbackHomeserver != nil else { return }
+        if homeserverCheck != nil {
+            if !discover { homeserverFailurePending = homeserverFailurePending == true || syncKeepsFailing }
+            return
+        }
+        let now = ContinuousClock.now
+        if !discover, !client.loginHasEnded,
+           let lastHomeserverCheck, lastHomeserverCheck.duration(to: now) < .seconds(30) { return }
+        lastHomeserverCheck = now
+        homeserverCheck = Task { [weak self, weak client] in
+            defer { self?.finishedHomeserverCheck() }
+            guard let change = await HomeserverDiscovery().change(from: stored.session, fallback: stored.fallbackHomeserver,
+                                                                  discover: discover, syncKeepsFailing: syncKeepsFailing),
+                  let self, let client else { return }
+            await homeserverHandoff.whenIdle {
+                guard !signingOut, lifecycleAccount === client,
+                      let current = try? keychain.read(), current.usesSameRoute(as: stored), current.session == stored.session,
+                      let directory = sessionStore.directory(store: current.store, location: current.storeLocation ?? .data) else { return }
+                await moveHomeserver(client, from: current, to: change, directory: directory)
+            }
+        }
+    }
+
+    @MainActor private func finishedHomeserverCheck() {
+        homeserverCheck = nil
+        guard let persistent = homeserverFailurePending else { return }
+        homeserverFailurePending = nil
+        if let client = lifecycleAccount, backgroundSince == nil { checkHomeserver(client, discover: false, syncKeepsFailing: persistent) }
+    }
+
+    @MainActor private func moveHomeserver(_ old: MatrixAccount, from current: StoredSession,
+                                          to change: HomeserverDiscovery.Change, directory: URL) async {
+        let rooms = old.openRoomIds()
+        let typingRoom = typing?.room
+        typing = nil
+        warming.end()
+        indexedSearch = nil
+        searches = [:]
+        resetPictures()
+        account = nil
+        lifecycleAccount = nil
+
+        let next = current.moving(to: change)
+        var unpublished: MatrixAccount?
+        do {
+            try await old.pauseForHomeserverMove()
+            let opened = try await MatrixAccount.restore(next.session, storeDirectory: directory, searchIndexKey: next.searchKey,
+                sessionStorage: keychain.storage(store: next.store, revision: next.homeserverRevision, preparing: (next.session, current)),
+                holdingSends: true)
+            unpublished = opened
+            guard !opened.loginHasEnded, try keychain.publishHomeserver(next, replacing: current) else {
+                throw ExactNativeRefusal("the session changed")
+            }
+            lastHomeserverCheck = nil
+            homeserverFailurePending = nil
+            installAfterHomeserverMove(opened, rooms: rooms, typingRoom: typingRoom)
+        } catch {
+            // The old Keychain record is still authoritative. Reopen its client on the same
+            // directory and leave a future ordinary restore retryable if even that fails.
+            moduleLog("matrix: homeserver change deferred")
+            if let unpublished { try? await unpublished.pauseForHomeserverMove() }
+            if let saved = try? keychain.read(), saved.usesSameRoute(as: current),
+               let restored = try? await MatrixAccount.restore(saved.session, storeDirectory: directory, searchIndexKey: saved.searchKey,
+                   sessionStorage: keychain.storage(store: saved.store, revision: saved.homeserverRevision), holdingSends: true) {
+                installAfterHomeserverMove(restored, rooms: rooms, typingRoom: typingRoom)
+            } else {
+                changed(.rooms)
+            }
+        }
+    }
+
+    @MainActor private func installAfterHomeserverMove(_ replacement: MatrixAccount, rooms: [String], typingRoom: String?) {
+        account = Task { replacement }
+        phoneContacts.apply(replacement)
+        tellChanges(replacement, inspectHomeserver: false)
+        if let typingRoom { typing = RoomTyping(room: typingRoom, module: self) }
+        applyReceiptWatch()
+        changed(.rooms)
+        for room in rooms { changed(.room(room)); changed(.info(room)) }
+        changed(.profile)
+        changed(.scheduled)
+        changed(.bookmarks)
+        changed(.search)
+        changed(topic: "typing")
     }
 
     private func changed(_ change: MatrixChange) {
@@ -1545,6 +1671,7 @@ final class Matrix: ExactModule {
     @MainActor private func signOut() async throws {
         conversationRevision += 1
         signingOut = true
+        homeserverCheck?.cancel()
         defer { signingOut = false }
         warming.end()
         typing = nil
