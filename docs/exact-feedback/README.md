@@ -235,6 +235,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 202 | A shape field default gets an assignment diagnostic. | One compiler pass | P3 | [shape field default diagnostic](issues/20261230-shape-default-diagnostic.md) |
 | 203 | The Apple live waveform advances one whole bar per meter window. | About 10 minutes tracing the renderer and capture tap | P3 | [live waveform timing](issues/20270101-live-waveform-steps-between-meter-windows.md) |
 | 204 | A private thumbnail needs a revocable in-memory image source. | A few minutes reading the raster loader and tests | P3 | [revocable memory images](issues/20270101-revocable-memory-images.md) |
+| 205 | Keyboard replacement in a toolbar needs documented padding and a keyboard-settled event. | About 6 min | P3 | [keyboard replacement](issues/20270101-keyboard-toolbar-replacement.md) |
 
 2026-12-12 added interrupted-drag evidence to 151 and a copied build directory reproduction to 30.
 

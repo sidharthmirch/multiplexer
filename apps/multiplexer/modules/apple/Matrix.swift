@@ -18,6 +18,9 @@ final class Matrix: ExactModule {
     override class var views: [String: ExactNativeFactory] {
         var views = ["accent-picker": ExactNativeFactory { _, props, events in AccentPickerInstance(props, events) }]
         #if os(iOS)
+        views["composer-keyboard"] = ExactNativeFactory(firstFrame: true) { _, _, events in
+            MainActor.assumeIsolated { ComposerKeyboardInstance(events) }
+        }
         views["zoom-photo"] = ExactNativeFactory(for: Matrix.self, firstFrame: true) { module, props, events in
             PhotoViewer(module, props, events)
         }
