@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## New Conversation search (2027-01-01)
+
+- [x] Show saved matches during directory loading and failure. Keep separate login choices and open existing rooms directly, including explicit search for a hidden-number chat.
+- [x] Windows Contract build and focused Bun tests. Seven new regression cases fail on `4babc98f` and pass with the fix. The Matrix ID and member Message compatibility case passes on both.
+- The broader `info.test.ts` check stops at its source fixture lookup on both `4babc98f` and this branch.
+- [ ] On a Mac, refresh the copied SDK sources, run MatrixCore's synthetic `ConversationsTests` and `PeopleSearchTests`, and build iPhone and Mac. Drive iPhone compose, Mac compose and Command-N from an open room, and Inbox People hand-off. With synthetic contacts, change permissions (including a limited selection), select among two bridge logins, and check a merge with a hidden number. Verify existing rooms open without a create request, and check directory failure and retry, full Matrix IDs, and member Message.
+
 ## WhatsApp number visibility (2027-01-01)
 
 - [x] Apply confirmed WhatsApp DM number rules before inbox, pins, aggregate reads, reminders and merge projection. Keep individual hidden chats available through Manage Numbers and search.

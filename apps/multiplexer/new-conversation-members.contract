@@ -1,19 +1,33 @@
-use ConversationAccounts, ConversationContacts, ConversationStarted from "./new-conversation.contract"
+use ConversationAccounts, ConversationContacts, LocalConversationContacts, ConversationStarted from "./new-conversation.contract"
 
 members Multiplexer
   state personChoosingNetwork = false
   state contactQuery = ""
   state conversationAccount = ""
   state conversationVisit = ""
-  resource conversationAccounts = loadConversationAccounts(session.userId, top(nav).name == "newConversation") as shape ConversationAccounts else empty()
-  resource conversationContacts = loadConversationContacts(session.userId, top(nav).name == "newConversation" and (not personChoosingNetwork or conversationAccount != ""), conversationAccount, contactQuery.trim()) as shape ConversationContacts else empty()
+  state conversationLookup = 0
+  derive conversationOpen = top(nav).name == "newConversation"
+  resource conversationAccounts = loadConversationAccounts(session.userId, conversationOpen) as shape ConversationAccounts else empty()
+  resource localConversationContacts = loadLocalConversationContacts(session.userId, conversationOpen, conversationAccount, contactQuery.trim(), conversationLookup, personChoosingNetwork) as shape LocalConversationContacts else empty()
+  resource conversationContacts = loadConversationContacts(session.userId, conversationOpen and not personChoosingNetwork, conversationAccount, contactQuery.trim(), conversationLookup) as shape ConversationContacts else empty()
   mutation conversationStarted as shape ConversationStarted refreshes roomList then didStartConversation
   derive contactAccountsShown = conversationAccounts.owner == session.userId
-  derive contactsShown = conversationContacts.owner == session.userId and conversationContacts.account == conversationAccount and conversationContacts.query == contactQuery.trim()
-  derive contactProblem = failed(conversationAccounts) or failed(conversationContacts) ? "Could not load contacts. Try again." : (contactAccountsShown and conversationAccounts.problem != "" ? conversationAccounts.problem : (contactsShown ? conversationContacts.problem : ""))
+  derive contactsShown = conversationOpen and conversationContacts.owner == session.userId and conversationContacts.account == conversationAccount and conversationContacts.query == contactQuery.trim() and conversationContacts.lookup == conversationLookup
+  derive localContactsShown = conversationOpen and not pending(localConversationContacts) and localConversationContacts.owner == session.userId and localConversationContacts.account == conversationAccount and localConversationContacts.query == contactQuery.trim() and localConversationContacts.lookup == conversationLookup
+  derive phoneAccounts = contactAccountsShown ? conversationAccounts.accounts.filter(a => ["whatsapp", "signal", "telegram", "imessage"].includes(a.network)) : []
+  derive contactAccounts = contactAccountsShown ? (personChoosingNetwork ? phoneAccounts : conversationAccounts.accounts) : []
+  derive localContacts = localContactsShown ? localConversationContacts.contacts.filter(c => c.directRoom != "" or c.accountId != "" or (not personChoosingNetwork and (conversationAccount == "" or (c.phone != "" and phoneAccounts.map(a => a.id).includes(conversationAccount))))) : []
+  derive localContactRooms = localContactsShown ? localConversationContacts.rooms : []
+  derive localContactEndpoints = (localContactsShown ? localConversationContacts.endpoints : []).concat(localContacts.map(c => c.endpoint))
+  derive directoryContacts = contactsShown and localContactsShown and not personChoosingNetwork ? conversationContacts.contacts.filter(c => not localContactRooms.includes(c.directRoom) and not localContactEndpoints.includes(c.endpoint) and not (fullMatrixContact and c.accountId == "matrix" and c.identifier == contactQuery.trim())) : []
+  derive contactSearchReady = contactAccountsShown and localContactsShown and (personChoosingNetwork or contactsShown)
+  derive contactProblem = failed(conversationAccounts) or failed(conversationContacts) or failed(localConversationContacts) ? "Could not load contacts. Try again." : [(contactAccountsShown ? conversationAccounts.problem : ""), (localContactsShown ? localConversationContacts.problem : ""), (contactsShown ? conversationContacts.problem : "")].filter(s => s != "").join(" ")
   derive contactStartProblem = failed(conversationStarted) ? "Could not open the conversation. Try again." : (match conversationStarted { case some(r) => r.owner == session.userId and r.visit == `${top(nav).id}` ? r.problem : "", case none => "" })
-  derive fullMatrixContact = contactQuery.trim().startsWith("@") and contactQuery.trim().includes(":") and not contactQuery.trim().includes(" ") and (conversationAccount == "" or conversationAccount == "matrix")
+  derive fullMatrixContact = not personChoosingNetwork and contactQuery.trim().startsWith("@") and contactQuery.trim().includes(":") and not contactQuery.trim().includes(" ") and (conversationAccount == "" or conversationAccount == "matrix")
+  derive offerMatrixContact = fullMatrixContact and localContactsShown and not localContactEndpoints.includes(`matrix|${contactQuery.trim()}`)
+  derive offerPhoneContact = personChoosingNetwork and conversationAccount != "" and phoneAccounts.map(a => a.id).includes(conversationAccount) and localContactsShown and localContacts.length == 0
   action openNewConversation
+    conversationLookup = conversationLookup + 1
     personChoosingNetwork = false
     contactQuery = ""
     conversationAccount = ""
@@ -24,19 +38,45 @@ members Multiplexer
     nav = back(nav)
     blur()
   action typeContactQuery(v: string)
+    if v.trim() != contactQuery.trim()
+      conversationLookup = conversationLookup + 1
+      personChoosingNetwork = false
     contactQuery = v
   action chooseConversationAccount(v: string)
-    conversationAccount = v
+    if v != conversationAccount and (v == "" or contactAccounts.map(a => a.id).includes(v))
+      conversationLookup = conversationLookup + 1
+      conversationAccount = v
   action retryContacts
     refresh conversationAccounts
+    refresh localConversationContacts
     refresh conversationContacts
+  action pickConversationContact(id: string)
+    if conversationOpen and session.userId != "" and not pending(conversationStarted)
+      match first(localContacts.concat(directoryContacts).filter(c => c.id == id))
+        case some(c)
+          if c.directRoom != ""
+            openChat(c.directRoom)
+          else if c.phone != ""
+            pickConversationPhone(c.phone)
+          else if c.accountId != "" and c.identifier != ""
+            chooseConversationContact(c.accountId, c.identifier)
+        case none
+          haptic("error")
+  action pickConversationPhone(phone: string)
+    conversationLookup = conversationLookup + 1
+    contactQuery = phone
+    conversationAccount = ""
+    personChoosingNetwork = true
+  action startPhoneConversation
+    if offerPhoneContact
+      chooseConversationContact(conversationAccount, contactQuery.trim())
   action chooseConversationContact(account: string, identifier: string)
     if session.userId != "" and not pending(conversationStarted)
       conversationVisit = `${top(nav).id}`
       observe("conversation.start.requested")
       send conversationStarted = startConversation(session.userId, `${top(nav).id}`, account, identifier)
   action startMatrixConversation
-    if fullMatrixContact
+    if offerMatrixContact
       chooseConversationContact("matrix", contactQuery.trim())
   action didStartConversation
     match conversationStarted
@@ -54,6 +94,6 @@ members Multiplexer
             else
               nav = back(nav)
           else
-            follow(path("room", r.room))
+            openChat(r.room)
       case none
         conversationVisit = ""

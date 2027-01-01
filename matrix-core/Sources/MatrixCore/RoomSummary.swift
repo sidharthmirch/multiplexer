@@ -6,6 +6,9 @@ public struct RoomSummary: Equatable, Sendable {
     public var roomName: String = ""
     // the original display name when the one on screen came from the local address book.
     public var nameBeforeContacts: String?
+    var phonesBeforeContacts: [String]?
+    var mergeNameSource: String?
+    var hasCustomName = false
     public var counterpart: String = ""
     public var phones: [String] = []
     public var isDirect: Bool

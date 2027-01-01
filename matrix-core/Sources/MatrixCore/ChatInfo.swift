@@ -253,7 +253,10 @@ extension MatrixAccount {
         for i in rooms.indices { rooms[i].roomName = rooms[i].name }
         fillContactNames(&rooms, custom: names)
         for i in rooms.indices {
-            if let name = names[rooms[i].id] { rooms[i].name = name }
+            if let name = names[rooms[i].id] {
+                rooms[i].name = name
+                rooms[i].hasCustomName = true
+            }
         }
     }
 }

@@ -73,7 +73,7 @@ test('inbox sync cannot reissue a global query, and an empty field only requests
   const search = (query: string, part: string, kind = '') => load('loadSearch', ['owner', true, query, kind, [], '', part, 2],
     {} as never, {} as never, native as never);
   await Promise.all([search('harb', 'chats'), search('harb', 'people'), search('harb', ''), search('', '', 'images')]);
-  expect([...topics]).toEqual(['searchChats', 'searchMedia']);
+  expect([...topics]).toEqual(['searchChats', 'contacts', 'searchMedia']);
   requests.length = 0;
   await Promise.all([search('', 'chats'), search('', 'people'), search('', '')]);
   expect(requests).toEqual(['chats']);
@@ -145,7 +145,7 @@ test('a merged search row opens its selected room even before the inbox loads', 
 
 test('cached search and bookmark jumps wait for the latest thread', async () => {
   const tasks = (await Promise.all(['app', 'search-members'].map(name =>
-    Bun.file(new URL(`./${name}.contract`, import.meta.url)).text()))).join('\n');
+    Bun.file(new URL(`./${name}.contract`, import.meta.url)).text()))).join('\n').replaceAll('\r\n', '\n');
   const active = (cached: boolean) => [...tasks.matchAll(/^  task (freshenThread|jumpWhenOpen) when (.*?) key=.*\n    after\(1, (\w+)\)/gm)]
     .filter(([, , when]) => new Function('thread', 'threadShown', 'openRoom', 'jumpRoom', 'jumpEvent',
       'return ' + when.replaceAll(' and ', ' && ').replaceAll('not ', '!'))({ cached }, true, '!a', '!a', '$target'))

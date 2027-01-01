@@ -11,8 +11,12 @@ shape ConversationContact
   accountId: string
   name: string
   identifier: string
+  directRoom: string
   network: string
   avatar: string
+  phone: string
+  detail: string
+  endpoint: string
 
 shape ConversationAccounts
   owner: string
@@ -23,7 +27,19 @@ shape ConversationContacts
   owner: string
   account: string
   query: string
+  lookup: number
   contacts: ConversationContact[]
+  problem: string
+
+shape LocalConversationContacts
+  owner: string
+  account: string
+  query: string
+  lookup: number
+  contacts: ConversationContact[]
+  rooms: string[]
+  endpoints: string[]
+  access: string
   problem: string
 
 shape ConversationStarted
@@ -34,6 +50,9 @@ shape ConversationStarted
   room: string
   problem: string
 
+fn conversationLabel(network: string, accountId: string, accounts: ConversationAccount[]): string =
+  match first(accounts.filter(a => a.id == accountId)) { case some(a) => a.name, case none => networkName(network) }
+
 component NewConversation
   props
     route: string
@@ -41,18 +60,24 @@ component NewConversation
     query: string
     account: string
     chooseAccountFirst: bool
+    phoneTarget: bool
     largeText: bool
     accounts: ConversationAccount[]
     contacts: ConversationContact[]
+    local: ConversationContact[]
+    access: string
     loading: bool
+    ready: bool
     problem: string
     starting: bool
     startProblem: string
     matrixId: bool
+    phoneStart: bool
     typeQuery: action
     chooseAccount: action
     chooseContact: action
     startMatrix: action
+    startPhone: action
     retry: action
     close: action
   view
@@ -82,37 +107,56 @@ component NewConversation
           section
             text "Sign in to choose a contact." color="-exact-secondary-label" testId="contacts-signed-out"
         else
+          if local.length > 0
+            section
+              header
+                text "Saved Matches"
+              for c in local key=c.id
+                button press=chooseContact(c.id) disabled=(starting or (c.directRoom == "" and c.accountId == "" and c.phone == "")) testId=`contact-${c.id}`
+                  display="flex" flex-direction="row" align-items="center" gap=12
+                  Face(picture=c.avatar, initials=c.name.slice(0, 1).toUpperCase(), size=36)
+                  column flex=1 min-width=0 gap=3
+                    text c.name
+                    text (c.phone != "" ? (c.detail == "" ? c.phone : c.detail) : (c.network == "" ? "No phone number" : (c.detail == "" ? conversationLabel(c.network, c.accountId, accounts) : `${conversationLabel(c.network, c.accountId, accounts)} · ${c.detail}`))) font="-exact-footnote" color="-exact-secondary-label"
           if matrixId
             section
               button press=startMatrix disabled=starting testId="contact-start-matrix"
                 column gap=4
                   text `Start with ${query.trim()}`
                   text "Matrix" font="-exact-footnote" color="-exact-secondary-label"
+          if phoneStart
+            section
+              button press=startPhone disabled=starting testId="contact-start-phone"
+                text `Start with ${query.trim()}`
           if loading
             section
               row gap=8 align-items="center" testId="contacts-loading"
                 progress aria-label="Loading contacts"
                 text "Loading contacts…" color="-exact-secondary-label"
-          if problem != "" and not loading
+          if problem != ""
             section
               text problem color="-exact-system-red" role="alert" testId="contacts-error"
               button press=retry testId="contacts-retry"
                 text "Try Again"
           if chooseAccountFirst and not loading and problem == ""
             section
-              text "Choose an account above to look up this person." color="-exact-secondary-label" testId="contacts-choose-account"
-          if not chooseAccountFirst and not loading and problem == "" and contacts.length == 0 and not matrixId
+              text (accounts.length == 0 ? "No connected account can start a chat by phone number." : "Choose an account for this phone number.") color="-exact-secondary-label" testId="contacts-choose-account"
+          if ready and not phoneTarget and not loading and problem == "" and contacts.length == 0 and local.length == 0 and not matrixId
             section
               text (query.trim() == "" ? "Search by name, phone number, username or Matrix ID." : "No matching contacts. Try another name or address.")
                 color="-exact-secondary-label" testId="contacts-empty"
-          if not loading and contacts.length > 0
+          if contacts.length > 0
             section
               header
                 text "Contacts"
               for c in contacts key=c.id
-                button press=chooseContact(c.accountId, c.identifier) disabled=starting testId=`contact-${c.id}`
+                button press=chooseContact(c.id) disabled=starting testId=`contact-${c.id}`
                   display="flex" flex-direction="row" align-items="center" gap=12
                   Face(picture=c.avatar, initials=c.name.slice(0, 1).toUpperCase(), size=36)
                   column flex=1 min-width=0 gap=3
                     text c.name
-                    text `${networkName(c.network)} · ${c.identifier}` font="-exact-footnote" color="-exact-secondary-label"
+                    text `${conversationLabel(c.network, c.accountId, accounts)} · ${c.identifier}` font="-exact-footnote" color="-exact-secondary-label"
+          if query.trim() != "" and not phoneTarget and (access == "denied" or access == "limited" or access == "off")
+            section
+              text (access == "denied" ? "Contacts access is denied in system settings." : access == "limited" ? "Only shared contacts are searched." : "Phone Contacts is off in Settings.")
+                font="-exact-footnote" color="-exact-secondary-label" testId="contact-access"

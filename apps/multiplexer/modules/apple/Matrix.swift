@@ -51,6 +51,7 @@ final class Matrix: ExactModule {
     /// The newest visit of each search below that is not indexed messages, and what stops it.
     @MainActor private var searches: [String: (visit: Int, cancel: () -> Void)] = [:]
     private var conversationRevision = 0
+    @MainActor private var conversationSources: (revision: Int, accounts: [ConversationAccount])?
     /// While Sign Out waits on the server, the account is still here: nothing may warm it.
     private var signingOut = false
     @MainActor private var typing: RoomTyping?
@@ -84,6 +85,11 @@ final class Matrix: ExactModule {
                 MainActor.assumeIsolated { changed() }
             })
         }
+        let refreshContacts: @MainActor @Sendable () -> Void = { [weak self] in self?.phoneContacts.invalidate() }
+        lifecycle.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                                                object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { refreshContacts() }
+        })
         #else
         // the observer's block is @Sendable and Matrix is not: it holds this main-actor closure instead.
         let activated: @MainActor @Sendable () -> Void = { [weak self] in
@@ -270,6 +276,7 @@ final class Matrix: ExactModule {
                        "communities": inbox.counts(of: communities).map { c in
                            ["id": c.id, "name": c.name, "unread": c.unread, "isMine": c.isMine,
                             "avatar": cached(c.avatarName, topic: "rooms/pictures") { _ = try await account.avatarFile(roomId: c.id, directory: self.media) }] }])
+                    changed(topic: "conversationRooms")
                 case "communityMembership":
                     let account = try await signedIn()
                     guard try account.userId == request["owner"] as? String else {
@@ -438,7 +445,7 @@ final class Matrix: ExactModule {
                 case "canSendLater", "sendLater", "scheduled", "scheduledAction", "reschedule":
                     // Send Later (MatrixCore's ScheduledMessages.swift): messages that wait on the server.
                     reply.send(try await sendLater(request["op"] as? String ?? "", request))
-                case "conversationAccounts", "conversationContacts", "startConversation":
+                case "conversationAccounts", "localConversationContacts", "conversationContacts", "startConversation":
                     reply.send(await conversation(request))
                 case "search":
                     // what the search screen shows (MatrixCore's Search.swift): a kind's messages, the
@@ -709,14 +716,21 @@ final class Matrix: ExactModule {
         let owner = request["owner"] as? String ?? ""
         let source = request["account"] as? String ?? ""
         let query = request["query"] as? String ?? ""
+        let lookup = request["lookup"] as? Int ?? 0
         let revision = conversationRevision
         var result: [String: Any] = ["owner": owner, "problem": ""]
         if op == "conversationAccounts" {
             result["accounts"] = [[String: String]]()
-        } else if op == "conversationContacts" {
+        } else if op == "conversationContacts" || op == "localConversationContacts" {
             result["account"] = source
             result["query"] = query
+            result["lookup"] = lookup
             result["contacts"] = [[String: String]]()
+            if op == "localConversationContacts" {
+                result["rooms"] = [String]()
+                result["endpoints"] = [String]()
+                result["access"] = ""
+            }
         } else {
             result["visit"] = request["visit"] as? String ?? ""
             result["account"] = source
@@ -725,25 +739,79 @@ final class Matrix: ExactModule {
         }
         do {
             let account = try await signedIn()
-            guard revision == conversationRevision, !owner.isEmpty, try account.userId == owner else {
+            guard !signingOut, revision == conversationRevision, !owner.isEmpty, try account.userId == owner else {
                 throw ExactNativeRefusal("the signed-in account changed; reopen new conversation")
             }
             switch op {
             case "conversationAccounts":
                 let listing = try await account.conversationAccounts()
+                if revision == conversationRevision,
+                   conversationSources?.revision != revision || conversationSources?.accounts != listing.items {
+                    conversationSources = (revision, listing.items)
+                    changed(topic: "conversationRooms")
+                }
                 result["problem"] = listing.problem
                 result["accounts"] = listing.items.map {
                     ["id": $0.id, "name": $0.name, "network": $0.network]
                 }
+            case "localConversationContacts":
+                let rooms = try await account.roomsForSearch(localOnly: true)
+                guard revision == conversationRevision else { throw CancellationError() }
+                // Recheck after obtaining the room snapshot, before reading the in-memory book.
+                phoneContacts.apply(account)
+                let generation = phoneContacts.searchGeneration
+                let sources = conversationSources.flatMap { $0.revision == revision ? $0.accounts : nil } ?? []
+                let phoneTarget = request["phoneTarget"] as? Bool == true
+                let found = try await newestSearch("conversationLocal", visit: lookup) {
+                    let matches = account.localConversationContacts(query, in: rooms, accountId: source, accounts: sources,
+                                                                   exactPhone: phoneTarget)
+                    try Task.checkCancellation()
+                    return matches
+                }
+                guard revision == conversationRevision else { throw CancellationError() }
+                phoneContacts.apply(account)
+                guard generation == phoneContacts.searchGeneration else {
+                    result["owner"] = ""
+                    return result
+                }
+                let chats = found.chats.map { chat in
+                    let room = chat.opensRoom
+                    let picture = cached(chat.avatarName, topic: "conversationRooms") {
+                        _ = try await account.avatarFile(roomId: room, directory: self.media)
+                    }
+                    return ["id": chat.id, "accountId": "", "name": chat.name, "identifier": "",
+                            "network": chat.network, "avatar": picture, "directRoom": room, "phone": "",
+                            "detail": chat.numberLabel, "endpoint": ""]
+                }
+                let people = found.people.map { person in
+                    ["id": person.id, "accountId": person.accountId, "name": person.name, "identifier": person.identifier,
+                     "network": person.network, "avatar": "", "directRoom": "",
+                     "phone": person.accountId.isEmpty ? person.dialablePhone : "",
+                     "detail": person.detail, "endpoint": ConversationContact.endpointKey(person.accountId, person.identifier)]
+                }
+                result["contacts"] = chats + people
+                result["rooms"] = found.rooms
+                result["endpoints"] = found.endpoints
+                let access = phoneContacts.record
+                result["access"] = access["denied"] as? Bool == true ? "denied"
+                    : access["on"] as? Bool == true ? (access["limited"] as? Bool == true ? "limited" : "on") : "off"
             case "conversationContacts":
-                let listing = try await account.conversationContacts(accountId: source, query: query)
+                let listing = try await newestSearch("conversationDirectory", visit: lookup) {
+                    let matches = try await account.conversationContacts(accountId: source, query: query)
+                    try Task.checkCancellation()
+                    return matches
+                }
+                guard revision == conversationRevision else { throw CancellationError() }
                 result["problem"] = listing.problem
-                result["contacts"] = listing.items.map { contact in
+                var seenRooms = Set<String>()
+                result["contacts"] = listing.items.filter { $0.directRoom.isEmpty || seenRooms.insert($0.directRoom).inserted }.map { contact in
                     let picture = contact.avatar.isEmpty ? "" : cached(avatarFileName(contact.avatar), topic: "conversationContacts") {
                         _ = try await account.pictureFile(url: contact.avatar, directory: self.media)
                     }
                     return ["id": contact.id, "accountId": contact.accountId, "name": contact.name,
-                            "identifier": contact.identifier, "network": contact.network, "avatar": picture]
+                            "identifier": contact.identifier, "network": contact.network, "avatar": picture,
+                            "directRoom": contact.directRoom, "phone": "", "detail": contact.identifier,
+                            "endpoint": ConversationContact.endpointKey(contact.accountId, contact.identifier)]
                 }
             default:
                 let identifier = request["identifier"] as? String ?? ""
@@ -757,6 +825,8 @@ final class Matrix: ExactModule {
                 }
                 context.changed("rooms")
             }
+        } catch is CancellationError {
+            result["owner"] = ""
         } catch {
             result["problem"] = (error as? ExactNativeRefusal)?.description
                 ?? (error as? LocalizedError)?.errorDescription
@@ -1198,7 +1268,7 @@ final class Matrix: ExactModule {
              "senderPicture": cached(m.senderPictureName, topic: topic) {
                  _ = try await account.pictureFile(url: m.senderPicture, directory: self.media) }]
         }
-        return ["people": people.map { ["id": $0.id, "name": $0.name, "detail": $0.detail, "network": $0.network, "phone": $0.phones.first ?? "", "account": $0.accountId, "identifier": $0.identifier] },
+        return ["people": people.map { ["id": $0.id, "name": $0.name, "detail": $0.detail, "network": $0.network, "phone": $0.dialablePhone, "account": $0.accountId, "identifier": $0.identifier] },
                 "chats": chats.map { roomRecord($0, listed: true, account, topic: topic) },
                 "messages": messages.map(hit), "links": links.map(hit)]
     }

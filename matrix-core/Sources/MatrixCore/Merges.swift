@@ -103,6 +103,7 @@ enum MergeStore {
             let named = eligible.first { $0.id == merge.defaultRoom && !$0.isHidden } ?? lead
             row.name = merge.name.isEmpty ? named.name : merge.name
             row.nameBeforeContacts = merge.name.isEmpty ? named.nameBeforeContacts : nil
+            row.mergeNameSource = merge.name.isEmpty ? named.id : nil
             row.roomName = row.name
             row.unreadCount = active.reduce(0) { $0 + $1.unreadCount }
             row.unreadMentions = active.reduce(0) { $0 + $1.unreadMentions }

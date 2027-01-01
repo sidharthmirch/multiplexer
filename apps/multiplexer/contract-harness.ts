@@ -6,6 +6,7 @@ type Action = { params: string[]; body: string[] };
 type Task = { name: string; when: string; key: string; ms: number; action: string; waits: boolean; max?: number };
 const states: Record<string, string> = {}, derives: Record<string, string> = {}, thens: Record<string, string> = {};
 const actions: Record<string, Action> = {}, tasks: Task[] = [], fns: Record<string, { params: string[]; expr: string }> = {};
+const readContract = (file: string) => readFileSync(`${import.meta.dir}/${file}`, 'utf8').replaceAll('\r\n', '\n');
 
 const closing: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 // the index after the string, template or bracket group that starts at i.
@@ -100,10 +101,10 @@ function statements(lines: string[]): string {
 
 // the contracts' functions of one expression, which can go on over deeper lines.
 for (const file of readdirSync(import.meta.dir).filter(f => f.endsWith('.contract')))
-  for (const m of readFileSync(`${import.meta.dir}/${file}`, 'utf8').matchAll(/^fn (\w+)\((.*?)\): [\w\[\]<>]+ = (.+(?:\n +\S.*)*)/gm))
+  for (const m of readContract(file).matchAll(/^fn (\w+)\((.*?)\): [\w\[\]<>]+ = (.+(?:\n +\S.*)*)/gm))
     fns[m[1]!] = { params: m[2]!.split(',').map(p => p.split(':')[0]!.trim()).filter(Boolean), expr: m[3]!.replace(/\n\s+/g, ' ') };
 for (const file of ['app.contract', ...readdirSync(import.meta.dir).filter(f => f.endsWith('-members.contract'))]) {
-  const lines = readFileSync(`${import.meta.dir}/${file}`, 'utf8').split('\n');
+  const lines = readContract(file).split('\n');
   const from = lines.findIndex(l => l.startsWith(file === 'app.contract' ? 'component Multiplexer' : 'members Multiplexer'));
   for (let i = from + 1; i < lines.length && !/^(\S(?!\/)|  view$)/.test(lines[i]!); i++) {
     const body: string[] = [];
@@ -141,7 +142,7 @@ export type Node = { code: string; children: Node[] };
 export function view(file: string, head: string): Node {
   const root: Node = { code: '', children: [] }, open = [{ indent: -1, node: root }];
   let last = root, found: Node | undefined;
-  for (const line of readFileSync(`${import.meta.dir}/${file}`, 'utf8').split('\n')) {
+  for (const line of readContract(file).split('\n')) {
     const code = line.trim(), indent = line.search(/\S/);
     if (!code || code.startsWith('//')) continue;
     // attributes and unfinished expressions go on over deeper lines.
@@ -203,6 +204,10 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
   const armed = new Map<string, { key: unknown; at: number }>();
   for (const name of Object.keys(thens)) slots[name] = {};
   const open = (nav: Entry[], to: Omit<Entry, 'id'>) => [...nav, { id: entry++, ...to }];
+  const go = (nav: Entry[], to: Omit<Entry, 'id'>) => {
+    const prior = nav.findLastIndex(e => e.name === to.name && Bun.deepEquals(e.params, to.params));
+    return prior === -1 ? open(nav, to) : nav.slice(0, prior + 1);
+  };
   values.nav = [{ id: entry++, name: 'home', params: [] }, { id: entry++, name: 'room', params: ['!a'] }];
   values.roomList = { rooms: [] };
   const known: Record<string, unknown> = {
@@ -210,7 +215,7 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
     sortBy: (list: unknown[], key: (value: unknown) => string | number) =>
       list.map(value => ({ value, key: key(value) })).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0).map(item => item.value),
     top: (nav: Entry[]) => nav.at(-1), stack: (nav: Entry[]) => nav, path: (name: string, ...params: string[]) => ({ name, params }),
-    push: open, go: open, replace: (nav: Entry[], to: Omit<Entry, 'id'>) => open(nav.slice(0, -1), to),
+    push: open, go, replace: (nav: Entry[], to: Omit<Entry, 'id'>) => open(nav.slice(0, -1), to),
     failed: (n: string) => slots[n]?.failed === true, pending: (n: string) => slots[n]?.pending === true,
     failure: (n: string) => slots[n]?.failed ? { code: 'error', message: '', reason: '' } : undefined,
   };

@@ -24,7 +24,7 @@ enum SearchKind: String { case images }
 enum SearchFailure: Error { case unavailable }
 struct Picture { var thumbnailName = "", posterName = "", name = "", width = 0, height = 0, duration = 0, size = 0, isVoice = false }
 struct RoomSummary: Sendable { var id = "", name = "", isDirect = true, network = "", avatarName = "" }
-struct FoundPerson: Sendable { var id = "", name = "", detail = "", network = "", phones: [String] = [], accountId = "", identifier = "" }
+struct FoundPerson: Sendable { var id = "", name = "", detail = "", network = "", dialablePhone = "", accountId = "", identifier = "" }
 struct FoundMessage: @unchecked Sendable {
     enum Kind: String { case text }
     var chat = RoomSummary(), eventId = "", senderName = "", isOwn = false, body = "", timestamp = 0, kind = Kind.text, links: [String] = []

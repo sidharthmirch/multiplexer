@@ -103,3 +103,8 @@ local Contract compiler. With Rust outside the shell's path it reported `Executa
 found in $PATH`. Invoking the prebuilt compiler and running the app type check with the
 existing web compiler took about two minutes to arrange. Let the launcher accept an
 explicit compiler path for both parts of the check.
+
+A later worktree had the same missing declared clipboard package at its first
+Contract check. The existing junction and the suggested frozen install resolved
+it in about a minute. Reusing the junction let the Contract compile and data
+type check pass.

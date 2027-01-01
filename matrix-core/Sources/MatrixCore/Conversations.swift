@@ -16,6 +16,11 @@ public struct ConversationContact: Equatable, Sendable {
     public var identifier: String
     public var network: String
     public var avatar: String
+    public var directRoom = ""
+
+    public static func endpointKey(_ accountId: String, _ identifier: String) -> String {
+        accountId + "|" + identifier
+    }
 }
 
 public struct ConversationListing<Item: Sendable>: Sendable {
@@ -148,7 +153,8 @@ struct ConversationResolved: Decodable {
     func contact(source: ConversationSource) -> ConversationContact {
         ConversationContact(id: source.account.id + ":" + id, accountId: source.account.id,
                             name: name.flatMap { $0.isEmpty ? nil : $0 } ?? identifiers?.first ?? id,
-                            identifier: mxid ?? id, network: source.account.network, avatar: avatar_url ?? "")
+                            identifier: mxid ?? id, network: source.account.network, avatar: avatar_url ?? "",
+                            directRoom: dm_room_mxid ?? "")
     }
 }
 
@@ -293,11 +299,12 @@ struct ConversationHTTP {
                                   URLQueryItem(name: "user_id", value: saved.userId)], body: body)
     }
 
-    func contacts(_ source: ConversationSource, query: String) async throws -> [ConversationContact] {
+    func contacts(_ source: ConversationSource, query: String) async throws -> ConversationListing<ConversationContact> {
         struct Contacts: Decodable { var contacts: [ConversationResolved] }
         struct Search: Decodable { var results: [ConversationResolved] }
         var found: [ConversationResolved] = []
         var contactsUnsupported = false
+        var problem = ""
         do { found = try decode(Contacts.self, await bridge(source, "contacts")).contacts }
         catch ConversationError.http(501) { contactsUnsupported = true }
         if !query.isEmpty {
@@ -311,13 +318,19 @@ struct ConversationHTTP {
                 found += searched
             }
             catch ConversationError.http(501) { }
+            catch {
+                try Task.checkCancellation()
+                guard !found.isEmpty else { throw error }
+                problem = "Could not search \(source.account.name). Saved matches are shown. Try again."
+            }
             if found.isEmpty {
                 do { found.append(try decode(ConversationResolved.self, await bridge(source, "resolve_identifier", identifier: query))) }
                 catch ConversationError.http(404) { }
             }
         } else if contactsUnsupported { throw ConversationError.http(501) }
         var seen = Set<String>()
-        return found.filter { seen.insert($0.id).inserted }.map { $0.contact(source: source) }
+        let items = found.map { $0.contact(source: source) }.filter { seen.insert($0.identifier).inserted }
+        return ConversationListing(items: items, problem: problem)
     }
 
     func contactListing(accountId: String, query: String, matrix: ConversationListing<ConversationContact>) async throws -> ConversationListing<ConversationContact> {
@@ -327,8 +340,13 @@ struct ConversationHTTP {
         var result = matrix
         var problems = [matrix.problem, available.problem].filter { !$0.isEmpty }
         for source in selected {
-            do { result.items += try await contacts(source, query: query) }
+            do {
+                let found = try await contacts(source, query: query)
+                result.items += found.items
+                if !found.problem.isEmpty { problems.append(found.problem) }
+            }
             catch {
+                try Task.checkCancellation()
                 if !accountId.isEmpty { throw error }
                 problems.append("Could not load \(source.account.name). Other available contacts are shown. Try again.")
             }
@@ -401,6 +419,110 @@ struct ConversationHTTP {
 extension MatrixAccount {
     public func conversationAccounts() async throws -> ConversationListing<ConversationAccount> {
         try await ConversationHTTP(saved: savedSession()).accounts()
+    }
+
+    /// Both local Inbox Search matchers, projected onto the routes available in this picker.
+    /// The room snapshot may predate a change to Contacts access. Refresh its contact overlay
+    /// from the current in-memory book before matching or returning any name or number.
+    public func localConversationContacts(_ query: String, in rooms: [RoomSummary], accountId: String,
+                                          accounts: [ConversationAccount], exactPhone: Bool)
+        -> (chats: [RoomSummary], people: [FoundPerson], rooms: [String], endpoints: [String]) {
+        let contacts = contactBook.snapshot() ?? (book: [], people: [])
+        return Self.localConversationMatches(query, rooms: rooms, book: contacts.book, people: contacts.people,
+                                             accountId: accountId, accounts: accounts, exactPhone: exactPhone)
+    }
+
+    static func localConversationMatches(_ query: String, rooms: [RoomSummary], book: [BookContact], people: [BridgePerson],
+                                         accountId: String, accounts: [ConversationAccount], exactPhone: Bool = false)
+        -> (chats: [RoomSummary], people: [FoundPerson], rooms: [String], endpoints: [String]) {
+        let physical = rooms.filter { $0.opens == nil && !$0.isHidden && $0.isOneToOne }
+        let scopedPeople = people.filter { accountId.isEmpty || $0.accountId == accountId }
+        let scope = accounts.first { $0.id == accountId }
+        // WhatsApp receiver state identifies a login, provided only one available source claims it.
+        let whatsappLogins = accounts.filter { $0.network == "whatsapp" }.compactMap { account -> (String, String)? in
+            guard let identity = try? JSONDecoder().decode([String].self, from: Data(account.id.utf8)),
+                  identity.count == 2 else { return nil }
+            return (identity[1], account.id)
+        }
+        let byReceiver = Dictionary(grouping: whatsappLogins, by: { $0.0 })
+        let exactRooms = Set(scopedPeople.map(\.room))
+        let scoped = physical.filter { room in
+            if accountId.isEmpty { return true }
+            if accountId == "matrix" { return room.network == "matrix" }
+            if exactRooms.contains(room.id) { return true }
+            guard scope?.network == "whatsapp", room.network == "whatsapp", !room.receiver.isEmpty,
+                  let logins = byReceiver[room.receiver], logins.count == 1 else { return false }
+            return logins[0].1 == accountId
+        }
+
+        let linked = ContactBook.link(scoped, book: book, people: scopedPeople)
+        let routes = scoped.map { room in
+            var row = room
+            if let original = row.nameBeforeContacts { row.name = original }
+            if let original = row.phonesBeforeContacts { row.phones = original }
+            if let contact = linked[row.id] {
+                if !row.hasCustomName { row.name = contact.name }
+                row.phones = contact.phones
+            }
+            if !accountId.isEmpty { row.foldedInto = nil }
+            return row
+        }
+        let byRoom = Dictionary(uniqueKeysWithValues: routes.map { ($0.id, $0) })
+        let searchable = rooms.compactMap { room -> RoomSummary? in
+            if let route = byRoom[room.id] { return route }
+            guard accountId.isEmpty, !room.isHidden, room.opens != nil, let lead = byRoom[room.opensRoom] else { return nil }
+            var row = room
+            row.phones = lead.phones
+            if let source = room.mergeNameSource, let named = byRoom[source] {
+                row.name = named.name
+                row.roomName = named.name
+            }
+            return row
+        }
+        let byPeer = Dictionary(grouping: routes.filter { $0.network == "whatsapp" && !$0.receiver.isEmpty }, by: \.counterpart)
+        let peopleWithRooms = scopedPeople.map { person in
+            guard person.room.isEmpty else { return person }
+            // A Matrix counterpart alone doesn't identify a bridge login. Receiver evidence can.
+            let rooms = (byPeer[person.userId] ?? []).filter {
+                let logins = byReceiver[$0.receiver]
+                return logins?.count == 1 && logins?.first?.1 == person.accountId
+            }
+            guard rooms.count == 1 else { return person }
+            var matched = person
+            matched.room = rooms[0].id
+            return matched
+        }
+        let found = ContactBook.find(query, book: book, people: peopleWithRooms, chats: searchable,
+                                     limit: 32, forConversation: true, exactPhone: exactPhone)
+        let byId = Dictionary(uniqueKeysWithValues: searchable.map { ($0.id, $0) })
+        // An exact address can still refer to a chat whose display name is entirely different.
+        let addressed = routes.filter { !$0.counterpart.isEmpty && $0.counterpart == query }.compactMap { chat in
+            chat.isNumberHidden ? chat : (chat.foldedInto.flatMap { byId[MergeStore.prefix + $0] } ?? chat)
+        }
+        var seen = Set<String>()
+        let named = exactPhone ? searchable.filter { room in
+            (room.foldedInto == nil || room.isNumberHidden) && room.phones.contains { PhoneNumber.same($0, query) }
+        } : chatsNamed(query, in: searchable)
+        let matches = (addressed + named + found.chatIds.compactMap { byId[$0] })
+            .filter { seen.insert($0.opensRoom).inserted }
+        let represented = Set(matches.flatMap { [$0.opensRoom] + $0.mergeRooms.map(\.id) }).intersection(byRoom.keys)
+        var endpoints = peopleWithRooms.filter { represented.contains($0.room) }.map {
+            ConversationContact.endpointKey($0.accountId, $0.identifier.isEmpty ? $0.userId : $0.identifier)
+        }
+        endpoints += routes.filter { represented.contains($0.id) && !$0.counterpart.isEmpty }
+            .map { ConversationContact.endpointKey("matrix", $0.counterpart) }
+        var phones: [String] = []
+        var seenPeople = Set<String>()
+        let candidates = found.people.filter { person in
+            if !person.accountId.isEmpty {
+                return seenPeople.insert(ConversationContact.endpointKey(person.accountId, person.identifier)).inserted
+            }
+            guard let phone = person.phones.first else { return accountId.isEmpty }
+            guard !phones.contains(where: { PhoneNumber.same($0, phone) }) else { return false }
+            phones.append(phone)
+            return true
+        }
+        return (matches, candidates, represented.sorted(), endpoints)
     }
 
     public func conversationContacts(accountId: String, query: String) async throws -> ConversationListing<ConversationContact> {
