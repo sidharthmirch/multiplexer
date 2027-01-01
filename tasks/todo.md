@@ -29,6 +29,14 @@
 - Mac verification remains to sync the pinned SDK and MatrixCore copies, run Swift tests and iOS verification, then check default and accessibility text sizes using synthetic events, including encrypted media and failed fetches. Measure the reference width and check scroll position when the image arrives.
 - ADS-01 remains open. SSH host-key verification blocked inspection of the deployed bridge. Upstream’s structured notice alone does not establish that the required Telegram placement, media, reporting and view handling can be preserved.
 
+## Message menu and composer (2027-01-01)
+
+- [x] Confirm the base already uses tap haptics for inbox actions, a 48 pt Send target with a dimmed disabled icon, reply eligibility guards and a reaction bar that fits at 375 pt.
+- [x] Group visible actions and include both dividers in menu placement. Mark the account's quick reactions and reuse the existing lift on media, voice, files and large emoji. Match the scheduled bar to replies, gate the hold haptic, use the search icon for GIFs and give voice Play a 44 pt target.
+- [x] Windows passed 57 focused Bun checks using LF Contract sources, the prebuilt Contract compiler with zero errors and five existing warnings, and the app TypeScript check.
+- [ ] On a Mac, run the native gates and drive a synthetic direct chat, group and encrypted chat at 375 pt, with light, dark, largest text and Reduce Motion. Check an own, received and failed message menu, selected reactions and VoiceOver, lifted media, scheduled bar with an active reply, Play beside the scrubber and the existing Send flows. Check gesture and hold haptics on an iPhone.
+- [ ] Optional menu geometry awaits approval. Film the `+` panel and keyboard handoff before changing its timing.
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.

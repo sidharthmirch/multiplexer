@@ -93,3 +93,9 @@ declared packages. During type checking the shared compiler cache attempted to k
 worktree-local copy of `exact-web-js.exe` with its dependency file via `EXACT_WEB_COMPILER`
 let the Contract command finish. The package and compiler path adjustments took about
 three minutes combined.
+
+In another Windows worktree, the app launcher tried to invoke `cargo` despite a usable
+local Contract compiler. With Rust outside the shell's path it reported `Executable not
+found in $PATH`. Invoking the prebuilt compiler and running the app type check with the
+existing web compiler took about two minutes to arrange. Let the launcher accept an
+explicit compiler path for both parts of the check.

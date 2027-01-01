@@ -65,3 +65,9 @@ symbol, so the app declares it as an icon token; the swiped node needs `position
 so the indicator is placed against it; and the indicator's own `transition` sets how it leaves
 after the lift (with the node's spring it trailed the bubble by about 50 ms, so the app gave it
 a stiffer one).
+
+## Evidence (2027-01-01)
+
+The gesture delegate confirms that `touch-action="auto"` disarms a bound reply swipe on iOS and
+`pan-y` lets the app handle horizontal swipes. Checking the host took about two minutes.
+Document these values in the swipe example for rows that cannot always accept a reply.
