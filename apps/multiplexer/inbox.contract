@@ -3,6 +3,7 @@
 use networkName from "./network.contract"
 use MergeTab from "./chat.contract"
 use Appearance from "./appearance.contract"
+use MemberCollage from "./room-avatar.contract"
 
 // avatar: the room's picture once it is downloaded (""), else its initials show. network: the
 // chat network its bridge brings it from (whatsapp, instagram, ...), or matrix for none. listed:
@@ -32,6 +33,7 @@ shape Room
   lastSenderAvatar: string
   lastTime: number
   avatar: string
+  memberAvatars: string[]
   initials: string
   unread: number
   network: string
@@ -72,6 +74,7 @@ shape PinnedChat
 
 shape PinTile
   chat: PinnedChat
+  memberAvatars: string[]
   count: number
   mentions: number
   markedUnread: bool
@@ -83,9 +86,9 @@ fn pinMediaLabel(kind: string): string = kind == "photo" ? "Photo" : (kind == "v
 // Read counts and media kinds from the displayed summary. A merge's summary already excludes hidden numbers.
 // Balloons only use generic media labels from the live inbox.
 fn pinTile(pin: PinnedChat, summaries: Room[], previews: bool): PinTile = match first(summaries.filter(r => r.id == pin.id and not r.numberHidden)) {
-  case some(r) => PinTile(chat=pin, count=max(r.unread, r.mentions), mentions=r.mentions, markedUnread=r.markedUnread, muted=r.muted,
+  case some(r) => PinTile(chat=pin, memberAvatars=(r.inboxHidden ? [] : r.memberAvatars), count=max(r.unread, r.mentions), mentions=r.mentions, markedUnread=r.markedUnread, muted=r.muted,
     preview=(previews and not r.inboxHidden and r.unread > 0 and not r.lastIsOwn and r.lastMessage != "" ? pinMediaLabel(r.lastKind) : "")),
-  case none => PinTile(chat=pin, count=0, mentions=0, markedUnread=false, muted=false, preview="") }
+  case none => PinTile(chat=pin, memberAvatars=[], count=0, mentions=0, markedUnread=false, muted=false, preview="") }
 
 fn pinCount(r: PinTile): string = `${r.mentions > 0 ? "@ " : ""}${r.count > 99 ? "99+" : r.count.toString()}`
 fn pinUnreadLabel(r: PinTile): string = `${r.count > 0 ? `, ${r.count} unread` : (r.markedUnread ? ", marked unread" : "")}${r.mentions > 0 ? `, ${r.mentions} ${r.mentions == 1 ? "mention" : "mentions"}` : ""}${r.muted ? ", muted" : ""}`
@@ -293,6 +296,8 @@ component PinnedGrid
               display="flex" align-items="center" justify-content="center"
               if r.chat.avatar != ""
                 image r.chat.avatar width="100%" height="100%" object-fit="cover" aria-label=""
+              else if r.memberAvatars.length >= 2
+                MemberCollage(pictures=r.memberAvatars, size=size)
               else
                 text r.chat.initials font-size=(desktop ? "-exact-headline" : "min(-exact-title1, 36px)") font-weight=600 color="-exact-secondary-label"
             if desktop and r.chat.unread
@@ -415,7 +420,7 @@ component TitleMenu
       if not desktop
         button press=newConversation buttonStyle="glass" aria-label="New Chat" testId="new-conversation-open"
           width=44 height=44 flex-shrink=0 margin-left="auto"
-          image "symbol:compose" font-size=20 -exact-tint-color="-exact-label"
+          image "symbol:compose" font-size=16 -exact-tint-color="-exact-label"
       // a row with no press is a break between sections on iOS, so the greyed rows name one,
       // which a disabled row never runs.
       column id="title-menu" popover="auto" role="menu"

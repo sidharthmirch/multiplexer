@@ -715,6 +715,7 @@ const sources: Sources = {
           room.chatKind = typeof room.chatKind === 'string' ? room.chatKind : '';
           room.lastKind = typeof room.lastKind === 'string' ? room.lastKind : '';
           room.lastSenderAvatar = typeof room.lastSenderAvatar === 'string' ? room.lastSenderAvatar : '';
+          room.memberAvatars = [];
         }
         return { ...saved, connectionNotice: '',
           networks: (saved.networks ?? []).map(n => ({ ...n, disconnected: n.disconnected === true })),
@@ -738,6 +739,8 @@ const sources: Sources = {
       const { oneToOne, nameBeforeContacts, ...room } = answer.rooms[i];
       room.numberHidden = room.numberHidden === true;
       room.mergeDefaultHidden = room.mergeDefaultHidden === true;
+      if (!Array.isArray(room.memberAvatars) || room.avatar || room.numberHidden || room.inboxHidden ||
+          room.isDirect || room.chatKind !== 'group' || room.merge) room.memberAvatars = [];
       if (nameBeforeContacts) originalNames.set(room.id, nameBeforeContacts);
       // only the merged chat schedules a reminder for its component rooms.
       if (!room.numberHidden && room.reminder > 0 && (room.merge === '' || room.id.startsWith('merge:'))) wanted.set(room.id, room);
@@ -763,12 +766,13 @@ const sources: Sources = {
       pinned: answer.pinned.flatMap((id) => pins.get(id) ?? []),
     };
     if (newest && store) {
-      // device contacts are memory-only, including the lead name of a merged chat.
-      const safe = originalNames.size === 0 ? result : {
+      // Device contacts and group collage references require a live account answer.
+      const safe = {
         ...result,
         rooms: rooms.map(row => {
           const name = originalNames.get(row.id);
-          return name ? { ...row, name, roomName: name, initials: initials(name) } : row;
+          const safeRow = row.memberAvatars.length === 0 ? row : { ...row, memberAvatars: [] };
+          return name ? { ...safeRow, name, roomName: name, initials: initials(name) } : safeRow;
         }),
         pinned: result.pinned.map(pin => {
           const name = originalNames.get(pin.id);

@@ -123,3 +123,7 @@ A separate Windows worktree reproduced the missing-package diagnostic with a val
 Linking the declared packages inside that worktree's `node_modules` let the full Contract build
 pass without changing the manifest. The diagnostic could say which dependency folder it resolved
 and that `EXACT2` leaves declared package paths alone. This cost about two minutes.
+
+A later Windows worktree already had the framework at the path expected by the manifest.
+The compiler still required a separate frozen install to resolve the application's local
+packages. Its install suggestion worked with the existing checkout and took under a minute.

@@ -259,13 +259,15 @@ final class Matrix: ExactModule {
                     let filter = RoomFilter(rawValue: request["filter"] as? String ?? "") ?? .all
                     let inbox = try await account.scopedInbox(filter: filter)
                     let rooms = inbox.chats
+                    let settings = try? await account.scopeSettings()
+                    let pictureDirectory = media
+                    async let memberAvatars = account.cachedGroupAvatarNames(for: rooms, settings: settings, directory: pictureDirectory)
                     let communities = await account.communities(among: rooms)
                     // The space graph already includes parent spaces and merged chats.
                     var spaces: [String: [String]] = [:]
                     for space in communities {
                         for id in space.rooms { spaces[id, default: []].append(space.id) }
                     }
-                    let settings = try? await account.scopeSettings()
                     var connections: [[String: String]] = []
                     for issue in account.connectionIssues() {
                         for network in BridgeConnections.affectedChatNetworks(issue.network) {
@@ -279,8 +281,13 @@ final class Matrix: ExactModule {
                     }
                     connections.sort { rank($0) < rank($1) }
                     let bad = Set(connections.compactMap { $0["network"] })
+                    let loadedAvatars = await memberAvatars
+                    let visibleAvatars = visibilityRevision == roomVisibilityRevision ? loadedAvatars : [:]
                     moduleLog("matrix: rooms answered \(rooms.count) chats in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                    reply.send(["rooms": rooms.map { roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures", spaces: spaces[$0.id] ?? []) },
+                    reply.send(["rooms": rooms.map {
+                        roomRecord($0, listed: inbox.listed.contains($0.id), account, topic: "rooms/pictures",
+                                   spaces: spaces[$0.id] ?? [], memberAvatars: visibleAvatars[$0.id] ?? [])
+                    },
                        "pinned": inbox.pinned.map(\.id), "inboxOverrides": settings?.inboxOverrides(for: rooms) ?? [],
                        "unread": rooms.filter { !$0.isInboxHidden && $0.list == .inbox && $0.isLoudlyUnread }.count,
                        "archiveUnread": inbox.unreadChats(in: .archive), "lowPriorityUnread": inbox.unreadChats(in: .lowPriority),
@@ -1200,7 +1207,10 @@ final class Matrix: ExactModule {
 
     /// A chat as app.ts takes it; `listed`: the list shows it. Its picture, once downloaded,
     /// tells `topic`.
-    @MainActor private func roomRecord(_ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = []) -> [String: Any] {
+    @MainActor private func roomRecord(
+        _ room: RoomSummary, listed: Bool, _ account: MatrixAccount, topic: String, spaces: [String] = [],
+        memberAvatars: [String] = []
+    ) -> [String: Any] {
         downloads.rooms[room.id] = room.name
         return ["inboxHidden": room.isInboxHidden, "numberHidden": room.isNumberHidden, "spaces": spaces, "id": room.id, "name": room.name, "roomName": room.roomName, "numberLabel": room.numberLabel,
          "hasCustomNumberName": room.hasCustomNumberName, "isDirect": room.isDirect, "lastMessage": room.lastMessage,
@@ -1217,6 +1227,7 @@ final class Matrix: ExactModule {
          "networks": room.networks, "open": room.opensRoom, "merge": room.mergeId ?? room.foldedInto ?? "",
          "mergeDefault": room.mergeDefault, "mergeDefaultHidden": room.mergeDefaultHidden, "mergeAlways": room.mergeAlways,
          "mergeRooms": room.mergeRooms.map { ["id": $0.id, "network": $0.network, "numberLabel": $0.numberLabel] },
+         "memberAvatars": memberAvatars.map { "app:/cache/matrix-media/\($0)" },
          "avatar": cached(room.avatarName, topic: topic) { _ = try await account.avatarFile(roomId: room.id, directory: self.media) }]
     }
 

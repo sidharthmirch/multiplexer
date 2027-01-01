@@ -23,6 +23,8 @@ inbox and chat use one mark per confirmed state. Current reports are persisted b
 The Signal comparison still depends on its bridge emitting delivery events. [Windows checks and
 remaining Apple gates](todo.md#inbox-delivery-receipts-rcp-01-2027-01-01).
 
+**iPhone compose and group pictures (2027-01-01, INB-03c).** Compose requests a smaller symbol in its 44 pt glass button. Pins, rows and search share a collage when a visible group has no artwork and at least two thumbnails from current, joined members are in the local cache. WhatsApp group collages pause while any line is hidden because group receiver attribution is unresolved. Two-line pin text awaits a user preview privacy setting. [Windows evidence and Apple acceptance checks](todo.md#iphone-compose-and-group-pictures-2027-01-01-inb-03c).
+
 **WhatsApp number visibility (2027-01-01, `w43/hide-01`).** Manage Numbers applies one
 visibility rule to confirmed direct chats across inboxes, merged chat previews and automatic
 routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore preserves

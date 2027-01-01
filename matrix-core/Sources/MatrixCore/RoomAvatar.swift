@@ -4,6 +4,38 @@ import MatrixRustSDK
 #endif
 
 extension MatrixAccount {
+    /// The inbox projects these alongside its room records. Only joined, local
+    /// memberships and thumbnails already used by this account can contribute.
+    public func cachedGroupAvatarNames(
+        for rooms: [RoomSummary], settings: ScopeSettings?, directory: URL
+    ) async -> [String: [String]] {
+        guard let settings, let me = try? client.userId(), !me.isEmpty else { return [:] }
+        var result: [String: [String]] = [:]
+        for summary in rooms where settings.allowsGroupAvatar(summary) {
+            guard !Task.isCancelled, !loginHasEnded else { return [:] }
+            guard let room = try? client.getRoom(roomId: summary.id), room.membership() == .joined,
+                  (room.avatarUrl() ?? "").isEmpty, let info = try? await room.roomInfo(),
+                  !info.isDirect, info.activeMembersCount > 2,
+                  let members = try? await room.membersNoSync() else { continue }
+            let service = Set(info.serviceMembers)
+            var names = Set<String>()
+            while let chunk = members.nextChunk(chunkSize: 32) {
+                for member in chunk where member.membership == .join && member.userId != me
+                    && !member.isServiceMember && !service.contains(member.userId) {
+                    if let url = member.avatarUrl, url.hasPrefix("mxc://") {
+                        names.insert(avatarFileName(url))
+                    }
+                }
+            }
+            let photos = names.sorted().lazy.filter {
+                FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+            }
+            let kept = Array(photos.prefix(4))
+            if kept.count >= 2 { result[summary.id] = kept }
+        }
+        return result
+    }
+
     /// A picture through the sdk's own connection. A redirect to another origin loses the access token.
     func sdkPicture(url: String, side: UInt64) async throws -> Data {
         let source = try MediaSource.fromUrl(url: url)
