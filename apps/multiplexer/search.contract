@@ -8,6 +8,8 @@ use Appearance, AccentBadge from "./appearance.contract"
 use Face from "./bubble.contract"
 use NetworkBadge from "./network.contract"
 use BookmarkItem, BookmarkRow, bookmarkHas from "./bookmarks.contract"
+use Room from "./inbox.contract"
+use MemberCollage from "./room-avatar.contract"
 
 // the field grows out of the search button's place at the right, as Beeper's does, and the
 // results come in under it.
@@ -203,6 +205,7 @@ component ChatResult
   props
     appearance: Appearance
     chat: FoundChat
+    memberAvatars: string[]
     open: action
     now: number
     offset: number
@@ -239,7 +242,7 @@ component ChatResult
               view width=12 height=12 border-radius=6 margin="4px 4px 0" aria-label="Unread"
                 background-color=(chat.muted ? "-exact-tertiary-label" : "AccentColor")
         view position="relative" flex-shrink=0 margin="8px 10px 8px 0"
-          Face(picture=chat.avatar, initials=chat.initials, size=46)
+          SearchRoomAvatar(picture=chat.avatar, initials=chat.initials, memberAvatars=memberAvatars)
           if chat.network != "matrix"
             NetworkBadge(network=chat.network, identifier=`found-network-${chat.id}`)
 
@@ -250,6 +253,7 @@ component ChatResult
 component MessageResult
   props
     message: FoundMessage
+    memberAvatars: string[]
     open: action
     openLink: action
     showLink: bool
@@ -277,7 +281,7 @@ component MessageResult
           if inChat
             Face(picture=message.senderAvatar, initials=message.senderInitials, size=46)
           else
-            Face(picture=message.avatar, initials=message.initials, size=46)
+            SearchRoomAvatar(picture=message.avatar, initials=message.initials, memberAvatars=memberAvatars)
             if message.network != "matrix"
               NetworkBadge(network=message.network, identifier=`found-network-${message.event}`)
       if showLink and message.link != ""
@@ -353,6 +357,20 @@ component AudioResult
           text formatDay(message.time, now, offset, "list") font="-exact-footnote" color="-exact-secondary-label" margin-left="auto"
         text audioLine(message) font="-exact-footnote" color="-exact-secondary-label" line-clamp=1 font-variant-numeric="tabular-nums"
 
+component SearchRoomAvatar
+  props
+    picture: string
+    initials: string
+    memberAvatars: string[]
+  view
+    if picture == "" and memberAvatars.length >= 2
+      MemberCollage(pictures=memberAvatars, size=46)
+    else
+      Face(picture=picture, initials=initials, size=46)
+
+fn searchMemberAvatars(rooms: Room[], id: string): string[] = match first(rooms.filter(r => r.id == id)) {
+  case some(r) => r.memberAvatars, case none => [] }
+
 // what the search shows in the list's place: the kinds, then what was found (or the recent
 // searches and chats before any word). found answers query and kind once shown is true.
 component SearchResults
@@ -360,6 +378,7 @@ component SearchResults
     desktop: bool
     appearance: Appearance
     found: SearchFound
+    collageRooms: Room[]
     shown: bool
     loading: bool
     query: string
@@ -410,7 +429,7 @@ component SearchResults
               header
                 text "Recent"
               for c in found.chats key=c.id
-                ChatResult(appearance=appearance, chat=c, open=openChat, now=now, offset=offset, largeText=largeText)
+                ChatResult(appearance=appearance, chat=c, memberAvatars=searchMemberAvatars(collageRooms, c.id), open=openChat, now=now, offset=offset, largeText=largeText)
         else if empty
           section
             column align-items="center" gap=8 padding="48px 0" text-align="center" width="100%" testId="no-results"
@@ -431,14 +450,14 @@ component SearchResults
                 FileResult(message=m, open=openMessage, inChat=false, now=now, offset=offset)
             else
               for m in found.messages key=m.id
-                MessageResult(message=m, open=openMessage, openLink=openLink, showLink=true, inChat=false, now=now, offset=offset)
+                MessageResult(message=m, memberAvatars=searchMemberAvatars(collageRooms, m.room), open=openMessage, openLink=openLink, showLink=true, inChat=false, now=now, offset=offset)
         else
           if found.chats.length > 0
             section testId="found-chats"
               header
                 text "Chats"
               for c in found.chats.slice(0, 8) key=c.id
-                ChatResult(appearance=appearance, chat=c, open=openChat, now=now, offset=offset, largeText=largeText)
+                ChatResult(appearance=appearance, chat=c, memberAvatars=searchMemberAvatars(collageRooms, c.id), open=openChat, now=now, offset=offset, largeText=largeText)
           if found.people.length > 0
             section testId="found-people"
               header
@@ -453,13 +472,13 @@ component SearchResults
               header
                 text "Messages"
               for m in found.messages key=m.id
-                MessageResult(message=m, open=openMessage, openLink=openLink, showLink=false, inChat=false, now=now, offset=offset)
+                MessageResult(message=m, memberAvatars=searchMemberAvatars(collageRooms, m.room), open=openMessage, openLink=openLink, showLink=false, inChat=false, now=now, offset=offset)
           if found.links.length > 0
             section testId="found-links"
               header
                 text "Links"
               for m in found.links key=m.id
-                MessageResult(message=m, open=openMessage, openLink=openLink, showLink=true, inChat=false, now=now, offset=offset)
+                MessageResult(message=m, memberAvatars=searchMemberAvatars(collageRooms, m.room), open=openMessage, openLink=openLink, showLink=true, inChat=false, now=now, offset=offset)
         if loading and (typed or kind != "")
           section
             row justify-content="center" padding="12px 0" testId="search-loading"
@@ -529,20 +548,20 @@ component ChatSearchResults
                 identifier=`chat-bookmark-${b.event}`)
           else
             for m in found.messages key=m.id
-              MessageResult(message=m, open=openMessage, openLink=openLink, showLink=true, inChat=true, now=now, offset=offset)
+              MessageResult(message=m, memberAvatars=[], open=openMessage, openLink=openLink, showLink=true, inChat=true, now=now, offset=offset)
       else if typed and shown and kind == ""
         if found.messages.length > 0
           section testId="chat-found-messages"
             header
               text "Messages"
             for m in found.messages key=m.id
-              MessageResult(message=m, open=openMessage, openLink=openLink, showLink=false, inChat=true, now=now, offset=offset)
+              MessageResult(message=m, memberAvatars=[], open=openMessage, openLink=openLink, showLink=false, inChat=true, now=now, offset=offset)
         if found.links.length > 0
           section testId="chat-found-links"
             header
               text "Links"
             for m in found.links key=m.id
-              MessageResult(message=m, open=openMessage, openLink=openLink, showLink=true, inChat=true, now=now, offset=offset)
+              MessageResult(message=m, memberAvatars=[], open=openMessage, openLink=openLink, showLink=true, inChat=true, now=now, offset=offset)
       if loading and (typed or kind != "") and kind != "bookmarks"
         section
           row justify-content="center" padding="12px 0" testId="chat-search-loading"

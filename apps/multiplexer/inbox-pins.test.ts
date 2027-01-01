@@ -7,7 +7,8 @@ mock.module('@exact/notifications', () => ({
   clearAppBadge: async () => {}, closeNotification: async () => {}, notificationStatus: async () => ({}),
   setAppBadge: async () => {}, showNotification: async () => {},
 }));
-const answer = onDevice((await import('./app')).answer);
+const { answer: loadRaw } = await import('./app');
+const answer = onDevice(loadRaw);
 
 const filters = ['all', 'unread', 'unanswered', 'people', 'groups'] as const;
 type Filter = (typeof filters)[number];
@@ -15,7 +16,7 @@ type Scope = { network?: string; spaceId?: string; chatList?: string; label?: st
 
 // by recency. `passes`: the filters besides All that keep the chat, as MatrixCore's passes() says.
 const chat = (id: string, passes: Filter[], more = {}) =>
-  ({ id, inboxHidden: false, numberHidden: false, numberLabel: '', name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [],
+  ({ id, inboxHidden: false, numberHidden: false, numberLabel: '', avatar: '', name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [],
     archived: false, lowPriority: false, unread: 0, mentions: 0, markedUnread: false, muted: false, lastIsOwn: false, lastKind: '', lastMessage: '', ...more });
 const chats = [
   chat('pin-group', ['groups'], { networks: ['whatsapp'], spaces: [] }),
@@ -114,8 +115,69 @@ function renderPins(list: Awaited<ReturnType<typeof loadInbox>>, { desktop = fal
     ids: attrs('testId'),
     labels: attrs('aria-label'),
     text: nodes.filter(({ node }) => node.code.startsWith('text ')).map(({ node, locals }) => app.eval(content(node), locals)),
+    collages: nodes.filter(({ node }) => node.code.startsWith('MemberCollage('))
+      .map(({ locals }) => app.eval('r.memberAvatars', locals)),
   };
 }
+
+test('pins, rows and search share only the visible group’s live pictures', async () => {
+  const photos = ['app:/cache/one-avatar.jpg', 'app:/cache/two-avatar.jpg', 'app:/cache/three-avatar.jpg'];
+  const group = { chatKind: 'group', isDirect: false, memberAvatars: photos };
+  const list = await loadInbox('all', [
+    chat('group', ['groups'], group),
+    chat('art', ['groups'], { ...group, avatar: 'app:/cache/art.jpg' }),
+    chat('unknown', ['groups'], { ...group, chatKind: '' }),
+    chat('direct', ['people'], { ...group, isDirect: true }),
+    chat('folded', ['groups'], { ...group, merge: 'merge:other' }),
+    chat('scope-hidden', ['groups'], { ...group, inboxHidden: true }),
+    chat('number-hidden', ['groups'], { ...group, numberHidden: true }),
+  ], ['group', 'art', 'unknown', 'direct', 'folded', 'scope-hidden', 'number-hidden']);
+  expect(list.rooms.map(r => r.memberAvatars)).toEqual([photos, [], [], [], [], [], []]);
+  expect(renderPins(list).collages).toEqual([photos]);
+  const find = (roomList: typeof list, userId = 'owner') =>
+    contract({ roomList, session: { userId }, searching: true }).eval('searchMemberAvatars(searchCollageRooms, "group")');
+  expect(find(list)).toEqual(photos);
+  expect(find({ ...list, cached: true })).toEqual([]);
+  expect(find(list, 'another-owner')).toEqual([]);
+  const revoked = { ...list, rooms: list.rooms.map(r => ({ ...r, numberHidden: true })) };
+  expect(find(revoked)).toEqual([]);
+  expect(renderPins(revoked).collages).toEqual([]);
+  const app = contract();
+  const avatar = view('app.contract', 'view width=(desktop ? 34 : 46)');
+  const collagePaints = (r: (typeof list.rooms)[number]) =>
+    draw(avatar, app.eval, { r, desktop: false }).some(({ node }) => node.code.startsWith('MemberCollage('));
+  expect(list.rooms.map(collagePaints)).toEqual([true, false, false, false, false, false, false]);
+});
+
+test('a warm inbox snapshot carries initials while membership and visibility are revalidated', async () => {
+  const photos = ['app:/cache/one-avatar.jpg', 'app:/cache/two-avatar.jpg'];
+  const list = await loadInbox('all', [chat('group', ['groups'], {
+    chatKind: 'group', isDirect: false, memberAvatars: photos,
+  })], ['group']);
+  let opening = false;
+  let snapshot = '';
+  const native = {
+    available: true, watch() {},
+    call: () => ({ store: 'collage-fixture', opening }),
+    later: async ({ op, text }: { op: string; text?: string }) => {
+      if (op === 'rooms') return { ...list, pinned: ['group'] };
+      if (op === 'saveSnapshot') snapshot = text ?? '';
+      if (op === 'readSnapshot') return { text: snapshot };
+      return {};
+    },
+  };
+  const load = () => loadRaw('loadRoomsByRecency', ['owner', 'all'], {} as never, {} as never, native as never);
+  expect((await load()).rooms[0].memberAvatars).toEqual(photos);
+  expect(JSON.parse(snapshot).rooms[0].memberAvatars).toEqual([]);
+  // A snapshot from an older projection cannot revive member thumbnails.
+  const prior = JSON.parse(snapshot);
+  prior.rooms[0].memberAvatars = photos;
+  snapshot = JSON.stringify(prior);
+  opening = true;
+  const cached = await load();
+  expect(cached.cached).toBe(true);
+  expect(cached.rooms[0].memberAvatars).toEqual([]);
+});
 
 test('pin counts distinguish reads, mentions and manual unread and speak the full count', async () => {
   const list = await loadInbox('all', [

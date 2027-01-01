@@ -97,3 +97,7 @@ three minutes combined.
 A second Windows worktree found the compiler with `EXACT2` and hit the same package
 diagnostic. Junctions in the app's local `node_modules` resolved the framework packages
 without changing its dependency files. About two minutes.
+
+A later Windows worktree already had the framework at the path expected by the manifest.
+The compiler still required a separate frozen install to resolve the application's local
+packages. Its install suggestion worked with the existing checkout and took under a minute.

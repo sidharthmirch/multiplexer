@@ -122,6 +122,16 @@ public struct ScopeSettings: Sendable {
         return !room.isPinned || rule.includePinned
     }
 
+    func allowsGroupAvatar(_ room: RoomSummary) -> Bool {
+        guard room.isKindKnown, !room.isDirect, !room.isOneToOne, room.avatarName.isEmpty,
+              !room.isHidden, !room.isInboxHidden, !room.isNumberHidden,
+              room.mergeId == nil, room.foldedInto == nil else { return false }
+        // HIDE-01 resolves receivers for DMs. While a WhatsApp line is hidden, an
+        // unresolved group cannot prove which line it belongs to.
+        return room.network != "whatsapp"
+            || rules["number"]?.contains { $0.key.hasPrefix("whatsapp:") && $0.value.inbox == Inbox.none } != true
+    }
+
     func numberRule(_ key: String) -> (inbox: String, mute: String, includesPinned: Bool) {
         let rule = rules["number"]?[key]
         return (rule?.inbox?.rawValue ?? "default", rule?.mute?.rawValue ?? "inherit", rule?.includePinned == true)

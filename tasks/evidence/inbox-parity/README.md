@@ -20,3 +20,9 @@ Stage both revisions with `2 180` for scroll comparisons. Use the same simulator
 ## Pin status and balloons (INB-03b)
 
 Stage with six pins to see both rows, two media balloons, a muted count, an overflowing mention count and the manual unread dot beside a long name. Use zero through six pins to check centering and the transition to the second row. At 320 pt and accessibility sizes, check that the complete name and exact counts are spoken and the visible caption and badge fit their cell. Check selection, tap, long press, unpin and reorder using the synthetic inbox or test accounts. Compare balloon placement, lifetime and dismissal with the moving reference before claiming parity.
+
+## Compose and group pictures (INB-03c)
+
+Stage the three-pin fixture for the 80 pt, four-person Studio crew pin. Search for “Studio crew” and compare the same faces in the 46 pt result. Stage with zero pins to see Studio crew, the three-person table group and the two-person hikes group in the list. Check the lower-right badges, initials for an unpictured direct chat, fixed avatar dimensions, and VoiceOver labels. In the matched 393 pt stills, measure the compose symbol against the 20 pt visible-ink target and hit-test the edge of the 44 pt circle.
+
+Use the 180-row fixture for the matched scroll runs above. With a synthetic Matrix fixture that has pre-cached thumbnails, verify that a real room photo takes precedence and that removing or changing a joined member's picture updates the collage in an open Search. Check the initials fallback with one cached face and after hiding a WhatsApp line. Reopen offline and check that the warm inbox has initials until a live projection validates membership and visibility. Inspect network activity for member or thumbnail requests during these checks.

@@ -9,6 +9,37 @@ final class ScopeSettingsTests: XCTestCase {
         return room
     }
 
+    func testGroupAvatarRequiresVisibleConfirmedGroupWithoutArtwork() throws {
+        let empty = try ScopeSettings(json: nil)
+        let hiddenLine = try ScopeSettings(json: #"{"number":{"whatsapp:123":{"inbox":"none"}}}"#)
+        let mutedLine = try ScopeSettings(json: #"{"number":{"whatsapp:123":{"mute":"muted"}}}"#)
+        var group = room("group", "whatsapp")
+        XCTAssertFalse(empty.allowsGroupAvatar(group))
+        group.isKindKnown = true
+        XCTAssertTrue(empty.allowsGroupAvatar(group))
+        XCTAssertTrue(mutedLine.allowsGroupAvatar(group))
+        XCTAssertFalse(hiddenLine.allowsGroupAvatar(group))
+        group.network = "signal"
+        XCTAssertTrue(hiddenLine.allowsGroupAvatar(group))
+        group.isDirect = true
+        XCTAssertFalse(empty.allowsGroupAvatar(group))
+        group.isDirect = false
+        group.isOneToOne = true
+        XCTAssertFalse(empty.allowsGroupAvatar(group))
+        group.isOneToOne = false
+        group.avatarName = "group.jpg"
+        XCTAssertFalse(empty.allowsGroupAvatar(group))
+        group.avatarName = ""
+        group.isNumberHidden = true
+        XCTAssertFalse(empty.allowsGroupAvatar(group))
+        group.isNumberHidden = false
+        group.isInboxHidden = true
+        XCTAssertFalse(empty.allowsGroupAvatar(group))
+        group.isInboxHidden = false
+        group.foldedInto = "merge:group"
+        XCTAssertFalse(empty.allowsGroupAvatar(group))
+    }
+
     func testRoundTripPreservesMuteAndUnknownKeys() throws {
         let original = try ScopeSettings(json: """
         {"future":[1,true],"network":{"signal":{"inbox":"none","mute":"muted","color":"blue"},"other":{"new":2}}}

@@ -28,6 +28,13 @@
 - [x] Show generic incoming media labels on eligible live pins. Cover hidden direct numbers, a visible merge with a hidden route, stale cached pins, simultaneous updates and dismissal on read in the Windows Bun tests. Compile Contract on Windows. The Bun harness requires LF sources.
 - [ ] Run focused MatrixCore merge visibility tests and native iOS and Mac gates on a Mac. Capture and drive the [synthetic pin states](evidence/inbox-parity/README.md#pin-status-and-balloons-inb-03b) to verify layout, gesture handling, VoiceOver and balloon lifetime.
 
+## iPhone compose and group pictures (2027-01-01, INB-03c)
+
+- [x] Set the iPhone compose symbol to 16 pt in the existing 44 pt button. Share the two-, three- and four-picture treatment between pins, rows and search. Use current joined memberships and photos already in the media cache. Strip collage references from warm snapshots.
+- [x] Suppress collages for hidden scopes, hidden numbers and unresolved WhatsApp groups while any line is hidden. Cover live projection, scope changes, warm launch and synthetic layouts. Windows passed Contract, 712 Bun tests with one skip, and Swift syntax parsing.
+- [ ] Ask Sid about adding a preview privacy setting before showing two-line pin text. The existing live media balloon conditions govern generic media labels.
+- [ ] On a Mac, run SDK setup again, compile MatrixCore and run the focused scope and avatar tests. Run the iOS and macOS gates and the [synthetic layout and scroll checks](evidence/inbox-parity/README.md#compose-and-group-pictures-inb-03c).
+
 ## Article link cards (2027-01-01)
 
 - LNK-02 retains authored links, destination warnings and the original copy and open actions. Matching attachment metadata precedes the existing device lookup. Article media remains tied to the originating Matrix event. Matrix notices and older snapshots keep the previous text-first layout until the message type is known.

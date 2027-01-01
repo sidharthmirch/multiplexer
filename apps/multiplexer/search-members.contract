@@ -37,6 +37,8 @@ members Multiplexer
   // The inbox already follows sync. Refresh only the visible rows' previews and unread marks from its live answer.
   derive matchedIds = matchedChats.map(c => c.id)
   derive previewRooms = searching and roomsLoaded and not roomList.cached and matchedIds.length > 0 ? roomList.rooms.filter(r => matchedIds.includes(r.id)) : []
+  // Take pictures from the live inbox projection, so search never revives an old collage.
+  derive searchCollageRooms = searching and roomsLoaded and not roomList.cached ? roomList.rooms.filter(r => not r.numberHidden and not r.inboxHidden and r.memberAvatars.length >= 2) : []
   resource searchPreviews = loadSearchPreviews(matchedChats, previewRooms) as shape FoundChat[] else empty()
   derive searchResults = SearchFound(owner=session.userId, visit=searchVisit, room="", query=searchWords, kind=searchKind,
     chats=(pending(searchPreviews) or failed(searchPreviews) ? matchedChats : searchPreviews),
