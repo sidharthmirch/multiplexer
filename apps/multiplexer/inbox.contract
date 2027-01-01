@@ -2,6 +2,7 @@
 // filter menu, and the pinned chats above the list. the platform's glass and menus draw them.
 use networkName from "./network.contract"
 use MergeTab from "./chat.contract"
+use Appearance from "./appearance.contract"
 
 // avatar: the room's picture once it is downloaded (""), else its initials show. network: the
 // chat network its bridge brings it from (whatsapp, instagram, ...), or matrix for none. listed:
@@ -68,6 +69,27 @@ shape PinnedChat
   avatar: string
   initials: string
   unread: bool
+
+shape PinTile
+  chat: PinnedChat
+  count: number
+  mentions: number
+  markedUnread: bool
+  muted: bool
+  preview: string
+
+fn pinMediaLabel(kind: string): string = kind == "photo" ? "Photo" : (kind == "video" ? "Video" : (kind == "voice" ? "Voice note" : (kind == "audio" ? "Audio" : (kind == "file" ? "File" : (kind == "sticker" ? "Sticker" : "")))))
+
+// Read counts and media kinds from the displayed summary. A merge's summary already excludes hidden numbers.
+// Balloons only use generic media labels from the live inbox.
+fn pinTile(pin: PinnedChat, summaries: Room[], previews: bool): PinTile = match first(summaries.filter(r => r.id == pin.id and not r.numberHidden)) {
+  case some(r) => PinTile(chat=pin, count=max(r.unread, r.mentions), mentions=r.mentions, markedUnread=r.markedUnread, muted=r.muted,
+    preview=(previews and not r.inboxHidden and r.unread > 0 and not r.lastIsOwn and r.lastMessage != "" ? pinMediaLabel(r.lastKind) : "")),
+  case none => PinTile(chat=pin, count=0, mentions=0, markedUnread=false, muted=false, preview="") }
+
+fn pinCount(r: PinTile): string = `${r.mentions > 0 ? "@ " : ""}${r.count > 99 ? "99+" : r.count.toString()}`
+fn pinUnreadLabel(r: PinTile): string = `${r.count > 0 ? `, ${r.count} unread` : (r.markedUnread ? ", marked unread" : "")}${r.mentions > 0 ? `, ${r.mentions} ${r.mentions == 1 ? "mention" : "mentions"}` : ""}${r.muted ? ", muted" : ""}`
+fn pinLabel(r: PinTile, desktop: bool): string = `${r.chat.name}${r.chat.numberLabel != "" ? `, ${r.chat.numberLabel}` : ""}${desktop ? (r.chat.unread ? ", unread" : "") : pinUnreadLabel(r)}${r.preview != "" ? `, ${r.preview}` : ""}`
 
 // select chats' change on several chats (app.ts's changechats).
 shape ChatsChanged
@@ -239,11 +261,14 @@ component BarHighlight
         background-color="-exact-tertiary-fill" pointer-events="none" aria-hidden=true
 
 // the pinned chats above the list, as Messages draws them: large round pictures, three to a
-// row (a short last row centred), a name under each, and a dot on one with unread messages.
+// row (a short last row centred), with the name and unread status under each phone tile.
 // a long press opens the chat's menu (`menu`, with its preview).
 component PinnedGrid
   props
     rooms: PinnedChat[]
+    summaries: Room[]
+    previews: bool
+    appearance: Appearance
     // the chats being archived or deleted, dimmed as their rows are.
     waiting: string[]
     open: action
@@ -255,30 +280,54 @@ component PinnedGrid
     busy: bool
     desktop: bool
   derive size = desktop ? 44 : 80
+  derive tiles = rooms.map(p => pinTile(p, summaries, previews and not desktop and not selecting and not waiting.includes(p.id)))
   view
     row id="pinned" flex-wrap="wrap" justify-content="center" padding="4px 8px 12px" border-bottom="none" testId="pinned"
-      for r in rooms key=r.id
-        button appearance="none" press=open(r.id) disabled=(busy or waiting.includes(r.id)) opacity=(waiting.includes(r.id) ? 0.5 : 1) contextmenu=aim(r.id) contextPopover=(selecting ? "" : menu)
-          width="33.333%" box-sizing="border-box" aria-label=`${r.name}${r.numberLabel != "" ? `, ${r.numberLabel}` : ""}${r.unread ? ", unread" : ""}` testId=`pinned-${r.id}`
-          role=(selecting ? "checkbox" : "button") aria-checked=(selecting and chosen.includes(r.id))
+      for r in tiles key=r.chat.id
+        button appearance="none" press=open(r.chat.id) disabled=(busy or waiting.includes(r.chat.id)) opacity=(waiting.includes(r.chat.id) ? 0.5 : 1) contextmenu=aim(r.chat.id) contextPopover=(selecting ? "" : menu)
+          width="33.333%" box-sizing="border-box" aria-label=pinLabel(r, desktop) testId=`pinned-${r.chat.id}`
+          role=(selecting ? "checkbox" : "button") aria-checked=(selecting and chosen.includes(r.chat.id))
           display="flex" flex-direction="column" align-items="center" gap=6 padding="8px 4px"
           view position="relative" width=size height=size
             view width=size height=size border-radius=(size / 2) overflow="hidden" background-color="-exact-tertiary-fill"
               display="flex" align-items="center" justify-content="center"
-              if r.avatar != ""
-                image r.avatar width="100%" height="100%" object-fit="cover" aria-label=""
+              if r.chat.avatar != ""
+                image r.chat.avatar width="100%" height="100%" object-fit="cover" aria-label=""
               else
-                text r.initials font-size=(desktop ? "-exact-headline" : "min(-exact-title1, 36px)") font-weight=600 color="-exact-secondary-label"
-            if r.unread
+                text r.chat.initials font-size=(desktop ? "-exact-headline" : "min(-exact-title1, 36px)") font-weight=600 color="-exact-secondary-label"
+            if desktop and r.chat.unread
               view position="absolute" left=0 top=2 width=18 height=18 border-radius=9 background-color="AccentColor"
-                border="3px solid -exact-background" box-sizing="border-box" testId=`pinned-unread-${r.id}`
+                border="3px solid -exact-background" box-sizing="border-box" testId=`pinned-unread-${r.chat.id}`
+            if r.preview != ""
+              row position="absolute" top=-8 left=0 right=0 justify-content="center" pointer-events="none" aria-hidden=true
+                view position="relative" max-width="100%" min-width=0
+                  view position="absolute" bottom=-3 left=12 width=7 height=7 border-radius=2 rotate="45deg" background-color="bubble.incoming"
+                  text r.preview position="relative" max-width="100%" box-sizing="border-box" min-height=24 padding="4px 8px"
+                    border-radius=12 background-color="bubble.incoming" color="-exact-label" font="-exact-caption1"
+                    font-size="min(-exact-caption1, 15px)" line-clamp=1 testId=`pinned-preview-${r.chat.id}`
             if selecting
               view position="absolute" right=0 bottom=0 border-radius=14 background-color="-exact-background" padding=2
-                ChooseMark(on=chosen.includes(r.id), identifier=`pinned-mark-${r.id}`)
-          if r.numberLabel != ""
-            text r.numberLabel font="-exact-caption1" line-clamp=1
-          text r.shortName font="-exact-subheadline" font-size="min(-exact-subheadline, 22px)" color="-exact-secondary-label"
-            line-clamp=2 max-width="100%" text-align="center" overflow-wrap="break-word"
+                ChooseMark(on=chosen.includes(r.chat.id), identifier=`pinned-mark-${r.chat.id}`)
+          if r.chat.numberLabel != ""
+            text r.chat.numberLabel font="-exact-caption1" line-clamp=1
+          if desktop
+            text r.chat.shortName font="-exact-subheadline" font-size="min(-exact-subheadline, 22px)" color="-exact-secondary-label"
+              line-clamp=2 max-width="100%" text-align="center" overflow-wrap="break-word"
+          else
+            row max-width="100%" min-width=0 min-height=18 gap=3 align-items="center" justify-content="center"
+              text r.chat.shortName font="-exact-caption1" font-size="min(-exact-caption1, 22px)" color="-exact-secondary-label"
+                min-width=0 line-clamp=1 flex-shrink=1
+              if r.muted
+                image "symbol:icon.bell-slash" width=11 height=11 flex-shrink=0 aria-hidden=true color="-exact-secondary-label"
+              if r.count > 0
+                row min-width=16 min-height=16 padding="0 4px" flex-shrink=0 border-radius=999 align-items="center" justify-content="center"
+                  background-color=(r.muted and r.mentions == 0 ? "-exact-tertiary-fill" : appearance.bubble)
+                  aria-hidden=true testId=`pinned-unread-${r.chat.id}`
+                  text pinCount(r) font="-exact-caption2" font-size="min(-exact-caption2, 15px)" font-weight=600 white-space="nowrap"
+                    color=(r.muted and r.mentions == 0 ? "-exact-secondary-label" : appearance.onFill)
+              else if r.markedUnread
+                view width=7 height=7 border-radius=3.5 flex-shrink=0 aria-hidden=true testId=`pinned-unread-${r.chat.id}`
+                  background-color=(r.muted ? "-exact-tertiary-label" : appearance.bubble)
 
 // the inbox's title, as Beeper's: its words and a chevron at the top left, which open a menu.
 // Select Chats, Merge Chats and Settings. The route draws this row in place of the system bar,

@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-import { contract } from './contract-harness.ts';
+import { attr, content, contract, draw, view } from './contract-harness.ts';
 import { onDevice } from './native-stand-in.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
@@ -15,7 +15,8 @@ type Scope = { network?: string; spaceId?: string; chatList?: string; label?: st
 
 // by recency. `passes`: the filters besides All that keep the chat, as MatrixCore's passes() says.
 const chat = (id: string, passes: Filter[], more = {}) =>
-  ({ id, inboxHidden: false, numberLabel: '', name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [], archived: false, lowPriority: false, ...more });
+  ({ id, inboxHidden: false, numberHidden: false, numberLabel: '', name: id, passes, networks: ['signal'], spaces: ['home'], mergeRooms: [],
+    archived: false, lowPriority: false, unread: 0, mentions: 0, markedUnread: false, muted: false, lastIsOwn: false, lastKind: '', lastMessage: '', ...more });
 const chats = [
   chat('pin-group', ['groups'], { networks: ['whatsapp'], spaces: [] }),
   chat('new', ['unread', 'unanswered', 'people']),
@@ -30,12 +31,16 @@ const chats = [
 // not the order by recency.
 const pinned = ['pin-read', 'pin-group', 'pin-merged'];
 
-async function inbox(filter: Filter, { network = '', spaceId = '', chatList = 'inbox', label }: Scope = {}) {
+async function loadInbox(filter: Filter, records = chats, pinOrder = pinned) {
   const native = { available: true, watch() {}, later: async () => ({
-    rooms: chats.map(({ passes, ...c }) => ({ ...c, listed: !('folded' in c) && (filter === 'all' || passes.includes(filter)) })),
-    pinned, networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0,
+    rooms: records.map(({ passes, ...c }) => ({ ...c, listed: !('folded' in c) && (filter === 'all' || passes.includes(filter)) })),
+    pinned: pinOrder, networks: [], communities: [], unread: 0, archiveUnread: 0, lowPriorityUnread: 0, reminders: 0,
   }) };
-  const list = await answer('loadRoomsByRecency', ['owner', filter], {} as never, {} as never, native as never);
+  return await answer('loadRoomsByRecency', ['owner', filter], {} as never, {} as never, native as never);
+}
+
+async function inbox(filter: Filter, { network = '', spaceId = '', chatList = 'inbox', label }: Scope = {}) {
+  const list = await loadInbox(filter);
   const view = contract({ roomList: list, filter, network, spaceId, chatList, labelFilter: label ? 'label' : '', labelRoomIds: label ?? [] });
   const idsOf = (name: string) => (view.read(name) as { id: string }[]).map(r => r.id);
   const shown = { rows: idsOf('listedRooms'), grid: view.read('gridShown') ? idsOf('shownPins') : [] };
@@ -91,4 +96,90 @@ test('opening a pin outside the grid scope keeps its unpin actions', () => {
     .toEqual([['pin-read', 'pin-merged'], true, true, true]);
   expect(actions(rooms, '', 'home', 'new', 'new', ['pin-group', 'new']))
     .toEqual([['pin-read', 'pin-merged'], false, false, false]);
+});
+
+const pinnedGrid = view('inbox.contract', 'row id="pinned"');
+const tileExpression = view('inbox.contract', 'derive tiles = ').code.slice('derive tiles = '.length);
+const livePreviews = attr(view('app.contract', 'PinnedGrid(rooms=shownPins'), 'previews')!;
+
+function renderPins(list: Awaited<ReturnType<typeof loadInbox>>, { desktop = false, selecting = false, waiting = [] as string[] } = {}) {
+  const app = contract({ roomList: list, session: { userId: 'owner' }, listOnTop: true });
+  const inputs = { desktop, selecting, waiting, rooms: app.read('shownPins'), summaries: list.rooms, previews: app.eval(livePreviews) };
+  const nodes = draw(pinnedGrid, app.eval, { ...inputs, tiles: app.eval(tileExpression, inputs) });
+  const attrs = (name: string) => nodes.flatMap(({ node, locals }) => {
+    const value = attr(node, name);
+    return value ? [app.eval(value, locals)] : [];
+  });
+  return {
+    ids: attrs('testId'),
+    labels: attrs('aria-label'),
+    text: nodes.filter(({ node }) => node.code.startsWith('text ')).map(({ node, locals }) => app.eval(content(node), locals)),
+  };
+}
+
+test('pin counts distinguish reads, mentions and manual unread and speak the full count', async () => {
+  const list = await loadInbox('all', [
+    chat('mentioned', [], { name: 'A very long muted group name 🎨', unread: 123, mentions: 2, muted: true }),
+    chat('quiet', [], { unread: 7, muted: true }),
+    chat('manual', [], { markedUnread: true }),
+    chat('read', []),
+  ], ['mentioned', 'quiet', 'manual', 'read']);
+  const rendered = renderPins(list);
+  expect(rendered.ids).toEqual(['pinned-mentioned', 'pinned-unread-mentioned', 'pinned-quiet', 'pinned-unread-quiet',
+    'pinned-manual', 'pinned-unread-manual', 'pinned-read']);
+  expect(rendered.text).toContain('@ 99+');
+  expect(rendered.text).toContain('7');
+  expect(rendered.labels).toContain('A very long muted group name 🎨, 123 unread, 2 mentions, muted');
+  expect(rendered.labels).toContain('manual, marked unread');
+});
+
+test('eligible pins show only media labels and clear them on read, selection or cached launch', async () => {
+  const list = await loadInbox('all', [
+    chat('photo', [], { unread: 2, lastKind: 'photo', lastMessage: 'Synthetic photo caption', muted: true }),
+    chat('voice', [], { unread: 1, lastKind: 'voice', lastMessage: 'Synthetic voice transcript' }),
+    chat('read-photo', [], { unread: 0, lastKind: 'photo', lastMessage: 'Photo', markedUnread: true }),
+    chat('outgoing', [], { unread: 2, lastKind: 'file', lastMessage: 'Synthetic filename', lastIsOwn: true }),
+    chat('unavailable', [], { unread: 1, lastKind: 'video' }),
+    chat('redacted', [], { unread: 1, lastMessage: 'Message deleted' }),
+    chat('protected', [], { unread: 1, lastMessage: 'Encrypted message' }),
+  ], ['photo', 'voice', 'read-photo', 'outgoing', 'unavailable', 'redacted', 'protected']);
+  const balloons = (shown: ReturnType<typeof renderPins>) => shown.ids.filter(id => String(id).startsWith('pinned-preview-'));
+  const live = renderPins(list);
+  expect(balloons(live)).toEqual(['pinned-preview-photo', 'pinned-preview-voice']);
+  expect(live.text).toContain('Photo');
+  expect(live.text).toContain('Voice note');
+  expect(JSON.stringify(live)).not.toContain('Synthetic');
+  const afterRead = { ...list, rooms: list.rooms.map(r => r.id === 'photo' ? { ...r, unread: 0 } : r) };
+  expect(balloons(renderPins(afterRead))).toEqual(['pinned-preview-voice']);
+  expect(balloons(renderPins(list, { waiting: ['photo'] }))).toEqual(['pinned-preview-voice']);
+  expect(balloons(renderPins(list, { selecting: true }))).toEqual([]);
+  expect(balloons(renderPins(list, { desktop: true }))).toEqual([]);
+  const cached = renderPins({ ...list, cached: true });
+  expect(balloons(cached)).toEqual([]);
+  expect(cached.ids).toContain('pinned-unread-photo');
+});
+
+test('a hidden number contributes neither a pin nor the displayed status of its visible merge', async () => {
+  const hidden = chat('hidden-line', [], {
+    numberHidden: true, inboxHidden: true, networks: ['whatsapp'], unread: 75, mentions: 21, lastKind: 'photo', lastMessage: 'Hidden caption',
+  });
+  // The native fold supplies the visible summary with only the eligible route's count and media kind.
+  const merge = chat('merge:friend', [], {
+    mergeRooms: [{ id: 'visible-line', numberLabel: '' }], unread: 2, lastKind: 'video', lastMessage: 'Video',
+  });
+  const list = await loadInbox('all', [hidden, merge], ['hidden-line', 'merge:friend']);
+  expect(list.pinned.map(p => p.id)).toEqual(['merge:friend']);
+  expect(renderPins(await loadInbox('all', [hidden], ['hidden-line'])).ids).toEqual([]);
+  const app = contract();
+  const stalePin = { ...list.pinned[0], id: 'hidden-line', unread: true };
+  expect(app.eval('pinTile(pin, summaries, true)', { pin: stalePin, summaries: list.rooms })).toMatchObject({
+    count: 0, mentions: 0, preview: '',
+  });
+  const hiddenCached = { ...list, cached: true, pinned: [stalePin, ...list.pinned] };
+  expect(renderPins(hiddenCached).ids).toEqual(['pinned-merge:friend', 'pinned-unread-merge:friend']);
+  const visible = renderPins(list);
+  expect(visible.ids).toEqual(['pinned-merge:friend', 'pinned-preview-merge:friend', 'pinned-unread-merge:friend']);
+  expect(visible.labels).toContain('merge:friend, 2 unread, Video');
+  expect(visible.text).toContain('2');
+  expect(visible.text).not.toContain('Photo');
 });

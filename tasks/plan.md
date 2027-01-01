@@ -14,6 +14,8 @@ reliable group receiver evidence. [Verification](todo.md#whatsapp-number-visibil
 
 **iPhone inbox layout (2027-01-01, INB-03a).** The phone uses one title inset, a glass compose button, semibold names, hairline row dividers, inline preview prefixes and a wider bottom capsule. The 80 pt row minimum and 46 pt avatar diameter are retained. Contract and Bun checks ran on Windows. [Matched iPhone stills, scroll timing and the Mac preview check](evidence/inbox-parity/README.md) are pending.
 
+**iPhone pin status (2027-01-01, INB-03b).** Pins use each visible inbox summary for unread counts, mentions and mute state. A live unread media preview uses a fixed label and clears when the chat is read or the latest message is ineligible. [Windows and pending Apple checks](todo.md#iphone-pin-status-2027-01-01-inb-03b).
+
 **Article link cards (2027-01-01, branch).** LNK-02 puts the article card above authored text, including in the lifted copy. Matching article metadata is scoped to its message, and attached images use the Matrix SDK. ADS-01 is deferred until the deployed bridge and Telegram’s required display, reporting and view handling can be verified. [Windows and pending Mac checks](todo.md#article-link-cards-2027-01-01).
 
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
