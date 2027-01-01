@@ -903,6 +903,8 @@ public final class MatrixAccount: @unchecked Sendable {
         // a test's sign-out closes only what that test opened, and the run signs it out at its end.
         if lock.withLock({ heldByTests }) { closeOpenedForTests(); return }
         await disconnect()
+        // The SDK owns its queue workers. Stopping our observers does not stop those workers.
+        await client.enableAllSendQueues(enable: false)
         try await client.logout()
     }
 

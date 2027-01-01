@@ -53,6 +53,17 @@ final class SendQueueTests: XCTestCase {
         try await client.assertSendQueueStarts(0)
     }
 
+    func testSignOutDisablesTheSDKSendQueues() async throws {
+        let client = FakeClient()
+        let account = try fakeAccount(client, in: self)
+        client.unsent = ["held": "$held"]
+
+        try await account.signOut()
+        client.sendUnsent()
+
+        XCTAssertEqual(client.unsent, ["held": "$held"])
+    }
+
     func testANewMessageGoesAfterOneThatFailedForNowStoppedTheQueue() async throws {
         let room = QueueRoom(running: true)
         let account = try account(room, QueueTimeline(room))

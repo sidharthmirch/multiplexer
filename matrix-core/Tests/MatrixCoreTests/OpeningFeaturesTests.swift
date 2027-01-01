@@ -18,7 +18,8 @@ final class OpeningFeaturesTests: XCTestCase {
         [{"type":"m.bridge","state_key":"wa","content":{"com.beeper.room_type":"dm","channel":{"fi.mau.receiver":"11111111234"}}},
          {"type":"com.beeper.room_features","state_key":"wa","content":{"edit_max_age":900}}]
         """
-        let wanted = BridgedChat(kind: .direct, receiver: "11111111234", limits: RoomLimits(edit: 900))
+        // This room's state confirms there is no iMessage bot. Nil is an unread cache field.
+        let wanted = BridgedChat(kind: .direct, receiver: "11111111234", limits: RoomLimits(edit: 900), iMessageBot: "")
         // the whole state says otherwise here, to tell which answer was read.
         server.events["state"] = "[]"
         server.events["sync"] = #"{"rooms":{"!g:x":{"required_state":\#(events)}}}"#

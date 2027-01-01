@@ -11,6 +11,24 @@ final class SyncRetryTests: XCTestCase {
         func add() { lock.withLock { n += 1 } }
     }
 
+    private final class RetryRoom: FakeRoom, @unchecked Sendable {
+        let starts = Counter()
+
+        override func enableSendQueue(enable: Bool) {
+            if enable { starts.add() }
+        }
+    }
+
+    private func prepareRecoverableSend(_ client: FakeClient) throws -> (pending: RetryRoom, idle: RetryRoom) {
+        let pending = RetryRoom("!pending:x"), idle = RetryRoom("!idle:x")
+        client.knownRooms = [pending, idle]
+        try XCTUnwrap(client.queueListener).onUpdate(
+            roomId: pending.roomId,
+            update: .sendError(transactionId: "pending", error: .genericApiError(msg: "offline"), isRecoverable: true)
+        )
+        return (pending, idle)
+    }
+
     private func made(_ services: [FakeSyncService]) throws -> (MatrixAccount, FakeClient) {
         let client = FakeClient()
         client.services = services
@@ -182,10 +200,14 @@ final class SyncRetryTests: XCTestCase {
         try await waitFor(3, "the sync with no server") { service.starts == 2 }
         try await Task.sleep(nanoseconds: 100_000_000)
         try await client.assertSendQueueStarts(1)
+        let rooms = try prepareRecoverableSend(client)
         service.outcome = .ready
         service.fail()
         try await waitFor(4, "the sync once the server is back") { service.starts == 3 }
-        try await client.assertSendQueueStarts(2)
+        try await waitFor(1, "the pending room queue to resume") { rooms.pending.starts.value == 1 }
+        // The SDK starts all queues once after subscribing. Reconnect wakes only rooms with recoverable sends.
+        try await client.assertSendQueueStarts(1)
+        XCTAssertEqual(rooms.idle.starts.value, 0)
         try await offline.signOut()
     }
 
@@ -230,19 +252,23 @@ final class SyncRetryTests: XCTestCase {
         let (resumed, client) = try made([FakeSyncService(.ready)])
         try await resumed.startSync(timeout: 1)
         try await client.assertSendQueueStarts(1)
+        let rooms = try prepareRecoverableSend(client)
         resumed.setForeground(true)
-        try await client.assertSendQueueStarts(2)
+        try await waitFor(1, "the pending room queue to resume") { rooms.pending.starts.value == 1 }
         resumed.setForeground(true)
         try await Task.sleep(nanoseconds: 100_000_000)
-        try await client.assertSendQueueStarts(2)
+        XCTAssertEqual(rooms.pending.starts.value, 1)
         resumed.setForeground(false)
         resumed.setForeground(true)
-        try await client.assertSendQueueStarts(3)
+        try await waitFor(1, "the pending room queue to resume on the next return") { rooms.pending.starts.value == 2 }
         await resumed.stopSync()
         resumed.setForeground(false)
         resumed.setForeground(true)
         try await Task.sleep(nanoseconds: 100_000_000)
-        try await client.assertSendQueueStarts(3)
+        XCTAssertEqual(rooms.pending.starts.value, 2)
+        XCTAssertEqual(rooms.idle.starts.value, 0)
+        // Foreground recovery wakes affected rooms without globally enabling the SDK queues again.
+        try await client.assertSendQueueStarts(1)
         try await resumed.signOut()
     }
 
