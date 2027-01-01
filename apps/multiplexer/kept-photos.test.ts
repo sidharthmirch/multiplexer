@@ -503,3 +503,39 @@ test('a reply cancelled on photos given back stays cancelled after a restart', a
   await app.save();
   expect((await launch(on)).composer()).toMatchObject({ replyTo: '', attachments: [{ file: { name: '1-1.jpg' } }] });
 });
+
+test('closing a focused reply keeps its text and target in that room', async () => {
+  const on = phone();
+  const app = await launch(on);
+  app.set({
+    replying: true, replyVisit: 'visit',
+    composers: [{ ...app.composer(), text: 'Sounds good', replyTo: '$a', replyName: 'Ana', replyBody: 'See you there?' }],
+    unsaved: '!a',
+  });
+
+  app.act('closeReply');
+  expect(app.read('replyVisit')).toBe('');
+  expect(app.composer()).toMatchObject({ text: 'Sounds good', replyTo: '$a', replyName: 'Ana', replyBody: 'See you there?' });
+  app.act('keepDraftNow');
+  await app.save();
+
+  expect((await launch(on, { room: '!b' })).composer()).toMatchObject({ text: '', replyTo: '' });
+  const reopened = await launch(on);
+  expect(reopened.composer()).toMatchObject({ text: 'Sounds good', replyTo: '$a' });
+  reopened.act('cancelReply');
+  reopened.act('keepDraftNow');
+  await reopened.save();
+  expect((await launch(on)).composer()).toMatchObject({ text: 'Sounds good', replyTo: '' });
+});
+
+test('showing the original keeps a focused reply draft', async () => {
+  const app = await launch(phone());
+  app.set({
+    replying: true, replyVisit: 'visit',
+    composers: [{ ...app.composer(), text: 'Draft', replyTo: '$a' }],
+  });
+  app.act('revealOriginal', '$a');
+  expect(app.read('jumpEvent')).toBe('$a');
+  expect(app.read('replyVisit')).toBe('');
+  expect(app.composer()).toMatchObject({ text: 'Draft', replyTo: '$a' });
+});

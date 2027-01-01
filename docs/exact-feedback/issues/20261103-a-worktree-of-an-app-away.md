@@ -132,3 +132,8 @@ The same executable-suffix failure also occurred after preparing an independent
 framework checkout. The cached Contract compiler produced a plan, and the
 prepared checkout's web checker accepted it with `EXACT_WEB_COMPILER` pointing to
 a local copy of the Windows executable and dependency receipt. About two minutes.
+
+On another Windows worktree the Contract compiler ran after resolving Cargo
+and the declared packages. The TypeScript stage then reported both a missing
+web compiler and an unknown app manifest key. Selecting the prepared framework
+checkout with matching schema and build products resolved both. About a minute.

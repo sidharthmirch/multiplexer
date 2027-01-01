@@ -1774,7 +1774,7 @@ component Multiplexer
     replyPhase = 2
   action revealOriginal(event: string)
     if event != ""
-      cancelReply()
+      closeReply()
       openQuoted(event)
   action openQuoted(event: string)
     if event != ""
@@ -1790,10 +1790,16 @@ component Multiplexer
     if composerReady
       composers = withComposer(composers, Composer(composer, text="", replyTo=""))
       unsaved = openRoom
+  action closeReply
+    replyVisit = ""
+    // A focused exchange can stay open after a send, with an empty composer.
+    if composerReady and composer.text == "" and composer.attachments.length == 0 and recording == "idle"
+      composers = withComposer(composers, Composer(composer, replyTo="", replyName="", replyBody=""))
+      unsaved = openRoom
   action cancelReply
     replyVisit = ""
     if composerReady
-      composers = withComposer(composers, Composer(composer, replyTo=""))
+      composers = withComposer(composers, Composer(composer, replyTo="", replyName="", replyBody=""))
       unsaved = openRoom
   // a long press lifts the bubble where it is, with reactions above it and actions under it.
   action hold(id: string, own: bool)
@@ -3243,7 +3249,7 @@ component Multiplexer
                   if slowThread == `${e.id}`
                     progress aria-busy=true aria-label="Loading messages" testId="thread-loading"
             if replying
-              ReplyBackdrop(cancel=cancelReply, solid=viewport.prefersReducedTransparency, reduced=viewport.prefersReducedMotion)
+              ReplyBackdrop(cancel=closeReply, solid=viewport.prefersReducedTransparency, reduced=viewport.prefersReducedMotion)
             if flying
               for m in flightRows key=m.presentationId
                 row id="send-flight" testId="send-flight" aria-hidden=true position="absolute" z-index=2 left=16 right=16 bottom=flightBottom
@@ -3554,7 +3560,7 @@ component Multiplexer
             ChatBar(sendViaToast=sendViaToast, desktop=composerSurface.desktop, numberLabel=openNumberLabel, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
               initials=(match openRoomInfo { case some(r) => r.initials, case none => "" }), network=openNetwork,
               unread=otherUnread, back=requestBack, pinned=openPinned, pin=togglePinOpen, muted=openMuted, mute=toggleMuteOpen,
-              markUnread=markUnreadOpen, info=openInfo, covered=(held != ""), focused=replying, close=cancelReply,
+              markUnread=markUnreadOpen, info=openInfo, covered=(held != ""), focused=replying, close=closeReply,
               tabs=(match openMerge { case some(m) => m.mergeRooms, case none => [] }), unreadTabs=unreadTabs, shown=openRoom, switchTo=switchTab,
               largeText=viewport.accessibilityTextSize, solid=viewport.prefersReducedTransparency,
               dark=(viewport.prefersColorScheme == "dark"))
