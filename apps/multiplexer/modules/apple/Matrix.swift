@@ -54,6 +54,7 @@ final class Matrix: ExactModule {
     /// While Sign Out waits on the server, the account is still here: nothing may warm it.
     private var signingOut = false
     @MainActor private var typing: RoomTyping?
+    @MainActor private var sendPermission: OpenRoomSendPermission?
     @MainActor private lazy var phoneContacts = PhoneContacts()
     /// The chat list's receipt watch reads only while the list is on screen and the app in front.
     private var listShown = true, inFront = true
@@ -214,6 +215,7 @@ final class Matrix: ExactModule {
                 case "signIn":
                     conversationRevision += 1
                     typing = nil
+                    sendPermission = nil
                     reply.send(await signIn(server: request["server"] as? String ?? "", user: request["user"] as? String ?? "",
                                             password: request["password"] as? String ?? ""))
                 case "desktopRooms":
@@ -457,6 +459,13 @@ final class Matrix: ExactModule {
                         typing = room.isEmpty ? nil : RoomTyping(room: room, module: self)
                     }
                     reply.send(["room": room, "active": typing?.active ?? false])
+                case "sendPermission":
+                    let room = request["roomId"] as? String ?? ""
+                    let owner = request["owner"] as? String ?? ""
+                    if sendPermission?.room != room || sendPermission?.owner != owner {
+                        sendPermission = room.isEmpty || owner.isEmpty ? nil : OpenRoomSendPermission(room: room, owner: owner, module: self)
+                    }
+                    reply.send(["room": room, "owner": owner, "denied": sendPermission?.permission == .denied])
                 case "messages":
                     let roomId = request["roomId"] as? String ?? ""
                     warming.asked(roomId)
@@ -1525,6 +1534,7 @@ final class Matrix: ExactModule {
         defer { signingOut = false }
         warming.end()
         typing = nil
+        sendPermission = nil
         indexedSearch?.task?.cancel()
         indexedSearch = nil
         searches.values.forEach { $0.cancel() }

@@ -22,6 +22,13 @@
 - [x] Adjust the title inset and compose glass, names, dividers, inline prefixes and bottom capsule. Windows passed the Contract build and 698 Bun checks with LF Contract sources. The test harness treats CRLF as syntax.
 - [ ] Capture matched before/after iPhone stills and confirm that scrolling and return gestures are no slower. Run native tests and review previews on macOS. Use the [fixture steps](evidence/inbox-parity/README.md).
 
+## Read-only chat footer (2027-01-01)
+
+- CHN-01 uses the signed-in member’s Matrix power levels for the applicable plaintext or encrypted event type. Failed lookups and pending state leave the composer available. Confirmed denial replaces composition controls in the active room with a footer.
+- The open room observes changes to relevant Matrix state. A denial preserves saved and in-progress drafts, stops an ongoing recording into a draft, and keeps existing replies readable.
+- Windows integration passed the Contract error gate and 238 targeted Bun checks. One Swift-backed fixture was skipped. Synthetic tests cover permission changes, room switches, stale accounts, writable discussions and draft recovery with a hidden merge default.
+- Mac verification remains to copy the pinned SDK and MatrixCore, run Swift fixtures and native tests, and check a power-level change in an open synthetic channel alongside a writable discussion, including large text, the keyboard and recording.
+
 ## Article link cards (2027-01-01)
 
 - LNK-02 retains authored links, destination warnings and the original copy and open actions. Matching attachment metadata precedes the existing device lookup. Article media remains tied to the originating Matrix event. Matrix notices and older snapshots keep the previous text-first layout until the message type is known.
