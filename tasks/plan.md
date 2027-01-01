@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Chat relaunch (OPEN-01, 2027-01-01).** A timeline still filling could show a newly confirmed message without updating the copy used by the next launch. The room now saves the newer live end with the available history while it fills. The cached opening still precedes the live request. [Windows checks and native timing plan](todo.md#chat-relaunch-open-01-2027-01-01).
+
 **WhatsApp number visibility (2027-01-01, `w43/hide-01`).** Manage Numbers applies one
 visibility rule to confirmed direct chats across inboxes, merged chat previews and automatic
 routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore preserves
