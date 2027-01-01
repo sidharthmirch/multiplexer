@@ -5,6 +5,7 @@ theme
   // the page's colour, part clear, strongest at the screen edge so the home indicator
   // stays calm, fading out with the material so content still shows through as blur, not a black shelf.
   chat.edge-bottom = light-dark(rgba(255, 255, 255, 0.55), rgba(0, 0, 0, 0.6))
+  inbox.divider = light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.106))
   // others' bubbles: Messages' grey, opaque so the tail and the body join without a seam.
   bubble.incoming = light-dark(#e9e9eb, #262629)
   // the disc behind a file's icon in your own bubble: the accent's white text, faint, in both schemes.

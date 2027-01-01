@@ -43,6 +43,11 @@ The recipe line is a pull request candidate; the warning is for the Exact team.
 
 ## Evidence
 
+On 2027-01-01 at `94b8671`, the inline-image compiler corpus supplied the
+explicit sizes and `vertical-align="middle"` example that the guide did not
+surface. The Windows Contract build accepted the image runs inside a wrapping
+paragraph. Native alignment was not checked. About three minutes of lookup.
+
 Seen on 2026-11-02 at exact2 `ed43ad09a0` on the iOS 26.5 Simulator
 (`bun exact.mjs contract build app.contract --json` returned `[]`, then drives with
 `screenshot`).

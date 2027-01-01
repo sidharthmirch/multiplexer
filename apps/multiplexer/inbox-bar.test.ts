@@ -15,13 +15,13 @@ const launch = (kept: Record<string, unknown> = {}) =>
 type App = ReturnType<typeof launch>;
 
 // the bar as the view draws it, from the props app.contract hands it.
-function bar(app: App, desktop = false) {
+function bar(app: App, desktop = false, largeText = false) {
   const call = view('app.contract', 'BottomBar(');
   const component = view('inbox.contract', 'component BottomBar');
   const locals: Record<string, unknown> = {};
   for (const name of ['list', 'scoped', 'archiveName', 'narrow', 'item']) locals[name] = app.eval(attr(call, name)!);
   for (const name of ['top', 'archive', 'reopen', 'sheet']) locals[name] = () => app.act(attr(call, name)!);
-  Object.assign(locals, { desktop, filter: 'all', largeText: false, compact: false, dark: false });
+  Object.assign(locals, { desktop, filter: 'all', largeText, compact: false, dark: false });
   for (const line of component.children) {
     const derive = /^derive (\w+) = (.+)$/.exec(line.code);
     if (derive) locals[derive[1]!] = app.eval(derive[2]!, locals);
@@ -310,41 +310,49 @@ test('a network kept over the Archive stays there and becomes the slot\u2019s', 
   expect(bar(app).label('bar-item')).toBe('WhatsApp');
 });
 
-// the phone bar's widths on a screen of \`screen\` points.
-function measure(app: App, screen: number) {
+// The capsule fills the space between the two fixed side surfaces and their gaps.
+function measure(app: App, screen: number, largeText = false) {
   app.set({ viewport: { width: screen } });
-  const shown = bar(app);
+  const shown = bar(app, false, largeText);
   const size = (d: Drawn, name: string) => Number(shown.value(d, name));
   const node = (id: string) => shown.drawn.find(d => shown.value(d, 'testId') === id)!;
   const capsule = node('bar-capsule');
   const inCapsule = shown.ids.slice(1, -1).map(id => shown.button(id)!);
-  const targets = inCapsule.map(d => size(d, 'min-width') || size(d, 'width'));
   const circles = ['filter', 'search'].map(id => size(shown.button(id)!, 'width'));
-  for (const d of inCapsule) expect(size(d, 'height')).toBeGreaterThanOrEqual(44);
-  for (const side of [...targets, ...circles]) expect(side).toBeGreaterThanOrEqual(44);
-  const margin = parseInt((shown.value(node('bottom-bar'), 'padding') as string).split(' ')[1]!);
-  const width = 2 * size(capsule, 'padding') + (inCapsule.length - 1) * size(capsule, 'gap') + targets.reduce((a, b) => a + b, 0);
-  // the margin, the capsule, and the space left on each side of it.
-  return { margin, width, space: (screen - 2 * margin - circles[0]! - circles[1]! - width) / 2 };
+  const outer = node('bottom-bar');
+  const margin = parseInt((shown.value(outer, 'padding') as string).split(' ')[1]!);
+  const gap = size(outer, 'gap');
+  const inner = parseInt((shown.value(capsule, 'padding') as string).split(' ')[1]!);
+  const width = screen - 2 * margin - 2 * gap - circles[0]! - circles[1]!;
+  expect(shown.value(outer, 'glassGroup')).toBeUndefined();
+  expect(size(capsule, 'flex')).toBe(1);
+  expect(size(capsule, 'height')).toBe(48);
+  const slotWidth = (width - 2 * inner) / inCapsule.length;
+  for (const target of inCapsule) {
+    expect(shown.value(target, 'flex')).toBe('1 1 0%');
+    expect(size(target, 'height')).toBe(44);
+    expect(size(target, 'min-width')).toBe(44);
+    expect(slotWidth).toBeGreaterThanOrEqual(44);
+  }
+  expect(circles.every(side => side >= 44)).toBe(true);
+  return { margin, width, gap, side: circles[0], slots: inCapsule.length };
 }
 
-// glassGroup=12 merges glass shapes closer than 12 points.
 test.each([
-  [375, { margin: 16, width: 188, space: 29.5 }, { margin: 16, width: 210, space: 18.5 }],
-  [320, { margin: 6, width: 140, space: 36 }, { margin: 6, width: 186, space: 13 }],
-])('at %i points the segments and both circles fit, with 44-point targets', (screen, without, withSlot) => {
+  [393, { margin: 16, width: 253, gap: 8, side: 46 }],
+  [375, { margin: 16, width: 235, gap: 8, side: 46 }],
+  [320, { margin: 6, width: 208, gap: 6, side: 44 }],
+])('at %i points the segments and both circles fit, with 44-point targets', (screen, expected) => {
   const app = launch();
-  expect(measure(app, screen)).toEqual(without);
+  expect(measure(app, screen)).toEqual({ ...expected, slots: 3 });
   app.act('chooseNetwork', 'whatsapp');
-  expect(measure(app, screen)).toEqual(withSlot);
+  expect(measure(app, screen)).toEqual({ ...expected, slots: 4 });
 });
 
 test('the bar draws no text, so the largest text sizes change no width', () => {
   const app = launch();
   app.act('chooseNetwork', 'whatsapp');
-  const component = view('inbox.contract', 'component BottomBar');
-  const widths = component.children.filter(c => c.code.startsWith('derive segment'));
-  expect(widths.map(c => c.code)).toEqual(['derive segment = narrow ? 44 : (item.name == "" ? 68 : 52)']);
+  expect(measure(app, 320, true)).toEqual(measure(app, 320));
   expect(bar(app).drawn.filter(d => d.node.code.startsWith('text ') && !d.locals.f)).toEqual([]);
 });
 

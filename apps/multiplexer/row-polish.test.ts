@@ -56,24 +56,14 @@ test('the unread pill is 18.5 points at least each way, with no border, and grow
   expect(pill!.code).toContain('background-color=(muted ? "-exact-tertiary-fill" : appearance.bubble)');
 });
 
-// SF's line metrics, per em: the baseline alignment sets the mark's bottom on the text's baseline,
-// and a line of text is centred (ascender - descender) / 2 above it.
-const ascender = 0.952, descender = 0.241;
-
-test('the inbox receipt mark is centred on the preview line at Medium, default and large text', () => {
-  const [mark] = paths(view('app.contract', 'component RoomFace'), code => code.startsWith('ReceiptMark('));
-  const [row, , wrap] = mark!.slice(-4);
-  expect(attr(row!, 'align-items')).toBe('"baseline"');
-  expect(attr(wrap!, 'position')).toBe('"relative"');
-  const drop = Number(/^"([\d.]+)em"$/.exec(attr(wrap!, 'top')!)![1]);
-  // the mark keeps its size.
-  expect(mark!.at(-1)!.code).toContain('size=0.95');
-  // subheadline at Medium, at the default, and at the two large sizes above it.
-  for (const size of [14, 15, 19, 21]) {
-    const markCentre = 0.95 * size / 2 - drop * size;
-    const textCentre = (ascender - descender) / 2 * size;
-    expect(Math.abs(markCentre - textCentre), `${size}`).toBeLessThanOrEqual(0.5);
-  }
+test('the inbox receipt is an inline image in the paragraph that wraps the preview', () => {
+  const [path] = paths(view('app.contract', 'component RoomFace'), code => code.startsWith('image receiptSymbol('));
+  const [paragraph, , mark] = path!.slice(-3);
+  expect(attr(paragraph!, 'testId')).toBe('`room-preview-${r.id}`');
+  expect(attr(paragraph!, 'line-clamp')).toBe('(desktop and not largeText ? 1 : 2)');
+  expect(attr(mark!, 'vertical-align')).toBe('"middle"');
+  expect(attr(mark!, 'width')).toBe('(desktop ? "0.95em" : "0.67em")');
+  expect(paragraph!.children.at(-1)!.code).toBe('text (r.lastMessage != "" ? preview(r) : "")');
 });
 
 test("a merged chat's logos share one capsule, divided, at 11 points", () => {

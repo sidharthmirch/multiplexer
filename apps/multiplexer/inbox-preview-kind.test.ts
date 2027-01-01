@@ -60,17 +60,19 @@ test('the Room shape carries both fields as strings', () => {
 const sender = view('app.contract', 'if not r.isDirect and not r.lastIsOwn');
 const kind = view('app.contract', 'if previewSymbol(r.lastKind) != ""');
 
-test('only another person in a group shows a sender picture, 16 points round', () => {
+test('only another person in a group gets an inline 12-point phone sender picture or person symbol', () => {
   const app = harness();
   const room = { isDirect: false, lastIsOwn: false, lastSender: 'sam', lastMessage: 'Photo', lastSenderAvatar: '' };
   const shown = (more: object) => app.eval(sender.code.slice(3), { r: { ...room, ...more } });
-  // with no picture too: the initial stands in.
+  // The sender's name is spelled out in the preview beside the fallback symbol.
   expect(shown({})).toBe(true);
   for (const none of [{ isDirect: true }, { lastIsOwn: true }, { lastSender: '' }, { lastMessage: '' }]) expect(shown(none)).toBe(false);
-  const face = sender.children[0]!.children[0]!;
-  expect(face.code.startsWith('Face(')).toBe(true);
-  expect(app.eval(attr(face, 'initials')!, { r: room })).toBe('S');
-  expect([attr(face, 'picture'), attr(face, 'size')]).toEqual(['r.lastSenderAvatar', '16']);
+  const image = sender.children[0]!;
+  expect(image.code.startsWith('image ')).toBe(true);
+  expect(app.eval(attr(image, 'width')!, { desktop: false })).toBe(12);
+  expect(app.eval(attr(image, 'width')!, { desktop: true })).toBe(16);
+  expect(attr(image, 'vertical-align')).toBe('"middle"');
+  expect(image.code).toContain('r.lastSenderAvatar : "symbol:person"');
 });
 
 test('the kind icon is a symbol the app already declares, hidden from readers and tinted', () => {
@@ -83,5 +85,18 @@ test('the kind icon is a symbol the app already declares, hidden from readers an
   const shown = (lastKind: string, lastMessage: string) => app.eval(kind.code.slice(3), { r: { lastKind, lastMessage } });
   expect([shown('photo', 'Photo'), shown('', 'Hi'), shown('photo', '')]).toEqual([true, false, false]);
   const image = kind.children[0]!;
-  expect([attr(image, 'aria-hidden'), attr(image, 'flex-shrink'), attr(image, 'color')]).toEqual(['true', '0', '"-exact-secondary-label"']);
+  expect([attr(image, 'aria-hidden'), attr(image, 'vertical-align'), attr(image, 'color')])
+    .toEqual(['true', '"middle"', '"-exact-secondary-label"']);
+});
+
+test('inline receipts keep the network-specific symbol and bare WhatsApp scaling', () => {
+  const app = harness();
+  const symbol = app.read('receiptSymbol') as (network: string, level: number) => string;
+  expect([1, 2, 3].map(level => symbol('whatsapp', level)))
+    .toEqual(['symbol:checkmark', 'symbol:icon.sent', 'symbol:icon.seen']);
+  expect(symbol('signal', 1)).toBe('symbol:icon.sent');
+  const receipt = view('app.contract', 'image receiptSymbol(r.network, receiptLevel)');
+  expect(attr(receipt, 'vertical-align')).toBe('"middle"');
+  expect(attr(receipt, 'aria-label')).toBe('receiptLabel');
+  expect(app.eval(attr(receipt, 'scale')!, { bareReceipt: true })).toBe(0.8);
 });

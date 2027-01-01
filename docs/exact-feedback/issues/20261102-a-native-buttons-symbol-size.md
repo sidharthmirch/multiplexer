@@ -39,6 +39,11 @@ or 24 from `exactViewport().accessibilityTextSize`. Another 10 minutes.
 
 ## Evidence
 
+On 2027-01-01, the Windows Contract compiler at `94b8671` refused
+`-exact-tint-color` on a native glass button and suggested a custom button.
+Placing it on the symbol image compiled. The refusal could name that placement
+to keep the control native. About two minutes.
+
 Seen on 2026-11-02 at exact2 `ed43ad09a0`, iOS Simulator (iOS 26.5).
 
 Seen again on 2026-11-02 at `ed43ad09a0`, in a bottom sheet's rows (a symbol in a fixed box

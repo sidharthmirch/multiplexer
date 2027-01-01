@@ -1,5 +1,11 @@
 # Mux: tasks
 
+## iPhone inbox layout (2027-01-01, INB-03a)
+
+- [x] Establish a two- and three-pin synthetic fixture, with a 180-chat variant for scroll measurements.
+- [x] Adjust the title inset and compose glass, names, dividers, inline prefixes and bottom capsule. Windows passed the Contract build and 698 Bun checks with LF Contract sources. The test harness treats CRLF as syntax.
+- [ ] Capture matched before/after iPhone stills and confirm that scrolling and return gestures are no slower. Run native tests and review previews on macOS. Use the [fixture steps](evidence/inbox-parity/README.md).
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.

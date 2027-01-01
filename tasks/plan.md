@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**iPhone inbox layout (2027-01-01, INB-03a).** The phone uses one title inset, a glass compose button, semibold names, hairline row dividers, inline preview prefixes and a wider bottom capsule. The 80 pt row minimum and 46 pt avatar diameter are retained. Contract and Bun checks ran on Windows. [Matched iPhone stills, scroll timing and the Mac preview check](evidence/inbox-parity/README.md) are pending.
+
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified
