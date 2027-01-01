@@ -102,3 +102,10 @@ minutes. The launcher could show which package paths still resolve independently
 A later isolated Windows checkout passed the frozen install with the expected package
 path already available. Diagnosing why the Contract launcher found the framework but
 its package lookup failed took about a minute.
+
+At `94b8671`, the launcher could not find Cargo even though rustup was installed
+under the Windows user profile. Adding the rustup bin directory to PATH resolved
+that diagnostic. The type check again looked for the web compiler without the
+Windows suffix. Pointing `EXACT_WEB_COMPILER` at the existing `.exe` let the
+check pass without a framework source edit. The missing-Cargo diagnostic could
+point to the standard rustup bin path before suggesting an installation.

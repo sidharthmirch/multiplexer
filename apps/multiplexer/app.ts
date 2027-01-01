@@ -22,6 +22,7 @@ import { appearance } from './appearance.ts';
 import { updatePush } from './push-registration.ts';
 import { desktopNotices, sendDesktopNotices, type DesktopSeen } from './desktop-notifications.ts';
 import { stageDroppedFiles } from './desktop-files.ts';
+import { combinedHistoryRows, type HistorySource } from './combined-history.ts';
 
 // app.json’s app.id: change the two together.
 export const appId = 'com.ramimaalouf.multiplexer';
@@ -1106,6 +1107,15 @@ const sources: Sources = {
     // offline or signed out: the next list tries again.
     if (native?.available) await native.later({ op: 'warmThreads', roomIds, limit: MESSAGE_COUNT }).catch(() => {});
     return { ok: true };
+  },
+  loadCombinedHistory: async ([owner, merge, visit, olderRoom, request, inboxReady], _store, _storage, native): Promise<Result<'loadCombinedHistory'>> => {
+    if (!native?.available || visit === 0 || (merge && !inboxReady)) return { owner, merge, visit, sources: [], rows: [] };
+    if (merge) {
+      native.watch('rooms');
+      native.watch('linked-history');
+    }
+    const { pages } = await native.later({ op: 'combinedHistory', owner, mergeId: merge, visit, olderRoom, request }) as { pages: HistorySource[] };
+    return { owner, merge, visit, ...combinedHistoryRows(pages) };
   },
   // link previews (R11): fetches on-screen `fetch` links and returns the ready ones among them and `known`.
   // Exact 3 gives each call a fresh realm: `cards` only spares native lookups.

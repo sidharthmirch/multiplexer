@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Read-only combined history (2027-01-01, `w43/mrg-stage2`).** A device setting, off by
+default, opens a linked person's visible chats in one chronological history. Each row
+has a source label and a room/event key. Older pages load by source. The history
+uses visit-scoped SDK timelines and leaves queues, unread state and notifications alone.
+[Windows verification and Mac follow-up](todo.md#read-only-combined-history-2027-01-01).
+
 **Linked people in the inbox (2027-01-01, `w43/mrg-stage1`).** Confirmed device-local links
 use the existing merged row and open one room tab at a time. Synced merges take precedence.
 Hidden numbers stay outside the row's preview, counts and automatic routes. Unmerge restores

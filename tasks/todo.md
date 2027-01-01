@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Read-only combined history (2027-01-01)
+
+- [x] Offer Combined History in Settings, off by default. With it on, opening a linked inbox row shows chronological server history with service labels and room/event keys. Same-service sources use numbered labels. Turning the setting off restores the room tabs.
+- [x] Page one source at a time. Recheck membership and number visibility before and after loading. Use a visit-owned SDK listener so opening, paging and leaving do not start sync, resume a held send queue, mark a room read or clear its notifications. The setting pauses inbox prefetch because that path can resume queues when returning to the inbox. Attachments have text labels.
+- [x] Check the Contract and TypeScript on Windows. In an LF-normalized copy, 105 focused Bun tests passed and the Swift-backed picker fixture was skipped. Tree-sitter parsed the six changed Swift files.
+- [ ] On a Mac, rerun `scripts/setup-matrix-sdk.sh` and run `scripts/mx-lock.sh matrixcore mrg-stage2 -- ./scripts/test-matrix-core.sh -only-testing:MatrixCoreTests/CombinedHistoryTests`. Verify iOS and macOS with synthetic linked chats. Check setting persistence, chronological interleaving, older-page position, a source failure and retry, a hidden source becoming ineligible while a page is in flight, and return to the regular tabs. With a loopback account, observe the receipt endpoints and keep a queued send held throughout open, page and back.
+
 ## Linked people in the inbox (2027-01-01)
 
 - [x] Project confirmed device-local links through the existing inbox grouping. Keep per-room views and actions, respect number eligibility and keep synced merges authoritative.

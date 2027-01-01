@@ -14,6 +14,7 @@ use NetworkBadge, NetworkBadges, networkName from "./network.contract"
 use InboxSheet, InboxOverride, ScopeRulesSheet, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
 use ArrangeSheet, SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker, labelIcon, labelColor, labelRowIcon, labelRowColor from "./labels.contract"
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
+use CombinedHistoryScreen, HistoryPage from "./combined-history.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
 use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, ArticleImage, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
@@ -374,6 +375,7 @@ routes nav
     sample "/sample"
       sampleRoom "/sample/:id"
     loginHelp "/getting-started"
+    combinedHistory "/linked-history/:id"
     room "/room/:id"
       photo "/room/:id/photo/:message"
       portrait "/room/:id/portrait"
@@ -633,6 +635,10 @@ component Multiplexer
   // the app's own preference (Settings' switch), kept across launches. The system permission is
   // separate: register only when both this and notifications.state are on.
   state messageNotifications = true persist
+  state combinedHistoryEnabled = false persist
+  state historyVisit = 0
+  state historyOlderRoom = ""
+  state historyRequest = 0
   resource desktopState = updateDesktop(session.userId, composerSurface.desktop, notifications.state, messageNotifications, openRoom, page.visibilityState) as shape DesktopState
   // with the permission and the preference, the phone's push token goes to the server as a
   // pusher: at each launch and sign-in, and when either changes.
@@ -695,6 +701,13 @@ component Multiplexer
   derive shown = time.epochAtZero + now
   // the chat stays open under its photo viewer, so the open room is the stack's, not the top's.
   derive openRoom = match first(stack(nav).filter(x => x.name == "room")) { case some(r) => r.params.id, case none => "" }
+  derive historyMerge = combinedHistoryEnabled and session.userId != "" and top(nav).name == "combinedHistory" ? top(nav).params.id : ""
+  resource linkedHistory = loadCombinedHistory(session.userId, historyMerge, historyVisit, historyOlderRoom, historyRequest, roomsLoaded and not roomList.cached) as shape HistoryPage else empty()
+  derive historyCurrent = historyMerge != "" and linkedHistory.owner == session.userId and linkedHistory.merge == historyMerge and linkedHistory.visit == historyVisit and not failed(linkedHistory)
+  derive visibleHistoryRooms = match first(roomList.rooms.filter(r => r.id == historyMerge)) {
+    case some(r) => roomsLoaded and not roomList.cached ? r.mergeRooms.map(m => m.id).filter(id => roomList.rooms.filter(source => source.id == id and not source.numberHidden).length > 0) : [],
+    case none => []
+  }
   // clear on entry, then catch up when live messages replace the cache. only suppress new alerts while reading the end.
   resource clearedChatNotifications = clearChatNotifications(session.userId, openRoom, top(nav).name == "room" and page.visibilityState == "visible" and not replying and not away, `${top(nav).id}`, reading and not away) as shape ClearedNotifications
   derive shownPhoto = top(nav).name == "photo" ? top(nav).params.message : ""
@@ -885,7 +898,8 @@ component Multiplexer
   // the first collection item reserves the header's measured space and holds the pinned grid.
   derive inboxRows = [none].concat(listedRooms.map(r => some(r)))
   // the pinned chats and the first rows (about a screen) load before they are opened, while the list is in front.
-  derive warmRooms = (listOnTop and roomsShown and not roomList.cached
+  // Warming a regular timeline can resume the account's queues, including when returning from history.
+  derive warmRooms = (not combinedHistoryEnabled and listOnTop and roomsShown and not roomList.cached
     ? roomList.rooms.filter(r => gridShown and pinnedIds.includes(r.id)).concat(listedRooms.slice(0, 12)).map(r => r.open)
     : [])
   resource warmedThreads = warmThreads(warmRooms) as shape Reply else empty()
@@ -907,7 +921,7 @@ component Multiplexer
   derive aimedIsDirect = match aimedShown { case some(r) => r.isDirect, case none => false }
   derive aimedKind = match aimedShown { case some(r) => r.chatKind, case none => "" }
   derive peekNetwork = match aimedShown { case some(r) => r.network, case none => "matrix" }
-  derive peekRoom = peeking ? aimedOpen : ""
+  derive peekRoom = peeking and not (combinedHistoryEnabled and aimed.startsWith("merge:")) ? aimedOpen : ""
   resource peek = loadMessages(peekRoom, (peeking ? aimedIsDirect : false), (peeking ? aimedRoomName : ""), time.utcOffset, (peeking ? peekNetwork : "matrix"), "peek", (peeking ? aimedKind : "")) as shape Thread else empty()
   derive peekShown = peek.room == peekRoom and peekRoom != ""
   // a preview shown from the chat's kept copy asks for the live answer at once, as the chat does.
@@ -1117,7 +1131,7 @@ component Multiplexer
       back()
   // the chat is left: what its reader saw is read, and a chat left before its opening could read it.
   action readLeaving
-    if (notOpened or (reading and not away)) and openUnread > 0
+    if openRoom != "" and (notOpened or (reading and not away)) and openUnread > 0
       send markedRead = markRead(openRoom, mergeDestination)
   // a merged chat's tab: the one left is read as a chat left by Back is, and the one shown as it opens.
   action switchTab(id: string)
@@ -2252,15 +2266,29 @@ component Multiplexer
   action stopPeeking
     if not menuOpen
       peeking = false
+  action setCombinedHistory(on: bool)
+    combinedHistoryEnabled = on
+  action loadHistoryPage(room: string)
+    if historyMerge != "" and not pending(linkedHistory)
+      historyOlderRoom = room
+      historyRequest = historyRequest + 1
   // a merged chat opens the room it chose (Merge Chats).
   action openChat(id: string)
     if not waitingRows.includes(id)
       prepareNavigation()
-      // chat state belongs to one room; discard a previous chat and its sheets before opening another.
-      let room = match first(roomList.rooms.filter(r => r.id == id)) { case some(r) => r.open, case none => id }
-      mergeRoute = id.startsWith("merge:") ? id : ""
-      explicitMergeRoute = false
-      nav = go(go(nav, path("home")), path("room", room))
+      if combinedHistoryEnabled and id.startsWith("merge:")
+        historyVisit = historyVisit + 1
+        historyOlderRoom = ""
+        historyRequest = 0
+        mergeRoute = ""
+        explicitMergeRoute = false
+        nav = go(go(nav, path("home")), path("combinedHistory", id))
+      else
+        // chat state belongs to one room; discard a previous chat and its sheets before opening another.
+        let room = match first(roomList.rooms.filter(r => r.id == id)) { case some(r) => r.open, case none => id }
+        mergeRoute = id.startsWith("merge:") ? id : ""
+        explicitMergeRoute = false
+        nav = go(go(nav, path("home")), path("room", room))
   action togglePin
     observe("inbox.pin_change.requested")
     send pinned = setPinned(aimed, not aimedPinned)
@@ -2788,6 +2816,13 @@ component Multiplexer
                   text "Back to sample inbox"
         if e.name == "loginHelp"
           LoginHelp(route=`${e.id}`, close=back)
+        if e.name == "combinedHistory"
+          CombinedHistoryScreen(route=`${e.id}`, offset=time.utcOffset,
+            sources=(historyCurrent ? linkedHistory.sources.filter(s => visibleHistoryRooms.includes(s.room)) : []),
+            rows=(historyCurrent ? linkedHistory.rows.filter(m => visibleHistoryRooms.includes(m.room)) : []),
+            loading=(pending(linkedHistory) or not roomsLoaded or roomList.cached),
+            failed=(failed(linkedHistory) or failed(roomList)),
+            older=loadHistoryPage, retry=loadHistoryPage(""))
         if e.name == "mediaStorage"
           column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-grouped-background" testId="storage"
             header display="flex" align-items="center"
@@ -2799,7 +2834,8 @@ component Multiplexer
             signOut=askSignOut, recovery=recovery, recoveryDraft=recoveryDraft, unlocking=pending(unlocked), refused=recoveryRefused,
             typeKey=typeRecoveryKey, unlock=unlockRecovery, largeText=viewport.accessibilityTextSize,
             notifications=notifications.state, messageNotifications=messageNotifications,
-            setMessageNotifications=setMessageNotifications, openNotificationSettings=openNotificationSettings)
+            setMessageNotifications=setMessageNotifications, openNotificationSettings=openNotificationSettings,
+            combinedHistoryEnabled=combinedHistoryEnabled, setCombinedHistory=setCombinedHistory)
         // the filter sheet, from the bottom: half height, pulled up to full; UIKit's glass below full.
         if e.name == "inboxes"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"

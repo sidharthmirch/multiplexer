@@ -43,3 +43,10 @@ read "This is the start of the chat." The pull request adds that paragraph to `d
 ### Typing indicator on 2026-12-16
 
 On `79621e7ce`, placing a typing indicator after the loop fails with "a virtualized list initially supports exactly one direct `for`". A trailing keyed marker keeps the indicator in the scroll area and lets the list follow its end. It takes a separate empty state because there is no first item from which to construct the marker. A footer slot that participates in end following would cover both cases.
+
+### Conditional marker row on 2027-01-01
+
+On `94b8671`, a keyed marker row used a `match` at the top of the loop body.
+The compiler required one element flow root and suggested a `column` wrapper.
+Adding it around the match took less than a minute. A collection example with
+both the marker and item branches would show this rule before the compile.

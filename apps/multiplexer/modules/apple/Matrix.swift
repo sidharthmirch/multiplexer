@@ -189,6 +189,7 @@ final class Matrix: ExactModule {
     private let desktopNotices = DesktopNotices()
     @MainActor private lazy var warming = ThreadWarming()
     @MainActor private lazy var visits = ScreenVisits()
+    @MainActor private var historyVisit = (number: 0, owner: "", merge: "", reader: nil as CombinedHistory?)
 
     override func later(_ request: [String: Any], reply: ExactReply) {
         pushQueue.submit(request["op"] as? String) { [self] in
@@ -483,6 +484,8 @@ final class Matrix: ExactModule {
                 case "warmThreads":
                     try await warmThreads(request)
                     reply.send(["ok": true])
+                case "combinedHistory":
+                    reply.send(["pages": try await combinedHistory(request)])
                 case "clearChatNotifications":
                     #if os(iOS)
                     let owner = request["owner"] as? String ?? ""
@@ -858,6 +861,56 @@ final class Matrix: ExactModule {
             record["limits"] = roomLimits
         }
         return record
+    }
+
+    @MainActor private func combinedHistory(_ request: [String: Any]) async throws -> [[String: Any]] {
+        let number = request["visit"] as? Int ?? 0
+        let owner = request["owner"] as? String ?? ""
+        let merge = request["mergeId"] as? String ?? ""
+        guard number >= historyVisit.number else { throw CancellationError() }
+        if number > historyVisit.number || merge.isEmpty {
+            let previous = historyVisit.reader
+            historyVisit = (number, owner, merge, nil)
+            await previous?.close()
+        }
+        if merge.isEmpty { return [] }
+        let revision = conversationRevision
+        let visibility = roomVisibilityRevision
+        func isCurrent() -> Bool {
+            !signingOut && historyVisit.number == number && historyVisit.owner == owner && historyVisit.merge == merge &&
+                conversationRevision == revision && roomVisibilityRevision == visibility
+        }
+        // The inbox that opened this screen already resolved the account. This read must not
+        // restore an account, start sync, open a regular chat, or touch its notification state.
+        guard isCurrent(), !owner.isEmpty, let restoring = account else { throw CancellationError() }
+        let signed = try await restoring.value
+        guard isCurrent(), try signed.userId == owner else { throw CancellationError() }
+        let reader = historyVisit.reader ?? CombinedHistory(account: signed, mergeId: merge) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.historyVisit.number == number, self.historyVisit.merge == merge else { return }
+                self.changed(topic: "linked-history")
+            }
+        }
+        historyVisit.reader = reader
+        let pages = try await reader.pages(olderRoom: request["olderRoom"] as? String ?? "",
+                                           request: request["request"] as? Int ?? 0)
+        guard isCurrent() else { throw CancellationError() }
+        return pages.map { page in
+            ["room": page.roomId, "network": page.network, "hasOlder": page.hasOlder, "failed": page.failed,
+             "messages": page.messages.map { message -> [String: Any] in
+                 let body: String
+                 if message.waitingForKey { body = "Waiting for an encryption key" }
+                 else if message.isDeleted { body = "Message deleted" }
+                 else if !message.body.isEmpty { body = message.body }
+                 else if message.isSticker { body = "Sticker" }
+                 else if message.image != nil { body = "Photo" }
+                 else if message.video != nil { body = "Video" }
+                 else if message.audio != nil { body = "Audio message" }
+                 else if message.file != nil { body = "File" }
+                 else { body = "Message" }
+                 return ["event": message.eventId, "time": message.timestamp, "body": body, "own": message.isOwn]
+             }]
+        }
     }
 
     /// The first screens of the chats at the top of the list, kept before they are opened
@@ -1532,6 +1585,9 @@ final class Matrix: ExactModule {
         conversationRevision += 1
         signingOut = true
         defer { signingOut = false }
+        let history = historyVisit.reader
+        historyVisit = (historyVisit.number, "", "", nil)
+        await history?.close()
         warming.end()
         typing = nil
         sendPermission = nil

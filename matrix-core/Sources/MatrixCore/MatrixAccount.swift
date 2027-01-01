@@ -502,7 +502,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Searches reuse the unfiltered inbox summaries. If search opens before the inbox
     /// has loaded, its sections share one initial load.
     public func roomsForSearch() async throws -> [RoomSummary] {
-        if let rooms = lock.withLock({ lastRooms }) { return rooms }
+        if let rooms = cachedRoomSummaries() { return rooms }
         let opening = lock.withLock {
             if let openingSearchRooms { return openingSearchRooms }
             let task = Task {
@@ -514,6 +514,9 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         return try await opening.value
     }
+
+    /// A history reader must use the list that picked the chat without starting sync itself.
+    func cachedRoomSummaries() -> [RoomSummary]? { lock.withLock { lastRooms } }
 
     func invalidateContactSearchRooms() { lock.withLock { lastRooms = nil } }
 

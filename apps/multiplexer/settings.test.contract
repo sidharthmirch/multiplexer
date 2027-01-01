@@ -85,3 +85,15 @@ test "storage opens from settings without a server session"
   clock data
   expect tree has "storage"
   expect tree has "media-storage"
+
+test "combined history is off by default and can be turned on or off"
+  at "/settings"
+  clock data
+  expect state combinedHistoryEnabled == false
+  tap "combined-history-switch"
+  expect state combinedHistoryEnabled == true
+  reload
+  clock data
+  expect state combinedHistoryEnabled == true
+  tap "combined-history-switch"
+  expect state combinedHistoryEnabled == false

@@ -73,6 +73,8 @@ component SettingsScreen
     // the app's preference; the switch is on only while this is true and the system allowed it.
     messageNotifications: bool
     setMessageNotifications: action
+    combinedHistoryEnabled: bool
+    setCombinedHistory: action
     // opens this app's page in the iPhone's Settings (camera and mic use the same path).
     openNotificationSettings: action
   state rated = false
@@ -133,6 +135,13 @@ component SettingsScreen
                 input type="checkbox" switch checked=contacts.on change=toggleContacts disabled=contactsBusy aria-label="Contacts" testId="contacts-switch"
             footer
               text (contactsFailed ? "Could not load contacts. Try again." : (contacts.denied ? "Allow Contacts in Settings to find people by their saved names." : (contacts.on ? `${contacts.count} ${contacts.count == 1 ? "contact" : "contacts"} connected${contacts.limited ? " (limited access)" : ""}. Search includes people without a chat. Your address book stays on this device.` : "Use your contact names in chats and find people without a conversation. Your address book stays on this device.")))
+        section testId="linked-history-settings"
+          row gap=12 align-items="center" flex-wrap="wrap"
+            text "Combined History" flex=1
+            input type="checkbox" switch checked=combinedHistoryEnabled change=setCombinedHistory
+              aria-label="Combined History" testId="combined-history-switch"
+          footer
+            text "Open linked chats in a single read-only history."
         section
           row
             button press=showStorage testId="open-storage" flex=1 min-height=44

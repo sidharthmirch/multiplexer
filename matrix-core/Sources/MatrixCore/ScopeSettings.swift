@@ -232,12 +232,15 @@ extension MatrixAccount {
     }
 
     /// Refresh the fields an automatic action may have captured before a scope or pin changed.
-    func currentNumberVisibility(_ rooms: [RoomSummary]) async throws -> [RoomSummary] {
+    func currentNumberVisibility(_ rooms: [RoomSummary], strictSettings: ScopeSettings? = nil) async throws -> [RoomSummary] {
         var result = rooms
         for i in result.indices where result[i].network == "whatsapp" && result[i].isOneToOne {
             let id = result[i].id
             if let room = try? client.getRoom(roomId: id), let info = try? await room.roomInfo() {
                 result[i].isPinned = pins.isPinned(id, onServer: info.isFavourite)
+            } else if strictSettings != nil {
+                // A stale pin must not exempt a source from a hidden-number rule.
+                result[i].isPinned = false
             }
             result[i].receiver = roomKinds.receiver(id) ?? ""
         }
@@ -245,7 +248,9 @@ extension MatrixAccount {
             for i in result.indices { result[i].isNumberHidden = false }
             return result
         }
-        let settings = try await scopeSettings()
+        let settings: ScopeSettings
+        if let strictSettings { settings = strictSettings }
+        else { settings = try await scopeSettings() }
         for i in result.indices { result[i].isNumberHidden = settings.hidesNumber(result[i]) }
         return result
     }

@@ -1,0 +1,68 @@
+use networkName from "./network.contract"
+
+shape HistorySource
+  room: string
+  network: string
+  alias: string
+  hasOlder: bool
+  failed: bool
+
+shape HistoryRow
+  key: string
+  room: string
+  network: string
+  alias: string
+  event: string
+  time: number
+  body: string
+  own: bool
+
+shape HistoryPage
+  owner: string
+  merge: string
+  visit: number
+  sources: HistorySource[]
+  rows: HistoryRow[]
+
+fn historyLabel(network: string, alias: string): string = alias == "" ? networkName(network) : `${networkName(network)} ${alias}`
+
+component CombinedHistoryScreen
+  props
+    route: string
+    sources: HistorySource[]
+    rows: HistoryRow[]
+    loading: bool
+    failed: bool
+    offset: number
+    older: action
+    retry: action
+  derive entries = [none].concat(rows.map(r => some(r)))
+  view
+    column navigationKey=route navigationScroll="combined-history-list" position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background" testId="combined-history"
+      header display="flex" align-items="center"
+        text "Combined History" role="heading" aria-level=1 flex=1
+      list id="combined-history-list" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0 testId="combined-history-list"
+        for entry in entries key=(match entry { case some(row) => row.key, case none => "~sources" })
+          column
+            match entry
+              case none
+                column gap=8 padding="12px 16px" align-items="flex-start"
+                  if failed
+                    text "Couldn’t load history." color="-exact-secondary-label"
+                    button press=retry buttonStyle="bordered" min-height=44 testId="combined-history-retry"
+                      text "Try Again"
+                  else
+                    if loading
+                      text "Loading history…" role="status" color="-exact-secondary-label"
+                    else if sources.length == 0
+                      text "No linked chats are available." color="-exact-secondary-label"
+                    else if rows.length == 0
+                      text "No messages loaded." color="-exact-secondary-label"
+                    for source in sources key=source.room
+                      if source.hasOlder or source.failed
+                        button press=older(source.room) disabled=loading buttonStyle="bordered" min-height=44 testId=`combined-older-${source.room}`
+                          text (source.failed ? `Retry ${historyLabel(source.network, source.alias)}` : `Load older · ${historyLabel(source.network, source.alias)}`)
+              case some(message)
+                column gap=4 padding="8px 16px" align-items=(message.own ? "flex-end" : "flex-start") testId=`combined-message-${message.key}`
+                  text `${historyLabel(message.network, message.alias)} · ${formatDate(message.time, offset, "medium")} · ${formatTime(message.time, offset, "short")}` font="-exact-caption1" color="-exact-secondary-label"
+                  text message.body padding="8px 12px" max-width="90%" background-color="-exact-secondary-grouped-background" border-radius=14 overflow-wrap="break-word"

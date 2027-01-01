@@ -364,17 +364,42 @@ extension MatrixAccount {
         }
     }
 
-    private func inboxMerge(_ chatId: String) async -> ChatMerge? {
+    private func inboxMerge(_ chatId: String, knownRooms: [RoomSummary]? = nil) async -> ChatMerge? {
         let synced = await merges()
         if let merge = synced.first(where: { $0.chatId == chatId }) { return merge }
         guard let links = try? personLinks.read().links,
-              links.contains(where: { MergeStore.prefix + $0.id == chatId && $0.groupsInInbox }),
-              let rooms = try? await roomsForSearch() else { return nil }
+              links.contains(where: { MergeStore.prefix + $0.id == chatId && $0.groupsInInbox }) else { return nil }
+        let rooms: [RoomSummary]
+        if let knownRooms { rooms = knownRooms }
+        else if let loaded = try? await roomsForSearch() { rooms = loaded }
+        else { return nil }
         let latestSynced = await merges()
         let current = (try? personLinks.read().links) ?? []
         return latestSynced.first { $0.chatId == chatId } ??
             deviceLinkedChats(current, alongside: latestSynced, rooms: rooms, loading: isLoading(client.rooms()))
                 .first { $0.chatId == chatId }
+    }
+
+    func combinedHistorySources(_ chatId: String) async throws -> [RoomSummary] {
+        try checkLogin()
+        guard chatId.hasPrefix(MergeStore.prefix), let rooms = cachedRoomSummaries(),
+              let merge = await inboxMerge(chatId, knownRooms: rooms) else { return [] }
+        let candidates = rooms.filter { room in
+            guard !room.isHidden, merge.rooms.contains(room.id),
+                  let sdkRoom = try? client.getRoom(roomId: room.id) else { return false }
+            return sdkRoom.membership() == .joined
+        }
+        let settings = try await scopeSettings()
+        let current = try await currentNumberVisibility(candidates, strictSettings: settings)
+        // A bridge's receiver may still be loading. It cannot establish visibility against a number rule.
+        let hasNumberRules = settings.hasInbox("number")
+        try checkLogin()
+        return merge.rooms.compactMap { id in
+            current.first {
+                $0.id == id && !$0.isNumberHidden &&
+                    !(hasNumberRules && $0.network == "whatsapp" && ($0.isOneToOne || !$0.isKindKnown) && $0.receiver.isEmpty)
+            }
+        }
     }
 
     func deviceLinkedChats(_ links: [PersonLinkState.Link], alongside synced: [ChatMerge],
