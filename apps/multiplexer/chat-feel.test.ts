@@ -2,7 +2,7 @@
 // group senders. The harness draws no pixels, so these read the views' own lines and evaluate
 // their expressions.
 import { expect, test } from 'bun:test';
-import { attr, contract, view } from './contract-harness.ts';
+import { attr, contract, draw, paths, view } from './contract-harness.ts';
 
 test('Send and Save Edit are 48 point buttons around the same 32 point circle', () => {
   const hold = view('app.contract', 'view position="absolute" right=0 bottom=0 contextmenu=holdSend');
@@ -55,6 +55,74 @@ test('the reaction bar and its full size targets fit a 375 point phone', () => {
       if (screen === 430) expect(margin).toBe(0);
     }
   }
+});
+
+test('quick reactions mark only my emoji and toggle the original heart key', () => {
+  const bar = view('app.contract', 'row pointer-events="auto" gap=2 padding=6');
+  const button = bar.children[0]!.children[0]!;
+  const app = contract({ held: '$e', thread: { messages: [{ id: '$e', reactions: [
+    { key: '👍', isMine: true }, { key: '❤', isMine: true }, { key: '😂', isMine: false },
+  ] }] } });
+  const appearance = (k: string) => ['aria-pressed', 'background-color'].map(name => app.eval(attr(button, name)!, { k }));
+  expect(appearance('👍')).toEqual([true, '-exact-tertiary-fill']);
+  expect(appearance('❤️')).toEqual([true, '-exact-tertiary-fill']);
+  expect(appearance('😂')).toEqual([false, 'transparent']);
+  expect(attr(button, '-exact-press-haptic')).toBe('"selection"');
+  const press = attr(button, 'press')!;
+  expect(app.eval(press.slice('react('.length, -1), { k: '❤️' })).toBe('❤');
+  app.set({ held: '' });
+  expect(appearance('❤️')).toEqual([false, 'transparent']);
+  expect(app.eval(press.slice('react('.length, -1), { k: '❤️' })).toBe('❤️');
+});
+
+test('message actions group visible rows and account for each divider in placement', () => {
+  const menu = view('menu.contract', 'scroll pointer-events="auto"');
+  const actions = view('app.contract', 'MessageActions(');
+  const app = contract({ heldCanReply: false, heldCanShare: false, heldCanForward: false, heldCanCopy: false,
+    heldCanTranscribe: false, heldEvent: '', heldLink: '', heldCanEdit: false, heldCanDelete: false, heldBookmarked: false });
+  const shown = () => {
+    const gates = ['canReply', 'canShare', 'canForward', 'canCopy', 'canCopyLink', 'canTranscribe', 'canEdit', 'canDelete', 'hasPrimaryActions', 'hasEvent'];
+    const props = Object.fromEntries(gates.map(name => [name, app.eval(attr(actions, name)!)]));
+    return draw(menu, (expr, locals) => app.eval(expr, locals), props)
+      .map(({ node }) => attr(node, 'identifier')?.replaceAll('"', '') ?? 'divider');
+  };
+  for (const [state, rows] of [
+    [{}, ['menu-unread']],
+    [{ heldCanDelete: true }, ['menu-unread', 'divider', 'menu-delete']],
+    [{ heldCanDelete: false, heldLink: 'https://example.test' }, ['menu-copy-link', 'divider', 'menu-unread']],
+    [{ heldLink: '', heldEvent: '$e', heldCanReply: true, heldCanCopy: true },
+      ['menu-reply', 'menu-copy', 'divider', 'menu-unread', 'menu-bookmark']],
+    [{ heldCanEdit: true, heldCanDelete: true },
+      ['menu-reply', 'menu-copy', 'divider', 'menu-unread', 'menu-bookmark', 'divider', 'menu-edit', 'menu-delete']],
+  ] as const) {
+    app.set(state);
+    expect(shown()).toEqual([...rows]);
+    for (const [accessibilityTextSize, rowHeight] of [[false, 44], [true, 64]] as const) {
+      app.set({ viewport: { accessibilityTextSize } });
+      expect(app.read('heldMenuHeight')).toBe(12 + rows.reduce((height, row) => height + (row === 'divider' ? 13 : rowHeight), 0));
+    }
+  }
+});
+
+test('each lifted message kind uses the same Reduce Motion-aware animation', () => {
+  const panel = view('app.contract', 'column pointer-events="none" position="absolute" left=16 right=16');
+  const lifted = paths(panel, code => code.includes(' contextTarget=')).map(path => path.at(-1)!);
+  expect(lifted).toHaveLength(5);
+  for (const node of lifted) expect(attr(node, 'animation')).toBe('menuLiftMotion');
+  expect(contract({ viewport: { prefersReducedMotion: true } }).read('menuLiftMotion')).toBe('none');
+});
+
+test('scheduled messages use the reply bar styling and draft Play has a 44 point target', () => {
+  const scheduled = view('send-later.contract', 'button appearance="none" press=open testId="scheduled-bar"');
+  const reply = view('bubble.contract', 'row align-items="center" gap=10 margin="6px 12px 0"');
+  for (const style of ['gap', 'margin', 'padding', 'border-radius', 'backgroundMaterial']) {
+    expect(attr(scheduled, style)).toBe(attr(reply, style));
+  }
+  expect(attr(scheduled, 'min-height')).toBe('44');
+  expect(scheduled.children[0]!.code).toBe(reply.children[0]!.code);
+  const play = view('voice.contract', 'button appearance="none" press=play aria-label=(playing ? "Pause" : "Play") testId="voice-draft-play"');
+  expect([attr(play, 'min-width'), attr(play, 'min-height')]).toEqual(['44', '44']);
+  expect(view('attach.contract', 'button appearance="none" press=gifs').children[0]!.code).toContain('"symbol:search"');
 });
 
 test('only a sent message the server has can be swiped or offered Reply, and none while editing', () => {

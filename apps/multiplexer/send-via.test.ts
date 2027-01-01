@@ -157,6 +157,11 @@ test('hold-Send menu opens in merged chats independently of canLater and hides S
   expect([menuItems(plain(false)).items, menuFor(plain(false))]).toEqual([[], '']);
   expect(menuItems(plain(true)).items.filter(i => i !== 'Monday, 9:00 AM')).toEqual(later);
   expect(menuFor(plain(true))).toBe('send-later-menu');
+  for (const app of [both, replying, editing, plain(false), plain(true)]) {
+    const before = app.calls.length;
+    app.act('holdSend');
+    expect(app.calls.slice(before).filter(c => c[0] === 'haptic')).toEqual(menuFor(app) ? [['haptic', 'impact-light']] : []);
+  }
 });
 
 type Draft = { room: string; text: string; replyTo: string; attachments: unknown[] };

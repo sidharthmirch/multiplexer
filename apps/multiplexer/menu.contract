@@ -53,6 +53,7 @@ component MessageActions
     canEdit: bool
     canDelete: bool
     canReply: bool
+    hasPrimaryActions: bool
     hasEvent: bool
     bookmarked: bool
     reply: action
@@ -80,12 +81,14 @@ component MessageActions
         MenuRow(label="Copy Link", symbol="symbol:copy", press=copyLink, destructive=false, identifier="menu-copy-link")
       if canTranscribe
         MenuRow(label="Transcribe", symbol="symbol:icon.transcribe", press=transcribe, destructive=false, identifier="menu-transcribe")
+      if hasPrimaryActions
+        view height=1 margin="6px 0" background-color="-exact-separator" aria-hidden=true flex-shrink=0
       MenuRow(label="Mark as Unread", symbol="symbol:icon.mark-unread", press=markUnread, destructive=false, identifier="menu-unread")
       if hasEvent
         MenuRow(label=(bookmarked ? "Remove Bookmark" : "Bookmark"), symbol=(bookmarked ? "symbol:icon.bookmark-slash" : "symbol:bookmark"),
           press=bookmark, destructive=false, identifier="menu-bookmark")
       if canEdit or canDelete
-        view height=1 margin="6px 0" background-color="-exact-separator" aria-hidden=true
+        view height=1 margin="6px 0" background-color="-exact-separator" aria-hidden=true flex-shrink=0
       if canEdit
         MenuRow(label="Edit", symbol="symbol:pencil", press=edit, destructive=false, identifier="menu-edit")
       if canDelete
