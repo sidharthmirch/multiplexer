@@ -63,21 +63,8 @@ component NewLine
       text "New" font="-exact-footnote" color="AccentColor" aria-hidden=true
       view flex=1 height=1 background-color="AccentColor"
 
-// WhatsApp distinguishes sent from delivered. Other networks share one unseen mark.
-fn receiptSymbol(network: string, level: number): string = level == 3 ? "symbol:icon.seen" : (network == "whatsapp" and level == 1 ? "symbol:checkmark" : "symbol:icon.sent")
-
-component ReceiptMark
-  props
-    level: number
-    network: string
-    size: number
-    label: string
-    identifier: string
-  derive bare = network == "whatsapp" and level == 1
-  view
-    image receiptSymbol(network, level)
-      width=`${size}em` height=`${size}em` flex-shrink=0 scale=(bare ? 0.8 : 1)
-      color="-exact-secondary-label" aria-hidden=(label == "") aria-label=label testId=identifier
+fn receiptSymbol(level: number): string = level == 3 ? "symbol:icon.seen" : (level == 2 ? "symbol:icon.sent" : "symbol:checkmark")
+fn receiptScale(level: number): number = level == 1 ? 0.8 : 1
 
 keyframes receiptArrive
   from opacity=0 translate="0px -6px" scale=0.94
@@ -88,12 +75,16 @@ keyframes receiptLeave
 component ReceiptCaption
   props
     value: string
+    level: number
     own: bool
     indent: number
   view
     row font="-exact-caption1" align-items="baseline" justify-content=(own ? "flex-end" : "flex-start")
       min-width=0 width="100%" box-sizing="border-box"
       padding=(own ? `3px ${indent + 1}px 0 0` : `3px 0 0 ${indent + 6}px`)
+      if own and level > 0
+        image receiptSymbol(level) width="0.67em" height="0.67em" flex-shrink=0 align-self="center"
+          margin-right="0.3em" scale=receiptScale(level) color="-exact-secondary-label" aria-hidden=true
       text value font="-exact-caption1" color="-exact-secondary-label" min-width=0
         font-weight=400 text-align=(own ? "end" : "start") testId="status"
 
@@ -115,6 +106,7 @@ component StatusLine
   state measuredHeight = 15
   derive previous = prior != "" and label == ""
   derive caption = previous ? prior : label
+  derive level = previous ? priorTicks : ticks
   action measure(width: number, height: number)
     if height > 0
       measuredHeight = height
@@ -125,13 +117,13 @@ component StatusLine
         width="80%" box-sizing="border-box" aria-hidden=landing
         if reduced
           if caption != "" and not landing
-            ReceiptCaption(value=caption, own=own, indent=indent)
+            ReceiptCaption(value=caption, level=level, own=own, indent=indent)
         else
           for value in (caption == "" or landing ? [] : [caption]) key=value
             row min-width=0 width="100%" transform-origin=(own ? "100% 50%" : "0% 50%")
               animation="receiptArrive 245ms 85ms cubic-bezier(.22,.72,.25,1) both"
               -exact-exit-animation="receiptLeave 125ms ease-out both"
-              ReceiptCaption(value=value, own=own, indent=indent)
+              ReceiptCaption(value=value, level=level, own=own, indent=indent)
 
 // the jump to the newest message, bottom right over the chat while it is out of view, with how
 // many messages are unread ("23" and an arrow, as Beeper has it); the arrow alone when none are.

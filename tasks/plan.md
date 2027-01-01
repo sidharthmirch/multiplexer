@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Inbox delivery receipts (2027-01-01, `w43/rcp-01`).** Joined chats can receive delivery reports
+through account sync with their transcripts closed. The inbox uses the resolved event ID, and the
+inbox and chat use one mark per confirmed state. Current reports are persisted by room and event.
+The Signal comparison still depends on its bridge emitting delivery events. [Windows checks and
+remaining Apple gates](todo.md#inbox-delivery-receipts-rcp-01-2027-01-01).
+
 **WhatsApp number visibility (2027-01-01, `w43/hide-01`).** Manage Numbers applies one
 visibility rule to confirmed direct chats across inboxes, merged chat previews and automatic
 routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore preserves

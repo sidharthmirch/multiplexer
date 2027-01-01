@@ -4,7 +4,7 @@ import MatrixRustSDK
 #endif
 
 /// The receipt of the list's preview when the chat's newest message is this account's own:
-/// "sent" when the server has it, "delivered" when its chat is open and its bridge reported the
+/// "sent" when the server has it, "delivered" when its bridge reported the
 /// delivery (set in `rooms()`, Deliveries.swift), "seen" when another member's public read receipt is at or after
 /// it, and "" when the newest message is not this account's or its state is unknown (still being
 /// sent, or failed). From what the SDK already gives: the latest event has no id, so a receipt is
@@ -27,7 +27,7 @@ extension MatrixAccount {
         for user in others {
             guard let receipt = try? await room.loadUserReceipt(receiptType: .read, thread: .unthreaded, userId: user),
                   let read = await receipts.event(receipt.eventId, in: room) else { continue }
-            if user == read.sender, !read.knownContent || deliveries.isReport(user, read.at) { continue }
+            if user == read.sender, !read.knownContent || deliveries.isReport(user, read.at, in: room.id()) { continue }
             if read.at >= timestamp { return "seen" }
             if read.sender == me, !text.isEmpty, read.text == text, timestamp - read.at < 60_000 { return "seen" }
         }
@@ -70,8 +70,8 @@ final class PreviewReceipts: @unchecked Sendable {
     func event(_ eventId: String, in room: Room) async -> ReadEvent? {
         if let known = lock.withLock({ events[eventId] }) { return known }
         guard let event = try? await room.loadOrFetchEvent(eventId: eventId) else { return nil }
-        // custom bridge events have no sdk content variant; their sender's implicit receipt
-        // can arrive while the chat is closed and its status listener is inactive.
+        // Custom bridge events have no sdk content variant; their sender's implicit receipt
+        // can arrive before the status listener records it.
         let content = try? event.content()
         let read = ReadEvent(at: UInt64(event.timestamp()), sender: event.senderId(), text: Self.text(of: content), knownContent: content != nil)
         lock.withLock {

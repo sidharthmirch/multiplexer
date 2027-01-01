@@ -16,7 +16,7 @@ use ArrangeSheet, SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker,
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
-use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, ArticleImage, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
+use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, receiptScale, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, ArticleImage, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
 use VoiceBar, VoiceBubble, VoiceStill, VoiceButton, VoiceCancel, VoiceStop, RecordingBar, DraftBar from "./voice.contract"
 use NewConversation from "./new-conversation.contract"
 use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
@@ -3650,7 +3650,6 @@ component RoomFace
     desktop: bool
   derive receiptLevel = r.lastStatus == "seen" ? 3 : (r.lastStatus == "delivered" ? 2 : 1)
   derive receiptLabel = r.lastStatus == "seen" ? (r.isDirect ? "Read" : "Seen") : (r.lastStatus == "delivered" ? "Delivered" : "Sent")
-  derive bareReceipt = r.network == "whatsapp" and receiptLevel == 1
   view
     // Keep native desktop separators aligned to the first text in source order.
     row flex-direction="row-reverse" align-items="center" flex=1 min-width=0
@@ -3685,8 +3684,8 @@ component RoomFace
             min-height=(desktop and not largeText ? "1.3em" : (desktop ? "2.6em" : "2.667em")) flex=1 min-width=0
             overflow-wrap="break-word" testId=`room-preview-${r.id}`
             if r.lastIsOwn and r.lastStatus != "" and r.lastMessage != ""
-              image receiptSymbol(r.network, receiptLevel) width=(desktop ? "0.95em" : "0.67em") height=(desktop ? "0.95em" : "0.67em")
-                vertical-align="middle" margin-right="0.3em" scale=(bareReceipt ? 0.8 : 1)
+              image receiptSymbol(receiptLevel) width=(desktop ? "0.95em" : "0.67em") height=(desktop ? "0.95em" : "0.67em")
+                vertical-align="middle" margin-right="0.3em" scale=receiptScale(receiptLevel)
                 color="-exact-secondary-label" aria-label=receiptLabel testId=`receipt-${r.id}`
             if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastMessage != ""
               image (r.lastSenderAvatar != "" ? r.lastSenderAvatar : "symbol:person") width=(desktop ? 16 : 12) height=(desktop ? 16 : 12)

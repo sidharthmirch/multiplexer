@@ -112,6 +112,7 @@ final class ChatRows {
     /// What the messages depend on beside their items.
     struct Context {
         var me: String
+        var roomId: String = ""
         var waitingToSend: Set<String> = []
         var deliveries: Deliveries?
         var serviceMembers: Set<String> = []
@@ -164,7 +165,7 @@ final class ChatRows {
 
     private static func isReading(_ user: String, _ receipt: Receipt, of sender: String, _ context: Context) -> Bool {
         user != context.me && user != sender && !context.serviceMembers.contains(user)
-            && !(context.deliveries?.isReport(user, receipt.timestamp) ?? false)
+            && !(context.deliveries?.isReport(user, receipt.timestamp, in: context.roomId) ?? false)
     }
 
     fileprivate func message(_ index: Int) -> Message? {
@@ -182,7 +183,7 @@ final class ChatRows {
         message.transactionId = context.echoes.transactionId(presentationId: message.presentationId)
         if message.sendState == .sending, message.uploadProgress == nil,
            context.waitingToSend.contains(message.transactionId) { message.sendState = .waiting }
-        message.isDelivered = context.deliveries?.delivered(message) == true
+        message.isDelivered = context.deliveries?.delivered(message, in: context.roomId) == true
         made[index] = message
         return message
     }

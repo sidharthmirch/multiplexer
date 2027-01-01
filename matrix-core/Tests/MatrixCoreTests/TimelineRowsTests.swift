@@ -125,7 +125,7 @@ private struct Reference {
     func messages() -> [Message] { rows().map(\.message) }
 
     func rows() -> [ReferenceRow] {
-        let isReading = { (user: String, receipt: Receipt) in !services.contains(user) && !deliveries.isReport(user, receipt.timestamp) }
+        let isReading = { (user: String, receipt: Receipt) in !services.contains(user) && !deliveries.isReport(user, receipt.timestamp, in: "!test:x") }
         var carried: [String: String] = [:]
         for item in items { if let event = item.event, case .ready(let name?, _, _, _, _) = event.senderProfile { carried[event.sender] = name } }
         _ = names.learn(carried, asking: [])
@@ -134,7 +134,7 @@ private struct Reference {
             guard let event = item.event else { continue }
             if var message = Message(event, id: name(item), me: me, name: names.name) {
                 if !message.isOwn, channel.contains(event.sender) { message.senderName = ""; message.senderPicture = "" }
-                message.isDelivered = message.isOwn && !message.eventId.isEmpty && deliveries.contains(message.eventId)
+                message.isDelivered = message.isOwn && message.sendState == .sent && deliveries.contains(message.eventId, in: "!test:x")
                 message.presentationId = transactions[item.name] ?? ""
                 message.transactionId = transactions[item.name] ?? ""
                 messages.append(message)
@@ -291,7 +291,7 @@ final class TimelineRowsTests: XCTestCase {
     private func compare(seed: UInt64) {
         var chat = Chat(r: Random(state: seed))
         let deliveries = Deliveries(file: nil), services: Set<String> = seed % 3 == 0 ? [bot] : []
-        let items = TimelineItems(me: me)
+        let items = TimelineItems(me: me, roomId: "!test:x")
         items.deliveries = deliveries
         items.serviceMembers = services
         items.channelSenders = { services }
@@ -325,7 +325,8 @@ final class TimelineRowsTests: XCTestCase {
             if chat.r.chance(5) { items.names.membersLoaded(); reference.names.membersLoaded() }
             if chat.r.chance(20) {
                 _ = deliveries.record(contentJson: "{\"status\":\"SUCCESS\",\"m.relates_to\":{\"rel_type\":\"m.reference\",\"event_id\":\"$e\(chat.r.int(chat.n + 1))\"},\"delivered_to_users\":[\"x\"]}",
-                                      sender: chat.person(), timestamp: UInt64(chat.r.int(30)), me: me)
+                                      roomId: "!test:x", sender: chat.person(), timestamp: UInt64(chat.r.int(30)),
+                                      me: me, serviceMembers: Array(services))
             }
             // with no first message shown yet, the last ones up to the limit are the chat.
             let limit = [20, 100_000][chat.r.int(2)]
