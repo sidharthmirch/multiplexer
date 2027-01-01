@@ -9,6 +9,13 @@
 - [ ] On a Mac, run SDK setup, the focused MatrixCore tests (including AccountDataChange, RoomKinds, ScopeSettings, Merges and ReadClear), the Swift-backed chat-numbers script and the native iOS suite. Drive the switcher and sheet on synthetic iPhone data. Check both pin choices, the all-hidden merge, open drafts and explicit hidden-chat navigation, badges and offline relaunch.
 - [ ] Group receiver evidence remains unresolved. Validate trusted identifiers for real bridge metadata with a non-private test fixture before expanding coverage.
 
+## Group replies (TH-01 and TH-02, 2027-01-01)
+
+- [x] Confirm `46dcb3ec`, `b33fc106` and the group quote and count refinements are on `origin/main` at `4babc98f`.
+- [x] Cover three consecutive unresolved group replies with synthetic messages. Each shows a Reply chip. Loading one original replaces its own chip with a quote while its neighbors keep theirs.
+- [x] Pass 707 Windows Bun tests, with one existing skip, and the Contract error check. Windows Git converted the checkout to CRLF, which the existing Bun harness rejected. The tests passed with LF sources.
+- [ ] On a Mac, run native iOS tests and drive a synthetic group and direct chat at 375 points in light and dark at default and largest text sizes. Check quote and count targets, scroll restoration, swipe and long-press near the pill, and group send-flight alignment. Check quote navigation in the Mac app.
+
 ## Live recording waveform (VOICE-02, 2027-01-01)
 
 - [x] Reconstruct the pinned Exact baseline in a separate checkout and carry the renderer and timing tests in the Mux integration patch. Windows Git's CRLF conversion blocked patch application on the first attempt. Verify using LF patch inputs and disable conversion in the fresh Exact checkout.

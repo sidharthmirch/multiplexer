@@ -10,6 +10,11 @@ routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore
 the previous number rule and pin order. WhatsApp groups stay outside this rollout pending
 reliable group receiver evidence. [Verification](todo.md#whatsapp-number-visibility-2027-01-01).
 
+**Group replies (2027-01-01, TH-01 and TH-02).** The layouts already on `origin/main`
+put the quote above the group reply in the same column and use a short chip while the
+original is unavailable. A synthetic regression covers three consecutive unresolved replies
+and the transition when one original loads. [Verification](todo.md#group-replies-th-01-and-th-02-2027-01-01).
+
 **Live recording waveform (VOICE-02, 2027-01-01).** The pinned Exact Apple renderer positions each RMS window using its capture timestamp. It moves the rounded bars on display frames, holds when input stalls, and starts fresh on a new track. The recorder and public level read use the existing audio pipeline. The [checks](todo.md#live-recording-waveform-voice-02-2027-01-01) separate Windows source verification from the pending Apple and audio comparisons.
 
 **iPhone inbox layout (2027-01-01, INB-03a).** The phone uses one title inset, a glass compose button, semibold names, hairline row dividers, inline preview prefixes and a wider bottom capsule. The 80 pt row minimum and 46 pt avatar diameter are retained. Contract and Bun checks ran on Windows. [Matched iPhone stills, scroll timing and the Mac preview check](evidence/inbox-parity/README.md) are pending.
