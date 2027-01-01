@@ -699,6 +699,7 @@ final class Matrix: ExactModule {
             var row: [String: Any] = ["id": m.id, "presentationId": m.presentationId, "event": m.eventId, "sender": m.sender, "senderName": m.senderName, "body": m.body,
              "time": Double(m.timestamp), "isOwn": m.isOwn, "state": m.sendState.rawValue,
              "waitingForKey": m.waitingForKey, "isEdited": m.isEdited,
+             "isText": m.isText,
              "isDeleted": m.isDeleted, "isEditable": m.isEditable, "transaction": m.transactionId, "editText": m.editText, "editLosesFormatting": m.editLosesFormatting, "isDelivered": m.isDelivered,
              "isImage": m.image != nil, "image": thumbnail(account, roomId: roomId, message: m),
              "imageWidth": m.image?.width ?? 0, "imageHeight": m.image?.height ?? 0,

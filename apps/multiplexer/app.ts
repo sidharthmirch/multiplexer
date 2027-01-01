@@ -199,7 +199,7 @@ type MessagesAnswer = {
     transaction?: string;
     // what an edit starts from (a formatted message's Markdown), and whether that leaves formatting out.
     editText?: string; editLosesFormatting?: boolean; textSpans?: TextSpan[];
-    articlePreviews?: AttachedCard[];
+    isText?: boolean; articlePreviews?: AttachedCard[];
     // empty when the message answers none.
     reply: { senderName?: string; body?: string; isOwn?: boolean; event?: string };
     // empty when the message is no file message.
@@ -513,6 +513,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     balloon: !m.waitingForKey && !m.isDeleted && !bigEmoji && (!media || displayBody !== ''), runs, ...status,
     focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
     ...link, card: attachedCard ?? cards.get(link.previewUrl) ?? noCard,
+    articleFirst: m.isText === true,
     hasAttachedCard: attachedCard !== undefined,
     waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
     isDeleted: m.isDeleted, isEditable: m.isEditable, transaction: m.transaction ?? '', editText: m.editText ?? m.body, editLosesFormatting: m.editLosesFormatting ?? false,

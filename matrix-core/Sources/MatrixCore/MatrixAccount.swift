@@ -2109,6 +2109,7 @@ extension Message {
         self.audio = audio
         textSpans = FormattedText.spans(message.msgType)
         if case .text = message.msgType {
+            isText = true
             articlePreviews = ArticlePreview.from(event, edited: message.isEdited)
         }
         uploadProgress = uploaded

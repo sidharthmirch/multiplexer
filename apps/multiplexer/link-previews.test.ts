@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import { onDevice } from './native-stand-in.ts';
+import { contract, draw, view } from './contract-harness.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
@@ -73,6 +74,28 @@ test('a matched attachment skips the device URL preview lookup', async () => {
     {} as never, {} as never, native as never);
   expect(thread.messages[0]).toMatchObject({ linkOnly: true, hasAttachedCard: true, card: { title: 'Article' } });
   expect(ops).not.toContain('linkPreviews');
+});
+
+test('text moves below the card while notices and old snapshots keep their order', () => {
+  const url = 'https://example.com/article';
+  const rows = [
+    { ...message('text', `Read ${url}`), isText: true },
+    { ...message('notice', `Read ${url}`), isText: false },
+    message('cached', `Read ${url}`),
+  ];
+  const thread = app.threadOf({ atStart: true, firstUnread: '', settling: false, messages: rows } as never,
+    '!room:example.org', true, 'Other', 0, 'matrix', false);
+  expect(thread.messages.map(row => row.articleFirst)).toEqual([true, false, false]);
+
+  const ui = contract();
+  const layout = view('details.contract', 'column position="relative" gap=6 width=(articleFirst');
+  const visible = (articleFirst: boolean, linkOnly = false) =>
+    draw(layout, (src, locals) => ui.eval(src, locals), { articleFirst, linkOnly, preview: card(url) })
+      .map(({ node }) => node.code.startsWith('LinkBalloonBody(') ? 'text' : node.code.includes('testId=`card-${identifier}`') ? 'card' : '')
+      .filter(Boolean);
+  expect(visible(true)).toEqual(['card', 'text']);
+  expect(visible(false)).toEqual(['text', 'card']);
+  expect(visible(true, true)).toEqual(['card']);
 });
 
 test('completing a visible link preview updates only linkPreviews without reloading the chat', async () => {
