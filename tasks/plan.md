@@ -10,6 +10,8 @@ routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore
 the previous number rule and pin order. WhatsApp groups stay outside this rollout pending
 reliable group receiver evidence. [Verification](todo.md#whatsapp-number-visibility-2027-01-01).
 
+**Live recording waveform (VOICE-02, 2027-01-01).** The pinned Exact Apple renderer positions each RMS window using its capture timestamp. It moves the rounded bars on display frames, holds when input stalls, and starts fresh on a new track. The recorder and public level read use the existing audio pipeline. The [checks](todo.md#live-recording-waveform-voice-02-2027-01-01) separate Windows source verification from the pending Apple and audio comparisons.
+
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified
