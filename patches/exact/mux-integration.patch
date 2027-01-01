@@ -1566,13 +1566,233 @@ index e45d849e7..698a24d31 100644
          let p = try fixture()
          let (row, line) = try XCTUnwrap(rowLines(p).first)
 diff --git a/packages/recording/apple/Recording.swift b/packages/recording/apple/Recording.swift
-index 51c8d24c2..be0364f80 100644
+index 51c8d24c2..cccec7a7e 100644
 --- a/packages/recording/apple/Recording.swift
 +++ b/packages/recording/apple/Recording.swift
-@@ -709,6 +709,14 @@ final class WaveformCanvas: ExactPackagePlatformView {
+@@ -28,6 +28,7 @@
+ import AVFoundation
+ import ExactPackage
+ import Foundation
++import QuartzCore
+ #if os(macOS)
+ import AppKit
+ #else
+@@ -88,7 +89,8 @@ public final class RecordingModule: ExactPackage {
  
-     func stop() { (link as? CADisplayLink)?.invalidate(); link = nil }
+     /// A waveform's own meter of `track`, a reader that never starts it.
+     func waveformMeter(_ track: String) -> Meter? {
+-        let m = Meter(interval: 50, history: 1000, agent: context.agent, now: context.now())
++        let m = Meter(interval: WaveformHistory.window * 1000, history: WaveformHistory.capacity,
++                      agent: context.agent, now: context.now(), waveform: true)
+         m.subscription = try? context.tracks.subscribe(track, m, start: false, origin: context.origin)
+         return m.subscription == nil ? nil : m
+     }
+@@ -559,9 +561,11 @@ final class Meter: ExactTrackConsumer {
+     private var at: Double, running = false, quiet = false
+     /// Each interval's RMS, from the audio thread.
+     private let measured = Measured()
++    private let waveform: Bool
  
+-    init(interval: Double, history: Int, agent: Bool, now: Double) {
++    init(interval: Double, history: Int, agent: Bool, now: Double, waveform: Bool = false) {
+         self.interval = interval; self.history = history; self.agent = agent; at = now
++        self.waveform = waveform
+     }
+ 
+     static func key(_ track: String, _ args: [String: Any]) -> String {
+@@ -572,13 +576,27 @@ final class Meter: ExactTrackConsumer {
+         running = true
+         guard let source, tap == nil else { return }
+         let window = AVAudioFrameCount(max(1, source.format.sampleRate * interval / 1000)), measured = measured
+-        tap = source.tap { buffer, _ in measured.add(buffer, window: window) }
++        if waveform {
++            tap = source.tap { buffer, time in measured.addWaveform(buffer, time: time) }
++        } else {
++            tap = source.tap { buffer, _ in measured.add(buffer, window: window) }
++        }
+     }
+     func muted(_ why: String) { quiet = true }
+     func unmuted() { quiet = false }
+     func ended() { running = false; tap?.cancel(); tap = nil }
+     func stop() { tap?.cancel(); tap = nil; subscription?.cancel(); subscription = nil }
+ 
++    func waveformBars(displayTime: Double, sessionTime: Double, width: CGFloat) -> [WaveformHistory.Bar] {
++        guard agent else { return measured.waveformBars(at: displayTime, width: width) }
++        _ = read(sessionTime)
++        let end = at / 1000
++        let samples = levels.reversed().enumerated().lazy.map {
++            WaveformHistory.Sample(end: end - Double($0.offset) * WaveformHistory.window, level: $0.element)
++        }
++        return WaveformHistory.layout(samples, cursor: sessionTime / 1000 - WaveformHistory.window, width: width)
++    }
++
+     /// Every interval since the last answer.
+     func read(_ now: Double) -> [String: Any] {
+         let steps = Int(floor((now - at) / interval))
+@@ -600,15 +618,46 @@ final class Meter: ExactTrackConsumer {
+ final class Measured: @unchecked Sendable {
+     private let lock = NSLock()
+     private var done: [Double] = [], sum = 0.0, count: AVAudioFrameCount = 0
++    private var waveform = WaveformHistory()
++
+     func add(_ buffer: AVAudioPCMBuffer, window: AVAudioFrameCount) {
+         guard let samples = buffer.floatChannelData?[0] else { return }
+         lock.lock(); defer { lock.unlock() }
+-        for i in 0..<Int(buffer.frameLength) {
+-            sum += Double(samples[i] * samples[i]); count += 1
+-            if count >= window { done.append(min(1, (sum / Double(count)).squareRoot())); sum = 0; count = 0 }
++        accumulate(samples, frames: Int(buffer.frameLength), window: window) { _, level in
++            done.append(level)
+         }
+         if done.count > 4096 { done.removeFirst(done.count - 4096) }
+     }
++
++    func addWaveform(_ buffer: AVAudioPCMBuffer, time: AVAudioTime) {
++        let arrived = CACurrentMediaTime()
++        let frames = Int(buffer.frameLength), rate = buffer.format.sampleRate
++        guard frames > 0, rate > 0, let samples = buffer.floatChannelData?[0] else { return }
++        let stamp = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : nil
++        let window = AVAudioFrameCount(max(1, rate * WaveformHistory.window))
++        lock.lock(); defer { lock.unlock() }
++        let (start, reset) = waveform.beginBuffer(stamp: stamp, frames: frames, rate: rate, arrived: arrived)
++        if reset { sum = 0; count = 0 }
++        accumulate(samples, frames: frames, window: window) { frame, level in
++            waveform.append(end: start + Double(frame) / rate, level: level)
++        }
++    }
++
++    func waveformBars(at time: Double, width: CGFloat) -> [WaveformHistory.Bar] {
++        lock.lock(); defer { lock.unlock() }
++        return waveform.frame(at: time, width: width)
++    }
++
++    private func accumulate(_ samples: UnsafePointer<Float>, frames: Int, window: AVAudioFrameCount,
++                            finished: (Int, Double) -> Void) {
++        for i in 0..<frames {
++            sum += Double(samples[i] * samples[i]); count += 1
++            if count >= window {
++                finished(i + 1, min(1, (sum / Double(count)).squareRoot()))
++                sum = 0; count = 0
++            }
++        }
++    }
+     func take() -> [Double] { lock.lock(); defer { lock.unlock() }; let out = done; done = []; return out }
+ }
+ 
+@@ -632,7 +681,7 @@ final class Waveform: NSObject, ExactPackageView {
+     init(module: RecordingModule) {
+         self.module = module
+         super.init()
+-        canvas.levels = { [weak self] fit in self?.levels(fit) ?? [] }
++        canvas.sessionTime = { module.now }
+     }
+ 
+     var view: ExactPackagePlatformView { canvas }
+@@ -644,17 +693,13 @@ final class Waveform: NSObject, ExactPackageView {
+         canvas.meter?.stop()
+         track = next
+         canvas.meter = track.isEmpty ? nil : module.waveformMeter(track)
+-        canvas.bars = []
+     }
+ 
+-    private func levels(_ fit: Int) -> [Double] {
+-        guard let meter = canvas.meter else { return [] }
+-        _ = meter.read(module.now)
+-        return Array(meter.levels.suffix(fit))
++    func destroy() {
++        canvas.meter?.stop()
++        canvas.meter = nil
+     }
+ 
+-    func destroy() { canvas.stop(); canvas.meter?.stop() }
+-
+     /// `#rgb` or `#rrggbb`.
+     static func color(_ hex: String) -> WaveformColor? {
+         var digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+@@ -667,26 +712,25 @@ final class Waveform: NSObject, ExactPackageView {
+ 
+ final class WaveformCanvas: ExactPackagePlatformView {
+     var color: WaveformColor = .systemRed
+-    var meter: Meter?
+-    var bars: [Double] = []
+-    var levels: (Int) -> [Double] = { _ in [] }
+-    private var link: AnyObject?
+-    static let bar: CGFloat = 3, gap: CGFloat = 2
++    var meter: Meter? {
++        didSet {
++            displayTime = nil
++            updateLink()
++            redraw()
++        }
++    }
++    var sessionTime: () -> Double = { 0 }
++    private var link: CADisplayLink?
++    private var displayTime: Double?
+ 
+     init() {
+         super.init(frame: .zero)
+         #if os(macOS)
+         wantsLayer = true
+-        let link = displayLink(target: self, selector: #selector(tick))
+-        link.add(to: .main, forMode: .common)
+-        self.link = link
+         #else
+         isUserInteractionEnabled = false
+         isOpaque = false
+         contentMode = .redraw
+-        let link = CADisplayLink(target: self, selector: #selector(tick))
+-        link.add(to: .main, forMode: .common)
+-        self.link = link
+         #endif
+     }
+ 
+@@ -695,11 +739,38 @@ final class WaveformCanvas: ExactPackagePlatformView {
+     #if os(macOS)
+     override var isFlipped: Bool { true }
+     override func hitTest(_ point: NSPoint) -> NSView? { nil }
++    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateLink() }
++    #else
++    override func didMoveToWindow() { super.didMoveToWindow(); updateLink() }
+     #endif
+ 
+-    @objc private func tick() {
+-        let fit = max(0, Int((bounds.width + Self.gap) / (Self.bar + Self.gap)))
+-        bars = levels(fit)
++    private func updateLink() {
++        guard window != nil, meter != nil else {
++            link?.invalidate()
++            link = nil
++            displayTime = nil
++            return
++        }
++        guard link == nil else { return }
++        #if os(macOS)
++        let link = displayLink(target: self, selector: #selector(tick(_:)))
++        #else
++        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
++        if let screen = window?.screen {
++            let fastest = Float(screen.maximumFramesPerSecond)
++            link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, fastest), maximum: fastest, preferred: fastest)
++        }
++        #endif
++        link.add(to: .main, forMode: .common)
++        self.link = link
++    }
++
++    @objc private func tick(_ link: CADisplayLink) {
++        displayTime = link.targetTimestamp
++        redraw()
++    }
++
++    private func redraw() {
+         #if os(macOS)
+         needsDisplay = true
+         #else
+@@ -707,7 +778,13 @@ final class WaveformCanvas: ExactPackagePlatformView {
+         #endif
+     }
+ 
+-    func stop() { (link as? CADisplayLink)?.invalidate(); link = nil }
 +    /// A bar's height from an RMS level, in decibels as a recorder draws it: -50 dB and below is
 +    /// the floor, -6 dB and above full. Raw RMS kept speech (about 0.01 to 0.2) nearly flat.
 +    /// The level the app reads (`audioLevel`) stays the RMS value.
@@ -1580,19 +1800,235 @@ index 51c8d24c2..be0364f80 100644
 +        guard level > 0 else { return 0 }
 +        return max(0, min(1, (20 * log10(level) + 50) / 44))
 +    }
-+
+ 
      override func draw(_ rect: CGRect) {
          #if os(macOS)
-         guard let g = NSGraphicsContext.current?.cgContext else { return }
-@@ -719,7 +727,7 @@ final class WaveformCanvas: ExactPackagePlatformView {
-         g.setFillColor(color.cgColor)
-         for (i, level) in bars.enumerated() {
-             let x = w - CGFloat(bars.count - i) * (Self.bar + Self.gap) + Self.gap
+@@ -715,12 +792,21 @@ final class WaveformCanvas: ExactPackagePlatformView {
+         #else
+         guard let g = UIGraphicsGetCurrentContext() else { return }
+         #endif
+-        let w = bounds.width, h = bounds.height
+-        g.setFillColor(color.cgColor)
+-        for (i, level) in bars.enumerated() {
+-            let x = w - CGFloat(bars.count - i) * (Self.bar + Self.gap) + Self.gap
 -            let half = max(1, CGFloat(level) * (h / 2 - 2))
-+            let half = max(1, CGFloat(Self.shown(level)) * (h / 2 - 2))
-             g.fill(CGRect(x: x, y: h / 2 - half, width: Self.bar, height: half * 2))
+-            g.fill(CGRect(x: x, y: h / 2 - half, width: Self.bar, height: half * 2))
++        guard let meter, let displayTime else { return }
++        let bars = meter.waveformBars(displayTime: displayTime, sessionTime: sessionTime(), width: bounds.width)
++        let path = CGMutablePath()
++        for bar in bars {
++            let half = max(1, CGFloat(Self.shown(bar.level)) * (bounds.height / 2 - 2))
++            let radius = min(WaveformHistory.barWidth / 2, half)
++            path.addRoundedRect(in: CGRect(x: bounds.minX + bar.x, y: bounds.midY - half,
++                                          width: WaveformHistory.barWidth, height: half * 2),
++                                cornerWidth: radius, cornerHeight: radius)
          }
++        g.saveGState()
++        g.clip(to: bounds)
++        g.setFillColor(color.cgColor)
++        g.addPath(path)
++        g.fillPath()
++        g.restoreGState()
      }
+ }
+diff --git a/packages/recording/apple/WaveformHistory.swift b/packages/recording/apple/WaveformHistory.swift
+new file mode 100644
+index 000000000..713a10bb2
+--- /dev/null
++++ b/packages/recording/apple/WaveformHistory.swift
+@@ -0,0 +1,69 @@
++import Foundation
++
++/// The live meter's bounded RMS history, in the display link's host-time seconds.
++struct WaveformHistory {
++    struct Sample { let end: Double, level: Double }
++    struct Bar { let x: CGFloat, level: Double }
++
++    static let window = 0.05
++    static let capacity = 1000
++    static let barWidth: CGFloat = 3
++    private static let speed = 5 / window
++
++    private var samples: [Sample] = []
++    private var bufferEnd: Double?, lastArrival: Double?, sampleRate: Double?
++    private var delay = WaveformHistory.window
++    private var cursor: Double?, lastFrame: Double?
++
++    /// The time of the first frame in a tap buffer. Without a host timestamp,
++    /// advance from the previous buffer unless delivery has stopped.
++    mutating func beginBuffer(stamp: Double?, frames: Int, rate: Double, arrived: Double) -> (Double, Bool) {
++        let duration = Double(frames) / rate
++        let continuousDelivery = lastArrival.map { arrived - $0 <= duration + Self.window } ?? false
++        let start = stamp ?? (continuousDelivery ? bufferEnd : nil) ?? (arrived - duration)
++        let gap = bufferEnd.map { abs(start - $0) > Self.window / 2 } ?? true
++        let reset = gap || sampleRate != rate
++        if reset {
++            samples.removeAll(keepingCapacity: true)
++            cursor = nil
++            lastFrame = nil
++            // Give presentation one RMS window beyond the tap's normal packet latency.
++            delay = max(duration, arrived - start) + Self.window
++        }
++        bufferEnd = start + duration
++        lastArrival = arrived
++        sampleRate = rate
++        return (start, reset)
++    }
++
++    mutating func append(end: Double, level: Double) {
++        samples.append(Sample(end: end, level: level))
++        if samples.count > Self.capacity { samples.removeFirst(samples.count - Self.capacity) }
++    }
++
++    mutating func frame(at time: Double, width: CGFloat) -> [Bar] {
++        guard let latest = samples.last else { return [] }
++        let target = min(time - delay, latest.end)
++        let position: Double
++        if let cursor, let lastFrame {
++            // Hold at the last real window on underrun. Recover at up to 15% above normal speed.
++            let elapsed = max(0, time - lastFrame)
++            position = max(cursor, min(target, cursor + elapsed * 1.15))
++        } else {
++            position = target
++        }
++        cursor = position
++        lastFrame = max(time, lastFrame ?? time)
++        return Self.layout(samples.reversed(), cursor: position, width: width)
++    }
++
++    static func layout(_ newestFirst: some Sequence<Sample>, cursor: Double, width: CGFloat) -> [Bar] {
++        guard width > 0 else { return [] }
++        let left = cursor - Double(width) / speed
++        let right = cursor + Double(barWidth) / speed
++        // Retain partially visible bars at both edges and let the view clip them.
++        return Array(newestFirst.lazy.drop(while: { $0.end >= right }).prefix(while: { $0.end > left }).map {
++            Bar(x: width - barWidth + CGFloat(($0.end - cursor) * speed), level: $0.level)
++        })
++    }
++}
+diff --git a/packages/recording/apple/exact.json b/packages/recording/apple/exact.json
+index ea67d9bfc..083e1bbd9 100644
+--- a/packages/recording/apple/exact.json
++++ b/packages/recording/apple/exact.json
+@@ -19,7 +19,8 @@
+   "hatches": [],
+   "sources": {
+     "swift": [
+-      "Recording.swift"
++      "Recording.swift",
++      "WaveformHistory.swift"
+     ]
+   },
+   "artifacts": [],
+diff --git a/packages/recording/test/waveform.swift b/packages/recording/test/waveform.swift
+new file mode 100644
+index 000000000..8a6a05e42
+--- /dev/null
++++ b/packages/recording/test/waveform.swift
+@@ -0,0 +1,103 @@
++// swiftc packages/recording/apple/WaveformHistory.swift packages/recording/test/waveform.swift -o /tmp/recording-waveform
++// /tmp/recording-waveform
++import Foundation
++
++@main
++enum WaveformTests {
++    static func close(_ value: CGFloat, _ expected: CGFloat, _ message: String) {
++        precondition(abs(value - expected) < 0.00001, "\(message): \(value) != \(expected)")
++    }
++
++    static func motion(hz: Int) {
++        let width: CGFloat = 180
++        let origin = 12_345.0
++        let window = WaveformHistory.window
++        let packet = 4096.0 / 48_000
++        var history = WaveformHistory()
++        var nextPacket = 0
++        var nextSample = 1
++        // Silence, a low speech-like envelope, and one isolated peak each second.
++        func level(_ sample: Int) -> Double {
++            if sample.isMultiple(of: 20) { return 1 }
++            return sample % 20 < 8 ? 0 : 0.07 + 0.06 * sin(Double(sample))
++        }
++        for frame in 1...(hz * 10) {
++            let time = origin + Double(frame) / Double(hz)
++            while true {
++                let start = origin + Double(nextPacket) * packet
++                let end = start + packet
++                let arrival = end + (nextPacket.isMultiple(of: 2) ? 0.008 : 0.002)
++                guard arrival <= time else { break }
++                let (_, reset) = history.beginBuffer(stamp: start, frames: 4096, rate: 48_000, arrived: arrival)
++                precondition(reset == (nextPacket == 0), "ordinary callback jitter reset the meter")
++                while origin + Double(nextSample) * window <= end + 0.0000001 {
++                    history.append(end: origin + Double(nextSample) * window, level: level(nextSample))
++                    nextSample += 1
++                }
++                nextPacket += 1
++            }
++            let bars = history.frame(at: time, width: width)
++            guard frame > hz else { continue }
++            let cursor = time - (packet + 0.008 + window)
++            // Compare every visible bar to its absolute audio time. This also checks clipping
++            // and catches amplitude interpolation, missing peaks, or drift over the full run.
++            let visible = (1..<nextSample).reversed().compactMap { sample -> (CGFloat, Double)? in
++                let x = width - 3 + CGFloat((origin + Double(sample) * window - cursor) * 100)
++                guard x > -3, x < width else { return nil }
++                return (x, level(sample))
++            }
++            precondition(visible.count == bars.count, "bar appeared or disappeared inside the visible area")
++            for (bar, expected) in zip(bars, visible) {
++                close(bar.x, expected.0, "wrong motion at \(hz) Hz")
++                precondition(bar.level == expected.1, "RMS window was changed")
++            }
++        }
++    }
++
++    static func stallsAndRestart() {
++        var history = WaveformHistory()
++        _ = history.beginBuffer(stamp: 1, frames: 2400, rate: 48_000, arrived: 1.05)
++        history.append(end: 1.05, level: 1)
++        let stopped = history.frame(at: 2, width: 100)
++        close(stopped[0].x, 97, "underrun advanced beyond the most recent window")
++        close(history.frame(at: 3, width: 100)[0].x, stopped[0].x, "stalled input moved")
++        let (_, lateReset) = history.beginBuffer(stamp: 1.05, frames: 2400, rate: 48_000, arrived: 3.01)
++        precondition(!lateReset, "late delivery with contiguous audio reset the meter")
++        history.append(end: 1.10, level: 0.4)
++        let recovered = history.frame(at: 3 + 1.0 / 60, width: 100)
++        let peak = recovered.first { $0.level == 1 }!
++        close(peak.x, stopped[0].x - 100 * CGFloat(1.15 / 60), "recovery jumped")
++        close(history.frame(at: 3 + 1.0 / 60, width: 140).first { $0.level == 1 }!.x,
++              peak.x + 40, "resizing changed the time origin")
++
++        let (_, restart) = history.beginBuffer(stamp: 4, frames: 2400, rate: 48_000, arrived: 4.05)
++        precondition(restart && history.frame(at: 4.05, width: 100).isEmpty, "gap left stale bars")
++        history.append(end: 4.05, level: 0)
++        precondition(history.frame(at: 4.15, width: 100).map(\.level) == [0], "restart lost silence or kept the old peak")
++        var newTrack = WaveformHistory()
++        precondition(newTrack.frame(at: 4.15, width: 100).isEmpty, "a new track reused history")
++        let (_, formatChange) = history.beginBuffer(stamp: 4.05, frames: 2205, rate: 44_100, arrived: 4.10)
++        precondition(formatChange && history.frame(at: 4.10, width: 100).isEmpty, "a format change mixed RMS windows")
++    }
++
++    static func boundsAndFallback() {
++        var history = WaveformHistory()
++        let (first, _) = history.beginBuffer(stamp: nil, frames: 2400, rate: 48_000, arrived: 5)
++        let (next, reset) = history.beginBuffer(stamp: nil, frames: 2400, rate: 48_000, arrived: 5.053)
++        precondition(!reset)
++        close(CGFloat(next), CGFloat(first + 0.05), "fallback used jittery delivery intervals")
++        let (_, gap) = history.beginBuffer(stamp: nil, frames: 2400, rate: 48_000, arrived: 6)
++        precondition(gap, "missing buffers did not re-anchor")
++        for index in 1...1100 { history.append(end: 6 + Double(index) * 0.05, level: 0) }
++        precondition(history.frame(at: 70, width: 10000).count == WaveformHistory.capacity, "history grew without bound")
++        precondition(history.frame(at: 70, width: 0).isEmpty, "zero width drew bars")
++    }
++
++    static func main() {
++        motion(hz: 60)
++        motion(hz: 120)
++        stallsAndRestart()
++        boundsAndFallback()
++        print("live waveform tests passed")
++    }
++}
 diff --git a/packages/recording/web/index.js b/packages/recording/web/index.js
 index c86061f5c..7280212b8 100644
 --- a/packages/recording/web/index.js

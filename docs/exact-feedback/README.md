@@ -233,6 +233,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 | 200 | An empty iOS textarea's placeholder stretches sideways when the phone turns. | About ten minutes reading the iOS host | P2 | [stretched placeholder](issues/20261230-a-textarea-placeholder-stretches-with-its-width.md) |
 | 201 | The layout troubleshooting docs could show how to inspect the resolved font and line boxes of wrapped text. | A few minutes reading the kernel | P3 | [wrapped text diagnostics](issues/20261230-wrapped-text-diagnostics.md) |
 | 202 | A shape field default gets an assignment diagnostic. | One compiler pass | P3 | [shape field default diagnostic](issues/20261230-shape-default-diagnostic.md) |
+| 203 | The Apple live waveform advances one whole bar per meter window. | About 10 minutes tracing the renderer and capture tap | P3 | [live waveform timing](issues/20270101-live-waveform-steps-between-meter-windows.md) |
 
 2026-12-12 added interrupted-drag evidence to 151 and a copied build directory reproduction to 30.
 

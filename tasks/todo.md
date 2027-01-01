@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Live recording waveform (VOICE-02, 2027-01-01)
+
+- [x] Reconstruct the pinned Exact baseline in a separate checkout and carry the renderer and timing tests in the Mux integration patch. Windows Git's CRLF conversion blocked patch application on the first attempt. Verify using LF patch inputs and disable conversion in the fresh Exact checkout.
+- [x] On Windows, verify the complete patched tree, parse the changed Swift sources with Tree-sitter, and verify the recorder, writer and public RMS read against the patched baseline. Run the Exact setup argument test with Bun.
+- [ ] On a Mac, run `packages/recording/test/waveform.swift` as described in its header, then build for iOS and macOS with the patched checkout. Drive record, stop, cancel, restart and draft in Mux. Measure actual 60 Hz and 120 Hz cadence and check a long recording, width changes, stalls and background resume.
+- [ ] Compare baseline and candidate using identical input PCM, including decoded frame count, sample values for lossless audio and codec priming for lossy audio. Record the Exact revision, patched tree and recorder blob with the candidate artifact hash. The signed baseline's build-time Exact source is still unverified.
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.

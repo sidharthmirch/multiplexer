@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const revision = '94b8671f70fe2e25b307a40e7fce66dc27c9f802';
-const expectedTree = '4f29c3ac1b7aa884726dbc62da261b0f1407bc44';
+const expectedTree = 'fbc11b0a30dbc8a6157ce74fb348cc3e6b450e8e';
 
 export function setupExact(args: string[]): void {
   if (args.length !== 1 || args[0].startsWith('-')) throw new Error('usage: bun scripts/setup-exact.ts <new-exact-directory>');
