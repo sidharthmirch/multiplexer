@@ -9,6 +9,14 @@
 - [ ] On a Mac, run SDK setup, the focused MatrixCore tests (including AccountDataChange, RoomKinds, ScopeSettings, Merges and ReadClear), the Swift-backed chat-numbers script and the native iOS suite. Drive the switcher and sheet on synthetic iPhone data. Check both pin choices, the all-hidden merge, open drafts and explicit hidden-chat navigation, badges and offline relaunch.
 - [ ] Group receiver evidence remains unresolved. Validate trusted identifiers for real bridge metadata with a non-private test fixture before expanding coverage.
 
+## Private contact links PEOPLE-01 (2027-01-01)
+
+- [x] Match existing verified direct endpoints to a unique authorized card using exact international numbers or exact email. Suppress shared identifiers, conflicting evidence and uncertain endpoints.
+- [x] Review suggestions from New Conversation or Chat Info. Support manual links, dismissal and undo, Link & Merge, and unlink. Keep local writes account-scoped and reconcile merge retries with the existing serialized server-side operation.
+- [x] Match verified iMessage email in local search. Preserve explicit chat titles and keep contact photos deferred pending a revocable in-memory image source.
+- [x] Rebase onto HIDE-01 and apply its number visibility to suggestions and saves. On Windows, the Contract error gate returned zero errors and Bun passed 704 app tests with one existing skip. Bun ran from an LF-normalized scratch copy because the Contract harness parses fixed newline patterns.
+- [ ] On Mac, run the offline Swift fixtures and the focused MatrixCore suite. Compile the refreshed SDK copy and verify native iOS and macOS flows with synthetic contacts, including permission narrowing, account-switch rejection, relaunch, merge failure/retry, Unmerge, and largest text size.
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.

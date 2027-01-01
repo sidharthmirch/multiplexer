@@ -27,6 +27,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The account data events read from the server while the store had none (AccountData.swift).
     let serverAccountData = ServerAccountData()
     let mergeStates = MergeStates()
+    let personLinks: DevicePersonLinks
     let scopeStates = ScopeStates()
     let groupMuteSync: GroupMuteSync
     let contactBook = ContactBook()
@@ -111,6 +112,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private var openingSearchRooms: Task<[RoomSummary], Error>?
 
     init(client: Client, storeDirectory: URL) {
+        personLinks = DevicePersonLinks(storeDirectory: storeDirectory)
         self.client = client
         latest = LatestMessages(file: storeDirectory.appendingPathComponent("latest-messages.json"))
         newestMessages = NewestMessages(file: storeDirectory.appendingPathComponent("newest-messages.json"))
@@ -512,6 +514,8 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         return try await opening.value
     }
+
+    func invalidateContactSearchRooms() { lock.withLock { lastRooms = nil } }
 
     /// releases a timeline after a serialized snapshot consumer has finished reading it.
     /// do not call while another operation is opening or using this room.
@@ -949,6 +953,14 @@ public final class MatrixAccount: @unchecked Sendable {
         try lock.withLock {
             guard !signingOut else { throw CancellationError() }
             guard !loginEnded else { throw MatrixCoreError.loginEnded }
+        }
+    }
+
+    func savePersonLinkState(_ state: PersonLinkState) throws {
+        try lock.withLock {
+            guard !signingOut else { throw CancellationError() }
+            guard !loginEnded else { throw MatrixCoreError.loginEnded }
+            try personLinks.save(state)
         }
     }
 

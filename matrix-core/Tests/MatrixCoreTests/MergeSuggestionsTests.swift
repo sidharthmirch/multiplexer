@@ -1,7 +1,7 @@
 @testable import MatrixCore
 import XCTest
 
-/// Suggest merges: pure, no account, no server (`scripts/matrix-core-pure.test.ts` runs it offline).
+/// Pure contact identity and grouping checks. No account or server.
 final class MergeSuggestionsTests: XCTestCase {
     func testMergeActionsSkipDepartedRoomsInStoredOrder() {
         let merge = ChatMerge(id: "m", name: "", rooms: ["!c", "!b", "!a"], defaultRoom: "!b")
@@ -12,91 +12,153 @@ final class MergeSuggestionsTests: XCTestCase {
     func testMergeActionsKeepARoomThatIsStillLoading() {
         let merge = ChatMerge(id: "m", name: "", rooms: ["!c", "!b", "!a"], defaultRoom: "!b")
         let known: (String) -> Bool? = { ["!c": true, "!a": false][$0] }
-        XCTAssertEqual(merge.joinedRooms(loading: true, known), ["!c", "!b"], "a left room stays out")
-        XCTAssertEqual(merge.joinedRooms(loading: false, known), ["!c"], "an unknown room was left before this device")
+        XCTAssertEqual(merge.joinedRooms(loading: true, known), ["!c", "!b"])
+        XCTAssertEqual(merge.joinedRooms(loading: false, known), ["!c"])
     }
 
-    private func chat(_ id: String, _ network: String, _ phones: [String], last: UInt64 = 1, name: String = "Ana") -> RoomSummary {
-        var c = RoomSummary(id: id, name: name, isDirect: true, lastMessage: "hi", lastSenderName: name, lastIsOwn: false, lastTimestamp: last)
-        c.network = network
-        c.isOneToOne = true
-        c.phones = phones
-        return c
+    private let first = "+14155550101"
+    private let second = "+14155550102"
+
+    private func chat(_ id: String, _ network: String, last: UInt64 = 1) -> RoomSummary {
+        var room = RoomSummary(id: id, name: "Profile Name", isDirect: true, lastMessage: "",
+                               lastSenderName: "", lastIsOwn: false, lastTimestamp: last, network: network)
+        room.isOneToOne = true
+        room.isKindKnown = true
+        room.bridgedContactKind = .direct
+        room.counterpart = "@\(network)_fixture:example.test"
+        return room
     }
 
-    func testWhatsAppAndSignalWithTheSameNumberAreOneSuggestion() {
-        let found = MergeSuggestions.suggest([chat("!wa", "whatsapp", ["+14155550101"], last: 5, name: "Ana W"),
-                                              chat("!sg", "signal", ["+14155550101"], last: 9, name: "Ana S")])
-        XCTAssertEqual(found, [MergeSuggestion(name: "Ana S", defaultRoom: "!sg", rooms: ["!sg", "!wa"])])
+    private func person(_ room: RoomSummary, phones: [String], login: String = "one") -> BridgePerson {
+        BridgePerson(userId: room.counterpart, name: "Profile Name", network: room.network,
+                     accountId: room.network + login, login: login, phones: phones, room: room.id)
     }
 
-    func testANationalNumberMatchesItsPlusOneForm() {
-        XCTAssertEqual(MergeSuggestions.suggest([chat("!a", "whatsapp", ["+14155550101"]), chat("!b", "signal", ["4155550101"])]).count, 1)
-    }
-
-    func testDifferentCountriesSharingTheLastSevenDigitsAreNotOffered() {
-        XCTAssertEqual(MergeSuggestions.suggest([chat("!a", "whatsapp", ["+14155550101"]), chat("!b", "signal", ["+445550101"])]), [])
-        XCTAssertEqual(MergeSuggestions.suggest([chat("!a", "whatsapp", ["+14155550101"]), chat("!b", "signal", ["+494155550101"])]), [])
-    }
-
-    func testTwoChatsOnOneNetworkAreNotOffered() {
-        XCTAssertEqual(MergeSuggestions.suggest([chat("!a", "whatsapp", ["+14155550101"]), chat("!b", "whatsapp", ["+14155550101"])]), [])
-    }
-
-    func testGroupsHiddenMergedAndFoldedChatsAreLeftOut() {
-        var group = chat("!g", "signal", ["+14155550101"]); group.isOneToOne = false
-        var hidden = chat("!h", "signal", ["+14155550101"]); hidden.isHidden = true
-        var merged = chat("!m", "signal", ["+14155550101"]); merged.mergeId = "m"
-        var folded = chat("!f", "signal", ["+14155550101"]); folded.foldedInto = "m"
-        let noNumber = chat("!n", "signal", [])
-        let base = chat("!a", "whatsapp", ["+14155550101"])
-        for other in [group, hidden, merged, folded, noNumber] {
-            XCTAssertEqual(MergeSuggestions.suggest([base, other]), [], other.id)
-        }
-        // the same two chats are offered when none of those marks is there.
-        XCTAssertEqual(MergeSuggestions.suggest([base, chat("!ok", "signal", ["+14155550101"])]).count, 1)
-    }
-
-    func testThreeNetworksAreOneSuggestionNewestFirst() {
-        let found = MergeSuggestions.suggest([chat("!wa", "whatsapp", ["+14155550101"], last: 3), chat("!tg", "telegram", ["+14155550101"], last: 7),
-                                              chat("!sg", "signal", ["4155550101"], last: 5)])
-        XCTAssertEqual(found.count, 1)
-        XCTAssertEqual(found[0].rooms, ["!tg", "!sg", "!wa"])
-        XCTAssertEqual(found[0].defaultRoom, "!tg")
-    }
-
-    func testSeveralPeopleAreOrderedByTheirNewestMessage() {
-        let rooms = [chat("!a1", "whatsapp", ["+14155550101"], last: 2), chat("!a2", "signal", ["+14155550101"], last: 3),
-                     chat("!b1", "whatsapp", ["+14155550202"], last: 8), chat("!b2", "signal", ["+14155550202"], last: 4)]
-        XCTAssertEqual(MergeSuggestions.suggest(rooms).map(\.defaultRoom), ["!b1", "!a2"])
-    }
-
-    func testEqualTimesFallBackToTheDefaultRoomAndNoMessagesComeLast() {
-        func pair(_ id: String, _ number: String, _ last: UInt64) -> [RoomSummary] {
-            [chat(id + "1", "whatsapp", [number], last: last), chat(id + "2", "signal", [number], last: 0)]
-        }
-        let rooms = pair("!d", "+14155550101", 0) + pair("!c", "+14155550102", 6) + pair("!a", "+14155550103", 0)
-            + pair("!e", "+14155550104", .max) + pair("!b", "+14155550105", 6)
-        for _ in 0..<5 {
-            XCTAssertEqual(MergeSuggestions.suggest(rooms.shuffled()).map(\.defaultRoom), ["!e1", "!b1", "!c1", "!a1", "!d1"])
+    private func candidates(_ rooms: [RoomSummary], book: [BookContact], people: [BridgePerson]) -> [MergeSuggestions.Candidate] {
+        let index = PersonEndpoints(book: book, people: people)
+        return rooms.compactMap { room in
+            guard let endpoint = index.endpoint(for: room),
+                  case .matched(let match) = endpoint.contact else { return nil }
+            return .init(room: room, key: endpoint.identity.network + ":" + endpoint.identity.login + ":" + endpoint.identity.peer,
+                         contact: match.contact)
         }
     }
 
-    func testARoomListedTwiceCountsAtItsNewest() {
-        // "!x" is the default of both groups: each sorts by its newest copy, before "!m".
-        let rooms = [chat("!x", "whatsapp", ["+14155550101"], last: 9), chat("!p", "signal", ["+14155550101"], last: 1),
-                     chat("!m", "whatsapp", ["+14155550102"], last: 5), chat("!n", "signal", ["+14155550102"], last: 1),
-                     chat("!x", "whatsapp", ["+14155550103"], last: 3), chat("!q", "signal", ["+14155550103"], last: 1)]
-        XCTAssertEqual(MergeSuggestions.suggest(rooms).map(\.defaultRoom), ["!x", "!x", "!m"])
+    func testDifferentNumbersOnOneCardJoinAcrossNetworks() {
+        let wa = chat("!wa", "whatsapp", last: 5)
+        let sg = chat("!sg", "signal", last: 9)
+        let book = [BookContact(id: "card-a", name: "Local Name", phones: [first, second])]
+        let records = [person(wa, phones: [first]), person(sg, phones: [second])]
+        let found = MergeSuggestions.groups(candidates([wa, sg], book: book, people: records), state: .init())
+        XCTAssertEqual(found, [MergeSuggestion(name: "Local Name", defaultRoom: "!sg", rooms: ["!sg", "!wa"])])
     }
 
-    func testTheOrderDoesNotDependOnTheInputOrder() {
-        // equal times: the room ids settle the order.
-        let rooms = [chat("!c", "telegram", ["+14155550101"], last: 4), chat("!a", "whatsapp", ["+14155550101"], last: 4),
-                     chat("!b", "signal", ["+14155550101"], last: 4), chat("!x", "whatsapp", ["+14155550202"], last: 4),
-                     chat("!y", "signal", ["+14155550202"], last: 4)]
-        let first = MergeSuggestions.suggest(rooms)
-        for _ in 0..<5 { XCTAssertEqual(MergeSuggestions.suggest(rooms.shuffled()), first) }
-        XCTAssertEqual(first.map(\.rooms), [["!a", "!b", "!c"], ["!x", "!y"]])
+    func testCardIdentityNeverUsesSameNameOrSuffixOrTransitiveEvidence() {
+        let wa = chat("!wa", "whatsapp")
+        let sg = chat("!sg", "signal")
+        let tg = chat("!tg", "telegram")
+        let book = [BookContact(id: "a", name: "Same", phones: [first]), BookContact(id: "b", name: "Same", phones: [second])]
+        let records = [person(wa, phones: [first]), person(sg, phones: [first, second]), person(tg, phones: [second])]
+        let matches = candidates([wa, sg, tg], book: book, people: records)
+        XCTAssertEqual(matches.map(\.room.id), ["!wa", "!tg"])
+        XCTAssertTrue(MergeSuggestions.groups(matches, state: .init()).isEmpty)
+        XCTAssertTrue(candidates([wa], book: [BookContact(id: "national", name: "Same", phones: ["4155550101"])], people: records).isEmpty)
+        let shared = book + [BookContact(id: "c", name: "Same", phones: ["0014155550101"])]
+        XCTAssertTrue(candidates([wa], book: shared, people: records).isEmpty)
+    }
+
+    func testAUniqueEmailOnlyCardFindsAVerifiedHandleAndMatchesItsSecondRoom() throws {
+        var im = chat("!im", "imessage")
+        im.counterpart = "@imessage__alex+work=40_example.test:example.test"
+        let bot = "@imessagebot:example.test"
+        let direct = try XCTUnwrap(IMessageDirect(bot: bot, ownUserId: "@owner:example.test",
+            activeMembers: 3, others: [bot: "Bridge", im.counterpart: "Profile Name"]))
+        let emailOnly = BookContact(id: "email", name: "Alex", phones: [], emails: [" Alex+work@example.test "])
+        XCTAssertTrue(candidates([im], book: [emailOnly], people: []).isEmpty)
+        im.verifiedIMessage = direct
+        XCTAssertEqual(candidates([im], book: [emailOnly], people: []).map(\.contact.id), ["email"])
+        let duplicate = BookContact(id: "another", name: "Alex", phones: [], emails: ["Alex+work@EXAMPLE.TEST"])
+        XCTAssertTrue(candidates([im], book: [emailOnly, duplicate], people: []).isEmpty)
+
+        let wa = chat("!wa", "whatsapp")
+        let combined = BookContact(id: "email", name: "Alex", phones: [first], emails: emailOnly.emails)
+        let matches = candidates([wa, im], book: [combined], people: [person(wa, phones: [first])])
+        XCTAssertEqual(MergeSuggestions.groups(matches, state: .init()).first?.rooms, ["!im", "!wa"])
+    }
+
+    func testDismissalIsPairwiseAndUndoRestoresTheGroup() {
+        let rooms = [chat("!wa", "whatsapp", last: 8), chat("!sg", "signal", last: 5), chat("!tg", "telegram", last: 2)]
+        let book = [BookContact(id: "a", name: "Local Name", phones: [first])]
+        let matches = candidates(rooms, book: book, people: rooms.map { person($0, phones: [first]) })
+        let keys = matches.prefix(2).map(\.key)
+        var state = PersonLinkState()
+        state.keepSeparate(keys, dismissed: true)
+        XCTAssertEqual(MergeSuggestions.groups(matches, state: state).first?.rooms, ["!wa", "!tg"])
+        XCTAssertEqual(MergeSuggestions.groups(matches, state: state, dismissed: true).first?.rooms, ["!wa", "!sg"])
+        state.keepSeparate(keys, dismissed: false)
+        XCTAssertEqual(MergeSuggestions.groups(matches, state: state).first?.rooms, ["!wa", "!sg", "!tg"])
+    }
+
+    func testWrongLoginAliasHiddenAndUnverifiedRoomsDoNotSupplyEvidence() {
+        var wa = chat("!wa", "whatsapp", last: 5)
+        let sg = chat("!sg", "signal")
+        let alias = chat("!alias", "whatsapp")
+        let book = [BookContact(id: "a", name: "Local Name", phones: [first])]
+        let records = [person(wa, phones: [first]), person(alias, phones: [first]), person(sg, phones: [first])]
+        let matches = candidates([wa, sg, alias], book: book, people: records)
+        XCTAssertEqual(MergeSuggestions.groups(matches, state: .init()).first?.rooms, ["!wa", "!sg"])
+        wa.receiver = "unexpected-login"
+        XCTAssertTrue(candidates([wa], book: book, people: records).isEmpty)
+        wa.receiver = ""
+        wa.isNumberHidden = true
+        XCTAssertTrue(candidates([wa], book: book, people: records).isEmpty)
+        let index = PersonEndpoints(book: book, people: records)
+        XCTAssertNotNil(index.endpoint(for: wa, includeHidden: true))
+        wa.isNumberHidden = false
+        wa.bridgedContactKind = .group
+        XCTAssertTrue(candidates([wa], book: book, people: records).isEmpty)
+    }
+
+    func testLocalRecordsRoundTripAndRejectAReassignedRoom() throws {
+        let a = PersonLinkState.Member(endpoint: "opaque-a", room: "!a:example.test")
+        let b = PersonLinkState.Member(endpoint: "opaque-b", room: "!b:example.test")
+        var first = PersonLinkState()
+        let link = try first.link([a, b])
+        first.keepSeparate(["opaque-c", "opaque-d"], dismissed: true)
+        let data = try JSONEncoder().encode(first)
+        var restored = try JSONDecoder().decode(PersonLinkState.self, from: data)
+        XCTAssertEqual(restored, first)
+        XCTAssertEqual(try restored.link([b, a]).id, link.id)
+        XCTAssertThrowsError(try restored.link([.init(endpoint: a.endpoint, room: "!replacement:example.test"), b]))
+        XCTAssertThrowsError(try restored.link([a, .init(endpoint: "opaque-e", room: "!e:example.test")]))
+        restored.unlink(link.id)
+        XCTAssertTrue(restored.links.isEmpty)
+        XCTAssertTrue(restored.isDismissed("opaque-d", "opaque-c"))
+    }
+
+    func testOnlyTheDomainFoldsAndNoProviderAliasRulesApply() {
+        XCTAssertEqual(ContactIdentityIndex.email("  Alex+tag@EXAMPLE.TEST  "), "Alex+tag@example.test")
+        XCTAssertNotEqual(ContactIdentityIndex.email("Alex@example.test"), ContactIdentityIndex.email("alex@example.test"))
+        XCTAssertNotEqual(ContactIdentityIndex.email("a.lex@example.test"), ContactIdentityIndex.email("alex@example.test"))
+        for invalid in ["Alex", "a..b@example.test", "Alex@-example.test", "Alex@example", "Alex@exam ple.test", "Alex@example.test@some.test"] {
+            XCTAssertNil(ContactIdentityIndex.email(invalid), invalid)
+        }
+    }
+
+    func testRetryReusesTheMergeWithoutTakingAChatFromAnExistingMerge() throws {
+        let a = PersonLinkState.Member(endpoint: "opaque-a", room: "!a:example.test")
+        let b = PersonLinkState.Member(endpoint: "opaque-b", room: "!b:example.test")
+        var state = PersonLinkState()
+        let link = try state.link([a, b])
+        var merges: [ChatMerge] = []
+        try MergeStore.addLinked(link, defaultRoom: b.room, to: &merges)
+        try MergeStore.addLinked(link, defaultRoom: a.room, to: &merges)
+        XCTAssertEqual(merges, [ChatMerge(id: link.id, name: "", rooms: [a.room, b.room], defaultRoom: b.room)])
+
+        let existing = ChatMerge(id: "existing", name: "Chosen title", rooms: [a.room, "!c:example.test"], defaultRoom: a.room)
+        merges = [existing]
+        XCTAssertThrowsError(try MergeStore.addLinked(link, defaultRoom: b.room, to: &merges))
+        XCTAssertEqual(merges, [existing])
+        XCTAssertEqual(state.links, [link])
     }
 }

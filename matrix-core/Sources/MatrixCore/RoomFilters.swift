@@ -81,6 +81,10 @@ extension RoomSummary {
     mutating func fillKind(_ info: RoomInfo, pins: Pins, kinds: RoomKinds, iMessage: IMessageDirect? = nil) -> Bool {
         isMarkedUnread = info.isMarkedUnread
         isPinned = pins.isPinned(id, onServer: info.isFavourite)
+        verifiedIMessage = iMessage
+        hasExplicitIMessageRoomName = iMessage != nil && RoomName.visible(info.rawName) != nil
+        let kind = kinds.kind(id)
+        bridgedContactKind = kind
         if let iMessage {
             isDirect = true
             isOneToOne = true
@@ -95,7 +99,6 @@ extension RoomSummary {
         // count of active service members stays 0 until the members load, so the list counts.
         let service = UInt64(info.serviceMembers.count)
         let people = info.activeMembersCount > service ? info.activeMembersCount - service : 0
-        let kind = kinds.kind(id)
         channelSenders = RoomNetwork.channelSenders(serviceMembers: info.serviceMembers, isDirect: isDirect, groupPortal: kind == .group)
         isOneToOne = Self.isOneToOne(people: people, isDirect: isDirect, bridged: service > 0, kind: kind)
         isKindKnown = kind != nil || !Self.needsKind(people: people, isDirect: isDirect, bridged: service > 0)

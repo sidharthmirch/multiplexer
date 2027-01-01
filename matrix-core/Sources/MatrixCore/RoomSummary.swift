@@ -7,6 +7,11 @@ public struct RoomSummary: Equatable, Sendable {
     // the original display name when the one on screen came from the local address book.
     public var nameBeforeContacts: String?
     public var counterpart: String = ""
+    // Verified portal evidence. Neither proves contact identity on its own.
+    var verifiedIMessage: IMessageDirect?
+    var hasExplicitIMessageRoomName = false
+    var bridgedContactKind: BridgedKind?
+    var verifiedIMessageHandle: IMessageHandle? { verifiedIMessage?.handle }
     public var phones: [String] = []
     public var isDirect: Bool
     /// The newest message as one line ("" when the room has none): its text, or its kind ("Photo").

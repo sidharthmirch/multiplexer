@@ -11,31 +11,80 @@ const contract = (name: string) => Bun.file(new URL(`./${name}.contract`, import
 
 const nativeWith = (reply: () => unknown) => {
   const calls: unknown[] = [], watched: string[] = [];
+  let store = 'store-a';
   const native = {
     available: true, watch: (topic: string) => { watched.push(topic); },
+    call: () => ({ store }),
     later: async (request: unknown) => { calls.push(request); return reply(); },
   };
-  return { native, calls, watched };
+  return { native, calls, watched, switchStore: () => { store = 'store-b'; } };
 };
 const load = (userId: string, active: boolean, native: unknown) =>
-  answer('loadMergeSuggestions', [userId, active], {} as never, {} as never, native as never);
+  answer('loadPersonLinkReview', [userId, active, '!anchor', ''], {} as never, {} as never, native as never);
+const save = (native: unknown) => answer('savePersonLink', ['me', '42', 'merge', ['!a', '!b'], '!b', '', true],
+  {} as never, {} as never, native as never);
 
 test('suggestions are read only for a signed-in account while the sheet is open', async () => {
   const good = { name: 'Ana', defaultRoom: '!b', rooms: ['!b', '!a'] };
   const { native, calls, watched } = nativeWith(() => ({ suggestions: [good] }));
-  expect(await load('me', true, native)).toEqual({ owner: 'me', suggestions: [good] });
-  expect(calls).toEqual([{ op: 'mergeSuggestions' }]);
-  expect(watched).toEqual(['rooms']);
-  expect(await load('me', false, native)).toEqual({ owner: 'me', suggestions: [] });
-  expect(await load('', true, native)).toEqual({ owner: '', suggestions: [] });
+  expect(await load('me', true, native)).toMatchObject({ owner: 'me', suggestions: [good], problem: '' });
+  expect(calls).toEqual([{ op: 'personLinkReview', owner: 'me', store: 'store-a', anchor: '!anchor', query: '' }]);
+  expect(watched).toEqual(['rooms', 'contacts']);
+  expect(await load('me', false, native)).toMatchObject({ owner: 'me', suggestions: [] });
+  expect(await load('', true, native)).toMatchObject({ owner: '', suggestions: [] });
   expect(calls.length).toBe(1);
-  expect(await load('me', true, { available: false })).toEqual({ owner: 'me', suggestions: [] });
-  expect(await load('me', true, undefined)).toEqual({ owner: 'me', suggestions: [] });
+  expect(await load('me', true, { available: false })).toMatchObject({ owner: 'me', suggestions: [] });
+  expect(await load('me', true, undefined)).toMatchObject({ owner: 'me', suggestions: [] });
 });
 
 test('a failing request is no suggestion', async () => {
   const failing = nativeWith(() => { throw new Error('offline'); });
-  expect(await load('me', true, failing.native)).toEqual({ owner: 'me', suggestions: [] });
+  expect(await load('me', true, failing.native)).toMatchObject({ owner: 'me', suggestions: [], problem: expect.any(String) });
+});
+
+test('a changed store discards contact data and cannot report a successful write', async () => {
+  const reading = nativeWith(() => {
+    reading.switchStore();
+    return { linked: [{ id: 'local', name: 'Private Name', rooms: ['!a', '!b'] }] };
+  });
+  expect(await load('me', true, reading.native)).toMatchObject({ linked: [], suggestions: [] });
+  const writing = nativeWith(() => {
+    writing.switchStore();
+    return { id: 'new-link', problem: '' };
+  });
+  expect(await save(writing.native)).toMatchObject({ owner: 'me', visit: '42', id: '', problem: expect.any(String) });
+  expect(writing.calls).toEqual([{ op: 'changePersonLink', owner: 'me', store: 'store-a', action: 'merge',
+    rooms: ['!a', '!b'], defaultRoom: '!b', linkId: '', suggested: true }]);
+});
+
+test('an uncertain merge retains the confirmed local link for retry', async () => {
+  const partial = nativeWith(() => ({ id: 'local-link', problem: 'The contact is linked on this device. The merge couldn’t be confirmed. Try again.' }));
+  expect(await save(partial.native)).toMatchObject({ owner: 'me', visit: '42', id: 'local-link',
+    problem: 'The contact is linked on this device. The merge couldn’t be confirmed. Try again.' });
+});
+
+test('suggestion review passes only the checked rooms and requires a separate choice to dismiss', () => {
+  const suggestion = { name: 'Local Name', defaultRoom: '!a', rooms: ['!a', '!b', '!c'] };
+  const app = harness({ session: { userId: 'me' }, mergeSuggestionsShown: [suggestion],
+    personEligible: suggestion.rooms, roomList: { rooms: [] } });
+  app.act('openPersonReview', '!a');
+  app.act('pickMergeSuggestion', '!a');
+  app.act('toggleMergePick', '!c');
+  expect(app.sends).toEqual([]);
+  app.act('changePersonLink', 'dismiss');
+  const visit = String((app.read('nav') as { id: number }[]).at(-1)!.id);
+  expect(app.sends).toEqual([{ mutation: 'personLinkChanged', source: 'savePersonLink',
+    args: ['me', visit, 'dismiss', ['!a', '!b'], '!a', '', true] }]);
+});
+
+test('a searched email stays out of recent search storage', () => {
+  const app = harness({ recentSearches: [] });
+  app.act('typeSearch', 'Alias@example.test');
+  app.act('rememberSearch');
+  expect(app.read('recentSearches')).toEqual([]);
+  app.act('typeSearch', 'Local Name');
+  app.act('rememberSearch');
+  expect(app.read('recentSearches')).toEqual(['Local Name']);
 });
 
 test('the sheet lists suggestions at the top and tapping one only fills it in', async () => {
@@ -86,14 +135,15 @@ test('the sheet lists suggestions at the top and tapping one only fills it in', 
   expect(at('text "Suggested"')).toBeLessThan(at('aria-label="Default Network"'));
   // wiring the harness cannot run: the read's arguments, and the sheet's props.
   const members = await contract('merge-members');
-  expect(members).toContain('resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge")');
+  expect(members).toContain('resource mergeSuggestionList = loadPersonLinkReview(session.userId, top(nav).name == "merge", personAnchor, "")');
   const call = view('app.contract', 'MergeSheet(');
   expect([attr(call, 'suggestions'), attr(call, 'pickSuggestion')]).toEqual(['mergeSuggestionsShown', 'pickMergeSuggestion']);
 });
 
 test('merge candidate badges have room outside the clipped avatar', async () => {
   const sheet = await contract('merge');
-  const candidate = sheet.slice(sheet.indexOf('testId=`merge-pick-${c.id}`'), sheet.indexOf('text "Pick two or more'));
+  const start = sheet.indexOf('testId=`merge-pick-${c.id}`');
+  const candidate = sheet.slice(start, sheet.indexOf('if privateReview', start));
   const wrapper = candidate.match(/view position="relative" flex-shrink=0\n((?: {16,}[^\n]+\n)+)/)?.[1] ?? '';
   expect(wrapper).toContain('padding-right=(c.network != "matrix" ? 6 : 0) padding-bottom=(c.network != "matrix" ? 6 : 0)');
   expect(wrapper).toMatch(/Face\(picture=c.avatar, initials=c.initials, size=36\)\s+if c.network != "matrix"\s+NetworkBadge\(network=c.network, identifier=`merge-network-\$\{c.id\}`\)/);

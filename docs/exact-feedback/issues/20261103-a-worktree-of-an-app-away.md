@@ -93,3 +93,8 @@ declared packages. During type checking the shared compiler cache attempted to k
 worktree-local copy of `exact-web-js.exe` with its dependency file via `EXACT_WEB_COMPILER`
 let the Contract command finish. The package and compiler path adjustments took about
 three minutes combined.
+
+On 2027-01-01, an isolated Windows checkout had the same missing-package
+diagnostic even with a working `EXACT2` checkout. The nearby checkout had a
+matching package lockfile. Linking that installation resolved the check in a few
+minutes. The launcher could show which package paths still resolve independently.

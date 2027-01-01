@@ -7,7 +7,7 @@ import Foundation
     private var book: [BookContact]?
     private var bookAccess = ContactsAccess.none
     private var dirty = true
-    private var revision = 0
+    private(set) var revision = 0
     private var preferenceRevision = 0
     private var observers: [NSObjectProtocol] = []
     private let key = "phone-contacts-enabled"
@@ -21,7 +21,7 @@ import Foundation
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     // the change of a limited selection comes as a change of the contacts.
     func invalidate(contactsChanged: Bool = false) {
-        invalidateBook(clear: !canRead || mustForgetBook(contactsChanged: contactsChanged))
+        invalidateBook(clear: !canRead || contactsChanged || mustForgetBook())
         changed?()
     }
     private func invalidateBook(clear: Bool) {
@@ -45,8 +45,8 @@ import Foundation
         return status == .authorized ? .full : Self.isLimited(status) ? .limited : .none
     }
     private var allowed: Bool { access != .none }
-    private func mustForgetBook(contactsChanged: Bool = false) -> Bool {
-        book != nil && bookAccess.mustForgetBook(now: access, contactsChanged: contactsChanged)
+    private func mustForgetBook() -> Bool {
+        book != nil && bookAccess.mustForgetBook(now: access, contactsChanged: false)
     }
     private var canRead: Bool { UserDefaults.standard.bool(forKey: key) && allowed }
 
@@ -74,11 +74,15 @@ import Foundation
         let read = await Task.detached {
             var values: [BookContact] = []
             let request = CNContactFetchRequest(keysToFetch: [CNContactIdentifierKey as CNKeyDescriptor,
-                CNContactFormatter.descriptorForRequiredKeys(for: .fullName), CNContactPhoneNumbersKey as CNKeyDescriptor])
+                CNContactFormatter.descriptorForRequiredKeys(for: .fullName), CNContactPhoneNumbersKey as CNKeyDescriptor,
+                CNContactEmailAddressesKey as CNKeyDescriptor])
             try CNContactStore().enumerateContacts(with: request) { contact, _ in
                 let phones = contact.phoneNumbers.map { $0.value.stringValue }
+                let emails = contact.emailAddresses.map { $0.value as String }
                 let name = CNContactFormatter.string(from: contact, style: .fullName) ?? phones.first ?? ""
-                if !name.isEmpty { values.append(BookContact(id: contact.identifier, name: name, phones: phones)) }
+                if !name.isEmpty || !emails.isEmpty {
+                    values.append(BookContact(id: contact.identifier, name: name, phones: phones, emails: emails))
+                }
             }
             return values
         }.result

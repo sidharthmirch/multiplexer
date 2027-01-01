@@ -1,4 +1,5 @@
 use ConversationAccounts, ConversationContacts, ConversationStarted from "./new-conversation.contract"
+use MergeCandidate, PersonLinkList from "./merge.contract"
 
 members Multiplexer
   state personChoosingNetwork = false
@@ -7,9 +8,15 @@ members Multiplexer
   state conversationVisit = ""
   resource conversationAccounts = loadConversationAccounts(session.userId, top(nav).name == "newConversation") as shape ConversationAccounts else empty()
   resource conversationContacts = loadConversationContacts(session.userId, top(nav).name == "newConversation" and (not personChoosingNetwork or conversationAccount != ""), conversationAccount, contactQuery.trim()) as shape ConversationContacts else empty()
+  resource newPersonLinks = loadPersonLinkReview(session.userId, top(nav).name == "newConversation" and conversationAccount == "" and not personChoosingNetwork, "", contactQuery.trim()) as shape PersonLinkList else empty()
   mutation conversationStarted as shape ConversationStarted refreshes roomList then didStartConversation
   derive contactAccountsShown = conversationAccounts.owner == session.userId
   derive contactsShown = conversationContacts.owner == session.userId and conversationContacts.account == conversationAccount and conversationContacts.query == contactQuery.trim()
+  derive newPeopleShown = newPersonLinks.owner == session.userId and newPersonLinks.query == contactQuery.trim() and conversationAccount == "" and not personChoosingNetwork
+  derive newLinkedPeople = newPeopleShown ? newPersonLinks.linked.filter(p => p.rooms.length > 0) : []
+  derive linkedRoomIds = newLinkedPeople.map(p => p.rooms).flat()
+  derive newLinkedRooms = roomList.rooms.filter(r => linkedRoomIds.includes(r.id)).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
+  derive newEmailRooms = newPeopleShown ? roomList.rooms.filter(r => newPersonLinks.emailRooms.includes(r.id) and not linkedRoomIds.includes(r.id) and newLinkedPeople.filter(p => p.merge == r.id).length == 0).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials)) : []
   derive contactProblem = failed(conversationAccounts) or failed(conversationContacts) ? "Could not load contacts. Try again." : (contactAccountsShown and conversationAccounts.problem != "" ? conversationAccounts.problem : (contactsShown ? conversationContacts.problem : ""))
   derive contactStartProblem = failed(conversationStarted) ? "Could not open the conversation. Try again." : (match conversationStarted { case some(r) => r.owner == session.userId and r.visit == `${top(nav).id}` ? r.problem : "", case none => "" })
   derive fullMatrixContact = contactQuery.trim().startsWith("@") and contactQuery.trim().includes(":") and not contactQuery.trim().includes(" ") and (conversationAccount == "" or conversationAccount == "matrix")
@@ -30,6 +37,13 @@ members Multiplexer
   action retryContacts
     refresh conversationAccounts
     refresh conversationContacts
+    refresh newPersonLinks
+  action openNewLinkedRoom(id: string)
+    match first(roomList.rooms.filter(r => r.id == id))
+      case some(r)
+        follow(path("room", r.open))
+      case none
+        haptic("error")
   action chooseConversationContact(account: string, identifier: string)
     if session.userId != "" and not pending(conversationStarted)
       conversationVisit = `${top(nav).id}`

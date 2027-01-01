@@ -16,6 +16,7 @@ public struct ConversationContact: Equatable, Sendable {
     public var identifier: String
     public var network: String
     public var avatar: String
+    public var directRoom = ""
 }
 
 public struct ConversationListing<Item: Sendable>: Sendable {
@@ -148,7 +149,8 @@ struct ConversationResolved: Decodable {
     func contact(source: ConversationSource) -> ConversationContact {
         ConversationContact(id: source.account.id + ":" + id, accountId: source.account.id,
                             name: name.flatMap { $0.isEmpty ? nil : $0 } ?? identifiers?.first ?? id,
-                            identifier: mxid ?? id, network: source.account.network, avatar: avatar_url ?? "")
+                            identifier: mxid ?? id, network: source.account.network, avatar: avatar_url ?? "",
+                            directRoom: dm_room_mxid ?? "")
     }
 }
 

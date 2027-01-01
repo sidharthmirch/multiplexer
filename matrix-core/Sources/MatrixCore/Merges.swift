@@ -72,6 +72,16 @@ enum MergeStore {
         if let alwaysReplyOnDefault { merges[i].alwaysReplyOnDefault = alwaysReplyOnDefault }
     }
 
+    static func addLinked(_ link: PersonLinkState.Link, defaultRoom: String, to merges: inout [ChatMerge]) throws {
+        let ids = link.members.map(\.room)
+        // A write can have reached the server even if its response was lost.
+        if merges.contains(where: { Set($0.rooms) == Set(ids) }) { return }
+        guard merges.allSatisfy({ $0.id != link.id && Set($0.rooms).isDisjoint(with: ids) }), let first = ids.first else {
+            throw PersonLinkError.overlap
+        }
+        merges.append(ChatMerge(id: link.id, name: "", rooms: ids, defaultRoom: ids.contains(defaultRoom) ? defaultRoom : first))
+    }
+
     /// The members the inbox shows by themselves, else those a setting keeps out of it, else Low
     /// Priority's, else the archived ones. Deleted rooms never contribute.
     static func listedMembers(_ chats: [RoomSummary]) -> [RoomSummary] {
@@ -136,8 +146,7 @@ enum MergeStore {
     }
 }
 
-/// Chats that look like one person's on two or more networks, offered to Merge Chats (no state: each
-/// call reads the rooms as they are).
+/// Reviewable chats with a single exact, authorized contact-card match.
 public struct MergeSuggestion: Equatable, Sendable {
     public var name: String
     public var defaultRoom: String
@@ -150,43 +159,47 @@ public struct MergeSuggestion: Equatable, Sendable {
     }
 }
 
-/// Which unmerged one-to-one chats share a phone number (`PhoneNumber.same`) on at least two networks.
 enum MergeSuggestions {
-    /// A group's rooms newest first; its newest names it and is its default. Groups newest first.
-    static func suggest(_ rooms: [RoomSummary]) -> [MergeSuggestion] {
-        let eligible = rooms.filter {
-            $0.isOneToOne && $0.mergeId == nil && $0.foldedInto == nil && !$0.isHidden && !$0.isNumberHidden && !$0.phones.isEmpty
-        }
-            .sorted { ($0.lastTimestamp, $1.id) > ($1.lastTimestamp, $0.id) }
-        var parent = Array(eligible.indices)
-        func root(_ i: Int) -> Int {
-            var i = i
-            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
-            return i
-        }
-        // the last 7 digits file a room; only a number that is the same one joins rooms.
-        var byKey: [String: [Int]] = [:]
-        for (i, room) in eligible.enumerated() {
-            for key in Set(room.phones.compactMap(PhoneNumber.key)) { byKey[key, default: []].append(i) }
-        }
-        for members in byKey.values {
-            for (n, i) in members.enumerated() {
-                for j in members[(n + 1)...] where eligible[i].phones.contains(where: { a in eligible[j].phones.contains { PhoneNumber.same(a, $0) } }) {
-                    parent[root(i)] = root(j)
+    struct Candidate {
+        let room: RoomSummary
+        let key: String
+        let contact: BookContact
+    }
+
+    static func groups(_ candidates: [Candidate], state: PersonLinkState, dismissed: Bool = false) -> [MergeSuggestion] {
+        let ordered = candidates.sorted { $0.room.lastTimestamp != $1.room.lastTimestamp
+            ? $0.room.lastTimestamp > $1.room.lastTimestamp : $0.room.id < $1.room.id }
+        var seen = Set<String>()
+        var seenRooms = Set<String>()
+        let byCard = Dictionary(grouping: ordered.filter {
+            PersonEndpoints.eligible($0.room) && $0.room.foldedInto == nil &&
+                seenRooms.insert($0.room.id).inserted && seen.insert($0.key).inserted
+        }, by: \.contact.id)
+        var groups: [[Candidate]] = []
+        for card in byCard.values {
+            if dismissed {
+                let hidden = card.filter { a in card.contains { state.isDismissed(a.key, $0.key) } }
+                if hidden.count >= 2 { groups.append(hidden) }
+                continue
+            }
+            var partitions: [[Candidate]] = []
+            for candidate in card {
+                if let i = partitions.firstIndex(where: { $0.allSatisfy { !state.isDismissed(candidate.key, $0.key) } }) {
+                    partitions[i].append(candidate)
+                } else {
+                    partitions.append([candidate])
                 }
             }
+            groups += partitions.filter { Set($0.map(\.room.network)).count >= 2 }
         }
-        var groups: [Int: [RoomSummary]] = [:]
-        for (i, room) in eligible.enumerated() { groups[root(i), default: []].append(room) }
-        // rooms are newest first: an id listed twice counts at its newest.
-        let times = Dictionary(eligible.map { ($0.id, $0.lastTimestamp) }, uniquingKeysWith: { first, _ in first })
-        return groups.values.compactMap { group in
-            guard Set(group.map(\.network)).count >= 2, let newest = group.first else { return nil }
-            return MergeSuggestion(name: newest.name, defaultRoom: newest.id, rooms: group.map(\.id))
-        }.sorted { a, b in
-            let (x, y) = (times[a.defaultRoom] ?? 0, times[b.defaultRoom] ?? 0)
-            return x != y ? x > y : a.defaultRoom < b.defaultRoom
-        }
+        return groups.compactMap { group -> (Candidate, MergeSuggestion)? in
+            guard let first = group.first else { return nil }
+            return (first, MergeSuggestion(name: RoomName.visible(first.contact.name) ?? first.room.name,
+                                           defaultRoom: first.room.id, rooms: group.map(\.room.id)))
+        }.sorted {
+            $0.0.room.lastTimestamp != $1.0.room.lastTimestamp ? $0.0.room.lastTimestamp > $1.0.room.lastTimestamp
+                : $0.1.defaultRoom < $1.1.defaultRoom
+        }.map(\.1)
     }
 }
 
@@ -327,14 +340,6 @@ extension MatrixAccount {
         return merge.joinedRooms(loading: isLoading(client.rooms())) { id in
             (try? client.getRoom(roomId: id)).map { $0.membership() == .joined }
         }
-    }
-
-    /// Chats on two or more networks that share a phone number, from the rooms already loaded (after
-    /// contact names and merges: a merged or deleted chat is not offered). No request is made.
-    public func mergeSuggestions() async -> [MergeSuggestion] {
-        guard let rooms = try? await roomsForSearch(),
-              let current = try? await currentNumberVisibility(rooms) else { return [] }
-        return MergeSuggestions.suggest(current)
     }
 
     /// Each merge's rooms folded into one chat (`MergeStore.fold`).

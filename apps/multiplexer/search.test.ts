@@ -64,19 +64,20 @@ test('chat results can arrive while the index search is still pending', async ()
   expect((await messages).messages[0].event).toBe('$fixture');
 });
 
-test('inbox sync cannot reissue a global query, and an empty field only requests recent chats', async () => {
-  const topics = new Set<string>(), requests: string[] = [];
-  const native = { available: true, watch: (topic: string) => topics.add(topic), later: async ({ part }: { part: string }) => {
-    requests.push(part);
+test('global people results refresh with contact permissions and carry the signed-in owner', async () => {
+  const topics = new Set<string>(), requests: { part: string; owner?: string }[] = [];
+  const native = { available: true, watch: (topic: string) => topics.add(topic), later: async ({ part, owner }: { part: string; owner?: string }) => {
+    requests.push({ part, owner });
     return answer([]);
   } };
   const search = (query: string, part: string, kind = '') => load('loadSearch', ['owner', true, query, kind, [], '', part, 2],
     {} as never, {} as never, native as never);
   await Promise.all([search('harb', 'chats'), search('harb', 'people'), search('harb', ''), search('', '', 'images')]);
-  expect([...topics]).toEqual(['searchChats', 'searchMedia']);
+  expect([...topics]).toEqual(['searchChats', 'contacts', 'searchMedia']);
+  expect(requests.find(r => r.part === 'people')?.owner).toBe('owner');
   requests.length = 0;
   await Promise.all([search('', 'chats'), search('', 'people'), search('', '')]);
-  expect(requests).toEqual(['chats']);
+  expect(requests.map(r => r.part)).toEqual(['chats']);
 });
 
 test('open search refreshes matching previews from the inbox without rerunning the query', async () => {

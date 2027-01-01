@@ -2597,7 +2597,9 @@ component Multiplexer
                   text "Delete"
         if e.name == "newConversation"
           NewConversation(route=`${e.id}`, signedIn=(session.userId != ""), query=contactQuery, account=conversationAccount, chooseAccountFirst=(personChoosingNetwork and conversationAccount == ""), largeText=viewport.accessibilityTextSize,
-            accounts=(contactAccountsShown ? conversationAccounts.accounts : []), contacts=(contactsShown ? conversationContacts.contacts.filter(c => not (fullMatrixContact and c.accountId == "matrix" and c.identifier == contactQuery.trim())) : []),
+            accounts=(contactAccountsShown ? conversationAccounts.accounts : []), contacts=(contactsShown ? conversationContacts.contacts.filter(c => not linkedRoomIds.includes(c.directRoom) and not (fullMatrixContact and c.accountId == "matrix" and c.identifier == contactQuery.trim())) : []),
+            linked=newLinkedPeople, linkedRooms=newLinkedRooms, emailRooms=newEmailRooms, showLinkReview=(session.userId != "" and conversationAccount == "" and not personChoosingNetwork),
+            openLinkReview=openPersonReview(""), openExisting=openNewLinkedRoom,
             loading=(pending(conversationAccounts) or pending(conversationContacts)), problem=contactProblem,
             starting=pending(conversationStarted), startProblem=contactStartProblem, matrixId=fullMatrixContact,
             typeQuery=typeContactQuery, chooseAccount=chooseConversationAccount, chooseContact=chooseConversationContact,
@@ -2676,8 +2678,12 @@ component Multiplexer
             alwaysInitial=mergeAlwaysInitial, saving=pending(mergeEdited), refused=mergeEditRefused, chooseDefault=chooseMergeDefault, toggleAlways=toggleMergeAlways, close=closeMergeSheet, save=saveMergeEdit)
         if e.name == "merge"
           MergeSheet(appearance=appearance, route=`${e.id}`, chats=mergeCandidates, suggestions=mergeSuggestionsShown, picked=mergePicked, name=mergeName, defaultRoom=mergeDefault,
-            query=mergeQuery, saving=pending(merged), refused=mergeRefused, pickSuggestion=pickMergeSuggestion, typeName=typeMergeName, typeQuery=typeMergeQuery, toggle=toggleMergePick,
-            chooseDefault=chooseMergeDefault, close=closeMergeSheet, save=saveMerge)
+            dismissed=dismissedPeopleShown, linked=linkedPeopleShown, privateReview=personReview, suggested=personSuggested, canLink=canLinkPicked,
+            linkId=personLinkId, linkedMerge=personLinkedMerge, confirmUnlink=personConfirmUnlink, linkProblem=personLinkProblem,
+            query=mergeQuery, saving=(pending(merged) or pending(personLinkChanged)), refused=mergeRefused,
+            pickSuggestion=pickMergeSuggestion, pickLinked=pickLinkedPerson, undoDismissal=undoPersonDismissal,
+            typeName=typeMergeName, typeQuery=typeMergeQuery, toggle=toggleMergePick,
+            chooseDefault=chooseMergeDefault, close=closeMergeSheet, save=saveMerge, changeLink=changePersonLink, askUnlink=askPersonUnlink)
         // Remind Me's time: Send Later's set times, or one picked.
         if e.name == "remind"
           LaterSheet(appearance=appearance, route=`${e.id}`, title="Remind Me", body=remindName, bodyLabel="Chat", verb="Remind", saveLabel="Set",
@@ -2849,7 +2855,8 @@ component Multiplexer
             media=chatMedia.items, mediaLoaded=(chatMedia.room == openRoom), moreMedia=allMedia, pinned=openPinned, archived=openArchived, lowPriority=openLowPriority,
             muted=openMuted, unread=(openChatUnread > 0), close=closeInfo, archive=archiveOpen, moveLowPriority=lowPriorityOpen,
             pin=togglePinOpen, read=readOpen, mute=toggleMuteOpen, reminder=openReminderAt, remind=remindOpen,
-            clearReminder=clearOpenReminder, merged=(openMerge != none), editMerge=editMergeOpen, unmerge=unmergeOpen, now=shown, offset=time.utcOffset, askDelete=askDeleteOpen, deleteChat=deleteOpen, edit=editGroup,
+            clearReminder=clearOpenReminder, merged=(openMerge != none), editMerge=editMergeOpen, unmerge=unmergeOpen,
+            linkChats=openPersonReview(openChatId), now=shown, offset=time.utcOffset, askDelete=askDeleteOpen, deleteChat=deleteOpen, edit=editGroup,
             customize=customize, numberLabel=openNumberLabel, editNumber=editNumber, addMember=addMember, seeMembers=seeAllMembers, seeMedia=seeAllMedia, open=showInfoMedia,
             searching=chatSearching, returned=chatSearchClosed, search=openChatSearch, closeSearch=closeChatSearch,
             bookmarkCount=chatBookmarks.length, bookmarks=openChatBookmarks, expiry=chatExpiry, chooseExpiry=chooseExpiry,

@@ -10,6 +10,8 @@ routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore
 the previous number rule and pin order. WhatsApp groups stay outside this rollout pending
 reliable group receiver evidence. [Verification](todo.md#whatsapp-number-visibility-2027-01-01).
 
+**Private contact links (2027-01-01, branch).** Explicit links and dismissals live in the account’s local device store. Suggestions require verified direct routes that match one authorized contact card. iMessage email matching preserves local-part case. New Conversation lists linked routes together, and the existing merge can still combine their inbox rows. See [Windows checks and Apple verification still due](todo.md#private-contact-links-people-01-2027-01-01).
+
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified
