@@ -15,6 +15,11 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue(check_delivery(self.events * 2, "one", "A"))
         self.assertFalse(check_delivery(self.events + [self.put], "one", "A"))
 
+    def test_refusal_is_not_delivery(self):
+        failed = [self.put, dict(self.sent, status=403)]
+        self.assertFalse(check_delivery(failed, "one", "A"))
+        self.assertTrue(check_delivery(failed + self.events, "one", "A"))
+
     def test_missing_or_mismatched(self):
         self.assertFalse(check_delivery([], "one", "A"))
         self.assertFalse(check_delivery([self.put, dict(self.sent, txn="other")], "one", "A"))

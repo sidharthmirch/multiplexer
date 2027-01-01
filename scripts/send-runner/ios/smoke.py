@@ -20,14 +20,15 @@ def require(ok, reason):
 def check_delivery(events, text, room, parent=None):
     rows = [e for e in events if e.get("body") == text and e["class"] in ("arrival", "send")]
     require(all(e["room_id"] == room for e in rows), "wrong room")
-    accepted = [e for e in rows if e["class"] == "send" and e["status"] == 200]
+    responses = [e for e in rows if e["class"] == "send"]
+    accepted = [e for e in responses if e["status"] == 200]
     ids = {e["event_id"] for e in accepted}
     require(len(ids) <= 1, "duplicate delivery")
     for e in accepted:
         actual = (e["relation"] or {}).get("m.in_reply_to", {}).get("event_id")
         require(actual == parent, "wrong reply parent")
     arrivals = sorted(e["txn"] for e in rows if e["class"] == "arrival")
-    return bool(ids) and sorted(e["txn"] for e in accepted) == arrivals
+    return bool(ids) and sorted(e["txn"] for e in responses) == arrivals
 
 
 def device(*args):
@@ -144,6 +145,7 @@ def run(port, candidate):
     device("longpress", round(rect["x"] + rect["width"] / 2),
            round(rect["y"] + rect["height"] / 2), 740)
     tap(wait(lambda: find(device("snapshot"), "menu-reply"), "reply menu"))
+    wait(lambda: find(device("snapshot"), "cancel-reply"), "reply composer")
     expected = {}
 
     def confirm(text):
@@ -175,6 +177,12 @@ def run(port, candidate):
                 control("network", {"offline": False})
         else:
             tap(button)
+        if case == "reply":
+            wait(lambda: check_delivery(events(), text, room, parent), "missing reply")
+            cancel = find(device("snapshot"), "cancel-reply")
+            if cancel:
+                tap(cancel)
+            wait(lambda: not find(device("snapshot"), "reply-list"), "still replying")
         if case == "relaunch":
             wait(lambda: any(e["class"] == "arrival" and e["body"] == text
                              for e in events()), "no held PUT", 4)
@@ -188,6 +196,50 @@ def run(port, candidate):
             require(before < held[0]["response_started_ns"], "relaunch requested too late")
         confirm(text)
 
+    first, second = "first " + nonce, "second " + nonce
+    expected.update({first: None, second: None})
+    control("send", {"body": first, "hold_ms": 5000})
+    tap(type_text(first))
+
+    def cleared():
+        state = device("snapshot")
+        field = find(state, "composer")
+        return field and not field.get("value") and len(rows(state, first)) == 1
+    wait(cleared, "first draft not cleared", 4)
+    button = type_text(second)
+    requested = time.monotonic_ns()
+    tap(button)
+    confirm(first)
+    confirm(second)
+    pair = [e for e in events() if e["class"] == "send" and e["body"] in (first, second)]
+    a, b = [min(e["received_ns"] for e in pair if e["body"] == t) for t in (first, second)]
+    require(a < b, "reversed sends")
+    require(requested < min(e["response_started_ns"] for e in pair if e["body"] == first),
+            "second send requested too late")
+
+    refused = "retry " + nonce
+    expected[refused] = None
+    control("send", {"body": refused, "status": 403})
+    try:
+        tap(type_text(refused))
+        wait(lambda: any(e["class"] == "send" and e["body"] == refused and e["status"] == 403
+                         for e in events()), "no refusal")
+
+        def retry_button():
+            state = device("snapshot")
+            matches = rows(state, refused)
+            require(len(matches) <= 1, "duplicate refusal")
+            if matches and "not delivered" in matches[0]["label"]:
+                suffix = matches[0]["identifier"].removeprefix("bubble-")
+                return find(state, "retry-" + suffix)
+        wait(retry_button, "missing failed row or retry")
+    finally:
+        control("send", {"body": refused, "status": 200})
+    button = require(retry_button(), "failed row vanished")
+    require(sum(e["class"] == "arrival" and e["body"] == refused for e in events()) == 1,
+            "automatic retry after refusal")
+    tap(button)
+    confirm(refused)
     final = events()
     for text, reply in expected.items():
         require(check_delivery(final, text, room, reply), "unresolved PUT")
