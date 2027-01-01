@@ -134,12 +134,12 @@ public struct SessionKeychain: Sendable {
     /// finishing an older request cannot write its address or credentials over a published move.
     func storage(store: String, revision: UUID?, preparing: (next: SavedSession, old: StoredSession)? = nil) -> SessionStorage {
         SessionStorage(load: {
-            guard let stored = try? read(), stored.store == store else { return nil }
+            guard let stored = try? self.read(), stored.store == store else { return nil }
             if stored.homeserverRevision == revision { return stored.session }
             guard let preparing, stored.usesSameRoute(as: preparing.old), stored.session == preparing.old.session else { return nil }
             return preparing.next
         }, save: { session in
-            _ = try? update { stored in
+            _ = try? self.update { stored in
                 guard stored.store == store, stored.homeserverRevision == revision,
                       stored.session.userId == session.userId, stored.session.deviceId == session.deviceId else { return false }
                 stored.session.accessToken = session.accessToken
