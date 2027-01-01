@@ -54,6 +54,13 @@
 - [x] Pass 664 app checks and 35 script checks, with seven release-artifact checks skipped. The prebuilt Contract compiler returned zero errors and the seven frozen package installs preserved `bun.lock`.
 - [ ] Run the seven added `FormattedTextTests` and verify the dialog on the Apple host in a later native validation run. This branch was checked with Bun and the prebuilt compiler.
 
+## Incoming mentions (MNT-01, 2027-01-01)
+
+- [x] Reuse the existing rich-link spans. Resolve Matrix user pills by room member ID, keep them inert, and emphasize actual personal and room mentions. Preserve the visible name in quotes and copied text. The inbox and push use already stored members and fall back to the received label.
+- [x] Windows Contract error gate, synthetic Bun suite and Swift syntax parsing. Swift type checking and XCTest require the Mac. Run SDK setup, `FormattedTextTests` and native iOS verification. Check mention rendering and VoiceOver in the transcript, link cards, focused replies and notifications.
+- [ ] Confirm the repeated-edit wire payload on the Mac. In the pinned SDK, remote timeline edits compare mentions against the original event, so a user first added in an edit can be notified by a subsequent edit that retains the mention. Keep sending and autocomplete pending until the edit path preserves all current mentions in `m.new_content` and pings only additions to the previous version. [Pinned SDK edit implementation](https://github.com/matrix-org/matrix-rust-sdk/blob/14a0ada4fcb3a93f47248b6abefbd04ceaf71e5d/crates/matrix-sdk/src/room/edit.rs#L155-L165).
+- [ ] Verify the composer caret on Apple hosts and safe serialization for tab changes, retries, replies, edits and captions. Telegram suggestions require a verified username source. Sid's approval is required for each dedicated bridge test group before proving delivery.
+
 ## Search, composer and file label candidate (2026-12-30)
 
 - [x] Combine the search, list settling, preview, background send and composer changes with `w43/vcf-01` on `c9bd7ba5`. Keep the running-backfill cancellation and its fake SDK test from `46978e12`. Leave the provisional send ordering and timestamp correction out.

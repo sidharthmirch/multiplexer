@@ -5,11 +5,12 @@ import MatrixRustSDK
 
 /// One part of a formatted timeline body. Literal text is an anchor label that stays inert.
 public struct MessageTextSpan: Equatable, Sendable {
-    public enum Kind: String, Sendable { case text, link, literal }
+    public enum Kind: String, Sendable { case text, link, literal, mention, mentionOwn, roomMention }
 
     public let kind: Kind
     public let text: String
     public let href: String
+    var mentionUserID: String? = nil
 }
 
 /// A bridge's HTML body supplies visible text, line breaks, lists and anchor labels. The plain
@@ -52,26 +53,39 @@ enum FormattedText {
 
     /// Timeline text with its original anchor boundaries, including rejected anchors whose labels
     /// must stay inert when the app detects bare URLs in the surrounding text.
-    static func structured(html: String) -> [MessageTextSpan] {
-        guard html.range(of: "<a", options: .caseInsensitive) != nil else {
-            let text = plain(html: html)
-            return text.isEmpty ? [] : [MessageTextSpan(kind: .text, text: text, href: "")]
+    static func structured(html: String, me: String = "", mentionedUsers: Set<String> = [],
+                           mentionsRoom: Bool = false, memberName: (String) -> String? = { _ in nil }) -> [MessageTextSpan] {
+        if !mentionsRoom && html.range(of: "<a", options: .caseInsensitive) == nil {
+            return textSpans(plain(html: html), mentionsRoom: false)
         }
-        // Keep anchors out of the plain renderer's markup and whitespace passes, like code blocks.
+        // Keep anchors and code out of the plain renderer's markup and whitespace passes.
         let marker = "\u{E002}\(UUID().uuidString):"
         var anchors: [MessageTextSpan] = []
-        let text = render(html: html, anchors: Pattern.anchor) { match in
-            let label = decode(strip(match[2]))
-            if let href = anchorHref(match[1]), let safe = allowedHref(href) {
-                let mention = safe.lowercased().hasPrefix("https://matrix.to/")
-                anchors.append(MessageTextSpan(kind: mention ? .literal : .link,
-                                               text: label.isEmpty ? safe : label, href: mention ? "" : safe))
-            } else if !label.isEmpty {
-                anchors.append(MessageTextSpan(kind: .literal, text: label, href: ""))
-            } else {
-                return ""
-            }
+        func stash(_ span: MessageTextSpan) -> String {
+            anchors.append(span)
             return "\(marker)\(anchors.count - 1)\u{E003}"
+        }
+        let text = render(html: html, anchors: Pattern.structuredInline, codeText: { code in
+            mentionsRoom ? stash(MessageTextSpan(kind: .literal, text: code, href: "")) : code
+        }) { match in
+            if !match[0].lowercased().hasPrefix("<a") {
+                let code = decode(strip(match[3]))
+                return stash(MessageTextSpan(kind: mentionsRoom ? .literal : .text, text: code, href: ""))
+            }
+            let label = decode(strip(match[2]))
+            guard let href = anchorHref(match[1]), let safe = allowedHref(href) else {
+                return label.isEmpty ? "" : stash(MessageTextSpan(kind: .literal, text: label, href: ""))
+            }
+            if let address = URLComponents(string: safe), address.host?.lowercased() == "matrix.to" {
+                if !me.isEmpty, let userId = mentionedUser(address),
+                   match[2].range(of: "<a", options: .caseInsensitive) == nil {
+                    return stash(MessageTextSpan(kind: userId == me && mentionedUsers.contains(userId) ? .mentionOwn : .mention,
+                                                 text: mentionLabel(userId, name: memberName(userId), fallback: label),
+                                                 href: "", mentionUserID: userId))
+                }
+                return stash(MessageTextSpan(kind: .literal, text: label.isEmpty ? safe : label, href: ""))
+            }
+            return stash(MessageTextSpan(kind: .link, text: label.isEmpty ? safe : label, href: safe))
         }
         var spans: [MessageTextSpan] = []
         for (i, part) in text.components(separatedBy: marker).enumerated() {
@@ -83,8 +97,48 @@ enum FormattedText {
                 spans.append(anchors[index])
                 words = String(part[end.upperBound...])
             }
-            if !words.isEmpty { spans.append(MessageTextSpan(kind: .text, text: words, href: "")) }
+            spans.append(contentsOf: textSpans(words, mentionsRoom: mentionsRoom))
         }
+        return spans
+    }
+
+    private static func mentionedUser(_ address: URLComponents) -> String? {
+        guard address.scheme?.lowercased() == "https", address.user == nil, address.password == nil,
+              address.port == nil, address.path == "/", address.query == nil,
+              let fragment = address.percentEncodedFragment, fragment.hasPrefix("/"),
+              let id = fragment.dropFirst().split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first?.removingPercentEncoding,
+              Pattern.matrixUserID?.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)) != nil else { return nil }
+        return id
+    }
+
+    private static let directionControls = CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
+
+    private static func mentionLabel(_ userId: String, name: String?, fallback: String) -> String {
+        let visibleName = name.flatMap { $0.isEmpty || $0 == userId ? nil : $0 } ?? fallback
+        let clean = visibleName.unicodeScalars.reduce(into: "") { clean, scalar in
+            if scalar.properties.generalCategory != .control && !CharacterSet.newlines.contains(scalar) && !directionControls.contains(scalar) {
+                clean.unicodeScalars.append(scalar)
+            }
+        }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? userId : (clean.hasPrefix("@") ? clean : "@" + clean)
+    }
+
+    private static func textSpans(_ text: String, mentionsRoom: Bool) -> [MessageTextSpan] {
+        guard !text.isEmpty else { return [] }
+        guard mentionsRoom, text.contains("@room"), let pattern = Pattern.roomMention else {
+            return [MessageTextSpan(kind: .text, text: text, href: "")]
+        }
+        var spans: [MessageTextSpan] = []
+        var start = text.startIndex
+        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text) else { continue }
+            if start < range.lowerBound {
+                spans.append(MessageTextSpan(kind: .text, text: String(text[start..<range.lowerBound]), href: ""))
+            }
+            spans.append(MessageTextSpan(kind: .roomMention, text: "@room", href: ""))
+            start = range.upperBound
+        }
+        if start < text.endIndex { spans.append(MessageTextSpan(kind: .text, text: String(text[start...]), href: "")) }
         return spans
     }
 
@@ -122,12 +176,13 @@ enum FormattedText {
         }
     }
 
-    private static func render(html: String, anchors: NSRegularExpression?, anchor: ([String]) -> String) -> String {
+    private static func render(html: String, anchors: NSRegularExpression?, codeText: (String) -> String = { $0 },
+                               anchor: ([String]) -> String) -> String {
         var s = withoutReplyFallback(html)
         // a code block keeps its own lines and spaces: set aside here, put back at the end.
         var code: [String] = []
         s = replace(s, Pattern.codeBlock) { m in
-            code.append(decode(strip(m[1])))
+            code.append(codeText(decode(strip(m[1]))))
             return "<p>\u{E000}\(code.count - 1)\u{E001}</p>"
         }
         // as html is shown, a line break in its source is a space (Instagram's bridge writes a caption's
@@ -172,7 +227,9 @@ enum FormattedText {
         static let codeBlock = regex(#"(?is)<pre[^>]*>(.*?)</pre>"#)
         static let spaces = regex(#"[ \t\r\n]+"#)
         static let link = regex(#"(?is)<a\s[^>]*href\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a>"#)
-        static let anchor = regex(#"(?is)<a(?=[\s>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>(.*?)</a\s*>"#)
+        static let structuredInline = regex(#"(?is)<a(?=[\s>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>(.*?)</a\s*>|<code\b[^>]*>(.*?)</code\s*>"#)
+        static let matrixUserID = regex(#"\A@[^:\s/#?\\\p{C}]+:[^\s/#?\\\p{C}]+\z"#)
+        static let roomMention = regex(#"(?<![^\s(\[\{])@room(?=$|[\s)\]\}]|[,.!?;:](?![\p{L}\p{M}\p{N}_/]))"#)
         static let attribute = regex(#"([^\s="'<>/`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"#)
         static let lineBreak = regex(#"(?i)<br\s*/?>"#)
         static let list = regex(#"(?i)<(/?[ou]l|li)\b(?:[^>]*\sstart\s*=\s*["']?([0-9]+))?[^>]*>"#)
@@ -222,8 +279,36 @@ enum FormattedText {
 
 #if !MATRIX_CORE_PURE_TESTS
 extension FormattedText {
-    /// Only timeline rendering consumes structured anchors. Preview and quote callers keep using words/preview.
-    static func spans(_ type: MessageType) -> [MessageTextSpan]? {
+    /// Best-effort names for inbox and push previews using only the members in the local store.
+    static func mentionPreview(_ type: MessageType, me: String, room: () -> Room?) async -> String? {
+        let formatted: FormattedBody?
+        switch type {
+        case .text(let c): formatted = c.formatted
+        case .notice(let c): formatted = c.formatted
+        case .emote(let c): formatted = c.formatted
+        default: return nil
+        }
+        guard let formatted, case .html = formatted.format,
+              formatted.body.range(of: "matrix.to/", options: .caseInsensitive) != nil else { return nil }
+        let spans = structured(html: formatted.body, me: me)
+        var ids = Set(spans.compactMap(\.mentionUserID))
+        guard !ids.isEmpty, let room = room(), let members = try? await room.membersNoSync() else { return nil }
+        var names: [String: String] = [:]
+        while !ids.isEmpty, !Task.isCancelled, let chunk = members.nextChunk(chunkSize: 100) {
+            for member in chunk where ids.remove(member.userId) != nil {
+                if let name = member.displayName, !name.isEmpty, name != member.userId { names[member.userId] = name }
+            }
+        }
+        guard !names.isEmpty else { return nil }
+        return spans.map { span in
+            guard let id = span.mentionUserID else { return span.text }
+            return mentionLabel(id, name: names[id], fallback: span.text)
+        }.joined()
+    }
+
+    /// Timeline bubbles carry structured links and mentions. Plain words are still used for writes.
+    static func spans(_ type: MessageType, body: String, me: String, mentions: Mentions?,
+                      memberName: (String) -> String?) -> [MessageTextSpan]? {
         let formatted: FormattedBody?
         switch type {
         case .text(let c): formatted = c.formatted
@@ -235,9 +320,18 @@ extension FormattedText {
         case .audio(let c) where c.caption != nil: formatted = c.formattedCaption
         default: return nil
         }
-        guard let formatted, case .html = formatted.format,
-              formatted.body.range(of: "<a", options: .caseInsensitive) != nil else { return nil }
-        let spans = structured(html: formatted.body)
+        let room = mentions?.room == true
+        let spans: [MessageTextSpan]
+        if let formatted, case .html = formatted.format,
+           formatted.body.range(of: "<a", options: .caseInsensitive) != nil || room {
+            let rich = structured(html: formatted.body, me: me, mentionedUsers: Set(mentions?.userIds ?? []),
+                                  mentionsRoom: room, memberName: memberName)
+            spans = rich.isEmpty && room ? textSpans(body, mentionsRoom: true) : rich
+        } else if room {
+            spans = textSpans(body, mentionsRoom: true)
+        } else {
+            return nil
+        }
         return spans.isEmpty ? nil : spans
     }
 

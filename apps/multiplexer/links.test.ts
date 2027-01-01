@@ -5,6 +5,21 @@ import { linkOf, runsFromSpans, siteOf } from './links.ts';
 const href = 'https://example.com/docs';
 const rich = (text: string, target = href) => runsFromSpans([{ kind: 'link', text, href: target }])[0];
 const plain = (text: string) => runsFromSpans([{ kind: 'text', text }]);
+
+test('mentions keep their text and kind without becoming clickable or generating previews', () => {
+  const runs = runsFromSpans([
+    { kind: 'text', text: '👋 ' },
+    { kind: 'mentionOwn', text: '@Zoë', href: 'https://matrix.to/#/@zoe:example.org' },
+    { kind: 'text', text: ', ' },
+    { kind: 'mention', text: '@www.example.org' },
+    { kind: 'roomMention', text: '@room' },
+  ]);
+  expect(runs.map(({ kind, text, href }) => [kind, text, href])).toEqual([
+    ['text', '👋 ', ''], ['mentionOwn', '@Zoë', ''], ['text', ', ', ''],
+    ['mention', '@www.example.org', ''], ['roomMention', '@room', ''],
+  ]);
+  expect(linkOf(runs).previewUrl).toBe('');
+});
 const shown = (text: string, target = href) => {
   const { kind, text: label, confirm } = rich(text, target);
   return { kind, label, confirm };
@@ -79,7 +94,7 @@ test('Matrix mention display names stay inert even when written as web addresses
   for (const kind of ['literal', 'mention'] as const) {
     const runs = runsFromSpans(labels.map((text) => ({ kind, text })));
     expect(runs).toEqual(labels.map((text, id) => ({
-      id: String(id), kind: 'text', text, href: '', confirm: false, destination: '',
+      id: String(id), kind: kind === 'literal' ? 'text' : kind, text, href: '', confirm: false, destination: '',
     })));
     expect(linkOf(runs).previewUrl).toBe('');
   }

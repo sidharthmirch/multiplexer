@@ -359,8 +359,17 @@ public final class MatrixAccount: @unchecked Sendable {
                 if summary.lastIsOwn, !summary.lastMessage.isEmpty, summary.lastMessage != "Message deleted" {
                     summary.lastStatus = await previewStatus(room, info: info, timestamp: summary.lastTimestamp, text: summary.lastMessage)
                 }
+                if summary.lastMessage != "Message deleted", case .msgLike(let like) = content,
+                   case .message(let message) = like.kind,
+                   let text = await FormattedText.mentionPreview(message.msgType, me: me, room: { room }) {
+                    summary.lastMessage = text
+                }
             case .local(let timestamp, let sender, let profile, let content, _):
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: true, profile: profile, content: content)
+                if case .msgLike(let like) = content, case .message(let message) = like.kind,
+                   let text = await FormattedText.mentionPreview(message.msgType, me: me, room: { room }) {
+                    summary.lastMessage = text
+                }
             case .none:
                 // A previously visible event may have been deleted.
                 if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 {
@@ -2012,10 +2021,19 @@ func previewKind(for type: MessageType) -> String {
 
 /// One line for a message: its text, or what it is when it has none ("Photo"). Nil for an
 /// event that is no message (a join, a new name).
-private func preview(_ content: TimelineItemContent) -> String? {
+private func preview(_ content: TimelineItemContent, me: String = "", memberName: (String) -> String? = { _ in nil }) -> String? {
     guard case .msgLike(let like) = content else { return nil }
     switch like.kind {
-    case .message(let message): return preview(message.msgType, body: message.body)
+    case .message(let message):
+        let body = preview(message.msgType, body: message.body)
+        switch message.msgType {
+        case .text, .notice, .emote:
+            guard !me.isEmpty, let spans = FormattedText.spans(message.msgType, body: body, me: me,
+                                                             mentions: message.mentions, memberName: memberName),
+                  spans.contains(where: { $0.kind == .mention || $0.kind == .mentionOwn }) else { return body }
+            return spans.map(\.text).joined()
+        default: return body
+        }
     case .sticker: return "Sticker"
     case .poll(let question, _, _, _, _, _, _): return question
     case .redacted: return "Message deleted"
@@ -2118,7 +2136,7 @@ extension Message {
         self.file = file
         self.video = video
         self.audio = audio
-        textSpans = FormattedText.spans(message.msgType)
+        textSpans = FormattedText.spans(message.msgType, body: body, me: me, mentions: message.mentions, memberName: memberName)
         if case .text = message.msgType {
             isText = true
             articlePreviews = ArticlePreview.from(event, edited: message.isEdited)
@@ -2146,7 +2164,8 @@ extension QuotedMessage {
         case .ready(let content, let sender, let profile, _, _):
             let name: String
             if case .ready(let shown?, _, _, _, _) = profile { name = shown } else { name = names(sender) ?? "" }
-            self.init(senderName: name, body: preview(content) ?? "Message", isOwn: sender == me, eventId: details.eventId())
+            self.init(senderName: name, body: preview(content, me: me, memberName: names) ?? "Message",
+                      isOwn: sender == me, eventId: details.eventId())
         case .unavailable, .pending, .error:
             self.init(senderName: "", body: "", isOwn: false, eventId: details.eventId())
         }

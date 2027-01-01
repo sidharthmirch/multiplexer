@@ -1,6 +1,7 @@
-export type TextSpan = { kind: 'text' | 'link' | 'literal' | 'mention'; text: string; href?: string };
+type MentionKind = 'mention' | 'mentionOwn' | 'roomMention';
+export type TextSpan = { kind: 'text' | 'link' | 'literal' | MentionKind; text: string; href?: string };
 
-export type Run = { id: string; kind: 'text' | 'link'; text: string; href: string; confirm: boolean; destination: string };
+export type Run = { id: string; kind: 'text' | 'link' | MentionKind; text: string; href: string; confirm: boolean; destination: string };
 export type MessageLink = { previewUrl: string; linkOnly: boolean; linkSite: string };
 
 export const noLink: MessageLink = { previewUrl: '', linkOnly: false, linkSite: '' };
@@ -140,6 +141,9 @@ export function runsFromSpans(spans: TextSpan[]): Run[] {
   return spans.flatMap((span) => {
     if (span.kind === 'text') return plainRuns(span.text);
     if (span.kind === 'link') return [linkRun(span.text, span.href ?? '')];
+    if (span.kind === 'mention' || span.kind === 'mentionOwn' || span.kind === 'roomMention') {
+      return [{ ...plainRun(span.text), kind: span.kind }];
+    }
     return [plainRun(span.text)];
   }).map((run, id) => ({ id: String(id), ...run }));
 }

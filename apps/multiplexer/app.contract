@@ -16,7 +16,7 @@ use ArrangeSheet, SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker,
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
-use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, ArticleImage, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
+use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, ArticleImage, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine, mentionLabel from "./details.contract"
 use VoiceBar, VoiceBubble, VoiceStill, VoiceButton, VoiceCancel, VoiceStop, RecordingBar, DraftBar from "./voice.contract"
 use NewConversation from "./new-conversation.contract"
 use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
@@ -3053,7 +3053,7 @@ component Multiplexer
                                     box id=`bubble-${m.id}` testId=`bubble-${m.id}` tabindex=0 retainFocus=true user-select="none" max-width="100%"
                                       position="relative" touch-action=(canReply(m, replyOpen) ? "pan-y" : "auto") transition="translate -exact-spring(300, 30, 1)"
                                       opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) swiperight=startReply(m.id)
-                                      contextmenu=hold(m.id, m.isOwn) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state)
+                                      contextmenu=hold(m.id, m.isOwn) aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, mentionLabel(m.displayBody, m.runs, m.isOwn), m.state)
                                       // the reply arrow, left of the bubble's middle: unseen at rest, it grows in as the
                                       // swipe nears the 64 points that answer. On release it leaves faster than the bubble
                                       // springs back, so it is gone before it reaches a sender's picture. It grows with the
@@ -3074,7 +3074,7 @@ component Multiplexer
                                               preview=p, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender),
                                               label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state), open=openMessageLink)
                                           case none
-                                            RichBalloon(appearance=appearance, runs=m.runs, outgoing=m.isOwn, dimmed=(m.state == "sending"),
+                                            RichBalloon(appearance=appearance, runs=m.runs, outgoing=m.isOwn, dimmed=(m.state == "sending"), links=true,
                                               identifier=`message-${m.id}`, label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state),
                                               open=openMessageLink, shift=0, shiftMotion="none",
                                               sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender))
@@ -3153,7 +3153,7 @@ component Multiplexer
                         LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, articleFirst=m.articleFirst, site=m.linkSite, preview=previewCard(m, linkPreviews.items, activeArticleImages),
                           outgoing=true, dimmed=false, identifier="flying-message", label=m.displayBody, open=openMessageLink, sender="", senderColor="")
                       else
-                        RichBalloon(appearance=appearance, runs=m.runs, outgoing=true, dimmed=false,
+                        RichBalloon(appearance=appearance, runs=m.runs, outgoing=true, dimmed=false, links=true,
                           identifier="flying-message", label=m.displayBody, open=openMessageLink, shift=flightShift, shiftMotion=narrowMotion, sender="", senderColor="")
             // the reply bar and the composer float over the transcript's end, as Beeper's do: the
             // messages under them use the same soft edge as the home bottom bar (one material plus
@@ -3251,7 +3251,7 @@ component Multiplexer
                                 identifier=`focused-voice-${m.id}`)
                             if not m.isAudio or m.body != ""
                               button appearance="none" press=revealOriginal(m.event) retainFocus=true disabled=(m.event == "")
-                                testId=`show-in-chat-${m.id}` aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.isDeleted ? "Message deleted" : (m.waitingForKey ? "Waiting for this message" : (m.displayBody != "" ? m.displayBody : messageLine(m)))}, show in chat`, m.state) max-width="100%" min-width=0
+                                testId=`show-in-chat-${m.id}` aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${mentionLabel(m.isDeleted ? "Message deleted" : (m.waitingForKey ? "Waiting for this message" : (m.displayBody != "" ? m.displayBody : messageLine(m))), m.runs, m.isOwn)}, show in chat`, m.state) max-width="100%" min-width=0
                                 display="flex" flex-direction="column" align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2 text-align="start"
                                 if m.waitingForKey or m.isDeleted
                                   BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, article=false, identifier=`focused-text-${m.id}`)
@@ -3267,7 +3267,10 @@ component Multiplexer
                                       border-radius=(m.isSticker ? 0 : 18) object-fit="contain" aria-label=messageLine(m)
                                   else if m.isFile
                                     FileBubble(appearance=appearance, name=m.fileName, label=m.fileName, size=m.fileSize, outgoing=m.isOwn, progress=m.progress, opening=false, stacked=viewport.accessibilityTextSize)
-                                  if m.displayBody != "" or ((m.isImage or m.isSticker) and m.image == "")
+                                  if m.displayBody != "" and m.runs.filter(r => r.kind == "mention" or r.kind == "mentionOwn" or r.kind == "roomMention").length > 0
+                                    RichBalloon(appearance=appearance, runs=m.runs, outgoing=m.isOwn, dimmed=false, links=false,
+                                      identifier=`focused-text-${m.id}`, label=m.displayBody, open=openMessageLink, shift=0, shiftMotion="none", sender="", senderColor="")
+                                  else if m.displayBody != "" or ((m.isImage or m.isSticker) and m.image == "")
                                     Balloon(appearance=appearance, outgoing=m.isOwn, dimmed=false, body=(m.displayBody != "" ? m.displayBody : messageLine(m)), identifier=`focused-text-${m.id}`, label=(m.displayBody != "" ? m.displayBody : messageLine(m)))
                             if m.isAudio and m.body == ""
                               button appearance="none" press=revealOriginal(m.event) retainFocus=true testId=`show-in-chat-${m.id}` min-height=44 margin="-8px 10px"
@@ -3519,7 +3522,7 @@ component Multiplexer
                               LinkBalloon(appearance=appearance, runs=hm.runs, linkOnly=hm.linkOnly, articleFirst=hm.articleFirst, site=hm.linkSite,
                                 preview=p, outgoing=heldOwn, dimmed=false, identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.displayBody, hm.state), open=letGoLink, sender=heldSender, senderColor=senderColor(hm.sender))
                             case none
-                              RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, dimmed=false,
+                              RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, dimmed=false, links=true,
                                 identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.displayBody, hm.state), open=letGoLink, shift=0, shiftMotion="none", sender=heldSender, senderColor=senderColor(hm.sender))
                         case none
                           view

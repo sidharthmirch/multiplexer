@@ -508,6 +508,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   const media = m.isImage || m.file.name !== undefined || isVideo || m.isSticker || isAudio;
   const runs = runsFromSpans(m.textSpans?.length ? m.textSpans : [{ kind: 'text', text: m.body }]);
   const displayBody = runs.map((run) => run.text).join('');
+  const hasMention = runs.some(({ kind }) => kind === 'mention' || kind === 'mentionOwn' || kind === 'roomMention');
   const bigEmoji = !media && !m.waitingForKey && runs.every((run) => run.kind === 'text') && isBigEmoji(displayBody);
   const status = m === confirmed || m === lastRead || !after ? statusOf(m, group) : { status: '', statusTime: 0, ticks: 0 };
   const focus = !group && m.isOwn && status.status === '' ? statusOf(m, false) : status;
@@ -520,7 +521,7 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     ? { ...attached, title, summary, image: '', state: 'ready' } : undefined;
   return {
     id: m.event || m.id, presentationId: m.presentationId || m.event || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
-    body: m.body, displayBody, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
+    body: hasMention ? displayBody : m.body, displayBody, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
     isImage: m.isImage && !m.isSticker, image: isVideo ? m.poster : m.image, imageWidth: width, imageHeight: height,
     isVideo, seconds: isAudio ? secondsOf(m.audio.duration ?? 0) : Math.round((m.video.duration ?? 0) / 1000),
     isSticker: m.isSticker, bigEmoji, isAudio, bars: isAudio ? barsOf(m.audio.waveform ?? []) : [], audioKey: m.audio.key ?? '',
