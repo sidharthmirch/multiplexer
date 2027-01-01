@@ -1,5 +1,17 @@
 # Mux: tasks
 
+## Inbox and reply parity (2027-01-01)
+
+- [x] Preserve typed focused replies when dismissing the view or jumping to the original.
+  The standard composer still offers explicit cancellation.
+- [x] Use the raw server time for a newest send echo confirmed in the live timeline.
+  The SDK's ID-free preview still needs the usual lookup before the live echo is available.
+- [x] Count distinct sync arrivals during an optimistic read, excluding edits and own sends.
+  Sliding sync now requests ten events per room. Arrivals outside that window still depend on SDK counts.
+- [ ] On a Mac, run `InboxLoadTests` and `ReadClearTests`. Measure fresh and warm inbox loads
+  with the larger sync window. On iOS, check rapid sends, deletion and relaunch, burst badges,
+  and closing, reopening, cancelling and sending a reply draft.
+
 ## Fork-only web notification pairing (2027-01-01)
 
 - [x] Add explicit paste and confirmation, a retryable registration, and an

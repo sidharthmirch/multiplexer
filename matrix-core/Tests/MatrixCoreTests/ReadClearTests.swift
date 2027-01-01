@@ -28,7 +28,7 @@ final class ReadClearTests: XCTestCase {
     }
 
     func testBurstDuringReadCountsEveryArrivalWithoutReopening() async throws {
-        for batches in [[1], [1, 2], [3]] {
+        for batches in [[1], [1, 2], [3], [6], [4, 5]] {
             let client = FakeClient()
             client.services = [FakeSyncService(.ready)]
             let (account, room) = try account(unread: 1, client: client)
@@ -55,6 +55,29 @@ final class ReadClearTests: XCTestCase {
             room.synced(unread: 0, receipt: "$end")
             try await expect(account, [0, 0, 0])
         }
+    }
+
+    func testSameMillisecondArrivalsAreDeduplicatedAndEditsAreIgnored() async throws {
+        let (account, room) = try account(unread: 2)
+        let read = Task { try await account.markRead(roomId: "!a") }
+        try await room.asked(1)
+
+        room.synced(unread: 5, receipt: "$before", newest: 20)
+        for n in 1...5 { room.arrive("$new\(n)", at: 20) }
+        room.arrive("$new3", at: 20)
+        room.arrive("$edit", at: 21, content: #"{"body":"edited","m.relates_to":{"rel_type":"m.replace","event_id":"$old"}}"#)
+        room.arrive("$own", at: 22, sender: "@a:home.test")
+        try await expect(account, [5, 0, 0])
+
+        // While the receipt is pending, a stale SDK count can include one or both old events.
+        // Repeated callbacks and an edit cannot increase the five observed arrivals.
+        room.synced(unread: 7, receipt: "$before", newest: 22)
+        try await expect(account, [5, 0, 0])
+        room.answer(1, nil)
+        try await read.value
+        room.synced(unread: 5, receipt: "$read")
+        try await expect(account, [5, 0, 0])
+        XCTAssertTrue(room.messageListeners.isEmpty)
     }
 
     func testArrivalsCountWhetherTheStoreStillIncludesTheOpeningMessageOrNot() async throws {
@@ -351,6 +374,7 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     @FakeLocked private var newest: UInt64 = 10
     @FakeLocked private var receipt = "$before"
     @FakeLocked private var asks: [CheckedContinuation<Void, Error>] = []
+    @FakeLocked var messageListeners: [UUID: RoomMessageLikeEventsListener] = [:]
     var attempts: Int { asks.count }
 
     override func roomInfo() async throws -> RoomInfo {
@@ -360,6 +384,12 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     }
     override func latestEvent() async -> LatestEventValue {
         .remote(timestamp: newest, sender: "@b:x", isOwn: false, profile: .pending, content: textContent("hi"))
+    }
+    override func subscribeToMessageLikeEvents(eventType: MessageLikeEventType, listener: RoomMessageLikeEventsListener) -> TaskHandle {
+        guard eventType == messageLikeEventTypeFromString(s: "m.room.message") else { return FakeTaskHandle() }
+        let id = UUID()
+        messageListeners[id] = listener
+        return FakeTaskHandle { [weak self] in self?.messageListeners[id] = nil }
     }
     override func loadUserReceipt(receiptType: ReceiptType, thread: ReceiptThread, userId: String) async throws -> UserReceipt? {
         UserReceipt(eventId: receipt, receipt: Receipt(timestamp: 10))
@@ -380,7 +410,17 @@ private final class ReadRoom: FakeRoom, @unchecked Sendable {
     func answer(_ number: Int, _ failure: Error?) {
         if let failure { asks[number - 1].resume(throwing: failure) } else { asks[number - 1].resume() }
     }
-    func message(at time: UInt64, unread count: UInt64) { (newest, unread) = (time, count) }
+    func message(at time: UInt64, unread count: UInt64) {
+        (newest, unread) = (time, count)
+        arrive("$event\(time)", at: time)
+    }
+    func arrive(_ id: String, at time: UInt64, content: String = #"{"body":"hi"}"#, sender: String = "@b:x") {
+        let type = messageLikeEventTypeFromString(s: "m.room.message")
+        for listener in messageListeners.values {
+            listener.onEvent(event: RoomMessageLikeEvent(eventType: type, eventId: id, sender: sender,
+                                                         timestamp: time, contentJson: content, encryptionInfo: nil))
+        }
+    }
     func synced(unread count: UInt64, receipt event: String, newest time: UInt64? = nil) {
         (unread, mentions, receipt) = (count, 0, event)
         if let time { newest = time }

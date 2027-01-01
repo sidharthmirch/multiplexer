@@ -967,6 +967,7 @@ public final class MatrixAccount: @unchecked Sendable {
         await enable?.value
         stopSendQueueWatch()
         deliveryWatch.stop()
+        chats.clearReads()
         let sync = lock.withLock {
             roomEntries = nil
             roomOrder = nil
@@ -1028,7 +1029,7 @@ public final class MatrixAccount: @unchecked Sendable {
         } else {
             // The SDK counts unread messages from the events in each sync. Its one-event
             // default drops earlier messages when a short burst lands in the same batch.
-            service = try await client.syncService().withRoomListTimelineLimit(limit: 3).finish()
+            service = try await client.syncService().withRoomListTimelineLimit(limit: 10).finish()
             keeper = SyncKeeper(onFailure: { [weak self] in self?.reportConnectionFailure(persistent: $0) })
             // Resume queued sends when the first answer arrives or connectivity returns.
             state = RoomListState { [weak self] in
@@ -1095,6 +1096,7 @@ public final class MatrixAccount: @unchecked Sendable {
         outgoing.stop()
         search.stop()
         deliveryWatch.stop()
+        chats.clearReads()
         sync?.connection.cancel()
         stopSendQueueWatch()
         await previewNames.stop()
@@ -1951,6 +1953,12 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     /// The time of the newest message the chat shows, 0 for none.
     func newestTime() -> UInt64 {
         lock.withLock { items.compactMap(\.event).filter { $0.isMessage && $0.timestamp > cut }.map(\.timestamp).max() ?? 0 }
+    }
+
+    func eventIds(at timestamp: UInt64) -> Set<String> {
+        lock.withLock {
+            Set(items.lazy.compactMap(\.event).filter { $0.timestamp == timestamp }.map(\.eventId))
+        }
     }
 
     /// The ids of the messages the chat shows that are sending or failed to send, oldest first.

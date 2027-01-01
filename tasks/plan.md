@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Inbox and reply parity (2027-01-01, branch based on Build I).** A confirmed
+send echo in an open timeline keeps its server time in the inbox. Pending
+read receipts use distinct sync events to count new arrivals, with a ten-event
+room-list window. Closing a focused reply leaves its draft in the room.
+[Verification and remaining checks](todo.md#inbox-and-reply-parity-2027-01-01).
+
 **Fork-only web notification pairing (2027-01-01).** One iOS Settings entry
 confirms the account and gateway before Mux registers a separate event-only
 pusher. It starts off. The setup key stays in native memory and the account's

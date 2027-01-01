@@ -30,8 +30,23 @@ extension MatrixAccount {
     /// Shows a chat read before the server has its receipt; returns the read, to end it by.
     func showRead(_ target: Room) async -> Int {
         let roomId = target.id(), info = try? await target.roomInfo()
+        let newest = await newestTimestamp(target), receipt = await ownReceipt(target)
+        var seen = readyTimeline(roomId)?.items.eventIds(at: newest) ?? []
+        seen.formUnion(receipt.split(separator: " ").map(String.init))
+        if let stored = newestMessages.newest(roomId), stored.timestamp == newest { seen.insert(stored.eventId) }
         let read = chats.startRead(roomId, unread: Int(info?.numUnreadMessages ?? 0), mentions: Int(info?.numUnreadMentions ?? 0),
-                                   newest: await newestTimestamp(target), receipt: await ownReceipt(target))
+                                   newest: newest, receipt: receipt, seen: seen)
+        if let info, info.numUnreadMessages > 0, (try? checkLogin()) != nil, let me = try? client.userId() {
+            let listener = MessageLikeEventListener { [weak self] event in
+                guard event.sender != me, ReadHere.isNewMessage(event.contentJson),
+                      let self, self.chats.recordArrival(event.eventId, at: event.timestamp, roomId: roomId, read: read) else { return }
+                self.notify(.rooms)
+            }
+            let handles = ["m.room.message", "m.sticker", "m.poll.start", "org.matrix.msc3381.poll.start"].map { type in
+                target.subscribeToMessageLikeEvents(eventType: messageLikeEventTypeFromString(s: type), listener: listener)
+            }
+            chats.watchRead(read, roomId: roomId, watch: ReadWatch { for handle in handles { handle.cancel() } })
+        }
         notify(.rooms)
         recheckRead(roomId)
         return read
@@ -41,7 +56,7 @@ extension MatrixAccount {
     func recheckRead(_ roomId: String) {
         Task { [weak self, chats] in
             try? await Task.sleep(for: .seconds(chats.readPatience + 0.1))
-            if chats.hasReads(roomId) { self?.notify(.rooms) }
+            if chats.expireReads(roomId) { self?.notify(.rooms) }
         }
     }
 
@@ -677,25 +692,32 @@ final class LateSaves: @unchecked Sendable {
 /// A chat read on this device: what the store counted unread then, its newest message and the account's receipt.
 struct ReadHere {
     let number: Int, unread: Int, mentions: Int, newest: UInt64, receipt: String
-    var lastArrival: UInt64 = 0
-    var arrivals = 0
+    var seen: Set<String> = []
+    var arrivals: Set<String> = []
+    var watch: ReadWatch?
     var since = Date()
     /// The server took the receipt.
     var isTaken = false
 
     /// What is unread of the store's counts beside what was read; nil once the store knows of the read.
-    mutating func left(count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int)? {
-        let isNewer = newest > self.newest
+    func left(count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int)? {
         // the count went down, or the receipt moved and as many new messages came as were read.
-        if count < unread || (receipt != self.receipt && isNewer) { return nil }
-        // The count may already exclude the opening messages before the receipt moves.
-        // Count each advancing incoming preview once. The store's count still caps the result.
-        if isNewer && newest > lastArrival {
-            lastArrival = newest
-            arrivals += 1
-        }
-        return (max(count - unread, arrivals), max(0, mentions - self.mentions))
+        if count < unread || (receipt != self.receipt && (newest > self.newest || !arrivals.isEmpty)) { return nil }
+        return (max(count - unread, arrivals.count), max(0, mentions - self.mentions))
     }
+
+    static func isNewMessage(_ contentJson: String) -> Bool {
+        guard let content = try? JSONSerialization.jsonObject(with: Data(contentJson.utf8)) as? [String: Any],
+              !content.isEmpty else { return false }
+        let relation = content["m.relates_to"] as? [String: Any]
+        return relation?["rel_type"] as? String != "m.replace"
+    }
+}
+
+final class ReadWatch: Sendable {
+    private let cancel: @Sendable () -> Void
+    init(_ cancel: @escaping @Sendable () -> Void) { self.cancel = cancel }
+    deinit { cancel() }
 }
 
 /// What this device asked for and the server has not confirmed yet, so the list shows it at once.
@@ -775,11 +797,37 @@ final class ChatStates: @unchecked Sendable {
     }
 
     /// The chat is read as it is now. Returns the read's number, for its answer.
-    func startRead(_ roomId: String, unread: Int, mentions: Int, newest: UInt64, receipt: String) -> Int {
+    func startRead(_ roomId: String, unread: Int, mentions: Int, newest: UInt64, receipt: String, seen: Set<String> = []) -> Int {
         lock.withLock {
             lastRead += 1
-            reads[roomId, default: []].append(ReadHere(number: lastRead, unread: unread, mentions: mentions, newest: newest, receipt: receipt))
+            reads[roomId, default: []].append(ReadHere(number: lastRead, unread: unread, mentions: mentions, newest: newest, receipt: receipt, seen: seen))
             return lastRead
+        }
+    }
+
+    func watchRead(_ number: Int, roomId: String, watch: ReadWatch) {
+        lock.withLock {
+            guard let i = reads[roomId]?.firstIndex(where: { $0.number == number }) else { return }
+            reads[roomId]![i].watch = watch
+        }
+    }
+
+    func recordArrival(_ eventId: String, at timestamp: UInt64, roomId: String, read number: Int) -> Bool {
+        lock.withLock {
+            guard !eventId.isEmpty, let i = reads[roomId]?.firstIndex(where: { $0.number == number }),
+                  timestamp >= reads[roomId]![i].newest, !reads[roomId]![i].seen.contains(eventId) else { return false }
+            return reads[roomId]![i].arrivals.insert(eventId).inserted
+        }
+    }
+
+    func clearReads() { lock.withLock { reads.removeAll() } }
+
+    func expireReads(_ roomId: String) -> Bool {
+        lock.withLock {
+            guard let pending = reads[roomId], !pending.isEmpty else { return false }
+            let active = pending.filter { Date().timeIntervalSince($0.since) <= readPatience }
+            reads[roomId] = active.isEmpty ? nil : active
+            return active.count < pending.count
         }
     }
 
@@ -827,13 +875,13 @@ final class ChatStates: @unchecked Sendable {
     func unread(_ roomId: String, count: Int, mentions: Int, newest: UInt64, receipt: String) -> (Int, Int) {
         lock.withLock {
             var left = (count, mentions)
-            reads[roomId] = (reads[roomId] ?? []).compactMap { pending in
-                var read = pending
+            let active = (reads[roomId] ?? []).filter { read in
                 guard Date().timeIntervalSince(read.since) <= readPatience,
-                      let now = read.left(count: count, mentions: mentions, newest: newest, receipt: receipt) else { return nil }
+                      let now = read.left(count: count, mentions: mentions, newest: newest, receipt: receipt) else { return false }
                 left = (min(left.0, now.0), min(left.1, now.1))
-                return read
+                return true
             }
+            reads[roomId] = active.isEmpty ? nil : active
             return left
         }
     }

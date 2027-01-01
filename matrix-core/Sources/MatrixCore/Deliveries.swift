@@ -129,7 +129,7 @@ final class Deliveries: @unchecked Sendable {
 }
 
 /// Hears a room's status events from the sync and hands each to `handler`.
-final class SendStatusListener: RoomMessageLikeEventsListener, @unchecked Sendable {
+final class MessageLikeEventListener: RoomMessageLikeEventsListener, @unchecked Sendable {
     private let handler: @Sendable (RoomMessageLikeEvent) -> Void
     init(_ handler: @escaping @Sendable (RoomMessageLikeEvent) -> Void) { self.handler = handler }
     func onEvent(event: RoomMessageLikeEvent) { handler(event) }
@@ -147,7 +147,7 @@ final class DeliveryWatch: @unchecked Sendable {
             guard !stopped, handles[roomId] == nil else { return }
             handles[roomId] = room.subscribeToMessageLikeEvents(
                 eventType: messageLikeEventTypeFromString(s: SendStatus.eventType),
-                listener: SendStatusListener { [weak account] event in
+                listener: MessageLikeEventListener { [weak account] event in
                     Task {
                         guard let account, let room = try? account.client.getRoom(roomId: roomId),
                               room.membership() == .joined else { return }
