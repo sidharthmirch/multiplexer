@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const read = (path: string) => readFileSync(join(import.meta.dir, '..', path), 'utf8');
+const read = (path: string) => readFileSync(join(import.meta.dir, '..', path), 'utf8').replace(/\r\n/g, '\n');
 /** From a line's start to the first line after it that is `end` at the same indentation. */
 function block(source: string, from: string, end: string): string {
   const at = source.indexOf(from);
@@ -15,10 +15,18 @@ function block(source: string, from: string, end: string): string {
 }
 
 // the module's Keychain item on stand-in storage, with MatrixCore's own save.
+const keychainSource = read('matrix-core/Sources/MatrixCore/SessionKeychain.swift');
 const keychain = () => `
 import Foundation
-struct SavedSession: Equatable { var userId: String; var deviceId: String; var accessToken: String }
-struct StoredSession { var session: SavedSession; var store: String; var searchKey: String? = nil; var storeLocation: Location? = nil }
+struct SavedSession: Equatable {
+    var userId: String; var deviceId: String; var accessToken: String
+    var refreshToken: String?; var oauthData: String?
+}
+struct StoredSession {
+    var session: SavedSession; var store: String; var searchKey: String? = nil; var storeLocation: Location? = nil
+    var homeserverRevision: UUID?
+    func usesSameRoute(as other: StoredSession) -> Bool { store == other.store && homeserverRevision == other.homeserverRevision }
+}
 enum Location { case data }
 struct SessionStorage { var load: () -> SavedSession?; var save: (SavedSession) -> Void }
 final class SessionKeychain {
@@ -30,7 +38,8 @@ final class SessionKeychain {
         value = current
         return true
     }
-${block(read('matrix-core/Sources/MatrixCore/SessionKeychain.swift'), 'public func save(_ session', '}')}
+${block(keychainSource, 'public func save(_ session', '}')}
+${block(keychainSource, 'func storage(store:', '}')}
 }
 `;
 
@@ -64,14 +73,17 @@ function run(program: string, input = '') {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-test('the notification extension saves a token only over its own session', () => {
-  const service = read('apps/multiplexer/extensions/notifications/NotificationService.swift');
+test('the notification extension saves a token only over its own store and route revision', () => {
   run(`${keychain()}
 @main struct Check {
     static func main() {
-        let item = SessionKeychain(), keychain = item
-${block(service, 'let storage = SessionStorage(', '})')}
+        let item = SessionKeychain()
+        let storage = item.storage(store: "one", revision: nil)
 ${lateSaves}
+        let moved = saved("@a", "A", "other-route-token")
+        item.value = StoredSession(session: moved, store: "one", homeserverRevision: UUID())
+        storage.save(saved("@a", "A", "late-old-route-token"))
+        precondition(item.value?.session == moved && storage.load() == nil, "an old client reused a moved session")
     }
 }
 `);

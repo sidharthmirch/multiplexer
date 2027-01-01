@@ -53,6 +53,7 @@ public final class MatrixAccount: @unchecked Sendable {
     let receipts = PreviewReceipts()
     let receiptWatch = PreviewReceiptWatch()
     private var signingOut = false
+    private var connectionFailureHandler: (@Sendable (Bool) -> Void)?
     /// From before the sync's first start until it fails or the account signs out. A slow first sync stays here
     /// for the next try. `connection` listens for the server's return.
     private var sync: (service: SyncService, keeper: SyncKeeper, state: RoomListState, connection: TaskHandle)?
@@ -63,6 +64,7 @@ public final class MatrixAccount: @unchecked Sendable {
     private var sendQueueWatch: TaskHandle?
     /// The watch being installed, shared by everything that waits for it.
     private var sendQueueWatchStart: Task<Void, Error>?
+    private var enablingSendQueues: Task<Void, Never>?
     /// The sdk's queues send from the first look at them, before a watch can hear: they are held until it does.
     private enum SendQueues { case untouched, held, started }
     private var sendQueues = SendQueues.untouched
@@ -162,12 +164,17 @@ public final class MatrixAccount: @unchecked Sendable {
     /// it signed in with (another key starts the index again, empty). `sessionStorage`: as for
     /// `signIn`; by default the session is kept in memory only.
     public static func restore(_ saved: SavedSession, storeDirectory: URL, searchIndexKey: String? = nil,
-                               sessionStorage: SessionStorage? = nil) async throws -> MatrixAccount {
+                               sessionStorage: SessionStorage? = nil, holdingSends: Bool = false) async throws -> MatrixAccount {
         let client = try await builder(storeDirectory, role: .app(searchIndexKey: searchIndexKey), sessionStorage: sessionStorage ?? .memory(saved))
             // the session names its sync; asking the server again would fail a launch without the network.
             .slidingSyncVersionBuilder(versionBuilder: .none)
             .homeserverUrl(url: saved.homeserverUrl).build()
-        try await client.restoreSession(session: saved.sdkSession)
+        if holdingSends { await client.enableAllSendQueues(enable: false) }
+        do { try await client.restoreSession(session: saved.sdkSession) }
+        catch {
+            if holdingSends { try? await client.pause() }
+            throw error
+        }
         return MatrixAccount(client: client, storeDirectory: storeDirectory)
     }
 
@@ -241,6 +248,14 @@ public final class MatrixAccount: @unchecked Sendable {
 
     func notify(_ change: MatrixChange) {
         lock.withLock { changeHandler }?(change)
+    }
+
+    func onConnectionFailure(_ handler: @escaping @Sendable (Bool) -> Void) {
+        lock.withLock { connectionFailureHandler = handler }
+    }
+
+    private func reportConnectionFailure(persistent: Bool) {
+        lock.withLock { signingOut ? nil : connectionFailureHandler }?(persistent)
     }
 
     /// The chats this account has joined (no spaces), after the first sync, newest message first.
@@ -838,18 +853,33 @@ public final class MatrixAccount: @unchecked Sendable {
         // a test run's shared device (the tests' SharedTestDevices) stays signed in for the whole run:
         // a test's sign-out closes only what that test opened, and the run signs it out at its end.
         if lock.withLock({ heldByTests }) { closeOpenedForTests(); return }
+        await disconnect()
+        try await client.logout()
+    }
+
+    /// Retire the running client without logging out. Pausing the SDK releases its database
+    /// connections and disables its queues. The next client uses these same stores and queue IDs.
+    func pauseForHomeserverMove() async throws {
+        await disconnect()
+        try await client.pause()
+    }
+
+    private func disconnect() async {
         await avatars.stop()
-        let start = lock.withLock {
+        let (start, sendStart, enable) = lock.withLock {
             signingOut = true
+            connectionFailureHandler = nil
             sendQueueWatchStart?.cancel()
             updateBridgeHealthPoller()
             changeHandler = nil
-            return syncStart
+            return (syncStart, sendQueueWatchStart, enablingSendQueues)
         }
         outgoing.stop()
         // Drain startup before tearing down any observers it may be installing.
         start?.cancel()
         _ = await start?.result
+        _ = await sendStart?.result
+        await enable?.value
         stopSendQueueWatch()
         let sync = lock.withLock {
             roomEntries = nil
@@ -873,7 +903,8 @@ public final class MatrixAccount: @unchecked Sendable {
         await whoamiPoller.stop()
         await sync?.keeper.stop()
         await sync?.service.stop()
-        try await client.logout()
+        loginWatch?.cancel()
+        loginWatch = nil
     }
 
     /// The first list waits for the chats after the newest ones too. For a caller that asks once and exits
@@ -912,7 +943,7 @@ public final class MatrixAccount: @unchecked Sendable {
             // The SDK counts unread messages from the events in each sync. Its one-event
             // default drops earlier messages when a short burst lands in the same batch.
             service = try await client.syncService().withRoomListTimelineLimit(limit: 3).finish()
-            keeper = SyncKeeper()
+            keeper = SyncKeeper(onFailure: { [weak self] in self?.reportConnectionFailure(persistent: $0) })
             // Resume queued sends when the first answer arrives or connectivity returns.
             state = RoomListState { [weak self] in
                 Task { await self?.startSendQueues() }
@@ -962,6 +993,7 @@ public final class MatrixAccount: @unchecked Sendable {
             updateBridgeHealthPoller()
             return self.sync
         }
+        reportConnectionFailure(persistent: true)
         outgoing.stop()
         search.stop()
         sync?.connection.cancel()
@@ -1081,12 +1113,12 @@ public final class MatrixAccount: @unchecked Sendable {
     /// Sends what the queues hold, once the watch hears of it. A watch that failed holds no message back.
     private func startSendQueues() async {
         try? await watchSendQueue()
-        let starts = lock.withLock {
-            guard !loginEnded, !signingOut else { return false }
+        let enabling = lock.withLock { () -> Task<Void, Never>? in
+            guard !loginEnded, !signingOut else { return nil }
             sendQueues = .started
-            return true
+            return enableSendQueues()
         }
-        if starts { await client.enableAllSendQueues(enable: true) }
+        await enabling?.value
     }
 
     /// Wait at most five seconds for the first subscription. The SDK can still
@@ -1140,13 +1172,24 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     private func releaseHeldQueues(failed: Bool) async {
-        let release = lock.withLock {
+        let enabling = lock.withLock { () -> Task<Void, Never>? in
             if failed { sendQueueWatchStart = nil }
-            guard sendQueueWatch == nil, sendQueues == .held, !loginEnded, !signingOut else { return false }
+            guard sendQueueWatch == nil, sendQueues == .held, !loginEnded, !signingOut else { return nil }
             sendQueues = .started
-            return true
+            return enableSendQueues()
         }
-        if release { await client.enableAllSendQueues(enable: true) }
+        await enabling?.value
+    }
+
+    /// Called under the account lock. A handoff drains the last enable before pausing the SDK.
+    private func enableSendQueues() -> Task<Void, Never> {
+        let previous = enablingSendQueues
+        let enabling = Task { [client] in
+            await previous?.value
+            await client.enableAllSendQueues(enable: true)
+        }
+        enablingSendQueues = enabling
+        return enabling
     }
 
     private func stopSendQueueWatch() {

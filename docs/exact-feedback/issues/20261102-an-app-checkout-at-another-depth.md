@@ -117,3 +117,11 @@ The missing-package diagnostic in a fresh worktree recommended
 version`. Running the same install with the launcher’s pinned Bun 1.4.2
 resolved it in under a minute. The install hint could name the pinned executable
 when the framework has already selected a different Bun.
+
+## 2027-01-01 follow-up
+
+On Windows, `EXACT2` selected the compiler in a worktree at another folder
+depth, but `contract build` still reported the declared clipboard package as
+missing. A worktree-local `node_modules/@exact` junction to the selected
+checkout's packages resolved it in about two minutes. The compiler returned an
+empty diagnostics list.

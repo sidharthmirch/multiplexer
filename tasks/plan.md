@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Homeserver handoff (NET-01, 2027-01-01).** A signed-in restore and a return after five
+minutes away check the account domain's HTTPS discovery document off the opening path.
+Mux verifies the existing device at the proposed address, reopens the same stores, and
+publishes the address and its fallback in one shared Keychain update. The rollout awaits
+the [Apple checks and security review](todo.md#homeserver-handoff-net-01-2027-01-01).
+
 **WhatsApp number visibility (2027-01-01, `w43/hide-01`).** Manage Numbers applies one
 visibility rule to confirmed direct chats across inboxes, merged chat previews and automatic
 routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore preserves

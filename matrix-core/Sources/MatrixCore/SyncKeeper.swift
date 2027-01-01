@@ -7,6 +7,7 @@ import MatrixRustSDK
 /// still answers. It backs off, unlike the sdk's offline mode.
 final class SyncKeeper: SyncServiceStateObserver, @unchecked Sendable {
     private let firstDelay: TimeInterval, longestDelay: TimeInterval
+    private let onFailure: @Sendable (Bool) -> Void
     private let lock = NSLock()
     // the service holds this as its observer; the account holds the service.
     private weak var service: SyncService?
@@ -15,8 +16,9 @@ final class SyncKeeper: SyncServiceStateObserver, @unchecked Sendable {
     private var delay: TimeInterval
     private var runningSince = Date()
 
-    init(firstDelay: TimeInterval = 1, longestDelay: TimeInterval = 10) {
+    init(firstDelay: TimeInterval = 1, longestDelay: TimeInterval = 10, onFailure: @escaping @Sendable (Bool) -> Void = { _ in }) {
         (self.firstDelay, self.longestDelay, delay) = (firstDelay, longestDelay, firstDelay)
+        self.onFailure = onFailure
     }
 
     /// Call before the service's first start.
@@ -38,8 +40,8 @@ final class SyncKeeper: SyncServiceStateObserver, @unchecked Sendable {
     }
 
     func onUpdate(state: SyncServiceState) {
-        lock.withLock {
-            guard service != nil else { return }
+        let repeatedFailure = lock.withLock { () -> Bool? in
+            guard service != nil else { return nil }
             switch state {
             case .running: runningSince = Date()
             case .error, .terminated:
@@ -51,8 +53,11 @@ final class SyncKeeper: SyncServiceStateObserver, @unchecked Sendable {
                     try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                     if !Task.isCancelled { await service?.start() }
                 }
+                return wait >= min(firstDelay * 4, longestDelay)
             case .idle, .offline: break
             }
+            return nil
         }
+        if let repeatedFailure { onFailure(repeatedFailure) }
     }
 }

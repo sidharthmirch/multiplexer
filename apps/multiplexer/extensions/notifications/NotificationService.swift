@@ -29,7 +29,7 @@ final class NotificationService: UNNotificationServiceExtension {
         if let count = (info["unread_count"] as? NSNumber)?.intValue { content.badge = NSNumber(value: count) }
         let roomId = info["room_id"] as? String ?? "", eventId = info["event_id"] as? String ?? ""
         // capture identity before sdk work so offline and expired banners can still open their chat.
-        let session: (group: String, keychain: SessionKeychain, stored: StoredSession)?
+        let session: (container: URL?, keychain: SessionKeychain, stored: StoredSession)?
         var signedOut = false
         do { session = try Self.readSession() } catch {
             session = nil
@@ -136,38 +136,45 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     /// The session from the app's Keychain item, the store from the App Group, then the message.
-    private static func readSession() throws -> (group: String, keychain: SessionKeychain, stored: StoredSession) {
+    private static func readSession() throws -> (container: URL?, keychain: SessionKeychain, stored: StoredSession) {
         let bundle = Bundle.main
         guard let group = bundle.object(forInfoDictionaryKey: "MultiplexerAppGroup") as? String,
               let keychainGroup = bundle.object(forInfoDictionaryKey: "MultiplexerKeychainGroup") as? String,
               let service = bundle.object(forInfoDictionaryKey: "MultiplexerSessionService") as? String else {
             throw ExtensionProblem.notConfigured
         }
+        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
         // the item is readable after the phone's first unlock; before, this throws.
-        let keychain = SessionKeychain(service: service, accessGroup: keychainGroup)
+        let keychain = SessionKeychain(service: service, accessGroup: keychainGroup, sharedContainer: container)
         guard let stored = try keychain.read() else { throw ExtensionProblem.signedOut }
-        return (group, keychain, stored)
+        return (container, keychain, stored)
     }
 
-    private static func read(_ source: (group: String, keychain: SessionKeychain, stored: StoredSession),
+    private static func read(_ source: (container: URL?, keychain: SessionKeychain, stored: StoredSession),
                              roomId: String, eventId: String) async throws -> (content: PushContent, session: SavedSession)? {
-        let (group, keychain, stored) = source
+        let (container, keychain, original) = source
         // the app publishes this only after the complete store has moved successfully.
-        guard stored.storeLocation == .group else { throw ExtensionProblem.storeNotShared }
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
-            throw ExtensionProblem.noAppGroup
-        }
-        let store = MatrixPush.sharedStore(in: container, store: stored.store)
+        guard original.storeLocation == .group else { throw ExtensionProblem.storeNotShared }
+        guard let container else { throw ExtensionProblem.noAppGroup }
+        let store = MatrixPush.sharedStore(in: container, store: original.store)
         guard FileManager.default.fileExists(atPath: store.path) else { throw ExtensionProblem.storeNotShared }
-        // a token refreshed here goes back into the app's item.
-        let storage = SessionStorage(load: { try? keychain.read()?.session }, save: { session in
-            _ = try? keychain.save(session)
-        })
-        guard let content = try await MatrixPush.content(session: stored.session, storeDirectory: store, roomId: roomId, eventId: eventId,
-                                                        sessionStorage: storage),
-              let current = try keychain.read(), current.session.userId == stored.session.userId,
-              current.session.deviceId == stored.session.deviceId else { return nil }
-        return (content, current.session)
+        // Read the published route before opening an SDK client. A push that overlaps a move
+        // can retry once with a new client. The old client's token callback is bound to its route.
+        for _ in 0..<2 {
+            try Task.checkCancellation()
+            guard let stored = try keychain.read(), stored.store == original.store,
+                  stored.session.userId == original.session.userId, stored.session.deviceId == original.session.deviceId else { return nil }
+            let storage = keychain.storage(store: stored.store, revision: stored.homeserverRevision)
+            let outcome: Result<PushContent?, Error>
+            do {
+                outcome = .success(try await MatrixPush.content(session: stored.session, storeDirectory: store, roomId: roomId,
+                                                                eventId: eventId, sessionStorage: storage))
+            } catch { outcome = .failure(error) }
+            guard let current = try keychain.read() else { return nil }
+            guard current.usesSameRoute(as: stored) else { continue }
+            return try outcome.get().map { ($0, current.session) }
+        }
+        return nil
     }
 
     /// A chat with one person shows that person as the title; a group shows its name, and the
