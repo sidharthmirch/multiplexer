@@ -85,7 +85,7 @@ private func event(_ id: EventOrTransactionId, sender: String = "", profile: Pro
                       forwarderProfile: nil, isOwn: isOwn, isEditable: isEditable, content: content, reactions: reactions,
                       eventTypeRaw: nil, timestamp: timestamp, localSendState: localSendState, editSendState: nil,
                       redactionSendState: nil, localCreatedAt: nil, readReceipts: readReceipts, origin: nil, canBeRepliedTo: true,
-                      lazyProvider: LazyTimelineItemProvider(noHandle: .init()))
+                      lazyProvider: FakeTimelineItemProvider())
 }
 
 private let hidden = event(.eventId(eventId: ""))

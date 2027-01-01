@@ -38,6 +38,39 @@ extension Matrix {
         return ["items": items]
     }
 
+    /// Only visible, matched previews request media. The SDK resolves and decrypts the event's MXC
+    /// attachment. The UI passes an opaque cache key, never a remote image URL or decryption fields.
+    @MainActor func articleImages(_ request: [String: Any], account: MatrixAccount) -> [String: Any] {
+        let room = request["roomId"] as? String ?? ""
+        let visible = Set(request["visible"] as? [String] ?? [])
+        let known = request["known"] as? [[String: String]] ?? []
+        let items = known.compactMap { item -> [String: Any]? in
+            guard let event = item["event"], let url = item["url"], let key = item["key"],
+                  !event.isEmpty, !key.isEmpty else { return nil }
+            let identity = "\(room)\n\(event)\n\(key)"
+            let name = Self.linkPreviewName(identity).replacingOccurrences(of: ".json", with: ".jpg")
+            let file = media.appendingPathComponent(name)
+            let path: String
+            if visible.contains(event) {
+                path = cached(name, topic: "articleImages", origin: MediaOrigin(room: room, own: nil, kind: nil),
+                              notifyOnFailure: true) {
+                    guard let data = try await account.articlePreviewImage(roomId: room, eventId: event, matchedURL: url, imageKey: key),
+                          data.count <= 12 * 1024 * 1024, let image = PreviewImage(data: data),
+                          let jpeg = Self.smaller(image) else { throw URLError(.cannotDecodeContentData) }
+                    try Task.checkCancellation()
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try jpeg.data.write(to: file, options: .atomic)
+                }
+            } else {
+                path = FileManager.default.fileExists(atPath: file.path) ? "app:/cache/matrix-media/\(name)" : ""
+            }
+            let failed = path.isEmpty && downloadIsCoolingDown(name)
+            guard !path.isEmpty || failed else { return nil }
+            return ["event": event, "key": key, "path": path, "failed": failed]
+        }
+        return ["items": items]
+    }
+
     /// The kept preview, or nil when there is none: none yet, or a page that gave nothing a day
     /// ago, which is then fetched again. Plain file reads, so a synchronous call can ask too.
     nonisolated static func keptLinkPreview(_ name: String, in media: URL) -> [String: Any]? {
@@ -55,7 +88,7 @@ extension Matrix {
             try? FileManager.default.removeItem(at: file)
             return nil
         }
-        return ["url": kept["url"] as? String ?? "", "title": kept["title"] as? String ?? "",
+        return ["url": kept["url"] as? String ?? "", "title": kept["title"] as? String ?? "", "summary": "", "imageKey": "",
                 "image": image.isEmpty ? "" : "app:/cache/matrix-media/\(image)",
                 "width": kept["width"] as? Int ?? 0, "height": kept["height"] as? Int ?? 0,
                 "state": kept["state"] as? String ?? "none"]

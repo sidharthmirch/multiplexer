@@ -188,7 +188,7 @@ component RichBalloon
     senderColor: string
   derive ink = outgoing ? appearance.onFill : "-exact-label"
   view
-    BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=false, identifier=identifier)
+    BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=false, article=false, identifier=identifier)
       if sender != ""
         SenderName(name=sender, color=senderColor, card=false, identifier=identifier)
       // the paragraph has the runs' ink too: a run's colour is its own, and `check` reads the paragraph's.
@@ -206,7 +206,9 @@ component RichBalloon
 shape LinkPreview
   url: string
   title: string
+  summary: string
   image: string
+  imageKey: string
   width: number
   height: number
   state: string
@@ -214,10 +216,25 @@ shape LinkPreview
 shape LinkPreviews
   items: LinkPreview[]
 
+shape ArticleImageRequest
+  event: string
+  url: string
+  key: string
+
+shape ArticleImage
+  event: string
+  key: string
+  path: string
+  failed: bool
+
+shape ArticleImages
+  room: string
+  items: ArticleImage[]
+
 // a text with a link and its preview, as Messages and Beeper show one: the card, with the page's
 // picture across the bubble, its title and the link's own site (from the link, never the page, so
 // a card cannot name another site than the one it opens). A message that is only the link shows
-// the card alone; another keeps its text above the card. A tap on a link-only card opens the message's
+// the card alone; another keeps its text below the card. A tap on a link-only card opens the message's
 // own link: the chat puts it in a SwipeReply, which holds the tap with the swipe and long press; a
 // text's card opens from the link in its text. The picture keeps its shape, up to a cap, so a tall one does not fill the screen.
 component LinkBalloon
@@ -226,6 +243,7 @@ component LinkBalloon
     appearance: Appearance
     runs: Run[]
     linkOnly: bool
+    articleFirst: bool
     site: string
     preview: LinkPreview
     outgoing: bool
@@ -238,29 +256,48 @@ component LinkBalloon
   derive soft = outgoing ? appearance.onFill : "-exact-secondary-label"
   derive ratio = preview.width > 0 and preview.height > 0 ? `${preview.width} / ${preview.height}` : "1.91 / 1"
   view
-    BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=true, identifier=identifier)
+    BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=true, article=articleFirst, identifier=identifier)
       if sender != ""
         SenderName(name=sender, color=senderColor, card=true, identifier=identifier)
-      column position="relative" gap=6 width="15.5rem" max-width="100%"
-        if not linkOnly
-          text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0 padding="6px 8px 0"
-            for r in runs key=r.id
-              if r.kind == "link"
-                text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r)
-                  role="link" testId=`link-${identifier}-${r.id}`
-              else
-                text r.text color=ink
-        column aria-label=(preview.title != "" ? `${preview.title}, ${site}` : site) gap=3
-          testId=`card-${identifier}`
+      column position="relative" gap=6 width=(articleFirst ? "17.4rem" : "15.5rem") max-width="100%"
+        // Matrix notices retain their existing text-first layout, including structured bridge notices.
+        if not articleFirst and not linkOnly
+          LinkBalloonBody(label=label, runs=runs, ink=ink, linkInk=(outgoing ? appearance.onFill : "AccentColor"), open=open, identifier=identifier, padding="6px 8px 0")
+        column border-radius=(articleFirst ? 16 : 0) overflow=(articleFirst ? "hidden" : "visible")
+          background-color=(articleFirst ? "-exact-tertiary-fill" : "transparent") gap=(articleFirst ? 0 : 3)
+          aria-label=(preview.title != "" ? `${preview.title}, ${site}` : site) testId=`card-${identifier}`
           if preview.image != ""
-            image preview.image width="100%" aspect-ratio=ratio max-height="14rem" object-fit="cover" border-radius=16
-              margin-bottom=3 aria-label="" testId=`card-image-${identifier}`
-          column gap=3 padding=(linkOnly and preview.image == "" ? "6px 8px 0" : "0 8px") min-width=0
+            image preview.image width="100%" aspect-ratio=ratio max-height="14rem" object-fit="cover"
+              border-radius=(articleFirst ? 0 : 16) margin-bottom=(articleFirst ? 0 : 3) aria-label="" testId=`card-image-${identifier}`
+          else if preview.imageKey != ""
+            view width="100%" aspect-ratio=ratio max-height="14rem" aria-hidden=true
+          column gap=3 padding=(articleFirst ? "8px" : (linkOnly and preview.image == "" ? "6px 8px 0" : "0 8px")) min-width=0
             if preview.title != ""
-              text preview.title aria-label=(linkOnly ? label : preview.title) font="-exact-subheadline" font-weight=600 color=ink line-clamp=3 overflow-wrap="break-word" min-width=0
+              text preview.title aria-label=(linkOnly ? label : preview.title) font="-exact-subheadline" font-weight=600 color=ink line-clamp=(articleFirst ? 2 : 3) overflow-wrap="break-word" min-width=0
                 testId=`card-title-${identifier}`
+            if preview.summary != ""
+              text preview.summary font="-exact-footnote" color=ink line-clamp=3 overflow-wrap="break-word" min-width=0
             text site aria-label=(linkOnly and preview.title == "" ? label : site) font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
               testId=`card-site-${identifier}`
+        if articleFirst and not linkOnly
+          LinkBalloonBody(label=label, runs=runs, ink=ink, linkInk=(outgoing ? appearance.onFill : "AccentColor"), open=open, identifier=identifier, padding="0 8px 6px")
+
+component LinkBalloonBody
+  props
+    label: string
+    runs: Run[]
+    ink: string
+    linkInk: string
+    open: action
+    identifier: string
+    padding: string
+  view
+    text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0 padding=padding
+      for r in runs key=r.id
+        if r.kind == "link"
+          text r.text color=linkInk text-decoration-line="underline" press=open(r) role="link" testId=`link-${identifier}-${r.id}`
+        else
+          text r.text color=ink
 
 // a photo, a video, a sticker or a file in the chat: a tap opens it, a long press holds it, and a
 // swipe right answers it, as a text's bubble (it follows the finger and springs back, and the

@@ -14,8 +14,10 @@ import { sendViaChoices } from './send-via.ts';
 import { planReorder } from './space-rank.ts';
 
 // a link's kept preview (details.contract's LinkPreview); state "" while there is none.
-type Card = { url: string; title: string; image: string; width: number; height: number; state: string };
-const noCard: Card = { url: '', title: '', image: '', width: 0, height: 0, state: '' };
+type Card = { url: string; title: string; summary: string; image: string; imageKey: string; width: number; height: number; state: string };
+type AttachedCard = Pick<Card, 'url' | 'title' | 'summary' | 'imageKey' | 'width' | 'height'>;
+const noCard: Card = { url: '', title: '', summary: '', image: '', imageKey: '', width: 0, height: 0, state: '' };
+const cardText = (text: string) => text.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ').trim().slice(0, 1024);
 import { appearance } from './appearance.ts';
 import { updatePush } from './push-registration.ts';
 import { desktopNotices, sendDesktopNotices, type DesktopSeen } from './desktop-notifications.ts';
@@ -199,6 +201,7 @@ type MessagesAnswer = {
     transaction?: string;
     // what an edit starts from (a formatted message's Markdown), and whether that leaves formatting out.
     editText?: string; editLosesFormatting?: boolean; textSpans?: TextSpan[];
+    isText?: boolean; articlePreviews?: AttachedCard[];
     // empty when the message answers none.
     reply: { senderName?: string; body?: string; isOwn?: boolean; event?: string };
     // empty when the message is no file message.
@@ -510,6 +513,11 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
   const focus = !group && m.isOwn && status.status === '' ? statusOf(m, false) : status;
   // a text message's first web link, for its preview card (links.ts), and its kept card.
   const link = media || m.waitingForKey || m.isDeleted ? noLink : linkOf(runs);
+  const attached = m.event && link.previewUrl && !runs.some(run => run.href === link.previewUrl && run.confirm)
+    ? m.articlePreviews?.find(preview => preview.url === link.previewUrl) : undefined;
+  const title = attached ? cardText(attached.title) : '', summary = attached ? cardText(attached.summary) : '';
+  const attachedCard = attached && (title || summary || attached.imageKey)
+    ? { ...attached, title, summary, image: '', state: 'ready' } : undefined;
   return {
     id: m.event || m.id, presentationId: m.presentationId || m.event || m.id, event: m.event, sender: m.sender, senderName: m.senderName, senderInitials: initials(m.senderName), senderPicture: m.senderPicture,
     body: m.body, displayBody, time: m.time, isOwn: m.isOwn, state: m.state, startsGroup, endsRun, readBreak, showName,
@@ -518,7 +526,9 @@ function messageRowOf(messages: MessagesAnswer['messages'], i: number, group: bo
     isSticker: m.isSticker, bigEmoji, isAudio, bars: isAudio ? barsOf(m.audio.waveform ?? []) : [], audioKey: m.audio.key ?? '',
     balloon: !m.waitingForKey && !m.isDeleted && !bigEmoji && (!media || displayBody !== ''), runs, ...status,
     focusStatus: focus.status, focusTime: focus.statusTime, focusTicks: focus.ticks,
-    ...link, card: cards.get(link.previewUrl) ?? noCard,
+    ...link, card: attachedCard ?? cards.get(link.previewUrl) ?? noCard,
+    articleFirst: m.isText === true,
+    hasAttachedCard: attachedCard !== undefined,
     waitingForKey: m.waitingForKey, isEdited: m.isEdited, reactions: m.reactions,
     isDeleted: m.isDeleted, isEditable: m.isEditable, transaction: m.transaction ?? '', editText: m.editText ?? m.body, editLosesFormatting: m.editLosesFormatting ?? false,
     editUntil: editUntil(network, m.time, limits?.edit), deleteUntil: deleteUntil(network, m.time, limits?.delete),
@@ -566,7 +576,7 @@ async function threadOfAsync(answer: MessagesAnswer, roomId: string, isDirect: b
 
 // A cached opening reads only kept cards. Live loads also check for newly completed previews.
 async function withLinkPreviews(thread: Result<'loadMessages'>, native: Native, store: string) {
-  const links = new Set(thread.messages.map(m => m.previewUrl).filter(Boolean));
+  const links = new Set(thread.messages.filter(m => !m.hasAttachedCard).map(m => m.previewUrl).filter(Boolean));
   if (!links.size) return thread;
   const known = [...links].filter(url => thread.cached ? !cards.has(url) : cards.get(url)?.state !== 'ready');
   if (known.length) {
@@ -580,7 +590,7 @@ async function withLinkPreviews(thread: Result<'loadMessages'>, native: Native, 
     }
   }
   // A preview may have arrived while the rows were yielding.
-  return { ...thread, messages: thread.messages.map(m => ({ ...m, card: cards.get(m.previewUrl) ?? noCard })) };
+  return { ...thread, messages: thread.messages.map(m => m.hasAttachedCard ? m : { ...m, card: cards.get(m.previewUrl) ?? noCard }) };
 }
 
 // the web has no Matrix SDK: it shows the sign-in screen and refuses to sign in.
@@ -1086,6 +1096,14 @@ const sources: Sources = {
     sameStore(native, store);
     for (const c of answer.items) cards.set(c.url, c);
     return { items: readyItems() };
+  },
+  loadArticleImages: async ([roomId, visible, known], _store, _storage, native): Promise<Result<'loadArticleImages'>> => {
+    if (!native?.available || !roomId || !known.length) return { room: roomId, items: [] };
+    native.watch('articleImages');
+    const store = openStore(native);
+    const answer = await native.later({ op: 'articleImages', roomId, visible, known }) as Pick<Result<'loadArticleImages'>, 'items'>;
+    sameStore(native, store);
+    return { room: roomId, items: answer.items };
   },
   clearChatNotifications: async ([owner, roomId, visible, , reading], _store, _storage, native): Promise<Result<'clearChatNotifications'>> => {
     if (!native?.available) return { count: 0 };

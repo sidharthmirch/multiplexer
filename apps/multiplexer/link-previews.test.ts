@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import { onDevice } from './native-stand-in.ts';
+import { contract, draw, view } from './contract-harness.ts';
 
 mock.module('@exact/clipboard', () => ({ ClipboardItem: class {}, write: async () => {} }));
 mock.module('@exact/notifications', () => ({
@@ -33,6 +34,68 @@ const startSession = (store = 'store-1') => answer('currentSession', [], {} as n
 
 afterEach(async () => {
   await signOut();
+});
+
+test('only the matching event uses its attached card and keeps the authored destination', async () => {
+  const url = 'https://example.com/article', other = 'https://example.com/other';
+  const attached = { url, title: 'Attached article', summary: 'A summary', imageKey: 'image-1', width: 279, height: 147 };
+  const rows = [
+    { ...message('linked', `Read ${url}`), articlePreviews: [attached] },
+    { ...message('same-url', url) },
+    { ...message('mismatch', other), articlePreviews: [attached] },
+    { ...message('multiple', `${other} ${url}`), articlePreviews: [attached] },
+    { ...message('named', 'Read the article'),
+      textSpans: [{ kind: 'link', text: 'Read the article', href: url }], articlePreviews: [attached] },
+    { ...message('deceptive', 'https://another.example'),
+      textSpans: [{ kind: 'link', text: 'https://another.example', href: url }], articlePreviews: [attached] },
+  ];
+  const thread = app.threadOf({ atStart: true, firstUnread: '', settling: false, messages: rows } as never,
+    '!room:example.org', true, 'Other', 0, 'matrix', false);
+  expect(thread.messages.map(m => m.hasAttachedCard)).toEqual([true, false, false, false, true, false]);
+  expect(thread.messages[0]).toMatchObject({ card: attached, previewUrl: url, linkOnly: false, displayBody: `Read ${url}` });
+  expect(thread.messages[1].linkOnly).toBe(true);
+  expect(thread.messages[4].runs[0]).toMatchObject({ href: url, text: 'Read the article', confirm: false });
+  expect(thread.messages[5].runs[0]).toMatchObject({ href: url, confirm: true });
+});
+
+test('a matched attachment skips the device URL preview lookup', async () => {
+  const url = 'https://example.com/article';
+  const ops: string[] = [];
+  const native = {
+    available: true, watch() {},
+    async later({ op }: { op: string }) {
+      ops.push(op);
+      return op === 'messages' ? { atStart: true, settling: false, firstUnread: '', messages: [
+        { ...message('attached', url), articlePreviews: [{ url, title: 'Article', summary: '', imageKey: '', width: 0, height: 0 }] },
+      ] } : {};
+    },
+  };
+  const thread = await answer('loadMessages', ['!article:example.org', true, 'Other', 0, 'matrix', 'thread'],
+    {} as never, {} as never, native as never);
+  expect(thread.messages[0]).toMatchObject({ linkOnly: true, hasAttachedCard: true, card: { title: 'Article' } });
+  expect(ops).not.toContain('linkPreviews');
+});
+
+test('text moves below the card while notices and old snapshots keep their order', () => {
+  const url = 'https://example.com/article';
+  const rows = [
+    { ...message('text', `Read ${url}`), isText: true },
+    { ...message('notice', `Read ${url}`), isText: false },
+    message('cached', `Read ${url}`),
+  ];
+  const thread = app.threadOf({ atStart: true, firstUnread: '', settling: false, messages: rows } as never,
+    '!room:example.org', true, 'Other', 0, 'matrix', false);
+  expect(thread.messages.map(row => row.articleFirst)).toEqual([true, false, false]);
+
+  const ui = contract();
+  const layout = view('details.contract', 'column position="relative" gap=6 width=(articleFirst');
+  const visible = (articleFirst: boolean, linkOnly = false) =>
+    draw(layout, (src, locals) => ui.eval(src, locals), { articleFirst, linkOnly, preview: card(url) })
+      .map(({ node }) => node.code.startsWith('LinkBalloonBody(') ? 'text' : node.code.includes('testId=`card-${identifier}`') ? 'card' : '')
+      .filter(Boolean);
+  expect(visible(true)).toEqual(['card', 'text']);
+  expect(visible(false)).toEqual(['text', 'card']);
+  expect(visible(true, true)).toEqual(['card']);
 });
 
 test('completing a visible link preview updates only linkPreviews without reloading the chat', async () => {

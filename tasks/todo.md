@@ -22,6 +22,13 @@
 - [x] Adjust the title inset and compose glass, names, dividers, inline prefixes and bottom capsule. Windows passed the Contract build and 698 Bun checks with LF Contract sources. The test harness treats CRLF as syntax.
 - [ ] Capture matched before/after iPhone stills and confirm that scrolling and return gestures are no slower. Run native tests and review previews on macOS. Use the [fixture steps](evidence/inbox-parity/README.md).
 
+## Article link cards (2027-01-01)
+
+- LNK-02 retains authored links, destination warnings and the original copy and open actions. Matching attachment metadata precedes the existing device lookup. Article media remains tied to the originating Matrix event. Matrix notices and older snapshots keep the previous text-first layout until the message type is known.
+- Windows evidence: 698 app tests and the targeted chat-order script check passed, with 1 app test skipped. Contract compilation passed with the existing warnings. The root script suite encountered macOS and POSIX tool dependencies on Windows.
+- Mac verification remains to sync the pinned SDK and MatrixCore copies, run Swift tests and iOS verification, then check default and accessibility text sizes using synthetic events, including encrypted media and failed fetches. Measure the reference width and check scroll position when the image arrives.
+- ADS-01 remains open. SSH host-key verification blocked inspection of the deployed bridge. Upstream’s structured notice alone does not establish that the required Telegram placement, media, reporting and view handling can be preserved.
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.

@@ -16,7 +16,7 @@ use ArrangeSheet, SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker,
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
-use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
+use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, ArticleImage, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
 use VoiceBar, VoiceBubble, VoiceStill, VoiceButton, VoiceCancel, VoiceStop, RecordingBar, DraftBar from "./voice.contract"
 use NewConversation from "./new-conversation.contract"
 use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
@@ -207,6 +207,8 @@ shape Message
   linkSite: string
   // its link's kept preview (app.ts joins it), state "ready" for a card.
   card: LinkPreview
+  articleFirst: bool
+  hasAttachedCard: bool
 
 // isMine: this account reacted with it, so a tap takes it back.
 shape Reaction
@@ -454,7 +456,11 @@ fn changeProblem(change: string): string = change.startsWith("archive:") ? "Coul
   (change.startsWith("clearReminder:") ? "Couldn’t Clear the Reminder" : "Couldn’t Move the Chat")))))))
 fn emptyComposer(room: string): Composer = Composer(room=room, text="", replyTo="", replyName="", replyBody="", attachments=[])
 fn composerOf(cs: Composer[], room: string, saved: Composer): Composer = match first(cs.filter(c => c.room == room)) { case some(c) => c, case none => saved.room == room ? saved : emptyComposer(room) }
-fn previewCard(card: LinkPreview, url: string, items: LinkPreview[]): LinkPreview = card.state == "ready" or url == "" ? card : (match first(items.filter(p => p.url == url)) { case some(p) => p, case none => card })
+fn previewCard(m: Message, items: LinkPreview[], images: ArticleImage[]): LinkPreview =
+  m.card.imageKey != "" ? (match first(images.filter(i => i.event == m.event and i.key == m.card.imageKey)) {
+    case some(i) => LinkPreview(m.card, image=i.path, imageKey=(i.failed ? "" : m.card.imageKey), state=(i.failed and m.card.title == "" and m.card.summary == "" ? "none" : "ready")),
+    case none => m.card
+  }) : (m.card.state == "ready" or m.previewUrl == "" ? m.card : (match first(items.filter(p => p.url == m.previewUrl)) { case some(p) => p, case none => m.card }))
 // cs with c in place of its chat's composer. An empty one stays, so a sent draft that the store
 // still held a moment ago does not show again.
 fn withComposer(cs: Composer[], c: Composer): Composer[] = cs.filter(x => x.room != c.room).concat([c])
@@ -2547,7 +2553,7 @@ component Multiplexer
                               identifier=`peek-voice-${m.id}`)
                         if m.waitingForKey
                           view max-width="78.4%"
-                            BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`peek-${m.id}`)
+                            BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, article=false, identifier=`peek-${m.id}`)
                               text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) color="-exact-secondary-label"
                                 font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                         else if m.balloon or m.bigEmoji
@@ -3022,24 +3028,24 @@ component Multiplexer
                                     padding="2px 8px" user-select="text" testId=`transcript-${m.id}`
                               // a message on its way is dimmed; one that failed says so, with a way to send it again.
                               if m.waitingForKey
-                                BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`message-${m.id}`)
+                                BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, article=false, identifier=`message-${m.id}`)
                                   text "Waiting for this message" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Waiting for this message", m.state) color="-exact-secondary-label"
                                     font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                               else if m.isDeleted
-                                BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`deleted-${m.id}`)
+                                BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, article=false, identifier=`deleted-${m.id}`)
                                   text "Message deleted" aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, "Message deleted", m.state) color="-exact-secondary-label"
                                     font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                               else if m.balloon or m.bigEmoji
                                 // a message that is only a link with its card: the whole card opens the link, and the
                                 // same node holds the long press and the swipe (SwipeReply, as a photo), since a box
                                 // takes no tap and a press inside a swipe keeps the touch.
-                                match (m.linkOnly and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(m.card, m.previewUrl, linkPreviews.items)) : none)
+                                match (m.linkOnly and previewCard(m, linkPreviews.items, activeArticleImages).state == "ready" ? some(previewCard(m, linkPreviews.items, activeArticleImages)) : none)
                                   case some(p)
                                     view opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) max-width="100%"
                                       SwipeReply(armed=canReply(m, replyOpen), reply=startReply(m.id), open=openLink(m.previewUrl),
                                         hold=hold(m.id, m.isOwn),
-                                        label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.linkSite}` : m.linkSite), m.state), identifier=`bubble-${m.id}`)
-                                        LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=true, site=m.linkSite, preview=p, outgoing=m.isOwn,
+                                        label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.articleFirst ? m.previewUrl : m.linkSite}` : (m.articleFirst ? m.previewUrl : m.linkSite)), m.state), identifier=`bubble-${m.id}`)
+                                        LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=true, articleFirst=m.articleFirst, site=m.linkSite, preview=p, outgoing=m.isOwn,
                                           sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender), dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=m.displayBody, open=openMessageLink)
                                   case none
                                     // a swipe right answers it; a long press opens its reactions and actions. The bubble
@@ -3062,9 +3068,9 @@ component Multiplexer
                                       else
                                         // a link with a preview fetched on the phone shows its card; until then, or when
                                         // the page gives none, the plain link (links-members.contract).
-                                        match (previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(m.card, m.previewUrl, linkPreviews.items)) : none)
+                                        match (previewCard(m, linkPreviews.items, activeArticleImages).state == "ready" ? some(previewCard(m, linkPreviews.items, activeArticleImages)) : none)
                                           case some(p)
-                                            LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite,
+                                            LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, articleFirst=m.articleFirst, site=m.linkSite,
                                               preview=p, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender),
                                               label=bubbleLabel(m.isOwn ? "You" : m.senderName, m.displayBody, m.state), open=openMessageLink)
                                           case none
@@ -3143,8 +3149,8 @@ component Multiplexer
                           dimmed=false, stacked=viewport.accessibilityTextSize, identifier="flying-message", label=m.body)
                       else if m.bigEmoji
                         BigEmoji(body=m.displayBody, dimmed=false, identifier="flying-message", label=m.displayBody)
-                      else if not replying and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready"
-                        LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite, preview=previewCard(m.card, m.previewUrl, linkPreviews.items),
+                      else if not replying and previewCard(m, linkPreviews.items, activeArticleImages).state == "ready"
+                        LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, articleFirst=m.articleFirst, site=m.linkSite, preview=previewCard(m, linkPreviews.items, activeArticleImages),
                           outgoing=true, dimmed=false, identifier="flying-message", label=m.displayBody, open=openMessageLink, sender="", senderColor="")
                       else
                         RichBalloon(appearance=appearance, runs=m.runs, outgoing=true, dimmed=false,
@@ -3248,7 +3254,7 @@ component Multiplexer
                                 testId=`show-in-chat-${m.id}` aria-label=bubbleLabel(m.isOwn ? "You" : m.senderName, `${m.isDeleted ? "Message deleted" : (m.waitingForKey ? "Waiting for this message" : (m.displayBody != "" ? m.displayBody : messageLine(m)))}, show in chat`, m.state) max-width="100%" min-width=0
                                 display="flex" flex-direction="column" align-items=(m.isOwn ? "flex-end" : "flex-start") gap=2 text-align="start"
                                 if m.waitingForKey or m.isDeleted
-                                  BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, identifier=`focused-text-${m.id}`)
+                                  BalloonBox(appearance=appearance, outgoing=m.isOwn, notice=true, dimmed=false, card=false, article=false, identifier=`focused-text-${m.id}`)
                                     text (m.isDeleted ? "Message deleted" : "Waiting for this message") color="-exact-secondary-label"
                                       font-style="italic" overflow-wrap="break-word" line-height=1.25 min-width=0
                                 else if m.bigEmoji
@@ -3508,9 +3514,9 @@ component Multiplexer
                       // a link with a card lifts its card, so the bubble keeps its shape under the finger.
                       match heldMessage
                         case some(hm)
-                          match (previewCard(hm.card, hm.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(hm.card, hm.previewUrl, linkPreviews.items)) : none)
+                          match (previewCard(hm, linkPreviews.items, activeArticleImages).state == "ready" ? some(previewCard(hm, linkPreviews.items, activeArticleImages)) : none)
                             case some(p)
-                              LinkBalloon(appearance=appearance, runs=hm.runs, linkOnly=hm.linkOnly, site=hm.linkSite,
+                              LinkBalloon(appearance=appearance, runs=hm.runs, linkOnly=hm.linkOnly, articleFirst=hm.articleFirst, site=hm.linkSite,
                                 preview=p, outgoing=heldOwn, dimmed=false, identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.displayBody, hm.state), open=letGoLink, sender=heldSender, senderColor=senderColor(hm.sender))
                             case none
                               RichBalloon(appearance=appearance, runs=hm.runs, outgoing=heldOwn, dimmed=false,
