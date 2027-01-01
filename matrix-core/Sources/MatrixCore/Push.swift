@@ -82,8 +82,13 @@ public enum MatrixPush {
             iMessage = await IMessageDirect.resolve(in: room, info: info, ownUserId: ownUserId, bot: bot)
             rawName = info.rawName
         }
-        return PushContent(item, roomId: roomId, eventId: eventId, ownUserId: ownUserId, customName: customName,
-                           kind: kinds.kind(roomId), iMessage: iMessage, rawName: rawName)
+        var content = PushContent(item, roomId: roomId, eventId: eventId, ownUserId: ownUserId, customName: customName,
+                                  kind: kinds.kind(roomId), iMessage: iMessage, rawName: rawName)
+        if case .timeline(let event) = item.event, case .messageLike(.roomMessage(let type, _))? = try? event.content(),
+           let text = await FormattedText.mentionPreview(type, me: ownUserId, room: room) {
+            content.body = text
+        }
+        return content
     }
 }
 

@@ -96,6 +96,16 @@ const transcript = (room: string, messages: ReturnType<typeof raw>[], direct = t
     {} as never, {} as never, native as never)).messages;
 };
 
+test('a resolved mention reaches the timeline and copy text without rewriting the editable draft', async () => {
+  const message = {
+    ...raw('mention', false), body: '👋 @member', editText: '👋 @member',
+    textSpans: [{ kind: 'text', text: '👋 ' }, { kind: 'mentionOwn', text: '@Zoë' }],
+  };
+  const [row] = await transcript('mention-fixture', [message], false)();
+  expect(row).toMatchObject({ body: '👋 @Zoë', displayBody: '👋 @Zoë', editText: '👋 @member', previewUrl: '' });
+  expect(row?.runs.map(run => run.kind)).toEqual(['text', 'mentionOwn']);
+});
+
 test('a direct read marker separates runs until the newer message is read', async () => {
   const first = { ...raw('a'), readers: [ana] };
   const next = raw('b');

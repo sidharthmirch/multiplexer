@@ -13,6 +13,8 @@ shape Run
   confirm: bool
   destination: string
 
+fn mentionLabel(label: string, runs: Run[], outgoing: bool): string = outgoing ? label : `${label}${runs.filter(r => r.kind == "mentionOwn").length > 0 ? ", mentioned you" : ""}${runs.filter(r => r.kind == "roomMention").length > 0 ? ", mentioned everyone" : ""}`
+
 // whether an installed app took a link (AppLinks.swift): when none did, it opens in the app.
 shape AppLink
   url: string
@@ -181,6 +183,7 @@ component RichBalloon
     dimmed: bool
     identifier: string
     open: action
+    links: bool
     shift: number
     shiftMotion: string
     // a group sender's name inside the bubble ("" for none) and its colour.
@@ -192,11 +195,15 @@ component RichBalloon
       if sender != ""
         SenderName(name=sender, color=senderColor, card=false, identifier=identifier)
       // the paragraph has the runs' ink too: a run's colour is its own, and `check` reads the paragraph's.
-      text id=`${identifier}-text` aria-label=label translate=`${shift}px 0px` transition=shiftMotion position="relative" color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0
+      text id=`${identifier}-text` aria-label=mentionLabel(label, runs, outgoing) translate=`${shift}px 0px` transition=shiftMotion position="relative" color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" font-size=appearance.bubbleText line-height=1.25 min-width=0
         for r in runs key=r.id
-          if r.kind == "link"
+          if links and r.kind == "link"
             text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r)
               role="link" testId=`link-${identifier}-${r.id}`
+          else if r.kind == "mentionOwn" or r.kind == "roomMention"
+            text r.text color=(outgoing ? ink : "AccentColor") font-weight=600
+          else if r.kind == "mention"
+            text r.text color=ink font-weight=600
           else
             text r.text color=ink
 
@@ -262,7 +269,7 @@ component LinkBalloon
       column position="relative" gap=6 width=(articleFirst ? "17.4rem" : "15.5rem") max-width="100%"
         // Matrix notices retain their existing text-first layout, including structured bridge notices.
         if not articleFirst and not linkOnly
-          LinkBalloonBody(label=label, runs=runs, ink=ink, linkInk=(outgoing ? appearance.onFill : "AccentColor"), open=open, identifier=identifier, padding="6px 8px 0")
+          LinkBalloonBody(label=mentionLabel(label, runs, outgoing), runs=runs, ink=ink, linkInk=(outgoing ? appearance.onFill : "AccentColor"), size=appearance.bubbleText, open=open, identifier=identifier, padding="6px 8px 0")
         column border-radius=(articleFirst ? 16 : 0) overflow=(articleFirst ? "hidden" : "visible")
           background-color=(articleFirst ? "-exact-tertiary-fill" : "transparent") gap=(articleFirst ? 0 : 3)
           aria-label=(preview.title != "" ? `${preview.title}, ${site}` : site) testId=`card-${identifier}`
@@ -280,7 +287,7 @@ component LinkBalloon
             text site aria-label=(linkOnly and preview.title == "" ? label : site) font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
               testId=`card-site-${identifier}`
         if articleFirst and not linkOnly
-          LinkBalloonBody(label=label, runs=runs, ink=ink, linkInk=(outgoing ? appearance.onFill : "AccentColor"), open=open, identifier=identifier, padding="0 8px 6px")
+          LinkBalloonBody(label=mentionLabel(label, runs, outgoing), runs=runs, ink=ink, linkInk=(outgoing ? appearance.onFill : "AccentColor"), size=appearance.bubbleText, open=open, identifier=identifier, padding="0 8px 6px")
 
 component LinkBalloonBody
   props
@@ -288,14 +295,19 @@ component LinkBalloonBody
     runs: Run[]
     ink: string
     linkInk: string
+    size: string
     open: action
     identifier: string
     padding: string
   view
-    text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0 padding=padding
+    text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" font-size=size line-height=1.25 min-width=0 padding=padding
       for r in runs key=r.id
         if r.kind == "link"
           text r.text color=linkInk text-decoration-line="underline" press=open(r) role="link" testId=`link-${identifier}-${r.id}`
+        else if r.kind == "mentionOwn" or r.kind == "roomMention"
+          text r.text color=linkInk font-weight=600
+        else if r.kind == "mention"
+          text r.text color=ink font-weight=600
         else
           text r.text color=ink
 

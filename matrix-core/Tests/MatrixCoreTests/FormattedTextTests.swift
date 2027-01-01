@@ -45,6 +45,33 @@ final class FormattedTextTests: XCTestCase {
         XCTAssertEqual(spans.map(\.text), ["@alice:company.com", " ", "www.company.com"])
         XCTAssertTrue(spans.allSatisfy { $0.href.isEmpty })
     }
+    func testMentionResolvesByIDAndUsesNotificationMetadataForOwnHighlight() {
+        let html = #"👋 <a href="https://matrix.to/#/%40alice%3Aexample.org?via=example.org">@15550100199</a> <a href="https://matrix.to/#/@bob:example.org">@member</a>"#
+        let alice = "@alice:example.org"
+        let spans = FormattedText.structured(html: html, me: alice, mentionedUsers: [alice]) { id in
+            id == alice ? "Ali\u{202E}ce\n" : nil
+        }
+        XCTAssertEqual(spans.map(\.kind), [.text, .mentionOwn, .text, .mention])
+        XCTAssertEqual(spans.map(\.text).joined(), "👋 @Alice @member")
+        XCTAssertTrue(spans.allSatisfy { $0.href.isEmpty })
+        XCTAssertEqual(FormattedText.structured(html: html, me: alice).map(\.kind), [.text, .mention, .text, .mention])
+    }
+    func testRoomMentionSkipsCodeAndAddressFragments() {
+        let html = "@room (<code>@room</code>) https://example.org/@room @room.example @room@example.org <pre>@room</pre> @room!"
+        let spans = FormattedText.structured(html: html, me: "@alice:example.org", mentionsRoom: true)
+        XCTAssertEqual(spans.filter { $0.kind == .roomMention }.map(\.text), ["@room", "@room"])
+        XCTAssertEqual(FormattedText.structured(html: html).filter { $0.kind == .roomMention }.count, 0)
+    }
+    func testMatrixRoomLinksAndInvalidUserPillsDoNotBecomeMentions() {
+        for path in ["#/!room:example.org", "#/@alice:example.org/$event", "#/@alice:example.org%2Fextra", "#/@alice%20bob:example.org"] {
+            let html = #"<a href="https://matrix.to/\#(path)">placeholder</a>"#
+            let spans = FormattedText.structured(html: html, me: "@alice:example.org") { _ in
+                XCTFail("Unexpected member lookup for \(path)")
+                return nil
+            }
+            XCTAssertEqual(spans.map(\.kind), [.literal], path)
+        }
+    }
     func testStructuredReturnsNoSpansForEmptyLabelsAndReplyOnlyHtml() {
         XCTAssertTrue(FormattedText.structured(html: #"<a href="javascript:x"></a>"#).isEmpty)
         XCTAssertTrue(FormattedText.structured(html: "<mx-reply>old</mx-reply>").isEmpty)
