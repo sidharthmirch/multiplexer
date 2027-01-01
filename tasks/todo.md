@@ -61,6 +61,12 @@
 - [ ] Confirm the repeated-edit wire payload on the Mac. In the pinned SDK, remote timeline edits compare mentions against the original event, so a user first added in an edit can be notified by a subsequent edit that retains the mention. Keep sending and autocomplete pending until the edit path preserves all current mentions in `m.new_content` and pings only additions to the previous version. [Pinned SDK edit implementation](https://github.com/matrix-org/matrix-rust-sdk/blob/14a0ada4fcb3a93f47248b6abefbd04ceaf71e5d/crates/matrix-sdk/src/room/edit.rs#L155-L165).
 - [ ] Verify the composer caret on Apple hosts and safe serialization for tab changes, retries, replies, edits and captions. Telegram suggestions require a verified username source. Sid's approval is required for each dedicated bridge test group before proving delivery.
 
+## iPhone media panel (MEDIA-01A, 2027-01-01)
+
+- [x] Put the panel in the keyboard toolbar's reserved region with a 10 pt gap, 46 pt minimum rows, flexible body labels and bounded vertical scrolling. Retain the reservation until the returning keyboard settles.
+- [x] Pass the Contract error check, 62 focused Bun checks and Tree-sitter Swift syntax parsing on Windows. The synthetic cases cover a multiline reply draft with an attachment, focus return, reopened panels and navigation. The Bun action harness needs LF Contract inputs, so the checks ran in a temporary LF copy.
+- [ ] On a Mac, compile and run the iOS native gate, and smoke-test the macOS attachment UI. With a synthetic iPhone chat and camera roll, capture standard and accessibility stills and record opening, scrolling and dismissal on a real iPhone. Measure the gap and inspect every transition for overlap, a dropped composer or a moved scroll anchor. Check keyboard up and down, repeated toggles, Back, multiline and reply drafts with a staged file, narrow and rotated screens, reduced motion and transparency, unavailable camera, and no library permission. Verify Send is triggered only by an explicit press.
+
 ## Search, composer and file label candidate (2026-12-30)
 
 - [x] Combine the search, list settling, preview, background send and composer changes with `w43/vcf-01` on `c9bd7ba5`. Keep the running-backfill cancellation and its fake SDK test from `46978e12`. Leave the provisional send ordering and timestamp correction out.

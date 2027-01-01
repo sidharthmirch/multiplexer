@@ -29,9 +29,9 @@ fn sizeText(n: number): string = n < 1000 ? `${n} ${n == 1 ? "byte" : "bytes"}` 
 // a file's kind and size, as Messages names one: "PDF · 2.1 MB".
 fn fileDetail(name: string, size: number): string = match (name.includes(".") ? name.split(".").at(-1) : none) { case some(e) => `${e.toUpperCase()} · ${sizeText(size)}`, case none => sizeText(size) }
 
-keyframes panelIn
-  from opacity=0 translate="0px 40px"
-  to opacity=1 translate="0px 0px"
+// Four 46-point rows (three without a camera), plus 12 points at each end.
+// The viewport cap leaves room for the composer in landscape and at large type.
+fn mediaPanelHeight(height: number, camera: bool, largeText: bool): number = max(46, min(height * 0.32, largeText ? 256 : (camera ? 208 : 162)))
 
 // "+" opens the panel; while it is open the same button is an X, which closes it. An edit adds nothing.
 component AddButton
@@ -49,7 +49,20 @@ component AddButton
       image (open ? "symbol:close" : "symbol:add") font-size="min(-exact-title3, 24px)"
         color=(disabled ? "-exact-tertiary-label" : "-exact-label")
 
-// where the keyboard was, as Beeper's: one row for each way to add, an icon and its name.
+component AddPanelRow
+  props
+    label: string
+    symbol: string
+    identifier: string
+    press: action
+  view
+    button appearance="none" press=press testId=identifier display="flex" flex-direction="row" align-items="center"
+      gap=13 min-height=46 padding="4px 24px" width="100%" flex-shrink=0 text-align="start"
+      view width=34 flex-shrink=0 display="flex" align-items="center" justify-content="center"
+        image symbol font-size=22 color="-exact-label" aria-hidden=true
+      text label font="-exact-body" flex=1 min-width=0 overflow-wrap="break-word" color="-exact-label"
+
+// The toolbar reserves this height. Only the background extends behind the home indicator.
 component AddPanel
   props
     photos: action
@@ -58,30 +71,25 @@ component AddPanel
     cameraOffered: bool
     files: action
     gifs: action
-    reduced: bool
+    height: number
+    desktop: bool
+    solid: bool
+    closing: bool
+    keyboardReady: action
   view
-    column testId="add-panel" padding="12px 0" padding-bottom="calc(12px + env(safe-area-inset-bottom))"
-      margin-bottom="calc(0px - env(safe-area-inset-bottom))" border-radius="28px 28px 0px 0px"
-      background-color="-exact-secondary-background" animation=(reduced ? "none" : "panelIn 220ms ease-out")
-      button appearance="none" press=photos testId="panel-photos" display="flex" flex-direction="row" align-items="center"
-        gap=16 min-height=52 padding="0px 24px" text-align="start"
-        image "symbol:icon.photos" font="-exact-title3" width="2rem" color="-exact-label" aria-hidden=true
-        text "Photos" color="-exact-label"
-      // the camera full screen (camera.contract); its photo joins the tray as a picked one.
-      if cameraOffered
-        button appearance="none" press=camera testId="panel-camera" display="flex" flex-direction="row" align-items="center"
-          gap=16 min-height=52 padding="0px 24px" text-align="start"
-          image "symbol:camera" font="-exact-title3" width="2rem" color="-exact-label" aria-hidden=true
-          text "Camera" color="-exact-label"
-      button appearance="none" press=files testId="panel-files" display="flex" flex-direction="row" align-items="center"
-        gap=16 min-height=52 padding="0px 24px" text-align="start"
-        image "symbol:icon.folder" font="-exact-title3" width="2rem" color="-exact-label" aria-hidden=true
-        text "Send file" color="-exact-label"
-      // GIFs from KLIPY (gif.contract), named as Beeper names the row.
-      button appearance="none" press=gifs testId="panel-gifs" display="flex" flex-direction="row" align-items="center"
-        gap=16 min-height=52 padding="0px 24px" text-align="start"
-        image "symbol:icon.number" font="-exact-title3" width="2rem" color="-exact-label" aria-hidden=true
-        text "Search KLIPY" color="-exact-label"
+    column testId="add-panel" position="absolute" left=0 right=0 bottom=0 height=height
+      view position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : -40) border-radius="28px 28px 0px 0px"
+        backgroundMaterial=(solid ? "none" : "thin") background-color=(solid ? "-exact-secondary-background" : "transparent")
+        pointer-events="none" aria-hidden=true
+      scroll overflow-y="auto" overflow-x="hidden" flex=1 min-height=0 inert=closing testId="add-panel-scroll"
+        column padding="12px 0"
+          AddPanelRow(label="Photos", symbol="symbol:icon.photos", identifier="panel-photos", press=photos)
+          if cameraOffered
+            AddPanelRow(label="Camera", symbol="symbol:camera", identifier="panel-camera", press=camera)
+          AddPanelRow(label="Send file", symbol="symbol:icon.folder", identifier="panel-files", press=files)
+          AddPanelRow(label="Search KLIPY", symbol="symbol:icon.number", identifier="panel-gifs", press=gifs)
+      if not desktop
+        composer-keyboard position="absolute" top=0 left=0 width=0 height=0 pointer-events="none" aria-hidden=true message=keyboardReady
 
 // what the next send takes, above the composer's text: a photo as itself, a file as its name and size.
 // at the accessibility text sizes (stacked) a file's tile drops its icon and widens, so its name fits.

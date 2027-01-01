@@ -111,6 +111,7 @@
   ],
   "modules": [
     "accent-picker",
+    "composer-keyboard",
     "media-storage",
     "overscroll-lights",
     "zoom-photo"

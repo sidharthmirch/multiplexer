@@ -8,7 +8,7 @@ use Balloon, BalloonBox, Face, Quote, ReplyCount, senderColor, senderGutter, Com
 use GroupQuote, GroupReplies from "./group-reply.contract"
 use ReplyBackdrop, ReplyFocus from "./reply-focus.contract"
 use TypingBubble from "./typing.contract"
-use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail from "./attach.contract"
+use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail, mediaPanelHeight from "./attach.contract"
 use Room, rowUnread, BarItem, barItem, BottomBar, PinnedGrid, PinnedChat, TitleMenu, InboxHeader, ChooseMark, SelectTitle, SelectBar, emptyTitle, emptyMessage, listTitle, listEmptyTitle, listEmptyMessage, deleteMessage, deleteChatsTitle, deleteChatsMessage from "./inbox.contract"
 use NetworkBadge, NetworkBadges, networkName from "./network.contract"
 use InboxSheet, InboxOverride, ScopeRulesSheet, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
@@ -560,6 +560,10 @@ component Multiplexer
   state roomsPulled = false
   // the "+" panel is open, in the keyboard's place.
   state panel = false
+  state panelRestoresFocus = false
+  // Keep the panel's space while the keyboard returns, even after the X becomes a +.
+  state panelReturning = false
+  state panelAnimating = false
   // the composer has the keyboard's focus (its focus and blur events): Send and the voice button
   // keep a keyboard that is up, and raise none that is down.
   state composerFocus = false
@@ -835,6 +839,10 @@ component Multiplexer
   derive emojiColumns = max(6, round((viewport.width - 16) / 64 - 0.5))
   resource emojiRows = loadEmojiRows(emojiQuery, emojiColumns, frequentEmojis.emojis, held != "" or top(nav).name == "reactions") as shape EmojiRow[] else empty()
   derive threadShown = thread.room == openRoom
+  derive panelVisible = threadShown and composerReady and (panel or panelReturning)
+  derive panelHeight = mediaPanelHeight(viewport.height, cameraOffered, viewport.accessibilityTextSize)
+  // The composer row already has a 6-point bottom margin.
+  derive panelDock = panelVisible ? panelHeight + 4 : 0
   // a chat marked unread by hand counts one: reading it takes the mark away.
   derive openUnread = match openRoomInfo { case some(r) => r.unread + (r.markedUnread ? 1 : 0), case none => 0 }
   derive openChatUnread = match openChatInfo { case some(r) => r.unread + (r.markedUnread ? 1 : 0), case none => 0 }
@@ -1046,6 +1054,9 @@ component Multiplexer
     composerFocus = false
     held = ""
     panel = false
+    panelReturning = false
+    panelRestoresFocus = false
+    panelAnimating = false
     tooLarge = ""
   // Flush the outgoing room's text, attachments and reply before navigating; an empty focused reply stays
   // with this visit. The inbox preview stays drawn until settlePeek ends its animation.
@@ -1533,20 +1544,45 @@ component Multiplexer
   action pressField
     if composerReady
       if recording == "idle"
-        panel = false
+        yieldPanelToKeyboard()
         focus("composer")
-  // "+" puts the keyboard away and shows the panel in its place; X brings the keyboard back.
+  // X restores the editor if + dismissed it. With no editor, X returns to the resting bar.
   action togglePanel
     if composerReady
       if panel
-        panel = false
-        focus("composer")
+        if panelRestoresFocus
+          yieldPanelToKeyboard()
+          focus("composer")
+        else
+          panel = false
+          panelAnimating = true
       else
+        panelAnimating = not (composerSurface.desktop or composerFocus or panelReturning)
+        panelRestoresFocus = composerSurface.desktop or composerFocus or panelReturning
+        panelReturning = false
         panel = true
         blur("composer")
+  action yieldPanelToKeyboard
+    if panel and not composerSurface.desktop
+      panelReturning = true
+      panelRestoresFocus = true
+      panelAnimating = false
+    panel = false
+  action panelKeyboardShown(event: string)
+    if event == "shown" and composerFocus
+      panelKeyboardReady()
+  action panelKeyboardReady
+    panelReturning = false
+  // A hardware keyboard or a refused focus request may never post a software keyboard frame.
+  task panelKeyboardFallback when panelReturning
+    after(700, panelKeyboardReady)
+  task panelMotion when panelAnimating key=`${panel}`
+    after(220, finishPanelMotion)
+  action finishPanelMotion
+    panelAnimating = false
   action composerFocused
     if composerReady
-      panel = false
+      yieldPanelToKeyboard()
       composerFocus = true
   action composerBlurred
     composerFocus = false
@@ -1566,7 +1602,7 @@ component Multiplexer
     if composerReady
       composers = withComposer(composers, Composer(composer, attachments=composer.attachments.concat(picked)))
       send staged = stageMedia(picked)
-      panel = false
+      yieldPanelToKeyboard()
       tooLarge = ""
       focus("composer")
   // a file over the server's limit would only fail: it stays out, and a line says why.
@@ -1575,7 +1611,7 @@ component Multiplexer
       let fit = files.filter(f => uploadLimit.bytes == 0 or f.size <= uploadLimit.bytes)
       composers = withComposer(composers, Composer(composer, attachments=composer.attachments.concat(fit.map(f => Attachment(file=chosenOf(f), photo=false)))))
       tooLarge = files.filter(f => uploadLimit.bytes > 0 and f.size > uploadLimit.bytes).map(f => f.name).join(", ")
-      panel = false
+      yieldPanelToKeyboard()
       focus("composer")
   action unpick(path: string)
     if composerReady
@@ -1638,7 +1674,7 @@ component Multiplexer
     olderAsked = ""
     send original = showMessage(openRoom, replyRoot)
   // a keyboard toolbar's lift isn't included in frame(). sample it again once it settles.
-  task replyKeyboard when replying key=`${composerFocus}/${viewport.height}/${panel}`
+  task replyKeyboard when replying key=`${composerFocus}/${viewport.height}/${panelDock}`
     after(360, updateReplyBounds)
   action updateReplyBounds
     refresh replyOrigin
@@ -1647,7 +1683,8 @@ component Multiplexer
     if end != atReplyEnd
       atReplyEnd = end
   action replyBarResized(width: number, height: number)
-    replyBarHeight = height
+    // replyOrigin already measures the field above the reserved panel space.
+    replyBarHeight = max(0, height - panelDock)
   // only reveal the selection on entry or when a paged target becomes available.
   // following a later arrival must never pull a reader back to the original.
   task revealSelection when replying and replyTargetId != "" key=replyTargetId
@@ -1836,7 +1873,7 @@ component Multiplexer
       editTransaction = match heldMessage { case some(m) => m.transaction, case none => "" }
       revealing = held
       held = ""
-      panel = false
+      yieldPanelToKeyboard()
       focus("composer")
       // the caret at the text's end, ready to add to it (an offset past the end is clamped).
       setSelectionRange("composer", 1000000, 1000000)
@@ -3168,8 +3205,12 @@ component Multiplexer
             // With the keyboard down it sits 16 points into the home indicator's band, low as Beeper's
             // (lower than the inbox's bar); the keyboard lifts it by its box less its bottom padding, so
             // with the keyboard up it still rests on the keyboard's top.
+            // The host subtracts this toolbar's bottom padding from its keyboard lift. Keeping
+            // the panel in that padding makes the keyboard and panel share one bottom region.
             column inert=(held != "") flex-shrink=0 position="relative" role="toolbar" toolbarPlacement="keyboard" testId="composer-bar" resize=replyBarResized
-              margin-bottom=(composerSurface.desktop or compactHeight ? 0 : -16)
+              margin-bottom=(composerSurface.desktop or compactHeight or panelVisible ? 0 : -16)
+              padding-bottom=panelDock
+              -exact-layout-transition=(panelAnimating and not viewport.prefersReducedMotion ? "220ms ease-out" : "none")
               if dropProblem != "" and dropRoom == openRoom
                 row padding="6px 12px" gap=8 align-items="center"
                   text dropProblem role="alert" color="-exact-system-red" font="-exact-footnote" flex=1 testId="drop-problem"
@@ -3402,6 +3443,10 @@ component Multiplexer
                   VoiceStop(press=stopVoice, disabled=(recording != "recording"))
                 else if voiceOffered
                   VoiceButton(press=beginVoice, disabled=(not composerReady or pending(sentVoice)), still=viewport.prefersReducedMotion)
+              if panelVisible
+                AddPanel(photos=choosePhotos, camera=openCamera, cameraOffered=cameraOffered, files=chooseFiles, gifs=openGifs,
+                  height=panelHeight, solid=(composerSurface.desktop or viewport.prefersReducedTransparency),
+                  desktop=composerSurface.desktop, closing=panelReturning, keyboardReady=panelKeyboardShown)
             column id="send-later-menu" inert=(not composerReady) popover="auto" role="menu"
               if canLater
                 button press=scheduleDraft("tomorrow") popovertarget="send-later-menu" popovertargetaction="hide" testId="later-tomorrow"
@@ -3423,9 +3468,6 @@ component Multiplexer
                     testId=`send-via-${c.id}`
                     image "symbol:send"
                     text `Send via ${c.label}`
-            if threadShown and panel and composerReady
-              AddPanel(photos=choosePhotos, camera=openCamera, cameraOffered=cameraOffered, files=chooseFiles, gifs=openGifs,
-                reduced=viewport.prefersReducedMotion)
             if jumpMissed != "" and jumpMissed == openRoom
               JumpNote(failed=(match jumped { case some(j) => j.failed, case none => false }), largeText=viewport.accessibilityTextSize)
             ChatBar(sendViaToast=sendViaToast, desktop=composerSurface.desktop, numberLabel=openNumberLabel, name=openName, picture=(match openRoomInfo { case some(r) => r.avatar, case none => "" }),
