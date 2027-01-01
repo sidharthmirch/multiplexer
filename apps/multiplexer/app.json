@@ -82,6 +82,7 @@
   "host": {
     "ios": {
       "minimumOS": "17.0",
+      "activationOnlyURLSchemes": ["muxsid"],
       "deviceFamily": [
         "iphone",
         "ipad"

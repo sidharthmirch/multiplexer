@@ -1,5 +1,43 @@
 # Mux: tasks
 
+## Fork-only web notification pairing (2027-01-01)
+
+- [x] Add explicit paste and confirmation, a retryable registration, and an
+  independent remove operation. A failed removal stays visible in Settings.
+  If removing the pusher and signing out both fail, show the companion's
+  immediate revocation option. The existing pending logout retries on the server.
+- [x] On Windows, the Contract and data type checks passed with cached compilers.
+  The focused suite passed 17 tests with two Apple-only cases skipped. The changed
+  Swift sources parsed with the Swift grammar on Windows.
+- [ ] On a Mac, run `scripts/setup-matrix-sdk.sh`, compile against the pinned
+  bindings, and run `bun test scripts/web-push-pairing.test.ts scripts/push-registration.test.ts`
+  followed by the authored iOS suite.
+- [ ] Use disposable local Synapse and synthetic accounts. Keep its gateway
+  traffic local. Confirm the exact event-only registration and disable body
+  via the local server. Test an old Keychain session, a declined paste,
+  malformed text, cancellation, confirmation, clipboard replacement,
+  restart, offline retry, disable, sign-out, and a subsequent second account.
+  Verify native push entries and push rules are preserved.
+- [ ] Run the account and storage checks from the testing standard and obtain
+  review before recommending an iPhone build.
+
+## Fork-only app activation (APP-LINK, 2027-01-01)
+
+- [x] Declare the iOS activation scheme through the local host patch. Exact's
+  stock host does not claim it. This commit stays in the fork.
+- [x] On Windows, prepared the patched host from a fresh checkout, passed three
+  packaging and ingress checks, and compiled the Contract with the pinned host's
+  cached compiler (`[]`). The Swift batch fixture was skipped on Windows.
+- [ ] On a Mac, prepare a separate Exact checkout with `bun scripts/setup-exact.ts <new-directory>`.
+  Use that same checkout for the app build and `EXACT2=<new-directory> bun test scripts/app-activation-link.test.ts`.
+  Check the final signed app's plist for `muxsid` in both its registered URL types and
+  its activation-only list.
+- [ ] Open `muxsid://open` from Safari after terminating the app, while a signed-in
+  chat or Settings is already open, and while signed out. Compare to normal launch
+  or return to the foreground. Repeat with the crafted URLs in the test on a
+  disposable account. Verify no chat, sign-in, sign-out, send, or web page is opened
+  by the URL. Tap a test notification as a control.
+
 ## New Conversation search (2027-01-01)
 
 - [x] Show saved matches during directory loading and failure. Keep separate login choices and open existing rooms directly, including explicit search for a hidden-number chat.

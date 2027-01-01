@@ -75,6 +75,11 @@ component SettingsScreen
     setMessageNotifications: action
     // opens this app's page in the iPhone's Settings (camera and mic use the same path).
     openNotificationSettings: action
+    webPushState: string
+    webPushProblem: string
+    webPushBusy: bool
+    prepareWebPush: action
+    disableWebPush: action
   state rated = false
   action rate(value: number)
     if not rated
@@ -122,6 +127,20 @@ component SettingsScreen
               text (notifications == "denied"
                 ? "Turn them on in the iPhone's Settings, under Mux."
                 : "A new message shows its chat, its sender and its text.")
+        if userId != "" and webPushState != ""
+          section testId="web-notifications"
+            row gap=12 align-items="center" flex-wrap="wrap"
+              column flex=1
+                text "Web Notifications"
+                text (webPushState == "on" ? "On" : (webPushState == "pending" ? "Pairing incomplete" : "Off")) color="-exact-secondary-label"
+                if webPushProblem != ""
+                  text webPushProblem role="status"
+              if webPushState != "on"
+                button press=prepareWebPush disabled=webPushBusy testId="web-push-paste"
+                  text (webPushState == "pending" ? "Retry" : "Paste Setup Text")
+              if webPushState != "off"
+                button press=disableWebPush disabled=webPushBusy testId="web-push-disable"
+                  text "Turn Off"
         if userId != ""
           section testId="contacts-settings"
             row gap=12 align-items="center" flex-wrap="wrap"

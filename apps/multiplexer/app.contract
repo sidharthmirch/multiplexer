@@ -314,6 +314,19 @@ shape Push
   registered: bool
   retry: bool
 
+shape WebPushStatus
+  available: bool
+  state: string
+
+shape WebPushConfirm
+  ticket: string
+  account: string
+  gateway: string
+
+shape SignOutReply
+  ok: bool
+  webPushCleanupPending: bool
+
 // a file message's file, downloaded to open: name names it in the share sheet.
 shape OpenedFile
   message: string
@@ -645,6 +658,13 @@ component Multiplexer
   // with the permission and the preference, the phone's push token goes to the server as a
   // pusher: at each launch and sign-in, and when either changes.
   resource push = registerPush(session.userId, notifications.state, messageNotifications, composerSurface.desktop, page.visibilityState) as shape Push else empty()
+  resource webPush = webPushStatus(session.userId, top(nav).name == "settings" and not composerSurface.desktop) as shape WebPushStatus else empty()
+  mutation webPushPrepared as shape WebPushConfirm then reviewWebPush
+  mutation webPushChanged as shape Reply refreshes webPush
+  mutation webPushCancelled as shape Reply
+  derive webPushConfirmation = match webPushPrepared { case some(value) => value, case none => WebPushConfirm(ticket="", account="", gateway="") }
+  derive webPushChangeProblem = match webPushChanged { case some(value) => (value.ok ? "" : "Couldn’t update web notifications. Try again."), case none => "" }
+  derive webPushProblem = failed(webPushPrepared) ? "Couldn’t use the setup text. Copy it from the notification page and try again." : webPushChangeProblem
   // a failed request must not strand notifications until the next cold launch.
   task retryPush when session.userId != "" and not composerSurface.desktop and page.visibilityState == "visible" and (push.retry or failed(push))
     every(30000, repairPush)
@@ -667,7 +687,8 @@ component Multiplexer
   task rowsSettled when savedRows.length > 0 and not pending(roomList) and not failed(roomList)
     after(1, forgetSavedRows)
   mutation signedIn as shape SignInReply refreshes session then afterSignIn
-  mutation signedOut as shape Reply refreshes session then afterSignOut
+  mutation signedOut as shape SignOutReply refreshes session then afterSignOut
+  derive webPushCleanupPending = match signedOut { case some(result) => result.webPushCleanupPending, case none => false }
   derive canChooseScope = session.userId != "" and not pending(signedOut)
   mutation sent as shape SentMessage refreshes thread then textQueued
   mutation sentVia as shape SentMessage then afterSendViaText
@@ -1266,6 +1287,20 @@ component Multiplexer
   // the system permission was refused: only the iPhone's Settings can grant it again.
   action openNotificationSettings
     openURL("app-settings:")
+
+  action prepareWebPush
+    send webPushPrepared = prepareWebPush(session.userId)
+  action reviewWebPush
+    if top(nav).name == "settings" and webPushConfirmation.account == session.userId
+      showModal("web-push-confirmation")
+  action confirmWebPush
+    if top(nav).name == "settings" and webPushConfirmation.account == session.userId
+      send webPushChanged = changeWebPush(session.userId, "confirm", webPushConfirmation.ticket)
+  action cancelWebPush
+    send webPushCancelled = changeWebPush(session.userId, "cancel", webPushConfirmation.ticket)
+  action disableWebPush
+    send webPushChanged = changeWebPush(session.userId, "disable", "")
+
   action askResetGroupMutes
     showModal("reset-group-mutes")
 
@@ -1283,6 +1318,8 @@ component Multiplexer
     slotId = ""
     slotOwner = ""
     spaceNewOwner = ""
+    if webPushCleanupPending
+      showModal("web-push-cleanup-pending")
   // drafts stay with the account that wrote them.
   // Settings' Sign Out: the sign-in screen shows in the inbox's place.
   action signOut
@@ -2843,7 +2880,9 @@ component Multiplexer
             signOut=askSignOut, recovery=recovery, recoveryDraft=recoveryDraft, unlocking=pending(unlocked), refused=recoveryRefused,
             typeKey=typeRecoveryKey, unlock=unlockRecovery, largeText=viewport.accessibilityTextSize,
             notifications=notifications.state, messageNotifications=messageNotifications,
-            setMessageNotifications=setMessageNotifications, openNotificationSettings=openNotificationSettings)
+            setMessageNotifications=setMessageNotifications, openNotificationSettings=openNotificationSettings,
+            webPushState=(webPush.available ? webPush.state : ""), webPushProblem=webPushProblem,
+            webPushBusy=(pending(webPushPrepared) or pending(webPushChanged)), prepareWebPush=prepareWebPush, disableWebPush=disableWebPush)
         // the filter sheet, from the bottom: half height, pulled up to full; UIKit's glass below full.
         if e.name == "inboxes"
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
@@ -3630,6 +3669,17 @@ component Multiplexer
           text "Copy Link"
         button commandfor="confirm-link" command="close" testId="confirm-link-cancel"
           text "Cancel"
+      dialog id="web-push-confirmation" role="alertdialog" aria-label="Pair Web Notifications?"
+        text webPushConfirmation.account
+        text webPushConfirmation.gateway
+        button press=confirmWebPush commandfor="web-push-confirmation" command="close" testId="web-push-confirm"
+          text "Pair"
+        button press=cancelWebPush commandfor="web-push-confirmation" command="close"
+          text "Cancel"
+      dialog id="web-push-cleanup-pending" role="alertdialog" aria-label="Web Notifications May Still Be On"
+        text "Mux couldn’t finish removing web notifications. Turn them off on the notification page to stop them now."
+        button commandfor="web-push-cleanup-pending" command="close"
+          text "OK"
       // a choice of Send Later's menu the server refused.
       dialog id="later-refused" role="alertdialog" aria-label="Couldn’t Schedule"
         text laterProblem(laterRefused)

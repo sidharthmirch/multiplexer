@@ -2,6 +2,16 @@ import Darwin
 import Foundation
 import Security
 
+public struct StoredWebPusher: Codable, Equatable, Sendable {
+    public let pushkey: String
+    public var registered: Bool
+
+    public init(pushkey: String, registered: Bool) {
+        self.pushkey = pushkey
+        self.registered = registered
+    }
+}
+
 /// What the Keychain holds for the signed-in account: its session, the name of its store
 /// folder (a session without its store has lost its encryption keys), the key of its
 /// message search index (`SearchIndex.newKey`; nil for a session kept before the index), and
@@ -13,6 +23,7 @@ public struct StoredSession: Codable, Equatable, Sendable {
     public var searchKey: String?
     public var pusherAppId: String?
     public var pushkey: String?
+    public var webPusher: StoredWebPusher?
     /// nil is a session saved before shared stores, whose store was in the app's data.
     public var storeLocation: SessionStoreLocation?
     public var fallbackHomeserver: String?

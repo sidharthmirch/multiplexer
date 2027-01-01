@@ -127,3 +127,8 @@ and that `EXACT2` leaves declared package paths alone. This cost about two minut
 A later Windows worktree already had the framework at the path expected by the manifest.
 The compiler still required a separate frozen install to resolve the application's local
 packages. Its install suggestion worked with the existing checkout and took under a minute.
+
+The same executable-suffix failure also occurred after preparing an independent
+framework checkout. The cached Contract compiler produced a plan, and the
+prepared checkout's web checker accepted it with `EXACT_WEB_COMPILER` pointing to
+a local copy of the Windows executable and dependency receipt. About two minutes.
