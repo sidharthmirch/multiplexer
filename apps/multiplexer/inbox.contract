@@ -110,7 +110,7 @@ fn barItem(name: string, symbol: string, picture: string, radius: number): BarIt
 // network or community, then the up-down button that opens the filter sheet; and a round search
 // button on the right, which turns into the search's field (search.contract's SearchBar). the list
 // shown is selected (none in Reminders or Low Priority), and a press on it goes back to its top.
-// glass that comes close merges, as the platform's does.
+// the three glass surfaces keep independent hit targets and shapes.
 component BottomBar
   props
     compact: bool
@@ -127,7 +127,7 @@ component BottomBar
     scoped: bool
     // the Archive's name with the network or community it is narrowed to ("WhatsApp Archive").
     archiveName: string
-    // a screen under 375 points (320 with Display Zoom): narrower segments and margins.
+    // a screen under 375 points (320 with Display Zoom): narrower margins and side controls.
     narrow: bool
     item: BarItem
     reopen: action
@@ -141,9 +141,7 @@ component BottomBar
   derive archiveLabel = inArchive ? archiveName : "Archive"
   derive inInbox = list == "inbox" and not scoped
   derive inItem = list == "label" or (list == "inbox" and scoped)
-  // with the slot, the lists' segments narrow, so the capsule and both circles fit 375 points; on a
-  // narrower screen they are 44, and the margins 6, so the glass shapes stay over 12 points apart.
-  derive segment = narrow ? 44 : (item.name == "" ? 68 : 52)
+  derive side = narrow ? 44 : 46
   derive filtered = filter != "all"
   // the symbols grow a little at the accessibility text sizes, and stay inside their glass.
   derive symbolSize = largeText ? 24 : 20
@@ -182,45 +180,48 @@ component BottomBar
       // chat screen's top and composer use the same values. Under Reduce Transparency, UIKit draws the material
       // solid. Outside the bar's glass group, so its glass stays its own. In dark mode "ultra-thin" lifted the
       // black page to a grey band (about #25 at the bottom edge); the "dark" material and the chat's
-      // chat.edge-bottom tint keep it near black. It sits 6 points into the home indicator's band, a
-      // little lower than the page's end, as iOS's own floating tab bar does.
-      view position="absolute" left=0 right=0 bottom=(compact ? 8 : -6) flex-shrink=0 pointer-events="none"
+      // chat.edge-bottom tint keep it near black.
+      view position="absolute" left=0 right=0 bottom=(compact ? 8 : -3) flex-shrink=0 pointer-events="none"
         view position="absolute" left=0 right=0 top=-24 bottom=-40 backgroundMaterial=(dark ? "dark" : "ultra-thin")
           mask-image="linear-gradient(to top, black 0%, transparent 100%)"
         view position="absolute" left=0 right=0 top=-24 bottom=-40
           background-image="linear-gradient(to top, chat.edge-bottom 0%, transparent 100%)"
-        row position="relative" padding=(narrow ? "0 6px" : "0 16px") align-items="center" justify-content="space-between"
-          glassGroup=12 pointer-events="none" testId="bottom-bar"
+        row position="relative" padding=(narrow ? "0 6px" : "0 16px") gap=(narrow ? 6 : 8) align-items="center"
+          pointer-events="none" testId="bottom-bar"
           // keep the glass passive on all three surfaces. interactive glass installs a
           // window-wide pan that can outlive an interrupted touch and block list drags.
-          view backgroundMaterial="glass" width=48 height=48 border-radius=24 pointer-events="auto"
-            button appearance="none" popovertarget="filter-menu" width=48 height=48 border-radius=24
+          view backgroundMaterial="glass" width=side height=side border-radius=(side / 2) pointer-events="auto" flex-shrink=0
+            button appearance="none" popovertarget="filter-menu" width=side height=side border-radius=(side / 2)
               display="flex" align-items="center" justify-content="center" background-color=(filtered ? tint : "transparent")
               aria-label=(filtered ? `Filter, ${filterName(filter)}` : "Filter") testId="filter"
               image "symbol:filter" font-size=symbolSize color=(filtered ? onTint : "-exact-label")
-          row backgroundMaterial="glass" border-radius=24 padding=2 gap=2 pointer-events="auto" testId="bar-capsule"
+          row backgroundMaterial="glass" border-radius=24 height=48 padding=(narrow ? "2px 4px" : "2px 10px")
+            flex=1 min-width=0 align-items="center" box-sizing="border-box" pointer-events="auto" testId="bar-capsule"
             button appearance="none" press=top aria-label="Inbox" aria-selected=inInbox
-              testId="inbox" min-width=segment height=44 border-radius=22 background-color=(inInbox ? "-exact-tertiary-fill" : "transparent")
+              testId="inbox" flex="1 1 0%" min-width=44 height=44 position="relative"
               display="flex" align-items="center" justify-content="center"
-              image "symbol:icon.tray" font-size=symbolSize color="-exact-label"
+              BarHighlight(selected=inInbox)
+              image "symbol:icon.tray" font-size=(largeText ? 24 : 19) color="-exact-label"
             button appearance="none" press=archive aria-label=archiveLabel aria-selected=inArchive testId="archive"
-              min-width=segment height=44 border-radius=22 background-color=(inArchive ? "-exact-tertiary-fill" : "transparent")
+              flex="1 1 0%" min-width=44 height=44 position="relative"
               display="flex" align-items="center" justify-content="center"
-              image "symbol:icon.archive" font-size=symbolSize color="-exact-label"
+              BarHighlight(selected=inArchive)
+              image "symbol:icon.archive" font-size=(largeText ? 24 : 17) color="-exact-label"
             if item.name != ""
               button appearance="none" press=reopen aria-label=item.name aria-selected=inItem testId="bar-item"
-                min-width=segment height=44 border-radius=22 background-color=(inItem ? "-exact-tertiary-fill" : "transparent")
+                flex="1 1 0%" min-width=44 height=44 position="relative"
                 display="flex" align-items="center" justify-content="center"
+                BarHighlight(selected=inItem)
                 if item.picture != ""
                   image item.picture width=(symbolSize + 4) height=(symbolSize + 4) border-radius=item.radius object-fit="cover" aria-hidden=true
                 else
                   image item.symbol font-size=symbolSize color=item.color
             button appearance="none" press=sheet aria-label="Inboxes" testId="inboxes-button"
-              width=44 height=44 border-radius=22 display="flex" align-items="center" justify-content="center"
-              image "symbol:chooser" font-size=symbolSize color="-exact-label"
-          view backgroundMaterial="glass" width=48 height=48 border-radius=24 pointer-events="auto"
+              flex="1 1 0%" min-width=44 height=44 display="flex" align-items="center" justify-content="center"
+              image "symbol:chooser" font-size=(largeText ? 15 : 11) color="-exact-label"
+          view backgroundMaterial="glass" width=side height=side border-radius=(side / 2) pointer-events="auto" flex-shrink=0
             sharedElement="search" -exact-layout-transition="340ms cubic-bezier(.32,.72,0,1)"
-            button appearance="none" press=search width=48 height=48 border-radius=24
+            button appearance="none" press=search width=side height=side border-radius=(side / 2)
               display="flex" align-items="center" justify-content="center" aria-label="Search" testId="search"
               image "symbol:search" font-size=symbolSize color="-exact-label"
     column id="filter-menu" popover="auto" role="menu" pointer-events="auto"
@@ -228,6 +229,14 @@ component BottomBar
         button role="menuitemradio" aria-checked=(filter == f) press=choose(f)
           popovertarget="filter-menu" popovertargetaction="hide" testId=`filter-${f}`
           text filterName(f)
+
+component BarHighlight
+  props
+    selected: bool
+  view
+    if selected
+      view position="absolute" left="50%" top=8.5 height=27 width="calc(100% - 6px)" max-width=53 translate="-50% 0px" border-radius=14
+        background-color="-exact-tertiary-fill" pointer-events="none" aria-hidden=true
 
 // the pinned chats above the list, as Messages draws them: large round pictures, three to a
 // row (a short last row centred), a name under each, and a dot on one with unread messages.
@@ -297,7 +306,7 @@ component InboxHeader
     desktop: bool
     // the list and its overlaid header extend under the status bar.
     underStatusBar: bool
-    // the list is scrolled from its top: chats are under the header (the first row's line is covered at rest).
+    // the list is scrolled from its top: chats are under the header.
     scrolled: bool
     // the list is pulled past its top: the soft edge goes, so the overscroll lights behind the list
     // (OverscrollLights.swift) show with no line where the header starts.
@@ -308,17 +317,15 @@ component InboxHeader
     dark: bool
   view
     // its own bottom edge: no list separator under the title (the line above the pinned chats).
-    column id="inbox-header" flex-shrink=0 padding=(underStatusBar ? "62px 16px 0" : 0) border-bottom="none"
+    column id="inbox-header" flex-shrink=0 padding-top=(underStatusBar ? 62 : 0) border-bottom="none"
       testId="inbox-header" min-width=0 flex-grow=(desktop ? 1 : 0)
       // soft edge over the list: the home bottom bar's recipe, mirrored (one material, the dark
       // one in dark mode, plus chat.edge-bottom): a little lighter than the bottom's (85%), even
       // through the status bar, then an eased fade (smoothstep stops). Two rules keep a line from
       // showing at the status bar's foot: the strength only falls going down, and it has no
-      // corner (a flat part meeting a straight fade reads as a dark line). Always drawn while the list runs
-      // under the status bar, as the bottom bar's is, not only once the list scrolls.
-      // a pull past the top takes the soft edge away (an opacity leaves UIKit's material drawn); it covers
-      // only the empty status bar then.
-      if underStatusBar and not pulled
+      // corner (a flat part meeting a straight fade reads as a dark line).
+      // At rest and during overscroll the spacer leaves the header clear.
+      if underStatusBar and scrolled and not pulled
         view position="absolute" left=0 right=0 top=0 bottom=0 pointer-events="none"
           if solid
             view position="absolute" top=0 left=0 right=0 bottom=-40
@@ -329,11 +336,6 @@ component InboxHeader
             view position="absolute" top=0 left=0 right=0 bottom=-40
               background-color="chat.edge-bottom"
               mask-image="linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1.0) 30%, rgba(0, 0, 0, 0.972) 37%, rgba(0, 0, 0, 0.896) 44%, rgba(0, 0, 0, 0.784) 51%, rgba(0, 0, 0, 0.648) 58%, rgba(0, 0, 0, 0.5) 65%, rgba(0, 0, 0, 0.352) 72%, rgba(0, 0, 0, 0.216) 79%, rgba(0, 0, 0, 0.104) 86%, rgba(0, 0, 0, 0.028) 93%, rgba(0, 0, 0, 0.0) 100%)"
-      // the list's first row has a top line the app cannot hide (finding 49): at rest it sits at the
-      // screen's top edge, so the page's colour covers it there.
-      if underStatusBar
-        view position="absolute" left=0 right=0 top=0 height=1 pointer-events="none" background-color="-exact-background"
-          opacity=(scrolled ? 0 : 1)
       if selecting
         SelectTitle(count=count, done=done, busy=busy)
       else
@@ -354,7 +356,7 @@ component TitleMenu
     largeText: bool
     desktop: bool
   view
-    row padding=(desktop ? 0 : "2px 16px 6px") align-items="center" gap=(desktop ? 0 : 8) testId="title-bar"
+    row padding=(desktop ? 0 : "0 16px 8px") align-items="center" gap=(desktop ? 0 : 8) testId="title-bar"
       button popovertarget="title-menu" appearance="none" aria-label=`${title}, menu` testId="title-button"
         display="flex" align-items="center" gap=6 flex-shrink=1 max-width="100%" min-width=0 min-height=(desktop ? 36 : 44)
         text title role="heading" aria-level=1 font=(desktop ? "-exact-headline" : "-exact-title3") font-weight=700 color="-exact-label"
@@ -362,9 +364,9 @@ component TitleMenu
         image "symbol:icon.chevron-down" font=(largeText ? "-exact-headline" : "-exact-subheadline") font-weight=600 color="-exact-label"
           flex-shrink=0 aria-hidden=true
       if not desktop
-        button appearance="none" press=newConversation aria-label="New Chat" testId="new-conversation-open"
-          min-width=44 min-height=44 flex-shrink=0 margin-left="auto" display="flex" align-items="center" justify-content="center"
-          image "symbol:compose" font-size="min(-exact-title3, 24px)" color="-exact-label" aria-hidden=true
+        button press=newConversation buttonStyle="glass" aria-label="New Chat" testId="new-conversation-open"
+          width=44 height=44 flex-shrink=0 margin-left="auto"
+          image "symbol:compose" font-size=20 -exact-tint-color="-exact-label"
       // a row with no press is a break between sections on iOS, so the greyed rows name one,
       // which a disabled row never runs.
       column id="title-menu" popover="auto" role="menu"

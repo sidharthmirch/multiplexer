@@ -16,7 +16,7 @@ use ArrangeSheet, SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker,
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
-use Run, dayNumber, DayHeader, NewLine, StatusLine, ReceiptMark, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
+use Run, dayNumber, DayHeader, NewLine, StatusLine, receiptSymbol, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
 use VoiceBar, VoiceBubble, VoiceStill, VoiceButton, VoiceCancel, VoiceStop, RecordingBar, DraftBar from "./voice.contract"
 use NewConversation from "./new-conversation.contract"
 use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
@@ -76,6 +76,12 @@ shape ComposerSurface
 shape Session
   resolved: bool
   userId: string
+
+style InboxNativeCell
+  padding=0
+
+style InboxCustomDividerCell
+  padding=0 border-top="none" border-bottom="none"
 
 // owner is the account the rooms belong to, so a list never shows under another account; filter
 // the filter menu's choice; network the filter sheet's ("": every network). list is unused for
@@ -2423,7 +2429,7 @@ component Multiplexer
                       overflow-x="hidden" scroll=roomsScrolledTo -exact-scroll-edge-effect="none"
                       inert=searching opacity=(searching ? 0 : 1) transition="opacity 180ms ease"
                       for entry in inboxRows key=(match entry { case some(r) => r.id, case none => "~inbox-top" })
-                        column padding=0 min-width=0
+                        column class=(composerSurface.desktop ? InboxNativeCell : InboxCustomDividerCell) min-width=0
                           match entry
                             case none
                               view height=(composerSurface.desktop ? 0 : inboxHeaderHeight)
@@ -2481,11 +2487,6 @@ component Multiplexer
                         count=chosenIds.length, done=stopSelecting, busy=pending(changedChats), problem=selectionProblem,
                         select=startSelecting, settings=showSettings, merge=openMergeSheet, newConversation=openNewConversation, largeText=viewport.accessibilityTextSize,
                         underStatusBar=true, scrolled=roomsScrolled, pulled=roomsPulled, solid=viewport.prefersReducedTransparency, dark=viewport.prefersColorScheme == "dark", desktop=false)
-                  // in front of the list, the same light only over the content's top edge, where the header's
-                  // cover for the list's first separator would read as a line during a pull.
-                  if not composerSurface.desktop
-                    overscroll-lights scroller="room-list" seam="top" reduced=(viewport.prefersReducedMotion ? "true" : "false")
-                      position="absolute" inset=0 pointer-events="none" testId="overscroll-seam"
               else if not searching
                 if (labelLoadFailed or (failed(roomList) and not pending(roomList))) and not pending(signedOut)
                   column flex=1 justify-content="center" align-items="center" gap=12 padding=24
@@ -2713,6 +2714,7 @@ component Multiplexer
               for r in sampleRows key=r.id
                 button appearance="none" press=openExample(r.id) testId=`sample-${r.id}` aria-label=`${r.name}, ${networkName(r.network)}, ${preview(r)}`
                   display="flex" flex-direction="row" align-items="center" width="100%" min-width=0 text-align="start" padding="0 16px" box-sizing="border-box"
+                  class=(composerSurface.desktop ? InboxNativeCell : InboxCustomDividerCell)
                   RoomFace(appearance=appearance, r=r, now=shown, offset=time.utcOffset, picture=true, largeText=viewport.accessibilityTextSize, desktop=composerSurface.desktop)
             column id="sample-pin-menu" popover="auto" role="menu"
               button press=pinExample(sampleTarget) popovertarget="sample-pin-menu" popovertargetaction="hide"
@@ -3630,21 +3632,25 @@ component RoomFace
     // the accessibility text sizes: a name may take two lines.
     largeText: bool
     desktop: bool
+  derive receiptLevel = r.lastStatus == "seen" ? 3 : (r.lastStatus == "delivered" ? 2 : 1)
+  derive receiptLabel = r.lastStatus == "seen" ? (r.isDirect ? "Read" : "Seen") : (r.lastStatus == "delivered" ? "Delivered" : "Sent")
+  derive bareReceipt = r.network == "whatsapp" and receiptLevel == 1
   view
-    // the text is written first and the picture shown before it: a list's line starts at a row's
-    // first text in written order, so every row's line starts at the name, not at the initials.
+    // Keep native desktop separators aligned to the first text in source order.
     row flex-direction="row-reverse" align-items="center" flex=1 min-width=0
       // a phone row is at least 80 points, so it keeps one pitch at the small text sizes; larger
       // text grows it. A minimum on the text, not padding on the cell, which takes its side margin.
-      column flex=1 min-width=0 gap=2 padding=(desktop ? "7px 0" : "8px 0") justify-content="center" box-sizing="border-box"
+      column flex=1 min-width=0 gap=2 padding=(desktop ? "7px 0" : "8px 0") justify-content="center" box-sizing="border-box" position="relative"
         min-height=(desktop ? "auto" : "80px")
+        if not desktop
+          view position="absolute" bottom=0 left=0 right=0 height="-exact-hairline" background-color="inbox.divider" pointer-events="none" aria-hidden=true
         // at large text sizes the time wraps under the name instead of covering it.
         row flex-wrap=(desktop and not largeText ? "nowrap" : "wrap") column-gap=6 align-items="baseline"
           // a muted chat: a crossed bell after its name's last word, as beeper shows it.
           // one line for the name (two at the accessibility sizes), its muted bell after it, so the
           // name's ellipsis never hides the bell.
           row flex=(desktop and not largeText ? "1 1 0%" : "1 1 10rem") min-width=0 gap=4 align-items="baseline"
-            text r.name font=(desktop ? "-exact-subheadline" : "-exact-headline") font-weight=(loud(r) ? 700 : 600) line-clamp=(largeText ? 2 : 1) min-width=0
+            text r.name font="-exact-subheadline" font-weight=(loud(r) ? (desktop ? 700 : 650) : 600) line-clamp=(largeText ? 2 : 1) min-width=0
               overflow-wrap="break-word"
             if r.muted
               image "symbol:icon.bell-slash" font="-exact-headline" width="0.8em" height="0.8em" flex-shrink=0
@@ -3657,25 +3663,23 @@ component RoomFace
         // an unread chat: a bold name and a count beside the preview; muted, a grey
         // count; with a mention, "@" and the accent. marked unread by hand: a dot.
         row gap=8 align-items="flex-start"
-          // the receipt sits before an outgoing preview, with wrapped lines aligned under the text.
-          // a word longer than the line (a link) breaks where it must, so the ellipsis ends it in its box.
-          row flex=1 min-width=0 gap="0.3em" align-items="baseline" font="-exact-subheadline"
+          // Prefixes are image runs in the preview paragraph. Only its first line pays their width.
+          text font=(desktop ? "-exact-footnote" : "-exact-subheadline")
+            color="-exact-secondary-label" line-clamp=(desktop and not largeText ? 1 : 2)
+            min-height=(desktop and not largeText ? "1.3em" : (desktop ? "2.6em" : "2.667em")) flex=1 min-width=0
+            overflow-wrap="break-word" testId=`room-preview-${r.id}`
             if r.lastIsOwn and r.lastStatus != "" and r.lastMessage != ""
-              // the baseline sets the mark's bottom on the text's, which puts its centre 0.12em above
-              // the line's: it drops by that, without moving anything else.
-              row position="relative" top="0.12em" flex-shrink=0
-                ReceiptMark(network=r.network, level=(r.lastStatus == "seen" ? 3 : (r.lastStatus == "delivered" ? 2 : 1)), size=0.95,
-                  label=(r.lastStatus == "seen" ? (r.isDirect ? "Read" : "Seen") : (r.lastStatus == "delivered" ? "Delivered" : "Sent")), identifier=`receipt-${r.id}`)
-            // a group's other sender's picture, then the media kind's icon, before the line.
+              image receiptSymbol(r.network, receiptLevel) width=(desktop ? "0.95em" : "0.67em") height=(desktop ? "0.95em" : "0.67em")
+                vertical-align="middle" margin-right="0.3em" scale=(bareReceipt ? 0.8 : 1)
+                color="-exact-secondary-label" aria-label=receiptLabel testId=`receipt-${r.id}`
             if not r.isDirect and not r.lastIsOwn and r.lastSender != "" and r.lastMessage != ""
-              view aria-hidden=true flex-shrink=0 testId=`preview-sender-${r.id}`
-                Face(picture=r.lastSenderAvatar, initials=r.lastSender.slice(0, 1).toUpperCase(), size=16)
+              image (r.lastSenderAvatar != "" ? r.lastSenderAvatar : "symbol:person") width=(desktop ? 16 : 12) height=(desktop ? 16 : 12)
+                vertical-align="middle" margin-right="0.3em" border-radius=(desktop ? 8 : 6) object-fit="cover"
+                background-color="-exact-tertiary-fill" color="-exact-secondary-label" aria-hidden=true testId=`preview-sender-${r.id}`
             if previewSymbol(r.lastKind) != "" and r.lastMessage != ""
-              image previewSymbol(r.lastKind) width="0.95em" height="0.95em" aria-hidden=true flex-shrink=0
+              image previewSymbol(r.lastKind) width="0.85em" height="0.85em" vertical-align="middle" margin-right="0.3em" aria-hidden=true
                 color="-exact-secondary-label" testId=`preview-kind-${r.id}`
-            text (r.lastMessage != "" ? preview(r) : "") font=(desktop ? "-exact-footnote" : "-exact-subheadline")
-              color="-exact-secondary-label" line-clamp=(desktop and not largeText ? 1 : 2)
-              min-height=(desktop and not largeText ? "1.3em" : (desktop ? "2.6em" : "2.667em")) flex=1 min-width=0 overflow-wrap="break-word" testId=`room-preview-${r.id}`
+            text (r.lastMessage != "" ? preview(r) : "")
           if r.mentions > 0
             view flex-shrink=0 testId=`count-${r.id}`
               AccentBadge(appearance=appearance, label=`@ ${countText(max(r.unread, r.mentions))}`, muted=false)

@@ -16,6 +16,12 @@
 - [ ] On a Mac, run `packages/recording/test/waveform.swift` as described in its header, then build for iOS and macOS with the patched checkout. Drive record, stop, cancel, restart and draft in Mux. Measure actual 60 Hz and 120 Hz cadence and check a long recording, width changes, stalls and background resume.
 - [ ] Compare baseline and candidate using identical input PCM, including decoded frame count, sample values for lossless audio and codec priming for lossy audio. Record the Exact revision, patched tree and recorder blob with the candidate artifact hash. The signed baseline's build-time Exact source is still unverified.
 
+## iPhone inbox layout (2027-01-01, INB-03a)
+
+- [x] Establish a two- and three-pin synthetic fixture, with a 180-chat variant for scroll measurements.
+- [x] Adjust the title inset and compose glass, names, dividers, inline prefixes and bottom capsule. Windows passed the Contract build and 698 Bun checks with LF Contract sources. The test harness treats CRLF as syntax.
+- [ ] Capture matched before/after iPhone stills and confirm that scrolling and return gestures are no slower. Run native tests and review previews on macOS. Use the [fixture steps](evidence/inbox-parity/README.md).
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.

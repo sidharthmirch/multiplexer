@@ -63,7 +63,9 @@ component NewLine
       text "New" font="-exact-footnote" color="AccentColor" aria-hidden=true
       view flex=1 height=1 background-color="AccentColor"
 
-// whatsapp distinguishes sent from delivered. all other networks share one unseen mark.
+// WhatsApp distinguishes sent from delivered. Other networks share one unseen mark.
+fn receiptSymbol(network: string, level: number): string = level == 3 ? "symbol:icon.seen" : (network == "whatsapp" and level == 1 ? "symbol:checkmark" : "symbol:icon.sent")
+
 component ReceiptMark
   props
     level: number
@@ -73,7 +75,7 @@ component ReceiptMark
     identifier: string
   derive bare = network == "whatsapp" and level == 1
   view
-    image (level == 3 ? "symbol:icon.seen" : (bare ? "symbol:checkmark" : "symbol:icon.sent"))
+    image receiptSymbol(network, level)
       width=`${size}em` height=`${size}em` flex-shrink=0 scale=(bare ? 0.8 : 1)
       color="-exact-secondary-label" aria-hidden=(label == "") aria-label=label testId=identifier
 
