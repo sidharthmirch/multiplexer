@@ -445,6 +445,15 @@ function withKeptOlder(answer: MessagesAnswer, copy: MessagesAnswer | undefined)
   return copy.atStart && start !== '' && shown.messages[0].event === start ? { ...shown, atStart: true } : shown;
 }
 
+// Save a filling timeline once it shows a newer confirmed event, even if the app closes before it fills.
+// An overlapping tail gives the order even when timestamps tie. A disjoint page must be newer by time.
+function advancesKeptTail(answer: MessagesAnswer, copy: MessagesAnswer): boolean {
+  const newest = answer.messages.findLast(m => m.event);
+  if (!newest || copy.messages.some(m => m.event === newest.event)) return false;
+  const kept = copy.messages.findLast(m => m.event);
+  return !kept || newest.time > kept.time || answer.messages.some(m => m.event === kept.event);
+}
+
 // the reply graph gives us fresh rows and resolves the root even for optimistic replies.
 // keep the newest confirmed and explicitly read receipts in each direct exchange. a
 // standalone message is its own exchange until it gets a reply.
@@ -1087,10 +1096,11 @@ const sources: Sources = {
       return threadOfAsync({ ...copy, firstUnread: '', settling: true }, roomId, isDirect, roomName, utcOffset, network, true, false, native, store, chatKind);
     }
     const shown = withKeptOlder(answer, copy);
-    if (now().newest && !(answer.settling && copy)) {
+    const fillingFromCopy = answer.settling && copy !== undefined;
+    if (now().newest && (!fillingFromCopy || (answer.atEnd !== false && advancesKeptTail(answer, copy)))) {
       await breathe();
       sameStore(native, store);
-      if (now().newest) keepThread(native, store, roomId, answer);
+      if (now().newest) keepThread(native, store, roomId, fillingFromCopy ? shown : answer);
     }
     // a cached screen has already given the reader a position. a later reply
     // can supply the unread divider, but only the first screen can choose where to open.

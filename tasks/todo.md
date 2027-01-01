@@ -20,6 +20,12 @@
 
 Use `scripts/homeserver-move-fixture.py --upstream-port <local Synapse port> --cert <local chain> --key <local key> --control <temporary JSON>` with a disposable Synapse whose server name is `localhost:9443`. Both TLS addresses forward to that single test backend. Use a local CA trusted by the disposable Simulator and SDK, with `localhost` and `127.0.0.1` in the certificate's SANs. Supply separate `--candidate-cert` and `--candidate-key` files from an untrusted CA to test only the candidate's TLS failure. Keep fixture certificates and accounts local. Start with `{}`. Atomically replace the control file with `{"moved":true}` to advertise the candidate while the old route remains up. Set `candidate` to `wrong-user`, `wrong-device`, `redirect` or `offline` for the corresponding failure. Set `discovery_redirect` to `true` to exercise the discovery redirect. Use `"old":"offline"` to close the old route. `discovery_delay` and `send_delay` hold the corresponding responses for the given number of seconds. The fixture reports route and send status without logging credentials.
 
+## Chat relaunch (OPEN-01, 2027-01-01)
+
+- [x] Keep a newer confirmed event from a filling live page in the room snapshot. Cover overlapping events with equal timestamps, a newer page without overlap, an older partial answer, and an immediate disk-first open after relaunch.
+- [x] Run the focused Windows Bun tests, Contract build and type check. The initial shell needed Cargo on PATH and the isolated checkout needed the local Exact packages linked into its ignored dependency directory.
+- [ ] On sudu, run the native iOS chat checks. Record at least 15 matched synthetic cold opens per build for buildC, buildF and the candidate. Seed a known confirmed send and include a room opened before history finishes filling. Count opens showing an older page and record its visible duration. Report median and p90 from tap to first transcript content and to the newest confirmed row, plus the frequency of misses and visible jumps. Check the candidate still opens from disk when offline.
+
 ## WhatsApp number visibility (2027-01-01)
 
 - [x] Apply confirmed WhatsApp DM number rules before inbox, pins, aggregate reads, reminders and merge projection. Keep individual hidden chats available through Manage Numbers and search.

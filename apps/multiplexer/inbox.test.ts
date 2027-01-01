@@ -420,11 +420,46 @@ test('fresh JS realms show the saved inbox and chat once, then the live ones, an
   expect(await chat()).toEqual([true, 'older', 'saved']);
   // the text already shown stays in front of an answer that still fills, as in one long realm.
   expect(await chat()).toEqual([false, 'older', 'saved', 'live']);
-  expect(disk.get('a')).toBe(saved('saved'));
+  expect(JSON.parse(disk.get('a')!).messages.map((m: { body: string }) => m.body)).toEqual(['older', 'saved', 'live']);
   settling = false;
   expect(await chat()).toEqual([false, 'saved', 'live']);
   expect(JSON.parse(disk.get('a')!).messages).toHaveLength(2);
   expect(early).toEqual([true, true]);
+});
+
+test.each([true, false])('relaunch opens on the last confirmed send from a filling page (overlap: %s)', async (overlaps) => {
+  const history = { ...row('history'), time: 0 };
+  const previous = row('previous');
+  // A bridged message can share the preceding message's timestamp. The overlapping event gives its order.
+  const sent = { ...row('confirmed send'), time: overlaps ? previous.time : previous.time + 1, isOwn: true, state: 'sent' };
+  let disk = JSON.stringify({ atStart: true, settling: false, firstUnread: '', messages: [history, previous] });
+  let liveRows = overlaps ? [previous, sent] : [sent];
+  let liveRequests = 0;
+  const native = {
+    available: true, watch() {}, call: () => ({ userId: 'owner', store: 'restart' }),
+    async later({ op, text }: { op: string; text: string }) {
+      if (op === 'readSnapshot') return { text: disk };
+      if (op === 'saveSnapshot') disk = text;
+      if (op === 'messages') {
+        liveRequests++;
+        return { atStart: false, atEnd: true, settling: true, firstUnread: '', messages: liveRows };
+      }
+      return {};
+    },
+  };
+  const chat = async (realm: ReturnType<typeof device>) => (await realm())('loadMessages',
+    ['a', true, 'First', 0, 'matrix', 'thread'], {} as never, {} as never, native as never);
+  const beforeRestart = device();
+  expect((await chat(beforeRestart)).messages.at(-1)?.id).toBe(previous.event);
+  expect((await chat(beforeRestart)).messages.at(-1)?.id).toBe(sent.event);
+  // A partial timeline that has only filled older rows must not replace the newer disk copy.
+  liveRows = [history, previous];
+  await chat(beforeRestart);
+  // Drop both JS and native visit state. The first answer must come from disk without any live request.
+  const reopened = await chat(device());
+  expect(reopened.cached).toBe(true);
+  expect(reopened.messages.map(m => m.id)).toEqual([history.event, previous.event, sent.event]);
+  expect(liveRequests).toBe(2);
 });
 
 test('a fresh JS realm drops an inbox or chat answer whose session ended meanwhile', async () => {

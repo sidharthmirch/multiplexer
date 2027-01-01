@@ -108,3 +108,8 @@ A later worktree had the same missing declared clipboard package at its first
 Contract check. The existing junction and the suggested frozen install resolved
 it in about a minute. Reusing the junction let the Contract compile and data
 type check pass.
+
+In a separate Windows worktree on the same day, `EXACT2` resolved the framework and
+Contract still reported the declared local package as not installed. Junctions inside
+the worktree's `node_modules/@exact` pointed directly to the framework packages. The
+Contract build and type check then passed without changing the manifest or lockfile.
