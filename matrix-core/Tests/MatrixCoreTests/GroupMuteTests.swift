@@ -9,6 +9,7 @@ final class GroupMuteTests: XCTestCase {
         var chat = RoomSummary(id: id, name: id, isDirect: true, lastMessage: "", lastSenderName: "",
                                lastIsOwn: false, lastTimestamp: 0)
         chat.network = "whatsapp"
+        chat.isOneToOne = true
         chat.receiver = "123"
         return chat
     }

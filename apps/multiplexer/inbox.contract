@@ -36,6 +36,7 @@ shape Room
   network: string
   listed: bool
   inboxHidden: bool
+  numberHidden: bool
   markedUnread: bool
   muted: bool
   mentions: number
@@ -51,6 +52,7 @@ shape Room
   merge: string
   mergeRooms: MergeTab[]
   mergeDefault: string
+  mergeDefaultHidden: bool
   mergeAlways: bool
 
 // a row reads as unread: unread messages, or marked unread by hand (its swipe offers Read).

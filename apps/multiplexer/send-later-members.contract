@@ -2,6 +2,7 @@
 // picked one; the composer empties once the server holds the message. The list opens from the
 // filter sheet or the chat's bar; Change Time opens the same time sheet for a waiting message.
 use LaterInfo, ScheduledList, Scheduled, LaterChange, SendViaList, weekdayOf from "./send-later.contract"
+use MergeTab from "./chat.contract"
 
 members Multiplexer
   // the picked time (no zone, "2026-11-04T09:30"); the waiting message Change Time moves ("" for
@@ -14,7 +15,9 @@ members Multiplexer
   resource laterInfo = loadSendLater(openRoom) as shape LaterInfo else empty()
   resource scheduledList = loadScheduled(session.userId, floor(shown / 60000)) as shape ScheduledList else empty()
   derive mergeTabs = match openMerge { case some(m) => m.mergeRooms, case none => [] }
-  resource sendViaList = loadSendViaChoices(openRoom, mergeTabs) as shape SendViaList else empty()
+  derive sendViaTabs = (mergeTabs.length > 0 and not mergeTabs.map(t => t.id).includes(openRoom)
+    ? mergeTabs.concat([MergeTab(id=openRoom, network=openNetwork, numberLabel=openNumberLabel)]) : mergeTabs)
+  resource sendViaList = loadSendViaChoices(openRoom, sendViaTabs) as shape SendViaList else empty()
   derive sendViaChoices = openMerge != none and sendViaList.room == openRoom ? sendViaList.choices.filter(c => c.id != openRoom and mergeTabs.map(t => t.id).includes(c.id)) : []
   derive replyRoom = match openMerge { case some(m) => (m.mergeAlways and m.mergeDefault != "" and m.mergeDefault != openRoom ? m.mergeDefault : ""), case none => "" }
   derive replyVia = first(sendViaChoices.filter(c => c.id == replyRoom))
@@ -30,7 +33,7 @@ members Multiplexer
   derive sendViaHolds = (sendViaBusy and openRoom == sendViaRoom and not sendViaEdited and composer.replyTo == ""
     and composer.text == sendViaText and composer.attachments == sendViaAttachments)
   // the composer's text can wait: a chat that is not encrypted, a text and nothing picked, not an edit.
-  derive canLater = (laterInfo.room == openRoom and laterInfo.can and editing == "" and composer.attachments.length == 0
+  derive canLater = (laterInfo.room == openRoom and laterInfo.can and not mergeNeedsChoice and editing == "" and composer.attachments.length == 0
     and composer.text.trim() != "" and not sendViaHolds)
   // one-shot "Send via" for merged chats: independent of Send Later (works on encrypted chats and
   // attachments), and never offered while editing or replying so edits/replies stay on their room.
@@ -54,7 +57,7 @@ members Multiplexer
     laterText = composer.text.trim()
     laterRefused = ""
     observe("schedule.create.requested")
-    send scheduledSend = sendLater(openRoom, composer.text.trim(), composer.replyTo, choice)
+    send scheduledSend = sendLater(openRoom, composer.text.trim(), composer.replyTo, choice, mergeDestination, not explicitMergeRoute and composer.replyTo == "")
   action pickLaterTime
     laterFor = ""
     laterWhen = ""
@@ -73,7 +76,7 @@ members Multiplexer
     if laterFor == ""
       laterText = composer.text.trim()
       observe("schedule.create.requested")
-      send scheduledSend = sendLater(openRoom, composer.text.trim(), composer.replyTo, laterWhen)
+      send scheduledSend = sendLater(openRoom, composer.text.trim(), composer.replyTo, laterWhen, mergeDestination, not explicitMergeRoute and composer.replyTo == "")
     else
       observe("schedule.move.requested")
       send rescheduled = reschedule(laterFor, laterWhen)

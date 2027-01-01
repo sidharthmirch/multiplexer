@@ -204,6 +204,7 @@ export function contract(world: Record<string, unknown> = {}, resources: Record<
   for (const name of Object.keys(thens)) slots[name] = {};
   const open = (nav: Entry[], to: Omit<Entry, 'id'>) => [...nav, { id: entry++, ...to }];
   values.nav = [{ id: entry++, name: 'home', params: [] }, { id: entry++, name: 'room', params: ['!a'] }];
+  values.roomList = { rooms: [] };
   const known: Record<string, unknown> = {
     undefined, Math, Bun, none: undefined, some: (x: unknown) => x, first: (l: unknown[]) => l[0], ...Object.fromEntries(['floor', 'round', 'max', 'min'].map(n => [n, Math[n as 'max']])),
     sortBy: (list: unknown[], key: (value: unknown) => string | number) =>

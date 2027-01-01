@@ -55,7 +55,8 @@ extension MatrixAccount {
     /// within a second); the chat shows it at once as `sending`, as a photo. With `replyTo` (a
     /// message's id, or the event id a draft keeps) it answers that message.
     @discardableResult
-    public func sendVoice(roomId: String, note: VoiceNote, replyTo: String? = nil, presentationId: String = "", timeout: TimeInterval = 30) async throws -> String? {
+    public func sendVoice(roomId: String, note: VoiceNote, replyTo: String? = nil, presentationId: String = "", timeout: TimeInterval = 30,
+                          beforeDispatch: (@Sendable () async throws -> Void)? = nil) async throws -> String? {
         try await sending(roomId) {
             let live = try await sendingTimeline(roomId, timeout: timeout)
             let params = UploadParameters(source: .file(filename: note.file.path), caption: nil, formattedCaption: nil, mentions: nil,
@@ -65,6 +66,7 @@ extension MatrixAccount {
             // millisecond more makes it the note's own.
             let info = AudioInfo(duration: (Double(note.duration) + 0.5) / 1000, size: UInt64(note.size), mimetype: "audio/ogg")
             return try await live.items.enqueue(.voice, body: note.file.lastPathComponent, presentationId: presentationId) {
+                try await beforeDispatch?()
                 try await live.timeline.sendAttachment(params: params, attachment: .voice(audioInfo: info, waveform: note.waveform.map(Float.init))).join()
             }
         }

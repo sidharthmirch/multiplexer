@@ -3,6 +3,8 @@
 use MergeReply, MergeCandidate, MergeSuggestionList, suggestionTaken from "./merge.contract"
 
 members Multiplexer
+  state mergeRoute = ""
+  state explicitMergeRoute = false
   state mergePicked: string[] = []
   state mergeName = ""
   // the name the sheet last filled in by itself. it may be a contact's, which the account's data must
@@ -15,9 +17,9 @@ members Multiplexer
   resource mergeSuggestionList = loadMergeSuggestions(session.userId, top(nav).name == "merge") as shape MergeSuggestionList else empty()
   mutation merged as shape MergeReply refreshes roomList, mergeSuggestionList then afterMerge
   // those whose chats are all still unmerged.
-  derive mergeSuggestionsShown = mergeSuggestionList.owner == session.userId ? mergeSuggestionList.suggestions.filter(s => s.rooms.filter(id => roomList.rooms.filter(r => r.id == id and r.merge == "").length > 0).length == s.rooms.length) : []
+  derive mergeSuggestionsShown = mergeSuggestionList.owner == session.userId ? mergeSuggestionList.suggestions.filter(s => s.rooms.filter(id => roomList.rooms.filter(r => r.id == id and r.merge == "" and not r.numberHidden).length > 0).length == s.rooms.length) : []
   // the chats a merge may take: not merged, those picked first, then the newest first; the search keeps those whose name holds it.
-  derive mergeShown = roomList.rooms.filter(r => r.merge == "" and (mergePicked.includes(r.id) or mergeQuery.trim() == "" or r.name.toLowerCase().includes(mergeQuery.trim().toLowerCase())))
+  derive mergeShown = roomList.rooms.filter(r => r.merge == "" and not r.numberHidden and (mergePicked.includes(r.id) or mergeQuery.trim() == "" or r.name.toLowerCase().includes(mergeQuery.trim().toLowerCase())))
   derive mergeCandidates = mergeShown.filter(r => mergePicked.includes(r.id)).concat(mergeShown.filter(r => not mergePicked.includes(r.id))).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
 
   // the merge last asked for was refused, or failed (a failed one runs no `then`): the sheet says so.

@@ -43,6 +43,12 @@ struct BridgedChat: Codable, Equatable, Sendable {
     // nil on old caches; empty once state has been read without a verified iMessage DM.
     var iMessageBot: String?
 
+    private enum CodingKeys: String, CodingKey {
+        case kind, limits, iMessageBot
+        // Old caches kept the first number even when the bridge state disagreed.
+        case receiver = "confirmedReceiver"
+    }
+
     init(kind: BridgedKind, receiver: String? = nil, limits: RoomLimits? = nil, iMessageBot: String? = nil) {
         self.kind = kind
         self.receiver = receiver
@@ -72,8 +78,21 @@ struct BridgedChat: Codable, Equatable, Sendable {
     init(events: [[String: Any]]) {
         let bridgeEvents = events.filter { ["m.bridge", "uk.half-shot.bridge"].contains($0["type"] as? String) }
         let bridges = bridgeEvents.compactMap { $0["content"] as? [String: Any] }
-        let receiver = bridges.compactMap { ($0["channel"] as? [String: Any])?["fi.mau.receiver"] as? String }
-            .first { !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } } ?? ""
+        let receiverClaims = bridges.compactMap { content -> (Any, String?)? in
+            guard let value = (content["channel"] as? [String: Any])?["fi.mau.receiver"] else { return nil }
+            return (value, (content["protocol"] as? [String: Any])?["id"] as? String)
+        }
+        let numbers = Set(receiverClaims.compactMap { value, protocolId -> String? in
+            guard protocolId == nil || protocolId == "whatsapp",
+                  let number = value as? String, (1...15).contains(number.utf8.count),
+                  number.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return number
+        })
+        // An explicit invalid or foreign claim leaves the line unresolved. Legacy state without a
+        // protocol can only be used when the room is independently classified as WhatsApp.
+        let receiver = numbers.count == 1 && receiverClaims.allSatisfy({ value, protocolId in
+            (protocolId == nil || protocolId == "whatsapp") && (value as? String).map(numbers.contains) == true
+        }) ? (numbers.first ?? "") : ""
         let direct = bridges.contains { content in
             ["com.beeper.room_type", "com.beeper.room_type.v2"].contains { content[$0] as? String == "dm" }
         }
@@ -250,16 +269,23 @@ final class RoomKinds: @unchecked Sendable {
     }
 
     func kind(_ roomId: String) -> BridgedKind? { lock.withLock { kinds[roomId]?.kind } }
-    func receiver(_ roomId: String) -> String? { lock.withLock { kinds[roomId]?.receiver } }
+    func receiver(_ roomId: String) -> String? {
+        lock.withLock { kinds[roomId].flatMap { $0.kind == .group ? nil : $0.receiver } }
+    }
+    func needsReceiverRefresh(_ roomId: String) -> Bool {
+        lock.withLock { kinds[roomId]?.kind != .group && uptime() >= (receiverRetryAfter[roomId] ?? 0) }
+    }
     func limits(_ roomId: String) -> RoomLimits? { lock.withLock { kinds[roomId]?.limits } }
     func iMessageBot(_ roomId: String) -> String? { lock.withLock { kinds[roomId]?.iMessageBot } }
 
     /// Keeps a kind read now (the info page reads one at once).
     func remember(_ roomId: String, _ chat: BridgedChat) {
         let changed = lock.withLock { () -> Bool in
+            guard !inFlight.contains(roomId) else { return false }
             let existing = kinds[roomId]
-            let receiver = existing?.receiver?.isEmpty == false ? existing?.receiver : chat.receiver ?? existing?.receiver
-            let value = BridgedChat(kind: chat.kind, receiver: receiver, limits: chat.limits ?? existing?.limits,
+            // Only the serialized lookup updates the receiver. A parallel Chat Info request can
+            // finish late and must not overwrite the newer answer.
+            let value = BridgedChat(kind: chat.kind, receiver: existing?.receiver, limits: chat.limits ?? existing?.limits,
                                     iMessageBot: chat.iMessageBot ?? existing?.iMessageBot)
             guard existing != value else { return false }
             kinds[roomId] = value
@@ -285,8 +311,7 @@ final class RoomKinds: @unchecked Sendable {
                 // an opening waits out its rest even with nothing kept yet.
                 if refresh && now < (refreshAfter[id] ?? 0) { return false }
                 let chat = kinds[id]
-                let needsReceiver = receivers.contains(id) && chat?.kind != .group && chat?.receiver?.isEmpty != false
-                    && now >= (receiverRetryAfter[id] ?? 0)
+                let needsReceiver = receivers.contains(id) && chat?.kind != .group && now >= (receiverRetryAfter[id] ?? 0)
                 return (chat == nil || needsReceiver || (limits.contains(id) && chat?.limits == nil)
                         || (iMessage.contains(id) && chat?.iMessageBot == nil) || refresh)
                     && inFlight.insert(id).inserted
@@ -306,7 +331,7 @@ final class RoomKinds: @unchecked Sendable {
                     alone += page.filter { found[$0] == nil }
                     let read = page.compactMap { id in found[id].map { (id, $0) } }
                     for (id, chat) in read {
-                        self.keep(id, chat, receivers: receivers, limits: limits)
+                        self.keep(id, chat, receivers: receivers, limits: limits, refresh: refresh)
                         resolved(id, chat.kind)
                     }
                     if !read.isEmpty {
@@ -322,7 +347,7 @@ final class RoomKinds: @unchecked Sendable {
                     }
                     for await (id, chat) in group {
                         guard let self else { return }
-                        self.keep(id, chat, receivers: receivers, limits: limits)
+                        self.keep(id, chat, receivers: receivers, limits: limits, refresh: refresh)
                         if Task.isCancelled { continue }
                         if let chat {
                             resolved(id, chat.kind)
@@ -347,19 +372,20 @@ final class RoomKinds: @unchecked Sendable {
     }
 
     /// Keeps what an ask read of a room, nil when it could not.
-    private func keep(_ id: String, _ chat: BridgedChat?, receivers: Set<String>, limits: Set<String>) {
+    private func keep(_ id: String, _ chat: BridgedChat?, receivers: Set<String>, limits: Set<String>, refresh: Bool) {
         lock.withLock {
             if let chat {
                 if limits.contains(id) { refreshAfter[id] = .infinity }
                 let existing = kinds[id]
                 var receiver = existing?.receiver
-                if receivers.contains(id), chat.kind != .group {
-                    if let found = chat.receiver, receiver == nil || !found.isEmpty { receiver = found }
+                if chat.kind == .group {
+                    receiver = nil
+                    receiverRetryAfter[id] = nil
+                } else if receivers.contains(id) || (refresh && receiver != nil) {
+                    if let found = chat.receiver { receiver = found }
                     // A successful state read can precede the bridge's receiver.
                     // Give it time to arrive before an inbox refresh reads state again.
-                    receiverRetryAfter[id] = receiver?.isEmpty != false ? uptime() + 60 : nil
-                } else if chat.kind == .group {
-                    receiverRetryAfter[id] = nil
+                    receiverRetryAfter[id] = uptime() + (receiver?.isEmpty != false ? 60 : 600)
                 }
                 kinds[id] = BridgedChat(
                     kind: chat.kind,
@@ -367,6 +393,9 @@ final class RoomKinds: @unchecked Sendable {
                     limits: limits.contains(id) ? (chat.limits ?? existing?.limits) : existing?.limits,
                     iMessageBot: chat.iMessageBot ?? existing?.iMessageBot
                 )
+            } else if receivers.contains(id), kinds[id]?.receiver?.isEmpty == false {
+                // Keep confirmed DM evidence across a transient refresh failure.
+                receiverRetryAfter[id] = uptime() + 60
             }
             inFlight.remove(id)
         }

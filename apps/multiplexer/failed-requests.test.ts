@@ -12,7 +12,7 @@ test('a message sent later from the menu leaves the composer after Change Time w
   app.act('changeLaterTime', 'waiting-1');
   app.act('closeLater');
   app.act('sendLaterAt', 'tomorrow');
-  expect(app.sends.at(-1)).toMatchObject({ mutation: 'scheduledSend', args: ['!a', 'See you at 9', '', 'tomorrow'] });
+  expect(app.sends.at(-1)).toMatchObject({ mutation: 'scheduledSend', args: ['!a', 'See you at 9', '', 'tomorrow', '', true] });
   app.answer('scheduledSend', { id: 's', at: 1, problem: '' });
   expect(cleared).toBe(1);
 });

@@ -147,6 +147,7 @@ component InboxSheet
     manageChats: action
     changeScope: action
     openScopeRules: action
+    openManageNumbers: action
     setRowHidden: action
     savingScope: bool
     savingVisibility: bool
@@ -198,6 +199,9 @@ component InboxSheet
           inheritsMute=false, menu=`network-menu-${n.network}`, changeScope=changeScope, saving=savingScope)
         button press=openScopeRules("network", n.network) popovertarget=`network-menu-${n.network}` popovertargetaction="hide" testId=`network-rules-${n.network}`
           text "Inbox & Mute…"
+        if n.network == "whatsapp"
+          button press=openManageNumbers popovertarget="network-menu-whatsapp" popovertargetaction="hide" testId="manage-numbers"
+            text "Manage Numbers…"
         hr
         ScopeVisibilityChoice(kind="network", scopeId=n.network, settings=settings, setRowHidden=setRowHidden, saving=savingVisibility)
     for l in labels key=l.id

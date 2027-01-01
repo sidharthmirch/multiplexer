@@ -59,6 +59,45 @@ final class MergesTests: XCTestCase {
         }
     }
 
+    func testNumberHiddenMembersNeverDriveTheMergeProjection() throws {
+        let merge = ChatMerge(id: "m", name: "", rooms: ["work", "personal", "signal"], defaultRoom: "work", alwaysReplyOnDefault: true)
+        var work = chat("work", "whatsapp", last: 30, own: false, unread: 8)
+        work.isNumberHidden = true
+        work.isInboxHidden = true
+        work.isPinned = true
+        work.pinOrder = 0.2
+        work.unreadMentions = 4
+        work.reminderAt = 100
+        var personal = chat("personal", "whatsapp", last: 20, own: false, unread: 3)
+        personal.isNumberHidden = true
+        personal.isInboxHidden = true
+        var signal = chat("signal", "signal", last: 10, own: false, unread: 1)
+        let rooms = [work, personal, signal]
+        let row = try XCTUnwrap(MergeStore.fold(rooms, [merge]).first { $0.id == merge.chatId })
+        XCTAssertEqual(row.name, signal.name)
+        XCTAssertEqual(row.networks, ["signal"])
+        XCTAssertEqual(row.lastTimestamp, 10)
+        XCTAssertEqual(row.unreadCount, 1)
+        XCTAssertEqual(row.unreadMentions, 0)
+        XCTAssertEqual(row.opensRoom, "signal")
+        XCTAssertEqual(row.mergeDefault, "")
+        XCTAssertTrue(row.mergeDefaultHidden)
+        XCTAssertFalse(row.isPinned)
+        XCTAssertNil(row.pinOrder)
+        XCTAssertNil(row.reminderAt)
+
+        signal.isNumberHidden = true
+        let allHidden = MergeStore.fold([work, personal, signal], [merge])
+        XCTAssertEqual(allHidden.map(\.id), merge.rooms)
+        XCTAssertTrue(allHidden.allSatisfy { $0.foldedInto == merge.id })
+        work.isNumberHidden = false
+        work.isInboxHidden = false
+        let restored = try XCTUnwrap(MergeStore.fold([work, personal, signal], [merge]).first { $0.id == merge.chatId })
+        XCTAssertEqual(restored.mergeDefault, "work")
+        XCTAssertTrue(restored.isPinned)
+        XCTAssertEqual(restored.pinOrder, 0.2)
+    }
+
     func testUpdateMerge() throws {
         var expected = ChatMerge(id: "m", name: "Ana", rooms: ["a", "b"], defaultRoom: "a")
         var all = [expected]

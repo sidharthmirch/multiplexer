@@ -456,8 +456,10 @@ extension MatrixAccount {
                            timeout: TimeInterval = 30) async throws -> Inbox {
         let all = try await rooms(timeout: timeout)
         let label = try await labels().first { $0.id == id }
-        return Inbox(chats: all, listed: Set(all.filter { !$0.isHidden && $0.foldedInto == nil && label?.contains($0) == true && $0.passes(filter) }.map(\.id)),
-                     pinned: Self.inPinOrder(all).filter(\.isInInbox)).on(network: network)
+        return Inbox(chats: all, listed: Set(all.filter {
+            !$0.isHidden && !$0.isNumberHidden && $0.foldedInto == nil && label?.contains($0) == true && $0.passes(filter)
+        }.map(\.id)),
+                     pinned: Self.inPinOrder(all).filter { $0.isInInbox && !$0.isNumberHidden }).on(network: network)
     }
 
     private func changeLabels(_ mutation: LabelStore.Mutation) async throws {

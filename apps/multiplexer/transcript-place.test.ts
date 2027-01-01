@@ -80,7 +80,7 @@ test('a chat is not marked read before its "New" line is known', () => {
   app.act('scrolled', 0, 1200, { scrollTop: 1200, scrollHeight: 2000, clientHeight: 800, firstVisibleKey: undefined });
   app.set({ newLineRoom: '!a' });
   app.pass(1000);
-  expect(app.sends).toMatchObject([{ mutation: 'markedRead', args: ['!a'] }]);
+  expect(app.sends).toMatchObject([{ mutation: 'markedRead', args: ['!a', ''] }]);
 });
 
 // the reader rests at the top of m21..m40 when m1..m20 land above.

@@ -29,11 +29,13 @@ extension MatrixAccount {
         // a kept kind or edit window can be old: read it again on this session's first opening.
         let kind = roomKinds.kind(roomId)
         let iMessageBot = roomKinds.iMessageBot(roomId)
+        let receiver = roomKinds.receiver(roomId)
         roomKinds.ask([roomId], limits: [roomId], refresh: true,
                       fetch: { [weak self] id in await self?.openingFeatures(roomId: id) },
                       done: { [weak self] in
                           // the layout follows the row's kind: the list reads it again when it changes.
-                          if self?.roomKinds.kind(roomId) != kind || self?.roomKinds.iMessageBot(roomId) != iMessageBot {
+                          if self?.roomKinds.kind(roomId) != kind || self?.roomKinds.iMessageBot(roomId) != iMessageBot
+                              || self?.roomKinds.receiver(roomId) != receiver {
                               self?.notify(.rooms)
                           }
                           self?.notify(.room(roomId))

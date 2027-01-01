@@ -22,6 +22,7 @@ use NewConversation from "./new-conversation.contract"
 use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
 use SettingsScreen, Profile from "./settings.contract"
 use InfoPage, MemberPage, EditGroupSheet, CustomNameSheet, NumberNameSheet, AddMemberSheet from "./info.contract"
+use NumberVisibilitySheet from "./number-visibility.contract"
 use ScheduledBar, ScheduledScreen, LaterSheet, laterProblem, weekdayOf from "./send-later.contract"
 use BookmarksScreen, BookmarkMenu from "./bookmarks.contract"
 use MergeSheet, EditMergeSheet from "./merge.contract"
@@ -380,6 +381,8 @@ routes nav
     inboxes "/inboxes"
       scopeRules "/inboxes/rules/:kind/:scope"
       arrangeSpaces "/inboxes/edit"
+      manageNumbers "/inboxes/numbers"
+        manageNumber "/inboxes/numbers/:line"
     labelEdit "/labels/edit"
     spaceSettings "/labels/settings"
     privateSpaceChats "/labels/chats"
@@ -624,7 +627,7 @@ component Multiplexer
   mutation pinned as shape Reply refreshes roomList
   resource muteRetry = retryGroupMutes(session.userId, page.visibilityState) as shape Reply
   mutation mutesReset as shape Reply refreshes roomList
-  mutation scopeChanged as shape ScopeChange queue refreshes roomList
+  mutation scopeChanged as shape ScopeChange queue refreshes roomList, managedNumbers
   derive scopeProblem = pending(scopeChanged) ? "" : (failed(scopeChanged) ? "Settings didn’t finish syncing. Choose the option again to retry." :
     match scopeChanged { case some(r) => r.problem, case none => "" })
   mutation changedChat as shape ChatChanged queue refreshes roomList then chatChanged
@@ -690,7 +693,10 @@ component Multiplexer
   derive openRoomInfo = first(roomList.rooms.filter(r => r.id == openRoom))
   // Merge Chats: the merged chat the open room is in, and the chat its actions act on (the merged
   // chat's id, else the room's) with its row.
-  derive openMerge = first(roomList.rooms.filter(r => r.mergeRooms.map(m => m.id).includes(openRoom)))
+  derive openMerge = first(roomList.rooms.filter(r => (mergeRoute != "" and r.id == mergeRoute) or r.mergeRooms.map(m => m.id).includes(openRoom)))
+  derive mergeDestination = mergeRoute != "" ? mergeRoute : (match openMerge { case some(m) => m.id, case none => "" })
+  derive mergeNeedsChoice = mergeDestination != "" and ((match openRoomInfo { case some(r) => r.numberHidden, case none => false })
+    or (not explicitMergeRoute and composer.replyTo == "" and (match openMerge { case some(m) => m.mergeAlways and m.mergeDefaultHidden, case none => true })))
   // the merged chat's rooms with unread messages, or marked unread, but the one shown: their tabs have a dot.
   derive unreadTabs = match openMerge { case some(m) => roomList.rooms.filter(r => r.id != openRoom and (r.unread > 0 or r.markedUnread) and m.mergeRooms.map(t => t.id).includes(r.id)).map(r => r.id), case none => [] }
   derive openChatId = match openMerge { case some(m) => m.id, case none => openRoom }
@@ -809,7 +815,7 @@ component Multiplexer
   derive heldMenuRoom = max(132, viewport.height - heldShown - 196)
   // the message a sheet over the chat acts on: the reaction sheet's or the forward sheet's.
   derive sheetMessage = top(nav).name == "reactions" or top(nav).name == "forward" ? top(nav).params.message : ""
-  derive forwardChats = roomList.rooms.map(r => ForwardChat(id=r.id, room=sendsTo(r), name=r.name, avatar=r.avatar, initials=r.initials,
+  derive forwardChats = roomList.rooms.filter(r => not r.numberHidden and not (r.mergeAlways and r.mergeDefaultHidden)).map(r => ForwardChat(id=r.id, room=sendsTo(r), name=r.name, avatar=r.avatar, initials=r.initials,
     network=(match first(r.mergeRooms.filter(m => m.id == sendsTo(r))) { case some(m) => m.network, case none => r.network })))
   derive forwardWhat = match first(thread.messages.concat(heldBefore).filter(m => isMessage(m, sheetMessage))) { case some(m) => messageLine(m), case none => "" }
   // the reaction sheet's grid: six emoji a row on a phone, more on a wide screen. It is made while
@@ -848,11 +854,11 @@ component Multiplexer
     after(1, keepScope)
   derive labelRoomIds = match first(labelsShown.filter(l => l.id == labelFilter)) { case some(l) => l.rooms, case none => [] }
   derive scopedRooms = scopeNetwork == "" and spaceId == "" ? roomList.rooms : roomList.rooms.filter(r => spaceId != "" ? r.spaces.includes(spaceId) : r.networks.includes(scopeNetwork))
-  derive scopedIds = scopedRooms.filter(r => not r.archived and not r.lowPriority).map(r => r.id)
+  derive scopedIds = scopedRooms.filter(r => not r.numberHidden and not r.archived and not r.lowPriority).map(r => r.id)
   derive shownPins = roomList.pinned.filter(p => scopedIds.includes(p.id))
   derive pinnedIds = shownPins.map(p => p.id)
   // Labels span every list, including pins. Inbox moves the scope's pins into the grid under every filter.
-  derive listedRooms = scopedRooms.filter(r => r.listed and (labelFilter != "" or scopeNetwork != "" or spaceId != "" or chatList != "inbox" or not r.inboxHidden) and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
+  derive listedRooms = scopedRooms.filter(r => r.listed and not r.numberHidden and (labelFilter != "" or scopeNetwork != "" or spaceId != "" or chatList != "inbox" or not r.inboxHidden) and (labelFilter != "" ? hasLabel(r, labelRoomIds) : (inChatList(r, chatList) and (chatList != "inbox" or not pinnedIds.includes(r.id)))))
   // the name of what the list is narrowed to, for the title and the empty list: the community's,
   // else the network's ("": every chat).
   derive scopeName = match shownCommunity { case some(c) => c.name, case none => (scopeNetwork == "" ? "" : networkName(scopeNetwork)) }
@@ -1014,12 +1020,15 @@ component Multiplexer
   members "./remind-members.contract"
   members "./merge-members.contract"
   members "./links-members.contract"
+  members "./number-visibility-members.contract"
 
   action step
     now = performanceNow()
   // leaving a screen closes a long-press menu: the bar's Back stays live above it.
   action follow(url: string)
     prepareNavigation()
+    mergeRoute = ""
+    explicitMergeRoute = false
     nav = go(nav, url)
   action dismissComposerControls
     composerFocus = false
@@ -1079,10 +1088,15 @@ component Multiplexer
   // the chat is left: what its reader saw is read, and a chat left before its opening could read it.
   action readLeaving
     if (notOpened or (reading and not away)) and openUnread > 0
-      send markedRead = markRead(openRoom)
+      send markedRead = markRead(openRoom, mergeDestination)
   // a merged chat's tab: the one left is read as a chat left by Back is, and the one shown as it opens.
   action switchTab(id: string)
-    if id != openRoom
+    if mergeTabs.map(t => t.id).includes(id)
+      mergeRoute = mergeDestination
+      explicitMergeRoute = true
+    if id != openRoom and mergeTabs.map(t => t.id).includes(id)
+      if mergeNeedsChoice and draftReady and composer.replyTo == ""
+        recordingRoom = id
       readLeaving()
       switchMerged(id)
   action back
@@ -1090,6 +1104,8 @@ component Multiplexer
     // closing what is open over the chat keeps an edit; leaving the chat ends it.
     if top(nav).name == "room"
       prepareNavigation()
+      mergeRoute = ""
+      explicitMergeRoute = false
     else
       keepDraftNow()
       dismissComposerControls()
@@ -1099,10 +1115,10 @@ component Multiplexer
     openedVisit = roomVisit
     if openUnread > 0 or newLine != ""
       readAsked = readKey
-      send markedRead = markRead(openRoom)
+      send markedRead = markRead(openRoom, mergeDestination)
   action readNow
     readAsked = readKey
-    send markedRead = markRead(openRoom)
+    send markedRead = markRead(openRoom, mergeDestination)
   action keepDraftNow
     if unsaved != "" and not needsBackup and composers.map(c => c.room).includes(unsaved)
       send keptDraft = saveDraft(unsaved, unsavedComposer.text, replying and unsaved == openRoom and unsavedComposer.text == "" ? "" : unsavedComposer.replyTo)
@@ -1127,7 +1143,7 @@ component Multiplexer
     let isAway = remaining > max(1, frame(`row-${lastId}`).height)
     if isAway != away
       if isAway and reading and openUnread > 0 and not placing and not awaitingNew
-        send markedRead = markRead(openRoom)
+        send markedRead = markRead(openRoom, mergeDestination)
       // at the newest message, every message loaded has been passed: none counts below.
       if not isAway and thread.atEnd
         seenUnread = thread.messages.map(m => m.id)
@@ -1226,6 +1242,12 @@ component Multiplexer
     observe("auth.sign_out.requested")
     send signedOut = signOut()
     nav = go(nav, path("home"))
+    mergeRoute = ""
+    explicitMergeRoute = false
+    selectedNumbers = []
+    hiddenLine = ""
+    includePinnedNumbers = false
+    savedNumberVisibility = none
     aimed = ""
     peeking = false
     menuOpen = false
@@ -1337,9 +1359,11 @@ component Multiplexer
   // as Messages does, Send clears the composer at once and scrolls to the end, even from far up.
   action post
     if composerReady and (editing == "" or not (pending(edited) or pending(withdrawnEdit)))
-      if replyRoom != "" and editing == "" and composer.replyTo == ""
+      if editing == "" and mergeNeedsChoice
+        chooseDraftDestination()
+      else if replyRoom != "" and editing == "" and composer.replyTo == ""
         if not sendViaBusy and replyVia != none
-          sendVia(replyRoom, replyLabel)
+          sendViaRoute(replyRoom, replyLabel, true)
       else if editing != ""
         let changed = editText.trim() != "" and editText.trim() != editOld
         // the network's limit can pass while the edit is typed: the text stays, to copy.
@@ -1368,7 +1392,7 @@ component Multiplexer
           unsentChanged = true
           keepDraftNow()
           catchingUp = ""
-          send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, true)
+          send sentMedia = sendMedia(openRoom, composer.attachments, composer.text.trim(), composer.replyTo, true, mergeDestination, not explicitMergeRoute and composer.replyTo == "")
           composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : ""), attachments=[]))
           tooLarge = ""
       else if composer.text.trim() != "" and not pending(sent) and not sendViaHolds
@@ -1378,14 +1402,20 @@ component Multiplexer
         keepDraftNow()
         beginSendFlight(sendId, false)
         observe("message.text.requested")
-        send sent = sendMessage(openRoom, composer.text.trim(), composer.replyTo, sendId, session.userId, shown, true)
+        send sent = sendMessage(openRoom, composer.text.trim(), composer.replyTo, sendId, session.userId, shown, true, mergeDestination, not explicitMergeRoute and composer.replyTo == "")
         composers = withComposer(composers, Composer(composer, text="", replyTo=(replying ? composer.replyTo : "")))
       // Send keeps a keyboard that is up (its button retains the composer's focus), and raises none
       // the person put away (a drag down).
       if composerFocus
         focus("composer")
   // Keep the source draft until the destination accepts the send into its queue.
+  action chooseDraftDestination
+    sendViaProblem = "Choose an available chat to send this draft. Use a conversation tab or Send Via."
+    showModal("send-via-refused")
+    haptic("error")
   action sendVia(targetRoom: string, label: string)
+    sendViaRoute(targetRoom, label, false)
+  action sendViaRoute(targetRoom: string, label: string, useDefault: bool)
     if canSendVia and not sendViaBusy and sendViaTargetIds.includes(targetRoom)
       // a draft only the store holds must still be here to clear after a tab switch.
       if not composers.map(c => c.room).includes(openRoom)
@@ -1398,12 +1428,12 @@ component Multiplexer
       sendViaToast = ""
       if composer.attachments.length > 0
         observe("message.media.requested")
-        send sentViaMedia = sendMedia(targetRoom, composer.attachments, composer.text.trim(), "", true)
+        send sentViaMedia = sendMedia(targetRoom, composer.attachments, composer.text.trim(), "", true, mergeDestination, useDefault)
       else
         let sendId = `send-${shown}-${flightSerial + 1}`
         flightSerial = flightSerial + 1
         observe("message.text.requested")
-        send sentVia = sendMessage(targetRoom, composer.text.trim(), "", sendId, session.userId, shown, true)
+        send sentVia = sendMessage(targetRoom, composer.text.trim(), "", sendId, session.userId, shown, true, mergeDestination, useDefault)
   action afterSendViaText
     finishSendVia(match sentVia { case some(r) => r.ok, case none => false }, 0)
   action afterSendViaMedia
@@ -1462,6 +1492,8 @@ component Multiplexer
   action restoreSendDraft
     if sendingText.room != ""
       giveBack(sendingText, false)
+      if sendingText.room == openRoom and mergeNeedsChoice
+        chooseDraftDestination()
       sendingText = emptyComposer("")
   // what did not go comes back to its chat's composer; under a newer draft it waits until that is sent or cleared.
   action giveBack(d: Composer, tell: bool)
@@ -1765,8 +1797,14 @@ component Multiplexer
     haptic("selection")
   action sendForward
     if forwardTo.length > 0
-      observe("message.forward.requested")
-      send forwarded = forwardMessage(openRoom, sheetMessage, forwardChats.filter(c => forwardTo.includes(c.id)).map(c => c.room))
+      let targets = forwardChats.filter(c => forwardTo.includes(c.id))
+      if targets.length == forwardTo.length
+        observe("message.forward.requested")
+        send forwarded = forwardMessage(openRoom, sheetMessage, targets.map(c => c.room), targets.map(c => c.id.startsWith("merge:") ? c.id : ""))
+      else
+        forwardTo = targets.map(c => c.id)
+        sendViaProblem = "Choose an available chat to forward this message."
+        showModal("send-via-refused")
       nav = back(nav)
   action forwardAnswered
     if match forwarded { case some(r) => r.ok, case none => false }
@@ -2080,7 +2118,7 @@ component Multiplexer
         scopeChanged = none
       nav = push(nav, path("scopeRules", kind, id))
   action changeScope(kind: string, id: string, field: string, value: string)
-    send scopeChanged = setScope(kind, id, field, value)
+    send scopeChanged = setScope(kind, id, field, value, "", "")
   action chooseNetwork(n: string)
     if canChooseScope
       observe("inbox.network.selected")
@@ -2190,6 +2228,8 @@ component Multiplexer
       prepareNavigation()
       // chat state belongs to one room; discard a previous chat and its sheets before opening another.
       let room = match first(roomList.rooms.filter(r => r.id == id)) { case some(r) => r.open, case none => id }
+      mergeRoute = id.startsWith("merge:") ? id : ""
+      explicitMergeRoute = false
       nav = go(go(nav, path("home")), path("room", room))
   action togglePin
     observe("inbox.pin_change.requested")
@@ -2733,7 +2773,7 @@ component Multiplexer
           column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" navigationScroll="inboxes"
             position="absolute" inset=0 display="flex" flex-direction="column" testId="inboxes-sheet"
             InboxSheet(orderedDestinations=inboxDestinations, scopeProblem=scopeProblem, visibilityProblem=rowVisibilityError, overrides=(roomList.owner == session.userId ? roomList.inboxOverrides : []),
-              rooms=(roomList.owner == session.userId ? roomList.rooms : []), changeScope=changeScope, openScopeRules=openScopeRules, setRowHidden=setRowHidden,
+              rooms=(roomList.owner == session.userId ? roomList.rooms : []), changeScope=changeScope, openScopeRules=openScopeRules, openManageNumbers=openManageNumbers, setRowHidden=setRowHidden,
               savingScope=pending(scopeChanged), savingVisibility=pending(rowHidden), labels=labelsShown, settings=labelRowSettings, chooseLabel=selectLabel,
               openSpaceSettings=openSpaceSettings, networks=sheetNetworks, communities=sheetCommunities, chooseCommunity=chooseCommunity,
               openRequests=openRequests, openSettings=showSettings, newSpace=newLabel, openArrange=openArrangeSpaces, editSpace=openSpaceEdit, manageChats=openSpaceChats,
@@ -2746,6 +2786,24 @@ component Multiplexer
         if e.name == "scopeRules"
           ScopeRulesSheet(route=`${e.id}`, kind=e.params.kind, scopeId=e.params.scope, current=scopeMode(spaceSettingsOverrides, e.params.kind, e.params.scope),
             currentMute=scopeMute(spaceSettingsOverrides, e.params.kind, e.params.scope), changeScope=changeScope, saving=pending(scopeChanged), problem=scopeProblem, close=back)
+        if e.name == "manageNumbers"
+          NumberVisibilitySheet(route=`${e.id}`, numbers=shownNumbers, selected=selectedNumbers, includePinned=includePinnedNumbers,
+            visibleLine=hiddenLine, saving=pending(savedNumberVisibility), loading=pending(managedNumbers), problem=numberVisibilityProblem,
+            close=back, toggleLine=toggleNumberSelection, togglePinned=includeNumberPins, save=saveNumberVisibility, edit=editManagedNumber,
+            viewChats=toggleHiddenLine, openRoom=openChat, retry=reloadNumbers)
+        if e.name == "manageNumber"
+          match first(shownNumbers.lines.filter(n => n.id == e.params.line))
+            case some(n)
+              NumberNameSheet(scopeProblem=scopeProblem, changeScope=changeManagedScope, roomId=n.roomId, appearance=appearance, route=`${e.id}`,
+                label=n.label, hasCustomNumberName=n.hasCustomName, draft=customDraft, saving=(infoSaving or pending(scopeChanged)), refused=numberRefused,
+                type=typeCustomName, reset=resetManagedNumber, close=back, save=saveManagedNumber, currentMute=n.mute, current=n.inbox)
+            case none
+              column navigationKey=`${e.id}` navigationPresentation="modal"
+                header
+                  button id="back" press=back aria-label="Close"
+                    image "symbol:close"
+                  text "Number Settings" role="heading" aria-level=2
+                text (pending(managedNumbers) ? "Loading this number…" : "This number is unavailable.")
         // a held message's sheets: every emoji, half height and pulled up to full; the chats to forward to.
         if e.name == "reactions"
           EmojiSheet(route=`${e.id}`, rows=emojiRows, query=emojiQuery, group=emojiGroup, columns=emojiColumns, search=searchEmoji,

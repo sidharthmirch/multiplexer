@@ -62,6 +62,8 @@ public struct RoomSummary: Equatable, Sendable {
     public var isHidden: Bool = false
     /// A network, number, space or label setting keeps it out of the inbox's unfiltered list.
     public var isInboxHidden: Bool = false
+    /// Visibility of the WhatsApp login independent of other inbox scopes.
+    public var isNumberHidden: Bool = false
     /// When the account asked to be reminded to answer this chat (`setReminder`), in milliseconds
     /// since 1970; nil for none, or once answered.
     public var reminderAt: UInt64? = nil
@@ -70,6 +72,7 @@ public struct RoomSummary: Equatable, Sendable {
     /// A merged chat's rooms with their networks, in the merge's order; empty for any other chat.
     public var mergeRooms: [MergedRoom] = []
     public var mergeDefault = ""
+    public var mergeDefaultHidden = false
     public var mergeAlways = false
     /// The room a merged chat opens (`MergeStore.fold`); nil for any other chat.
     public var opens: String? = nil

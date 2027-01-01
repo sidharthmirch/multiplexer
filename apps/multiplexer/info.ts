@@ -108,8 +108,8 @@ export const infoSources: InfoSources = {
     await native!.later({ op: 'customName', roomId, name: name.trim() });
     return { ok: true };
   },
-  nameNumber: async ([roomId, name], _store, _storage, native): Promise<Result<'nameNumber'>> => {
-    await native!.later({ op: 'nameNumber', roomId, name: name.trim() });
+  nameNumber: async ([roomId, name, store, line], _store, _storage, native): Promise<Result<'nameNumber'>> => {
+    await native!.later({ op: 'nameNumber', roomId, name: name.trim(), ...(store ? { store, line } : {}) });
     return { ok: true };
   },
   inviteMember: async ([roomId, userId], _store, _storage, native): Promise<Result<'inviteMember'>> => {

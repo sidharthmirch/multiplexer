@@ -29,6 +29,7 @@ final class ScopeSettingsTests: XCTestCase {
         {"number":{"whatsapp:123":{"inbox":"none"}},"network":{"whatsapp":{"inbox":"dms","mute":"muted","future":1}}}
         """)
         var chat = room("chat", "whatsapp")
+        chat.isOneToOne = true
         chat.receiver = "123"
         XCTAssertEqual(settings.inboxOverrides(for: [chat]).filter { $0["kind"] == "number" },
                        [["kind": "number", "id": "chat", "mode": "none", "mute": "inherit"]])
@@ -158,5 +159,58 @@ final class ScopeSettingsTests: XCTestCase {
             XCTAssertEqual(desired.muted, ["left"])
             XCTAssertFalse(desired.rooms.contains { $0.id.hasSuffix("right") })
         }
+    }
+
+    func testBulkVisibilityKeepsLegacyPinsAndPreservesIndependentFields() throws {
+        let saved = try ScopeSettings(json: """
+        {"number":{"whatsapp:123":{"inbox":"none","mute":"muted","future":7},"whatsapp:456":{"inbox":"all","mute":"unmuted"}},
+        "space":{"home":{"inbox":"all"}}, "future":[1]}
+        """)
+        var a = room("a", "whatsapp")
+        a.receiver = "123"
+        a.isOneToOne = true
+        a.isPinned = true
+        var b = a
+        b.id = "b"
+        b.receiver = "456"
+        b.isPinned = false
+        var group = b
+        group.id = "group"
+        group.isOneToOne = false
+        XCTAssertFalse(saved.hidesNumber(a))
+        XCTAssertFalse(saved.hidesNumber(b))
+
+        let hidden = try ScopeSettings(json: saved.changingNumberVisibility(keys: ["whatsapp:123", "whatsapp:456"],
+                                                                              hidden: true, includePinned: false))
+        XCTAssertFalse(hidden.hidesNumber(a))
+        XCTAssertTrue(hidden.hidesNumber(b))
+        XCTAssertFalse(hidden.hidesNumber(group))
+        XCTAssertEqual(ScopeSettings.hiddenFromInbox([a, b, group], settings: hidden, labels: [],
+                                                     spaces: ["b": ["home"]]), ["b"])
+        let includingPins = try ScopeSettings(json: hidden.changingNumberVisibility(keys: ["whatsapp:123"],
+                                                                                     hidden: true, includePinned: true))
+        XCTAssertTrue(includingPins.hidesNumber(a))
+        XCTAssertEqual(ScopeSettings.resolve(a, settings: includingPins, labelsOf: [], spacesOf: []).mute, .muted)
+        XCTAssertEqual(ScopeSettings.resolve(b, settings: includingPins, labelsOf: [], spacesOf: []).mute, .unmuted)
+
+        let restored = try includingPins.changingNumberVisibility(keys: ["whatsapp:123", "whatsapp:456"],
+                                                                  hidden: false, includePinned: false)
+        XCTAssertEqual(restored, #"{"future":[1],"number":{"whatsapp:123":{"future":7,"mute":"muted"},"whatsapp:456":{"inbox":"all","mute":"unmuted"}},"space":{"home":{"inbox":"all"}}}"#)
+        XCTAssertFalse(try ScopeSettings(json: restored).hidesNumber(a))
+        XCTAssertTrue(a.isPinned)
+    }
+
+    func testInvalidBatchCannotProduceAPartialDocumentAndSelectionsAreLoginScoped() throws {
+        let original = try ScopeSettings(json: #"{"number":{"whatsapp:123":{"mute":"muted"},"whatsapp:456":1}}"#)
+        XCTAssertThrowsError(try original.changingNumberVisibility(keys: ["whatsapp:123", "whatsapp:456"],
+                                                                   hidden: true, includePinned: true))
+        XCTAssertEqual(original.numberRule("whatsapp:123").inbox, "default")
+        let a = NumberSelections()
+        let b = NumberSelections()
+        let id = a.handle(for: "whatsapp:123")
+        XCTAssertEqual(a.handle(for: "whatsapp:123"), id)
+        XCTAssertEqual(a.keys(for: [id]), ["whatsapp:123"])
+        XCTAssertNotEqual(b.handle(for: "whatsapp:123"), id)
+        XCTAssertTrue(b.keys(for: [id]).isEmpty)
     }
 }

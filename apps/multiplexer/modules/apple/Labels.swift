@@ -14,7 +14,9 @@ extension Matrix {
             let rooms = try await account.rooms()
             return ["labels": labels.map { label in
                 ["id": label.id, "name": label.name, "rooms": label.roomIds,
-                 "unread": rooms.filter { label.contains($0) && !$0.isHidden && $0.foldedInto == nil && $0.isLoudlyUnread }.count] as [String: Any]
+                 "unread": rooms.filter {
+                     label.contains($0) && !$0.isHidden && !$0.isNumberHidden && $0.foldedInto == nil && $0.isLoudlyUnread
+                 }.count] as [String: Any]
             }, "rows": rows]
         }
         guard try sendsReadReceipts(account) else { throw ExactNativeRefusal("a drive changes only a test user's spaces") }

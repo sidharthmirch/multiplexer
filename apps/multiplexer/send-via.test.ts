@@ -14,7 +14,7 @@ const appContract = await Bun.file(new URL('./app.contract', import.meta.url)).t
 const wa = { id: '!wa', network: 'whatsapp', numberLabel: '' };
 const sig = { id: '!sig', network: 'signal', numberLabel: '' };
 const holdMenu = (laterInfo: { room: string; can: boolean }, composer: object, more: object = {}) => contract({
-  openRoom: '!wa', openMerge: { mergeRooms: [wa, sig] }, composerReady: true, editing: '', holdingSentDraft: false,
+  openRoom: '!wa', openMerge: { id: 'merge:pair', mergeRooms: [wa, sig] }, composerReady: true, editing: '', holdingSentDraft: false,
   sendViaList: { room: '!wa', choices: sendViaChoices([wa, sig], '!wa') }, laterInfo, composer, ...more,
 });
 // what the hold-Send menu draws: its buttons' labels, with a rule where it has one.
@@ -167,7 +167,7 @@ function sendFixture(attachments: unknown[] = []) {
   const otherDraft: Draft = { ...draft, room: '!sig', text: 'Other tab', attachments: [] };
   // what the test decides; the contract's actions read and write it, and derive the rest.
   const scope = {
-    openRoom: '!wa', openMerge: { mergeRooms: [wa, sig] },
+    openRoom: '!wa', openMerge: { id: 'merge:pair', mergeRooms: [wa, sig] },
     get sendViaList() { return { room: this.openRoom, choices: sendViaChoices([wa, sig], this.openRoom) }; },
     laterInfo: { room: '!wa', can: false },
     nav: 'room:!wa', roomVisit: 'visit-1', mediaVisit: '',
@@ -255,8 +255,8 @@ test.each(['text', 'media'] as const)('successful Send Via clears its source and
   const fixture = sendFixture(attachments);
   const { scope, action, draft, otherDraft } = fixture;
   action('sendVia')('!sig', 'Private');
-  expect(fixture.sentMessages).toEqual(media ? [] : [['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
-  expect(fixture.sentMediaCalls).toEqual(media ? [['!sig', attachments, 'Draft text', '', true]] : []);
+  expect(fixture.sentMessages).toEqual(media ? [] : [['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true, 'merge:pair', false]]);
+  expect(fixture.sentMediaCalls).toEqual(media ? [['!sig', attachments, 'Draft text', '', true, 'merge:pair', false]] : []);
   expect(scope.composers).toEqual([draft, otherDraft]);
   expect(scope.sendViaToast).toBe('');
 
@@ -401,11 +401,11 @@ test('Send Via rejects stale targets, replies, edits and another in-flight Send 
   scope.replying = true;
   scope.beginSendFlight = () => {};
   post();
-  expect(fixture.sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-5', '@me:example.org', 1000, true]]);
+  expect(fixture.sentMessages).toEqual([['!wa', 'Draft text', '$evt-wa', 'send-1000-5', '@me:example.org', 1000, true, 'merge:pair', false]]);
 
   scope.composer = { ...draft, attachments: [file] };
   post();
-  expect(fixture.sentMediaCalls).toEqual([['!wa', [file], 'Draft text', '', true]]);
+  expect(fixture.sentMediaCalls).toEqual([['!wa', [file], 'Draft text', '', true, 'merge:pair', true]]);
 });
 
 test('send sources carry the destination draft flag into native calls and report media refusal', async () => {
@@ -458,7 +458,7 @@ test('Always Reply blocks fallback while loading and warns only for a missing lo
   expect(fixture.sentMessages).toEqual([]);
   scope.sendViaBusy = false;
   post();
-  expect(fixture.sentMessages).toEqual([['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true]]);
+  expect(fixture.sentMessages).toEqual([['!sig', 'Draft text', '', 'send-1000-5', '@me:example.org', 1000, true, 'merge:pair', true]]);
   scope.sentVia = { ok: true };
   action('afterSendViaText')();
   expect(scope.composers).toEqual([otherDraft, { ...draft, text: '' }]);
@@ -518,7 +518,7 @@ test('a forward to a merged chat goes to the room its own Send uses, shown by th
 
   const app = contract({ forwardChats, forwardTo: ['merge:ana', '!plain'], openRoom: '!open', sheetMessage: 'm1', nav: [] });
   app.act('sendForward');
-  expect(app.sends.map(s => [s.source, s.args])).toEqual([['forwardMessage', ['!open', 'm1', ['!sig', '!plain']]]]);
+  expect(app.sends.map(s => [s.source, s.args])).toEqual([['forwardMessage', ['!open', 'm1', ['!sig', '!plain'], ['merge:ana', '']]]]);
 });
 
 test('a forward that some chats refused names them', async () => {

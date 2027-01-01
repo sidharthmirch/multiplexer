@@ -1,0 +1,109 @@
+shape NumberChat
+  id: string
+  name: string
+  hidden: bool
+  pinned: bool
+
+shape WhatsAppLine
+  id: string
+  roomId: string
+  label: string
+  hasCustomName: bool
+  inbox: string
+  mute: string
+  includesPinned: bool
+  chats: NumberChat[]
+
+shape ManagedNumbers
+  owner: string
+  store: string
+  lines: WhatsAppLine[]
+  unresolvedGroups: number
+
+shape NumberVisibilitySaved
+  ok: bool
+
+fn lineInboxText(line: WhatsAppLine): string = line.inbox == "none" ? "Hidden" : (line.inbox == "all" ? "Show all" : (line.inbox == "dms" ? "Only DMs" : "Inbox default"))
+fn lineMuteText(line: WhatsAppLine): string = line.mute == "muted" ? "Muted" : (line.mute == "unmuted" ? "Unmuted" : "Notification default")
+fn lineVisiblePins(line: WhatsAppLine): number = line.chats.filter(c => c.pinned and not c.hidden).length
+
+component NumberVisibilitySheet
+  props
+    route: string
+    numbers: ManagedNumbers
+    selected: string[]
+    includePinned: bool
+    visibleLine: string
+    saving: bool
+    loading: bool
+    problem: string
+    close: action
+    toggleLine: action
+    togglePinned: action
+    save: action
+    edit: action
+    viewChats: action
+    openRoom: action
+    retry: action
+  derive selection = numbers.lines.filter(n => selected.includes(n.id))
+  derive affected = selection.map(n => n.chats).flat()
+  derive hideCount = affected.filter(c => not c.hidden and (includePinned or not c.pinned)).length
+  derive restoreCount = affected.filter(c => c.hidden).length
+  derive pinnedCount = affected.filter(c => c.pinned and not c.hidden).length
+  derive canHide = selection.filter(n => n.inbox != "none" or (includePinned and not n.includesPinned)).length > 0
+  derive canRestore = selection.filter(n => n.inbox == "none").length > 0
+  view
+    column navigationKey=route navigationPresentation="modal" navigationScroll="number-visibility" position="absolute" inset=0
+      header display="flex" align-items="center"
+        button id="back" press=close aria-label="Close" testId="close-manage-numbers"
+          image "symbol:close"
+        text "Manage Numbers" role="heading" aria-level=2
+      list id="number-visibility" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+        if problem != ""
+          section
+            text problem role="alert" color="-exact-system-red"
+            if numbers.store == ""
+              button press=retry
+                text "Reload"
+        if loading and numbers.store == ""
+          section
+            text "Loading WhatsApp numbers…"
+        else if numbers.store != "" and numbers.lines.length == 0
+          section
+            text "No WhatsApp numbers found in your direct chats."
+        if numbers.lines.length > 0
+          section
+            header
+              text "WhatsApp Numbers"
+            for n in numbers.lines key=n.id
+              button press=toggleLine(n.id) aria-pressed=selected.includes(n.id) disabled=saving
+                text n.label
+                text `${lineInboxText(n)} · ${lineMuteText(n)}` color="-exact-secondary-label"
+                if selected.includes(n.id)
+                  image "symbol:checkmark" aria-hidden=true
+              button press=edit(n.id) aria-label=`Edit settings for ${n.label}` disabled=saving
+                text "Edit Name & Rules"
+              if n.inbox == "none"
+                if lineVisiblePins(n) > 0
+                  text `${lineVisiblePins(n)} pinned still visible` color="-exact-secondary-label"
+                button press=viewChats(n.id) aria-expanded=(visibleLine == n.id)
+                  text (visibleLine == n.id ? "Close Hidden Chats" : "View Hidden Chats")
+                if visibleLine == n.id
+                  for c in n.chats.filter(c => c.hidden) key=c.id
+                    button press=openRoom(c.id)
+                      text c.name
+          section
+            header
+              text "Selected Numbers"
+            row align-items="center"
+              text "Include pinned" flex=1
+              input type="checkbox" switch checked=includePinned change=togglePinned disabled=saving aria-label="Include pinned" testId="number-include-pinned"
+            button press=save(true) disabled=(saving or not canHide) testId="hide-selected-numbers"
+              text (hideCount == 0 ? "Hide Selected Numbers" : `Hide ${hideCount} ${hideCount == 1 ? "DM" : "DMs"}`)
+            button press=save(false) disabled=(saving or not canRestore) testId="restore-selected-numbers"
+              text (restoreCount == 0 ? "Restore Visibility" : `Restore ${restoreCount} ${restoreCount == 1 ? "DM" : "DMs"}`)
+            if pinnedCount > 0 and not includePinned
+              text `${pinnedCount} pinned will stay visible.` color="-exact-secondary-label"
+        if numbers.unresolvedGroups > 0
+          section
+            text `${numbers.unresolvedGroups} WhatsApp ${numbers.unresolvedGroups == 1 ? "group has" : "groups have"} no confirmed number. Number rules apply to direct chats.`

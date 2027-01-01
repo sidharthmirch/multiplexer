@@ -245,18 +245,20 @@ members Multiplexer
       draftRecording = sentRecording
       draftMilliseconds = sentMilliseconds
   action sendVoiceDraft
+    if mergeNeedsChoice
+      chooseDraftDestination()
     // a draft that could not be made ready tries again.
     if not draftReady and failed(voicePrepared) and not pending(voicePrepared)
       send voicePrepared = prepareVoice(draftRecording)
     match voicePrepared
       case some(d)
-        if draftReady and not pending(sentVoice) and not (flying and flightVoice)
+        if draftReady and not pending(sentVoice) and not (flying and flightVoice) and not mergeNeedsChoice
           observe("message.voice.requested")
           let sendId = `voice-${shown}-${flightSerial + 1}`
           sentRecording = draftRecording
           sentMilliseconds = draftMilliseconds
           beginSendFlight(sendId, true)
-          send sentVoice = sendVoice(openRoom, d, composer.replyTo, sendId, session.userId, shown)
+          send sentVoice = sendVoice(openRoom, d, composer.replyTo, sendId, session.userId, shown, mergeDestination, not explicitMergeRoute and composer.replyTo == "")
           if not replying
             cancelReply()
           if voicePlaying == "draft"

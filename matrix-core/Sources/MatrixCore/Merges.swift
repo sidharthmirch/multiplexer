@@ -75,13 +75,13 @@ enum MergeStore {
     /// The members the inbox shows by themselves, else those a setting keeps out of it, else Low
     /// Priority's, else the archived ones. Deleted rooms never contribute.
     static func listedMembers(_ chats: [RoomSummary]) -> [RoomSummary] {
-        let shown = chats.filter { !$0.isHidden }
+        let shown = chats.filter { !$0.isHidden && !$0.isNumberHidden }
         let current = shown.filter { !$0.isArchived }
         let inbox = current.filter { !$0.isLowPriority }
         return [inbox.filter { !$0.isInboxHidden }, inbox, current].first { !$0.isEmpty } ?? shown
     }
 
-    /// Keep every tab and the reply default, but place the row at its listed members' newest activity.
+    /// Keep membership in account data and project the routes eligible for the row.
     /// An unnamed merge takes its default chat's name, so new messages do not rename it; the newest
     /// chat's only while the default is missing or deleted.
     /// One member is a merge too while the account's rooms still load: the others may be on their way.
@@ -91,12 +91,16 @@ enum MergeStore {
             let members = merge.rooms.compactMap { id in out.firstIndex { $0.id == id } }
             guard members.count >= (loading ? 1 : 2) else { continue }
             let chats = members.map { out[$0] }
-            let listed = listedMembers(chats)
-            let active = listed.isEmpty ? chats : listed
-            guard let lead = active.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else { continue }
+            let eligible = chats.filter { !$0.isNumberHidden }
+            let listed = listedMembers(eligible)
+            let active = listed.isEmpty ? eligible : listed
+            guard let lead = active.max(by: { $0.lastTimestamp < $1.lastTimestamp }) else {
+                for i in members { out[i].foldedInto = merge.id }
+                continue
+            }
             var row = lead
             row.id = merge.chatId
-            let named = chats.first { $0.id == merge.defaultRoom && !$0.isHidden } ?? lead
+            let named = eligible.first { $0.id == merge.defaultRoom && !$0.isHidden } ?? lead
             row.name = merge.name.isEmpty ? named.name : merge.name
             row.nameBeforeContacts = merge.name.isEmpty ? named.nameBeforeContacts : nil
             row.roomName = row.name
@@ -104,18 +108,18 @@ enum MergeStore {
             row.unreadMentions = active.reduce(0) { $0 + $1.unreadMentions }
             row.isMarkedUnread = active.contains { $0.isMarkedUnread }
             row.isMuted = active.allSatisfy(\.isMuted)
-            row.isPinned = chats.contains(where: \.isPinned)
-            row.pinOrder = chats.compactMap(\.pinOrder).min()
+            row.isPinned = eligible.contains(where: \.isPinned)
+            row.pinOrder = eligible.compactMap(\.pinOrder).min()
             row.isInboxHidden = lead.isInboxHidden && !row.isPinned
-            row.reminderAt = chats.compactMap(\.reminderAt).min()
+            row.reminderAt = eligible.compactMap(\.reminderAt).min()
             row.isOneToOne = true
             row.mergeId = merge.id
             row.receiver = ""
             row.numberLabel = ""
             row.hasCustomNumberName = false
-            row.mergeRooms = chats.map { MergedRoom(id: $0.id, network: $0.network, numberLabel: $0.numberLabel, receiver: $0.receiver) }
-            let present = chats.map(\.id)
-            row.mergeDefault = present.contains(merge.defaultRoom) ? merge.defaultRoom : ""
+            row.mergeRooms = eligible.map { MergedRoom(id: $0.id, network: $0.network, numberLabel: $0.numberLabel, receiver: $0.receiver) }
+            row.mergeDefault = eligible.contains { $0.id == merge.defaultRoom } ? merge.defaultRoom : ""
+            row.mergeDefaultHidden = chats.contains { $0.id == merge.defaultRoom && $0.isNumberHidden }
             row.mergeAlways = merge.alwaysReplyOnDefault
             let ids = Set(active.map(\.id))
             let usual = !lead.lastIsOwn && lead.lastTimestamp > 0 ? lead.id : (ids.contains(merge.defaultRoom) ? merge.defaultRoom : lead.id)
@@ -150,7 +154,9 @@ public struct MergeSuggestion: Equatable, Sendable {
 enum MergeSuggestions {
     /// A group's rooms newest first; its newest names it and is its default. Groups newest first.
     static func suggest(_ rooms: [RoomSummary]) -> [MergeSuggestion] {
-        let eligible = rooms.filter { $0.isOneToOne && $0.mergeId == nil && $0.foldedInto == nil && !$0.isHidden && !$0.phones.isEmpty }
+        let eligible = rooms.filter {
+            $0.isOneToOne && $0.mergeId == nil && $0.foldedInto == nil && !$0.isHidden && !$0.isNumberHidden && !$0.phones.isEmpty
+        }
             .sorted { ($0.lastTimestamp, $1.id) > ($1.lastTimestamp, $0.id) }
         var parent = Array(eligible.indices)
         func root(_ i: Int) -> Int {
@@ -285,7 +291,32 @@ extension MatrixAccount {
         guard chatId.hasPrefix(MergeStore.prefix) else { return [chatId] }
         let joined = Set(await roomsOf(chatId))
         let chats = try await roomsForSearch().filter { joined.contains($0.id) }
-        return MergeStore.listedMembers(chats).map(\.id)
+        let current = try await currentNumberVisibility(chats)
+        return MergeStore.listedMembers(current).map(\.id)
+    }
+
+    public func eligibleRoomsOf(_ chatId: String) async throws -> [String] {
+        guard chatId.hasPrefix(MergeStore.prefix) else { return [chatId] }
+        let membership = await roomsOf(chatId)
+        let joined = Set(membership)
+        let chats = try await roomsForSearch().filter { joined.contains($0.id) }
+        let current = try await currentNumberVisibility(chats)
+        let eligible = Set(current.filter { !$0.isNumberHidden }.map(\.id))
+        return membership.filter { eligible.contains($0) }
+    }
+
+    /// Check a prepared destination against current account data before dispatching it.
+    /// A physical room chosen directly can still be opened and used deliberately.
+    public func permitsAutomaticDestination(_ roomId: String, mergeId: String = "", useDefault: Bool = false) async throws -> Bool {
+        let merge = mergeId.isEmpty ? nil : await merges().first { $0.chatId == mergeId }
+        if !mergeId.isEmpty && merge?.rooms.contains(roomId) != true { return false }
+        let defaultRoom = useDefault && merge?.alwaysReplyOnDefault == true ? merge?.defaultRoom : nil
+        let candidates = try await roomsForSearch().filter { $0.id == roomId || $0.id == defaultRoom }
+        let current = try await currentNumberVisibility(candidates)
+        try checkLogin()
+        guard let target = current.first(where: { $0.id == roomId }), !target.isNumberHidden else { return false }
+        if let defaultRoom, current.contains(where: { $0.id == defaultRoom && $0.isNumberHidden }) { return false }
+        return true
     }
 
     /// The rooms a chat id stands for: a merged chat's rooms, else the room itself.
@@ -301,7 +332,9 @@ extension MatrixAccount {
     /// Chats on two or more networks that share a phone number, from the rooms already loaded (after
     /// contact names and merges: a merged or deleted chat is not offered). No request is made.
     public func mergeSuggestions() async -> [MergeSuggestion] {
-        MergeSuggestions.suggest((try? await roomsForSearch()) ?? [])
+        guard let rooms = try? await roomsForSearch(),
+              let current = try? await currentNumberVisibility(rooms) else { return [] }
+        return MergeSuggestions.suggest(current)
     }
 
     /// Each merge's rooms folded into one chat (`MergeStore.fold`).

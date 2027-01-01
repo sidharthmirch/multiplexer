@@ -13,14 +13,16 @@ extension MatrixAccount {
     /// `replyTo`, a message's id (or the event id a draft keeps), it answers that message.
     @discardableResult
     public func sendAttachment(roomId: String, attachment: Attachment, caption: String? = nil, replyTo: String? = nil,
-                               timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
+                               timeout: TimeInterval = 30, keepDraft: Bool = false,
+                               beforeDispatch: (@Sendable () async throws -> Void)? = nil) async throws -> String? {
         try await sending(roomId) {
-            try await queueAttachment(roomId: roomId, attachment: attachment, caption: caption, replyTo: replyTo, timeout: timeout, keepDraft: keepDraft)
+            try await queueAttachment(roomId: roomId, attachment: attachment, caption: caption, replyTo: replyTo,
+                                      timeout: timeout, keepDraft: keepDraft, beforeDispatch: beforeDispatch)
         }
     }
 
     private func queueAttachment(roomId: String, attachment: Attachment, caption: String?, replyTo: String?,
-                                 timeout: TimeInterval, keepDraft: Bool) async throws -> String? {
+                                 timeout: TimeInterval, keepDraft: Bool, beforeDispatch: (@Sendable () async throws -> Void)?) async throws -> String? {
         let live = try await sendingTimeline(roomId, timeout: timeout)
         let inReplyTo = live.items.replyEventId(replyTo)
         // the sdk names the media after the file's last path component, so a file whose name is
@@ -52,6 +54,7 @@ extension MatrixAccount {
             kind = .file(fileInfo: FileInfo(mimetype: attachment.mimetype, size: UInt64(attachment.size), thumbnailInfo: nil, thumbnailSource: nil))
         }
         let before = Set(live.items.unsent())
+        try await beforeDispatch?()
         try await live.timeline.sendAttachment(params: params, attachment: kind).join()
         if !keepDraft {
             try? await room(roomId, timeout: timeout).clearComposerDraft(threadRoot: nil)

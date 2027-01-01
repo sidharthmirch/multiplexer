@@ -22,9 +22,13 @@ extension Inbox {
     /// with its unread chats in the inbox. Whatever the filter and the list shown.
     public var networks: [NetworkCount] {
         var unread: [String: Int] = [:]
+        // Keep the switcher entry available when every WhatsApp route is hidden inside a merge.
+        for chat in chats where chat.isNumberHidden { unread[chat.network] = 0 }
         // a merged chat counts under each of its networks; its folded rooms count nowhere.
         for chat in chats where chat.foldedInto == nil {
-            for network in chat.networks { unread[network, default: 0] += chat.isInInbox && chat.isLoudlyUnread ? 1 : 0 }
+            for network in chat.networks {
+                unread[network, default: 0] += chat.isInInbox && !chat.isNumberHidden && chat.isLoudlyUnread ? 1 : 0
+            }
         }
         let order = RoomNetwork.all
         return unread.keys.sorted { (order.firstIndex(of: $0) ?? order.count, $0) < (order.firstIndex(of: $1) ?? order.count, $1) }
@@ -36,7 +40,9 @@ extension Inbox {
 
     /// A list's chats with an unread mark in the accent, on every network: a muted chat counts
     /// only with a mention.
-    public func unreadChats(in list: ChatList) -> Int { chats.filter { $0.list == list && $0.isLoudlyUnread }.count }
+    public func unreadChats(in list: ChatList) -> Int {
+        chats.filter { $0.list == list && !$0.isNumberHidden && $0.isLoudlyUnread }.count
+    }
 }
 
 extension MatrixAccount {

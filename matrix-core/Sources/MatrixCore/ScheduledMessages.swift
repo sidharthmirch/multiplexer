@@ -29,7 +29,8 @@ extension MatrixAccount {
     /// Puts `text` on the server to go at `at`, answering `replyTo` (a message's id in the open
     /// chat, or an event id) when given: its id. The chat shows it only once it goes.
     @discardableResult
-    public func sendLater(roomId: String, text: String, replyTo: String? = nil, at: Date, timeout: TimeInterval = 30) async throws -> String {
+    public func sendLater(roomId: String, text: String, replyTo: String? = nil, at: Date, timeout: TimeInterval = 30,
+                          beforeDispatch: (@Sendable () async throws -> Void)? = nil) async throws -> String {
         guard try await canSendLater(roomId: roomId, timeout: timeout) else { throw MatrixCoreError.scheduleEncrypted(roomId) }
         var content: [String: Any] = ["msgtype": "m.text", "body": text]
         let replyEvent: String?
@@ -39,6 +40,7 @@ extension MatrixAccount {
             replyEvent = try await liveTimeline(roomId, limit: 20, timeout: timeout).items.replyEventId(replyTo)
         }
         if let replyEvent { content["m.relates_to"] = ["m.in_reply_to": ["event_id": replyEvent]] }
+        try await beforeDispatch?()
         return try await schedule(roomId: roomId, content: content, at: at)
     }
 

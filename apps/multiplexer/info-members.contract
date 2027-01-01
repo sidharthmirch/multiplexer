@@ -21,7 +21,7 @@ members Multiplexer
   mutation expirySet as shape InfoReply refreshes chatExpiry
   mutation renamed as shape InfoReply refreshes chatInfo, roomList then infoSaved
   mutation pictured as shape InfoReply refreshes chatInfo, roomList then infoSaved
-  mutation numberNamed as shape InfoReply refreshes roomList then infoSaved
+  mutation numberNamed as shape InfoReply refreshes roomList, managedNumbers then infoSaved
   mutation customNamed as shape InfoReply refreshes chatInfo, roomList then infoSaved
   mutation invited as shape InfoReply refreshes chatMembers, chatInfo then infoSaved
   // the profile fetches its selected member independently of the info preview and its limit.
@@ -200,10 +200,10 @@ members Multiplexer
       send renamed = renameChat(openRoom, infoDraft)
   action saveNumberName
     infoAsked = true
-    send numberNamed = nameNumber(openRoom, customDraft)
+    send numberNamed = nameNumber(openRoom, customDraft, "", "")
   action resetNumberName
     infoAsked = true
-    send numberNamed = nameNumber(openRoom, "")
+    send numberNamed = nameNumber(openRoom, "", "", "")
   action saveCustomName
     infoAsked = true
     observe("conversation.nickname.requested")
@@ -219,6 +219,6 @@ members Multiplexer
     send invited = inviteMember(openRoom, inviteDraft)
   // a sheet closes once all its changes are made; a refusal keeps it open, saying so.
   action infoSaved
-    if not infoSaving and not groupRefused and (top(nav).name == "editInfo" or top(nav).name == "customName" or top(nav).name == "numberName" or top(nav).name == "addMember")
+    if not infoSaving and not groupRefused and (top(nav).name == "editInfo" or top(nav).name == "customName" or top(nav).name == "numberName" or top(nav).name == "manageNumber" or top(nav).name == "addMember")
       haptic("success")
       nav = back(nav)

@@ -220,7 +220,9 @@ extension MatrixAccount {
     func writeName(roomId: String, key: String, name: String, type: String, states: ChatInfoStates) async throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         try await states.serially {
+            try self.checkLogin()
             let content = try await self.accountDataForChange(type)
+            try self.checkLogin()
             let before = CustomNames.names(json: content)
             var names = before
             names[key] = RoomName.visible(trimmed)

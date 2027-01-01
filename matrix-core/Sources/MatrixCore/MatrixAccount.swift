@@ -19,6 +19,7 @@ public final class MatrixAccount: @unchecked Sendable {
     /// The chats' media timelines and own names (ChatInfo.swift).
     let infoStates = ChatInfoStates()
     let numberStates = ChatInfoStates()
+    let numberSelections = NumberSelections()
     /// The bookmarks this device wrote and the server has not confirmed (Bookmarks.swift).
     let bookmarkStates = BookmarkStates()
     let reminderStates = ReminderStates()
@@ -294,7 +295,7 @@ public final class MatrixAccount: @unchecked Sendable {
                 if needsIMessageState(info, isDirect: summary.isDirect, ownUserId: me) {
                     iMessageToAsk.insert(summary.id)
                 }
-                if summary.network == "whatsapp", summary.isOneToOne, roomKinds.receiver(summary.id)?.isEmpty != false {
+                if summary.network == "whatsapp", summary.isOneToOne, roomKinds.needsReceiverRefresh(summary.id) {
                     receivers.insert(summary.id)
                 }
                 if (needsKind || receivers.contains(summary.id) || iMessageToAsk.contains(summary.id)
@@ -668,10 +669,12 @@ public final class MatrixAccount: @unchecked Sendable {
     /// returns its local echo id, or nil if the timeline has not reported it within a second.
     @discardableResult
     public func send(roomId: String, text: String, replyTo: String? = nil, presentationId: String = "",
-                     timeout: TimeInterval = 30, keepDraft: Bool = false) async throws -> String? {
+                     timeout: TimeInterval = 30, keepDraft: Bool = false,
+                     beforeDispatch: (@Sendable () async throws -> Void)? = nil) async throws -> String? {
         try await sending(roomId) {
             let live = try await sendingTimeline(roomId, timeout: timeout)
             let id = try await live.items.enqueue(.text, body: text, presentationId: presentationId) {
+                try await beforeDispatch?()
                 let content = try typedContent(text)
                 if let eventId = live.items.replyEventId(replyTo) {
                     _ = try await live.timeline.sendReply(msg: content, eventId: eventId)
@@ -782,8 +785,9 @@ public final class MatrixAccount: @unchecked Sendable {
     /// with double puppeting passes it on (on WhatsApp, the chat turns read too). A chat marked
     /// unread by hand loses its mark: the sdk's receipt leaves it. The list shows the chat read at
     /// once, and unread again if the server refuses the receipt (`ChatStates.reads`).
-    public func markRead(roomId: String, timeout: TimeInterval = 30) async throws {
+    public func markRead(roomId: String, timeout: TimeInterval = 30, mergeId: String = "") async throws {
         let target = try await room(roomId, timeout: timeout)
+        if !mergeId.isEmpty, try await !permitsAutomaticDestination(roomId, mergeId: mergeId) { return }
         let read = await showRead(target)
         do {
             try await target.markAsRead(receiptType: .read)
@@ -940,6 +944,13 @@ public final class MatrixAccount: @unchecked Sendable {
 
     /// The server ended this login: the chats stay as they were until a new sign-in.
     public var loginHasEnded: Bool { lock.withLock { loginEnded } }
+
+    func checkLogin() throws {
+        try lock.withLock {
+            guard !signingOut else { throw CancellationError() }
+            guard !loginEnded else { throw MatrixCoreError.loginEnded }
+        }
+    }
 
     /// The server ended this login: neither the keeper nor a later start may ask it again.
     func stopSync() async {

@@ -2,6 +2,36 @@
 import XCTest
 
 final class RoomKindsTests: XCTestCase {
+    func testReceiverEvidenceMustAgreeAndRefreshCanInvalidateACachedLine() async throws {
+        let first = #"{"type":"m.bridge","content":{"protocol":{"id":"whatsapp"},"com.beeper.room_type":"dm","channel":{"fi.mau.receiver":"15550101"}}}"#
+        let same = #"{"type":"uk.half-shot.bridge","content":{"protocol":{"id":"whatsapp"},"channel":{"fi.mau.receiver":"15550101"}}}"#
+        let conflict = same.replacingOccurrences(of: "15550101", with: "15550102")
+        let foreign = same.replacingOccurrences(of: "whatsapp", with: "signal")
+        func state(_ events: String...) throws -> BridgedChat {
+            try XCTUnwrap(BridgedChat.of(state: Data(("[" + events.joined(separator: ",") + "]").utf8)))
+        }
+        let good = try state(first, same)
+        let bad = try state(first, conflict)
+        XCTAssertEqual(good.receiver, "15550101")
+        XCTAssertEqual(bad.receiver, "")
+        XCTAssertEqual(try state(first, foreign).receiver, "")
+        XCTAssertEqual(try state(conflict, first).receiver, "")
+        let migrated = try JSONDecoder().decode(BridgedChat.self, from: Data(#"{"kind":"direct","receiver":"15550101"}"#.utf8))
+        XCTAssertNil(migrated.receiver)
+
+        let kinds = RoomKinds(file: nil)
+        let initial = expectation(description: "resolved")
+        kinds.ask(["dm"], receivers: ["dm"], fetchAll: { _ in ["dm": good] }, fetch: { _ in nil },
+                  done: { initial.fulfill() })
+        await fulfillment(of: [initial], timeout: 2)
+        let rechecked = expectation(description: "refreshed via room state")
+        kinds.ask(["dm"], refresh: true, fetch: { _ in bad }, done: { rechecked.fulfill() })
+        await fulfillment(of: [rechecked], timeout: 2)
+        kinds.remember("dm", good)
+        XCTAssertEqual(kinds.receiver("dm"), "", "an overlapping info read cannot restore old receiver evidence")
+        await kinds.stop()
+    }
+
     func testMissingWhatsAppReceiverCanBeRetried() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("room-kinds-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
