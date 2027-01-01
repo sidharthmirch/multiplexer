@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Article link cards (2027-01-01, branch).** LNK-02 puts the article card above authored text, including in the lifted copy. Matching article metadata is scoped to its message, and attached images use the Matrix SDK. ADS-01 is deferred until the deployed bridge and Telegram’s required display, reporting and view handling can be verified. [Windows and pending Mac checks](todo.md#article-link-cards-2027-01-01).
+
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified

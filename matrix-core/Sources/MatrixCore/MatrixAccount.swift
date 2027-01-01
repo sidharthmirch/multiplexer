@@ -2108,6 +2108,9 @@ extension Message {
         self.video = video
         self.audio = audio
         textSpans = FormattedText.spans(message.msgType)
+        if case .text = message.msgType {
+            articlePreviews = ArticlePreview.from(event, edited: message.isEdited)
+        }
         uploadProgress = uploaded
         isEditable = Message.isEditable(event, message)
         guard isEditable else { return }

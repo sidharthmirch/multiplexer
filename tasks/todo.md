@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Article link cards (2027-01-01)
+
+- LNK-02 retains authored links, destination warnings and the original copy and open actions. Matching attachment metadata precedes the existing device lookup. Article media remains tied to the originating Matrix event.
+- Windows evidence: 697 app tests and the targeted chat-order script check passed, with 1 app test skipped. Contract compilation passed with the existing warnings. The root script suite encountered macOS and POSIX tool dependencies on Windows.
+- Mac verification remains to sync the pinned SDK and MatrixCore copies, run Swift tests and iOS verification, then check default and accessibility text sizes using synthetic events, including encrypted media and failed fetches. Measure the reference width and check scroll position when the image arrives.
+- ADS-01 remains open. SSH host-key verification blocked inspection of the deployed bridge. Upstream’s structured notice alone does not establish that the required Telegram placement, media, reporting and view handling can be preserved.
+
 ## Legacy iMessage direct chats (2027-01-01)
 
 - [x] Trace portal state and the baseline title, room count and counterpart paths. Confirm the legacy bridge does not publish functional members or the modern DM type for the affected chats.

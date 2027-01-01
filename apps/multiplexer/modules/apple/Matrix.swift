@@ -587,6 +587,8 @@ final class Matrix: ExactModule {
                 case "linkPreviews":
                     // previews of the open chat's links, fetched on the phone (LinkPreviews.swift).
                     reply.send(linkPreviews(request))
+                case "articleImages":
+                    reply.send(articleImages(request, account: try await signedIn()))
                 case "chatInfo", "chatMembers", "portrait", "memberIdentifiers", "chatMedia", "rename", "customName", "nameNumber", "invite", "setPicture", "expiry", "setExpiry":
                     // a chat's info page (Info.swift).
                     reply.send(try await info(request))
@@ -711,6 +713,12 @@ final class Matrix: ExactModule {
              "readers": m.readBy.map { ["name": $0.name, "time": Double($0.timestamp ?? 0)] }]
             if let spans = m.textSpans {
                 row["textSpans"] = spans.map { ["kind": $0.kind.rawValue, "text": $0.text, "href": $0.href] }
+            }
+            if !m.articlePreviews.isEmpty {
+                row["articlePreviews"] = m.articlePreviews.map {
+                    ["url": $0.matchedURL, "title": $0.title, "summary": $0.summary, "imageKey": $0.imageKey,
+                     "width": $0.width, "height": $0.height] as [String: Any]
+                }
             }
             return row
         }]
@@ -1261,10 +1269,15 @@ final class Matrix: ExactModule {
     }
 
     /// One fetch per file wakes every source waiting for it.
-    @MainActor func cached(_ name: String, topic: String, origin: MediaOrigin? = nil, fetch: @escaping () async throws -> Void) -> String {
+    @MainActor func downloadIsCoolingDown(_ name: String) -> Bool {
+        failedDownloads[name].map { clock() < $0 } ?? false
+    }
+
+    @MainActor func cached(_ name: String, topic: String, origin: MediaOrigin? = nil, notifyOnFailure: Bool = false,
+                           fetch: @escaping () async throws -> Void) -> String {
         guard !name.isEmpty else { return "" }
         if FileManager.default.fileExists(atPath: media.appendingPathComponent(name).path) { return "app:/cache/matrix-media/\(name)" }
-        if let rest = failedDownloads[name], clock() < rest { return "" }
+        if downloadIsCoolingDown(name) { return "" }
         failedDownloads[name] = nil
         let first = waiting[name] == nil
         waiting[name, default: []].insert(topic)
@@ -1281,9 +1294,12 @@ final class Matrix: ExactModule {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                waiting.removeValue(forKey: name)
+                let topics = waiting.removeValue(forKey: name) ?? []
                 if (error as? URLError)?.code != .resourceUnavailable && !(error is CancellationError) {
                     failedDownloads[name] = clock().addingTimeInterval(60)
+                    if notifyOnFailure {
+                        for topic in topics { changed(topic: topic) }
+                    }
                 }
             }
         }

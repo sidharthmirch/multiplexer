@@ -16,7 +16,7 @@ use ArrangeSheet, SpaceSettings, SpaceChatsSheet, NameAndIconSheet, LabelPicker,
 use ChatBar, ComposerNetwork, replyPlaceholder, composerPlaceholder from "./chat.contract"
 use MessageActions, ForwardSheet, ForwardChat, deleteMessageText from "./menu.contract"
 use EmojiSheet, EmojiRow, emojiGroupOf from "./emoji.contract"
-use Run, dayNumber, DayHeader, NewLine, StatusLine, ReceiptMark, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
+use Run, dayNumber, DayHeader, NewLine, StatusLine, ReceiptMark, JumpButton, BigEmoji, RichBalloon, LinkBalloon, LinkPreview, ArticleImage, Sticker, VideoPoster, VideoPlayer, PhotoViewer, MediaBar, SwipeReply, seenText, videoLabel, lengthText, OlderLine from "./details.contract"
 use VoiceBar, VoiceBubble, VoiceStill, VoiceButton, VoiceCancel, VoiceStop, RecordingBar, DraftBar from "./voice.contract"
 use NewConversation from "./new-conversation.contract"
 use SearchBar, SearchResults, ChatSearchResults, JumpNote, Jump from "./search.contract"
@@ -200,6 +200,7 @@ shape Message
   linkSite: string
   // its link's kept preview (app.ts joins it), state "ready" for a card.
   card: LinkPreview
+  hasAttachedCard: bool
 
 // isMine: this account reacted with it, so a tap takes it back.
 shape Reaction
@@ -443,7 +444,11 @@ fn changeProblem(change: string): string = change.startsWith("archive:") ? "Coul
   (change.startsWith("clearReminder:") ? "Couldn’t Clear the Reminder" : "Couldn’t Move the Chat")))))))
 fn emptyComposer(room: string): Composer = Composer(room=room, text="", replyTo="", replyName="", replyBody="", attachments=[])
 fn composerOf(cs: Composer[], room: string, saved: Composer): Composer = match first(cs.filter(c => c.room == room)) { case some(c) => c, case none => saved.room == room ? saved : emptyComposer(room) }
-fn previewCard(card: LinkPreview, url: string, items: LinkPreview[]): LinkPreview = card.state == "ready" or url == "" ? card : (match first(items.filter(p => p.url == url)) { case some(p) => p, case none => card })
+fn previewCard(m: Message, items: LinkPreview[], images: ArticleImage[]): LinkPreview =
+  m.card.imageKey != "" ? (match first(images.filter(i => i.event == m.event and i.key == m.card.imageKey)) {
+    case some(i) => LinkPreview(m.card, image=i.path, imageKey=(i.failed ? "" : m.card.imageKey), state=(i.failed and m.card.title == "" and m.card.summary == "" ? "none" : "ready")),
+    case none => m.card
+  }) : (m.card.state == "ready" or m.previewUrl == "" ? m.card : (match first(items.filter(p => p.url == m.previewUrl)) { case some(p) => p, case none => m.card }))
 // cs with c in place of its chat's composer. An empty one stays, so a sent draft that the store
 // still held a moment ago does not show again.
 fn withComposer(cs: Composer[], c: Composer): Composer[] = cs.filter(x => x.room != c.room).concat([c])
@@ -2971,7 +2976,7 @@ component Multiplexer
                                 // a message that is only a link with its card: the whole card opens the link, and the
                                 // same node holds the long press and the swipe (SwipeReply, as a photo), since a box
                                 // takes no tap and a press inside a swipe keeps the touch.
-                                match (m.linkOnly and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(m.card, m.previewUrl, linkPreviews.items)) : none)
+                                match (m.linkOnly and previewCard(m, linkPreviews.items, activeArticleImages).state == "ready" ? some(previewCard(m, linkPreviews.items, activeArticleImages)) : none)
                                   case some(p)
                                     view opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) max-width="100%"
                                       SwipeReply(armed=canReply(m, replyOpen), reply=startReply(m.id), open=openLink(m.previewUrl),
@@ -3000,7 +3005,7 @@ component Multiplexer
                                       else
                                         // a link with a preview fetched on the phone shows its card; until then, or when
                                         // the page gives none, the plain link (links-members.contract).
-                                        match (previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(m.card, m.previewUrl, linkPreviews.items)) : none)
+                                        match (previewCard(m, linkPreviews.items, activeArticleImages).state == "ready" ? some(previewCard(m, linkPreviews.items, activeArticleImages)) : none)
                                           case some(p)
                                             LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite,
                                               preview=p, outgoing=m.isOwn, dimmed=(m.state == "sending"), identifier=`message-${m.id}`, sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender),
@@ -3081,8 +3086,8 @@ component Multiplexer
                           dimmed=false, stacked=viewport.accessibilityTextSize, identifier="flying-message", label=m.body)
                       else if m.bigEmoji
                         BigEmoji(body=m.displayBody, dimmed=false, identifier="flying-message", label=m.displayBody)
-                      else if not replying and previewCard(m.card, m.previewUrl, linkPreviews.items).state == "ready"
-                        LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite, preview=previewCard(m.card, m.previewUrl, linkPreviews.items),
+                      else if not replying and previewCard(m, linkPreviews.items, activeArticleImages).state == "ready"
+                        LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=m.linkOnly, site=m.linkSite, preview=previewCard(m, linkPreviews.items, activeArticleImages),
                           outgoing=true, dimmed=false, identifier="flying-message", label=m.displayBody, open=openMessageLink, sender="", senderColor="")
                       else
                         RichBalloon(appearance=appearance, runs=m.runs, outgoing=true, dimmed=false,
@@ -3446,7 +3451,7 @@ component Multiplexer
                       // a link with a card lifts its card, so the bubble keeps its shape under the finger.
                       match heldMessage
                         case some(hm)
-                          match (previewCard(hm.card, hm.previewUrl, linkPreviews.items).state == "ready" ? some(previewCard(hm.card, hm.previewUrl, linkPreviews.items)) : none)
+                          match (previewCard(hm, linkPreviews.items, activeArticleImages).state == "ready" ? some(previewCard(hm, linkPreviews.items, activeArticleImages)) : none)
                             case some(p)
                               LinkBalloon(appearance=appearance, runs=hm.runs, linkOnly=hm.linkOnly, site=hm.linkSite,
                                 preview=p, outgoing=heldOwn, dimmed=false, identifier="held-bubble", label=bubbleLabel(hm.isOwn ? "You" : hm.senderName, hm.displayBody, hm.state), open=letGoLink, sender=heldSender, senderColor=senderColor(hm.sender))

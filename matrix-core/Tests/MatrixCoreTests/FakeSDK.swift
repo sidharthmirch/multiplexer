@@ -2,6 +2,11 @@
 import MatrixRustSDK
 import XCTest
 
+final class FakeTimelineItemProvider: LazyTimelineItemProvider, @unchecked Sendable {
+    init() { super.init(noHandle: .init()) }
+    override func latestJson() -> String? { nil }
+}
+
 /// Fakes of the SDK's objects, made with its own `init(noHandle:)`: only what the tests reach is overridden.
 /// A call to any other method would crash on the missing handle, so a new call shows at once.
 /// A value that concurrent callbacks share. A change in place (`+=`, `append`, a key) holds the lock throughout.
@@ -445,7 +450,7 @@ final class FakeItem: TimelineItem, @unchecked Sendable {
             isEditable: false, content: messageContent("hi", type),
             reactions: [], eventTypeRaw: nil, timestamp: timestamp, localSendState: nil, editSendState: nil, redactionSendState: nil,
             localCreatedAt: nil, readReceipts: [:], origin: nil, canBeRepliedTo: true,
-            lazyProvider: LazyTimelineItemProvider(noHandle: .init()))
+            lazyProvider: FakeTimelineItemProvider())
         super.init(noHandle: .init())
     }
     required init(unsafeFromHandle handle: UInt64) { fatalError() }

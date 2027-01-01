@@ -204,13 +204,30 @@ component RichBalloon
 shape LinkPreview
   url: string
   title: string
+  summary: string
   image: string
+  imageKey: string
   width: number
   height: number
   state: string
 
 shape LinkPreviews
   items: LinkPreview[]
+
+shape ArticleImageRequest
+  event: string
+  url: string
+  key: string
+
+shape ArticleImage
+  event: string
+  key: string
+  path: string
+  failed: bool
+
+shape ArticleImages
+  room: string
+  items: ArticleImage[]
 
 // a text with a link and its preview, as Messages and Beeper show one: the card, with the page's
 // picture across the bubble, its title and the link's own site (from the link, never the page, so
@@ -245,10 +262,14 @@ component LinkBalloon
           if preview.image != ""
             image preview.image width="100%" aspect-ratio=ratio max-height="14rem" object-fit="cover"
               aria-label="" testId=`card-image-${identifier}`
+          else if preview.imageKey != ""
+            view width="100%" aspect-ratio=ratio max-height="14rem" aria-hidden=true
           column gap=3 padding=8 min-width=0
             if preview.title != ""
               text preview.title aria-label=(linkOnly ? label : preview.title) font="-exact-subheadline" font-weight=600 color=ink line-clamp=2 overflow-wrap="break-word" min-width=0
                 testId=`card-title-${identifier}`
+            if preview.summary != ""
+              text preview.summary font="-exact-footnote" color=ink line-clamp=3 overflow-wrap="break-word" min-width=0
             text site aria-label=(linkOnly and preview.title == "" ? label : site) font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
               testId=`card-site-${identifier}`
         if not linkOnly

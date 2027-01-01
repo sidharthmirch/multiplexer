@@ -81,6 +81,6 @@ private final class ImageItem: TimelineItem, @unchecked Sendable {
                 inReplyTo: nil, threadRoot: nil, threadSummary: nil)),
             reactions: [], eventTypeRaw: nil, timestamp: 1, localSendState: nil, editSendState: nil, redactionSendState: nil,
             localCreatedAt: nil, readReceipts: [:], origin: nil, canBeRepliedTo: true,
-            lazyProvider: LazyTimelineItemProvider(noHandle: .init()))
+            lazyProvider: FakeTimelineItemProvider())
     }
 }

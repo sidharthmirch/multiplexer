@@ -255,6 +255,6 @@ private final class Row: TimelineItem, @unchecked Sendable {
             content: .msgLike(content: .init(kind: .message(content: text), inReplyTo: nil, threadRoot: nil, threadSummary: nil)),
             reactions: [], eventTypeRaw: "m.room.message", timestamp: UInt64(number), localSendState: nil, editSendState: nil,
             redactionSendState: nil, localCreatedAt: nil, readReceipts: [:], origin: nil, canBeRepliedTo: true,
-            lazyProvider: LazyTimelineItemProvider(noHandle: .init()))
+            lazyProvider: FakeTimelineItemProvider())
     }
 }
