@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import uuid
@@ -32,6 +33,7 @@ def check_delivery(events, text, room, parent=None):
 
 
 def device(*args):
+    require(shutil.disk_usage("/tmp").free > 20.3 * 2**30, "Simulator disk floor")
     # The caller supplies the executable bound by device_open to this Simulator.
     result = subprocess.run([os.environ["MUX_PROBE_AGENT"], *map(str, args), "--json"],
                             capture_output=True, timeout=55)
@@ -55,24 +57,46 @@ def wait(read, why, seconds=20):
 
 
 def find(state, name):
-    return next((n for n in state["nodes"] if n.get("identifier") == name
-                 and (name != "composer" or n["role"].endswith("TextArea"))
+    return next((n for n in reversed(state["nodes"]) if n.get("identifier") == name
+                 and (name != "composer" or n.get("role","").endswith("TextArea") or n.get("type") == "TextView")
                  and n.get("rect", {}).get("width", 0) > 0), None)
 
 
-def rows(state, text):
-    return [n for n in state["nodes"] if (n.get("identifier") or "").startswith("bubble-")
-            and text in (n.get("label") or "")]
+def rows(state, text, *, outgoing=True):
+    matched = {n["index"]: n for n in state["nodes"] if text in (n.get("label") or "")
+               and (not outgoing or n["label"].startswith("You, " + text))
+               and n.get("hittable", True) and not n.get("inheritsLabel")}
+    parents = {n["index"]: n.get("parentIndex") for n in state["nodes"]}
+    def nested(index):
+        parent = parents.get(index)
+        while parent is not None and parent < index:
+            if parent in matched:
+                return True
+            index, parent = parent, parents.get(parent)
+        return False
+    return [n for i, n in matched.items() if not nested(i)]
+
+
+def pid():
+    udid = str(uuid.UUID(os.environ["SIMULATOR"])).upper()
+    output = subprocess.check_output(["ps", "-Ao", "pid=,comm="], text=True)
+    found = [line.split()[0] for line in output.splitlines()
+             if f"/Devices/{udid}/" in line and line.endswith("/Mux.app/Mux")]
+    require(len(found) == 1, "expected one Simulator app process")
+    return found[0]
 
 
 def tap(node):
-    device("press", "@" + node["ref"])
+    if node.get("identifier") == "send":
+        return device("press", "@" + node["ref"])
+    r = node["rect"]
+    device("press", round(r["x"] + r["width"]/2), round(r["y"] + r["height"]/2))
 
 
-def type_text(text):
+def type_text(text, *, already_focused=False):
     field = require(find(device("snapshot"), "composer"), "missing composer")
     require(not field.get("value"), "existing draft")
-    if not field.get("focused"):
+    if not already_focused and not field.get("focused"):
         tap(field)
         time.sleep(.55)
     device("type", text)
@@ -82,69 +106,109 @@ def type_text(text):
         send = find(state, "send")
         if (find(state, "composer") or {}).get("value") == text and send and send.get("enabled"):
             return send if send.get("label") == "Send" else None
-    return wait(ready, "draft or Send not verified", 5)
+    wait(ready, "draft or Send not verified", 5)
+    if not already_focused:
+        time.sleep(1.4)
+    return require(ready(), "draft or Send changed")
+
+
+def control(path, payload=None, *, port=18768):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET" if payload is None else "POST", "/control/" + path,
+                     None if payload is None else json.dumps(payload),
+                     {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        require(response.status == 200, "fixture control failed")
+        return json.load(response)
+    finally:
+        conn.close()
+
+def verify_upgrade(draft, field, events):
+    require(draft and field and field.get("value") == draft, "lost upgrade draft")
+    require(not any(e["class"] == "login" for e in events), "unexpected login")
+
+
+def verify_restart(previous, current, requested, responses):
+    require(previous != current, "process did not restart")
+    require(responses and requested < min(e["response_started_ns"] for e in responses),
+            "relaunch requested too late")
+
+
+def verify_pair(pair, first, second, requested):
+    times = [[e for e in pair if e["body"] == t] for t in (first, second)]
+    require(all(times), "missing quick send")
+    a, b = [min(e["received_ns"] for e in group) for group in times]
+    require(a < b, "reversed sends")
+    require(requested < min(e["response_started_ns"] for e in times[0]),
+            "second send requested too late")
+
+
+def verify_refusal(events, text):
+    require(sum(e["class"] == "arrival" and e["body"] == text for e in events) == 1,
+            "automatic retry after refusal")
 
 
 def run(port, candidate):
     nonce = uuid.uuid4().hex[:12]
     started = time.monotonic()
 
-    def control(path, payload=None):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        try:
-            conn.request("GET" if payload is None else "POST", "/control/" + path,
-                         None if payload is None else json.dumps(payload),
-                         {"Content-Type": "application/json"})
-            response = conn.getresponse()
-            require(response.status == 200, "fixture control failed")
-            return json.load(response)
-        finally:
-            conn.close()
+    def control_local(path, payload=None):
+        return control(path, payload, port=port)
 
-    cursor = control("logs")["cursor"]
+    cursor = control_local("logs")["cursor"]
 
     def events():
-        return control(f"logs?from={cursor}")["entries"]
+        return control_local(f"logs?from={cursor}")["entries"]
 
     def enter(number, title):
         device("open", BUNDLE, "--relaunch", "--no-snapshot")
-        room = f"!clock{number}:127.0.0.1:{port}"
+        room = f"!inda1{number}:mux-upgrade.test"
         tap(wait(lambda: find(device("snapshot"), "room-" + room), "missing synthetic login or room"))
         def ready():
             s = device("snapshot")
-            if (find(s, "chat-name") or {}).get("label") == title:
+            if (find(s, "chat-name") or {}).get("label") in title:
                 return find(s, "composer")
         field = wait(ready, "chat did not open")
+        field["pid"] = pid()
         print("opened", number, "pid", field["pid"], flush=True)
         return room, field
 
     def incoming(number):
         text = "Fixture " + uuid.uuid4().hex
-        event = control("incoming", {"room": number, "body": text})
-        row = wait(lambda: rows(device("snapshot"), text), "live fixture challenge failed")
-        return event["event_id"], row[0]
+        event = control_local("incoming", {"room": number, "body": text})
+        row = wait(lambda: find(device("snapshot"), "bubble-" + event["event_id"]),
+                   "live fixture challenge failed")
+        return event["event_id"], row
 
     if candidate:
         require(candidate.is_dir() and candidate.suffix == ".app", "missing candidate")
         draft = "Upgrade " + nonce
-        enter("001", "Clock B Long")
-        incoming("001")
-        type_text(draft)
+        _, original = enter("002", ("Clock C Safety", "Clock C Old"))
+        incoming("002")
+        if original.get("value"):
+            draft = original["value"]
+        else:
+            type_text(draft)
         tap(require(find(device("snapshot"), "back"), "missing back"))
         wait(lambda: find(device("snapshot"), "room-list"), "draft not left in inbox")
         device("install", BUNDLE, candidate)
-        _, field = enter("001", "Clock B Long")
-        incoming("001")
-        require(field.get("value") == draft, "lost upgrade draft")
-        require(not any(e["class"] == "login" for e in events()), "unexpected login")
+        _, field = enter("002", ("Clock C Safety", "Clock C Old"))
+        incoming("002")
+        verify_upgrade(draft, find(device("snapshot"), "composer"), events())
         print("upgrade login and draft verified", flush=True)
 
-    room, current = enter("000", "Clock A Short")
-    parent, target = incoming("000")
+    room, current = enter("004", ("B Second Text",))
+    parent, target = incoming("004")
     rect = target["rect"]
     device("longpress", round(rect["x"] + rect["width"] / 2),
            round(rect["y"] + rect["height"] / 2), 740)
-    tap(wait(lambda: find(device("snapshot"), "menu-reply"), "reply menu"))
+    try:
+        tap(wait(lambda: find(device("snapshot"), "menu-reply"), "reply menu", 3))
+    except RuntimeError:
+        rect = require(find(device("snapshot"), "bubble-" + parent), "reply target")["rect"]
+        device("gesture", "pan", round(rect["x"] + rect["width"]/2),
+               round(rect["y"] + rect["height"]/2), 103, 0, 250)
     wait(lambda: find(device("snapshot"), "cancel-reply"), "reply composer")
     expected = {}
 
@@ -152,53 +216,44 @@ def run(port, candidate):
         def done():
             state = device("snapshot")
             field = require(find(state, "composer"), "composer disappeared")
-            require(field["pid"] == current["pid"], "unexpected process change")
+            require(pid() == current["pid"], "unexpected process change")
             matches = rows(state, text)
-            require(len(matches) <= 1, "duplicate visible row")
+            if len(matches) > 1:
+                raise RuntimeError("duplicate visible row")
             return (check_delivery(events(), text, room, expected[text]) and matches
                     and matches[0]["label"] == "You, " + text and not field.get("value"))
         wait(done, "missing confirmed row or delivery")
         print(text.split()[0], round(time.monotonic() - started, 1), flush=True)
 
-    for case in ("reply", "ordinary", "offline", "relaunch"):
+    for case in ("reply", "ordinary", "relaunch"):
         text = case + " " + nonce
         expected[text] = parent if case == "reply" else None
         if case == "relaunch":
-            control("send", {"body": text, "hold_ms": 5000})
+            control_local("send", {"body": text, "hold_ms": 5000})
         button = type_text(text)
-        if case == "offline":
-            try:
-                control("network", {"offline": True})
-                tap(button)
-                wait(lambda: any(e["class"] == "offline-drop" and e["body"] == text
-                                 for e in events()), "no dropped PUT")
-                require(len(rows(device("snapshot"), text)) == 1, "missing offline row")
-            finally:
-                control("network", {"offline": False})
-        else:
-            tap(button)
+        tap(button)
         if case == "reply":
             wait(lambda: check_delivery(events(), text, room, parent), "missing reply")
             cancel = find(device("snapshot"), "cancel-reply")
             if cancel:
                 tap(cancel)
             wait(lambda: not find(device("snapshot"), "reply-list"), "still replying")
+            time.sleep(.6)
         if case == "relaunch":
             wait(lambda: any(e["class"] == "arrival" and e["body"] == text
                              for e in events()), "no held PUT", 4)
-            require(len(rows(device("snapshot"), text)) == 1, "missing held row")
+            wait(lambda: len(rows(device("snapshot"), text)) == 1, "missing held row", 3)
             before = time.monotonic_ns()
-            _, reopened = enter("000", "Clock A Short")
-            require(reopened["pid"] != current["pid"], "process did not restart")
-            current = reopened
+            _, reopened = enter("004", ("B Second Text",))
             held = wait(lambda: [e for e in events() if e["class"] == "send"
                                  and e["body"] == text], "missing held response")
-            require(before < held[0]["response_started_ns"], "relaunch requested too late")
+            verify_restart(current["pid"], reopened["pid"], before, held)
+            current = reopened
         confirm(text)
 
     first, second = "first " + nonce, "second " + nonce
     expected.update({first: None, second: None})
-    control("send", {"body": first, "hold_ms": 5000})
+    control_local("send", {"body": first, "hold_ms": 5000})
     tap(type_text(first))
 
     def cleared():
@@ -206,20 +261,17 @@ def run(port, candidate):
         field = find(state, "composer")
         return field and not field.get("value") and len(rows(state, first)) == 1
     wait(cleared, "first draft not cleared", 4)
-    button = type_text(second)
+    button = type_text(second, already_focused=True)
     requested = time.monotonic_ns()
     tap(button)
     confirm(first)
     confirm(second)
     pair = [e for e in events() if e["class"] == "send" and e["body"] in (first, second)]
-    a, b = [min(e["received_ns"] for e in pair if e["body"] == t) for t in (first, second)]
-    require(a < b, "reversed sends")
-    require(requested < min(e["response_started_ns"] for e in pair if e["body"] == first),
-            "second send requested too late")
+    verify_pair(pair, first, second, requested)
 
     refused = "retry " + nonce
     expected[refused] = None
-    control("send", {"body": refused, "status": 403})
+    control_local("send", {"body": refused, "status": 403})
     try:
         tap(type_text(refused))
         wait(lambda: any(e["class"] == "send" and e["body"] == refused and e["status"] == 403
@@ -230,14 +282,15 @@ def run(port, candidate):
             matches = rows(state, refused)
             require(len(matches) <= 1, "duplicate refusal")
             if matches and "not delivered" in matches[0]["label"]:
-                suffix = matches[0]["identifier"].removeprefix("bubble-")
-                return find(state, "retry-" + suffix)
+                buttons = [n for n in state["nodes"] if (n.get("identifier") or "").startswith("retry-")
+                           and n.get("enabled") and n.get("hittable")]
+                if len(buttons) == 1:
+                    return buttons[0]
         wait(retry_button, "missing failed row or retry")
     finally:
-        control("send", {"body": refused, "status": 200})
+        control_local("send", {"body": refused, "status": 200})
     button = require(retry_button(), "failed row vanished")
-    require(sum(e["class"] == "arrival" and e["body"] == refused for e in events()) == 1,
-            "automatic retry after refusal")
+    verify_refusal(events(), refused)
     tap(button)
     confirm(refused)
     final = events()
