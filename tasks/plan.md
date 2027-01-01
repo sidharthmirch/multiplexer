@@ -4,6 +4,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Read-only chat footer (2027-01-01, branch).** CHN-01 shows a footer after Matrix confirms that the current user lacks send permission in the open room. It follows changes to power levels and encryption while the chat is open. Drafts are preserved and existing replies remain readable. [Windows and pending Mac checks](todo.md#read-only-chat-footer-2027-01-01).
+
 **Article link cards (2027-01-01, branch).** LNK-02 puts the article card above authored text, including in the lifted copy. Matching article metadata is scoped to its message, and attached images use the Matrix SDK. ADS-01 is deferred until the deployed bridge and Telegram’s required display, reporting and view handling can be verified. [Windows and pending Mac checks](todo.md#article-link-cards-2027-01-01).
 
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the

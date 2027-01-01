@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Read-only chat footer (2027-01-01)
+
+- CHN-01 uses the signed-in member’s Matrix power levels for the applicable plaintext or encrypted event type. Failed lookups and pending state leave the composer available. Confirmed denial replaces composition controls in the active room with a footer.
+- The open room observes changes to relevant Matrix state. A denial preserves saved and in-progress drafts, stops an ongoing recording into a draft, and keeps existing replies readable.
+- Windows evidence: 700 app tests and the targeted chat-order script check passed, with 1 app test skipped. Synthetic tests cover permission changes, room switches, stale accounts, writable discussions and draft recovery.
+- Mac verification remains to copy the pinned SDK and MatrixCore, run Swift fixtures and native tests, and check a power-level change in an open synthetic channel alongside a writable discussion, including large text, the keyboard and recording.
+
 ## Article link cards (2027-01-01)
 
 - LNK-02 retains authored links, destination warnings and the original copy and open actions. Matching attachment metadata precedes the existing device lookup. Article media remains tied to the originating Matrix event. Matrix notices and older snapshots keep the previous text-first layout until the message type is known.

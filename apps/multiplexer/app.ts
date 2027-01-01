@@ -585,6 +585,15 @@ const sources: Sources = {
     if (roomId) native.watch('typing');
     return await native.later({ op: 'typing', roomId }) as Result<'loadTyping'>;
   },
+  loadSendPermission: async ([owner, roomId], _store, _storage, native): Promise<Result<'loadSendPermission'>> => {
+    const unknown = { owner, room: roomId, denied: false };
+    if (!native?.available) return unknown;
+    if (owner && roomId) native.watch('sendPermission');
+    try {
+      const shown = await native.later({ op: 'sendPermission', owner, roomId }) as Result<'loadSendPermission'>;
+      return shown?.owner === owner && shown.room === roomId ? shown : unknown;
+    } catch { return unknown; }
+  },
   sampleInbox: ([active, now]) => sampleInbox(active, now),
   sendOrigin: ([id], _store, _storage, native): Result<'sendOrigin'> =>
     id !== '' && native?.available ? native.call({ op: 'sendOrigin' }) as Result<'sendOrigin'>
