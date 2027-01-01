@@ -875,12 +875,29 @@ const sources: Sources = {
     native.watch('rooms');
     return await native.later({ op: 'conversationAccounts', owner }) as Result<'loadConversationAccounts'>;
   },
-  loadConversationContacts: async ([owner, active, account, query], _store, _storage, native): Promise<Result<'loadConversationContacts'>> => {
-    if (!owner || !active) return { owner, account, query, contacts: [], problem: '' };
-    if (!native?.available) return { owner, account, query, contacts: [], problem: 'This build has no Matrix SDK.' };
-    native.watch('rooms');
+  loadLocalConversationContacts: async ([owner, active, account, query, lookup, phoneTarget], _store, _storage, native): Promise<Result<'loadLocalConversationContacts'>> => {
+    const empty = { owner, account, query, lookup, contacts: [], rooms: [], endpoints: [], access: '', problem: '' };
+    if (!owner || !active || !query || !native?.available) return empty;
+    native.watch('contacts');
+    native.watch('conversationRooms');
+    try {
+      const found = await native.later({ op: 'localConversationContacts', owner, account, query, lookup, phoneTarget }) as Result<'loadLocalConversationContacts'>;
+      return { ...empty, ...found };
+    } catch {
+      return { ...empty, problem: 'Could not search saved chats and contacts. Try again.' };
+    }
+  },
+  loadConversationContacts: async ([owner, active, account, query, lookup], _store, _storage, native): Promise<Result<'loadConversationContacts'>> => {
+    const empty = { owner, account, query, lookup, contacts: [], problem: '' };
+    if (!owner || !active) return empty;
+    if (!native?.available) return { ...empty, problem: 'This build has no Matrix SDK.' };
     native.watch('conversationContacts');
-    return await native.later({ op: 'conversationContacts', owner, account, query }) as Result<'loadConversationContacts'>;
+    try {
+      const found = await native.later({ op: 'conversationContacts', owner, account, query, lookup }) as Result<'loadConversationContacts'>;
+      return { ...empty, ...found };
+    } catch {
+      return { ...empty, problem: 'Could not search the directory. Try again.' };
+    }
   },
   startConversation: async ([owner, visit, account, identifier], _store, _storage, native): Promise<Result<'startConversation'>> => {
     if (!owner || !native?.available) return { owner, visit, account, identifier, room: '', problem: 'Sign in to start a conversation.' };
@@ -906,7 +923,8 @@ const sources: Sources = {
       if (kind === 'images' || kind === 'videos') native.watch(`info:${room}`);
     } else {
       // Global queries stay stable through sync. Media completions reuse the native index answer.
-      if (part !== 'people') native.watch(part === 'chats' ? 'searchChats' : 'searchMedia');
+      if (part === 'people') native.watch('contacts');
+      else native.watch(part === 'chats' ? 'searchChats' : 'searchMedia');
       if (query === '' && kind === '') native.watch('rooms');
     }
     const answer = (await native.later({ op: 'search', query, kind, recent, room, part, visit })) as SearchAnswer;

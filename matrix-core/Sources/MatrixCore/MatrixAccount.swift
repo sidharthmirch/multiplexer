@@ -498,9 +498,10 @@ public final class MatrixAccount: @unchecked Sendable {
     }
 
     /// Searches reuse the unfiltered inbox summaries. If search opens before the inbox
-    /// has loaded, its sections share one initial load.
-    public func roomsForSearch() async throws -> [RoomSummary] {
+    /// has loaded, its sections share one initial load. Compose can read the store before sync.
+    public func roomsForSearch(localOnly: Bool = false) async throws -> [RoomSummary] {
         if let rooms = lock.withLock({ lastRooms }) { return rooms }
+        if localOnly { return try await storedRooms() }
         let opening = lock.withLock {
             if let openingSearchRooms { return openingSearchRooms }
             let task = Task {

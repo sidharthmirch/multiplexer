@@ -78,7 +78,7 @@ final class ConversationsTests: XCTestCase {
             ("resolve_identifier", 404, #"{"errcode":"M_NOT_FOUND"}"#),
         ])
         let rows = try await http.contacts(source(), query: "nobody")
-        XCTAssertTrue(rows.isEmpty)
+        XCTAssertTrue(rows.items.isEmpty)
     }
 
     func testDiscoveryFailurePreservesMatrixAccount() async throws {
@@ -160,8 +160,8 @@ final class ConversationsTests: XCTestCase {
             ("resolve_identifier", 200, #"{"id":"123","name":"bob","identifiers":["tel:+123"]}"#),
         ])
         let rows = try await http.contacts(source(), query: "+123")
-        XCTAssertEqual(rows.map(\.identifier), ["123"])
-        XCTAssertEqual(rows.map(\.name), ["bob"])
+        XCTAssertEqual(rows.items.map(\.identifier), ["123"])
+        XCTAssertEqual(rows.items.map(\.name), ["bob"])
         XCTAssertEqual(ConversationProtocol.paths().count, 3)
         XCTAssertFalse(ConversationProtocol.paths().contains { $0.contains("create_dm") })
     }
@@ -174,7 +174,7 @@ final class ConversationsTests: XCTestCase {
             ("resolve_identifier", 200, #"{"id":"bob","dm_room_mxid":"!existing:example.org"}"#),
         ])
         let rows = try await http.contacts(source(), query: "bob")
-        let room = try await http.start(source(), identifier: XCTUnwrap(rows.first).identifier)
+        let room = try await http.start(source(), identifier: XCTUnwrap(rows.items.first).identifier)
         XCTAssertEqual(room, "!existing:example.org")
         XCTAssertFalse(ConversationProtocol.paths().contains { $0.contains("create_dm") })
     }
@@ -187,6 +187,83 @@ final class ConversationsTests: XCTestCase {
         let room = try await http.start(source(), identifier: "remote/123")
         XCTAssertEqual(room, "!new:example.org")
         XCTAssertTrue(ConversationProtocol.paths().allSatisfy { $0.contains("remote%2F123") })
+    }
+
+    func testBridgeSearchFailureKeepsMatchingSavedContacts() async throws {
+        let http = http([
+            ("contacts", 200, #"{"contacts":[{"id":"ana","name":"Ána","dm_room_mxid":"!saved:example.org"}]}"#),
+            ("search_users", 503, "{}"),
+        ])
+        let found = try await http.contacts(source(), query: "ana")
+        XCTAssertEqual(found.items.map(\.directRoom), ["!saved:example.org"])
+        XCTAssertFalse(found.problem.isEmpty)
+    }
+
+    func testLocalSearchProjectsMergedAndHiddenRoomsByLogin() {
+        let personal = #"["https://chat.example.org/bridge","100"]"#
+        let work = #"["https://chat.example.org/bridge","200"]"#
+        let accounts = [ConversationAccount(id: personal, name: "Personal", network: "whatsapp"),
+                        ConversationAccount(id: work, name: "Work", network: "whatsapp")]
+        let peer = "@whatsapp_12025550101:example.org"
+        var a = newChat("!personal", name: "Álina", peer: peer, receiver: "100")
+        a.isArchived = true
+        var b = newChat("!work", name: "Álina", peer: peer, receiver: "200")
+        b.isNumberHidden = true
+        var c = newChat("!other", name: "Álina", peer: peer, receiver: "")
+        c.network = "signal"
+        c.roomName = "Harbor"
+        let merge = ChatMerge(id: "m", name: "Álina", rooms: [a.id, b.id, c.id], defaultRoom: c.id)
+        let rooms = MergeStore.fold([a, b, c], [merge])
+        let people = [BridgePerson(userId: peer, name: "Álina", network: "whatsapp", accountId: personal,
+                                   phones: ["+12025550101"], room: a.id),
+                      BridgePerson(userId: peer, name: "Álina", network: "whatsapp", accountId: work,
+                                   phones: ["+12025550101"], room: b.id)]
+        func lookup(_ words: String, account: String = "") -> [RoomSummary] {
+            MatrixAccount.localConversationMatches(words, rooms: rooms, book: [], people: people,
+                                                   accountId: account, accounts: accounts).chats
+        }
+        let all = lookup("ali")
+        XCTAssertEqual(Set(all.map(\.id)), [merge.chatId, b.id])
+        XCTAssertEqual(all.first(where: { $0.id == merge.chatId })?.opensRoom, c.id)
+        XCTAssertEqual(lookup("ali", account: personal).map(\.opensRoom), [a.id])
+        XCTAssertEqual(lookup("ali", account: work).map(\.opensRoom), [b.id])
+        XCTAssertTrue(lookup("ali", account: "matrix").isEmpty)
+    }
+
+    func testLocalSearchUsesCurrentContactAccessAndKeepsDistinctEndpoints() {
+        var old = newChat("!old", name: "Saved Label", peer: "@alias:example.org", receiver: "100")
+        old.nameBeforeContacts = "Remote Label"
+        old.phonesBeforeContacts = []
+        old.phones = ["+12025550109"]
+        let book = [BookContact(id: "a", name: "Álina", phones: ["+12025550101", "+12025550102"]),
+                    BookContact(id: "b", name: "Álina", phones: ["+12025550103"])]
+        let people = ["personal", "work"].map { login in
+            BridgePerson(userId: "@remote:example.org", identifier: "handle", name: "Remote", network: "whatsapp",
+                         accountId: login, phones: ["+12025550101"], room: "")
+        }
+        let found = MatrixAccount.localConversationMatches("ali", rooms: [old], book: book, people: people,
+                                                          accountId: "", accounts: [])
+        XCTAssertEqual(Set(found.people.map(\.accountId)), ["personal", "work", ""])
+        XCTAssertEqual(found.people.filter { $0.accountId.isEmpty }.map(\.dialablePhone), ["+12025550102", "+12025550103"])
+        let other = BridgePerson(userId: "@other:example.org", name: "Other", network: "whatsapp", accountId: "work",
+                                 phones: ["+912025550102"], room: "")
+        let selected = MatrixAccount.localConversationMatches("2025550102", rooms: [], book: book, people: [other],
+                                                             accountId: "work", accounts: [], exactPhone: true)
+        XCTAssertEqual(selected.people.map(\.accountId), [""], "a selected number must not resolve to a longer substring match")
+        let revoked = MatrixAccount.localConversationMatches("saved", rooms: [old], book: [], people: [],
+                                                            accountId: "", accounts: [])
+        XCTAssertTrue(revoked.chats.isEmpty)
+        XCTAssertTrue(revoked.people.isEmpty)
+    }
+
+    private func newChat(_ id: String, name: String, peer: String, receiver: String) -> RoomSummary {
+        var room = RoomSummary(id: id, name: name, isDirect: true, lastMessage: "", lastSenderName: "",
+                               lastIsOwn: false, lastTimestamp: 0)
+        room.isOneToOne = true
+        room.network = "whatsapp"
+        room.counterpart = peer
+        room.receiver = receiver
+        return room
     }
 
     func testGhostChatReusesTheBridgesRoomWithoutCreatingOne() async throws {

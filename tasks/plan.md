@@ -4,6 +4,11 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**New Conversation search (2027-01-01, `w43/search-03`).** Compose uses Inbox
+Search's local chat and people results alongside the directory. Existing matches open
+the selected room. A phone-only contact goes through explicit account selection.
+[Windows checks and Apple validation](todo.md#new-conversation-search-2027-01-01).
+
 **WhatsApp number visibility (2027-01-01, `w43/hide-01`).** Manage Numbers applies one
 visibility rule to confirmed direct chats across inboxes, merged chat previews and automatic
 routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore preserves

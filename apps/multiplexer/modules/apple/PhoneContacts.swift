@@ -8,6 +8,7 @@ import Foundation
     private var bookAccess = ContactsAccess.none
     private var dirty = true
     private var revision = 0
+    var searchGeneration: Int { revision }
     private var preferenceRevision = 0
     private var observers: [NSObjectProtocol] = []
     private let key = "phone-contacts-enabled"
@@ -64,7 +65,7 @@ import Foundation
             invalidateBook(clear: !canEnable || mustForgetBook())
             guard canEnable else { return }
         } else if !canRead {
-            invalidateBook(clear: true)
+            if book != nil { invalidateBook(clear: true) }
             return
         } else if mustForgetBook() {
             invalidateBook(clear: true)

@@ -108,6 +108,7 @@ members Multiplexer
     recentOwner = session.userId
   action openFoundPerson(phone: string, account: string, identifier: string)
     closeSearch()
+    conversationLookup = conversationLookup + 1
     contactQuery = account != "" ? identifier : phone
     personChoosingNetwork = account == ""
     conversationAccount = account

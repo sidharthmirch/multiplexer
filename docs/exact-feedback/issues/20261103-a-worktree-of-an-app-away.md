@@ -93,3 +93,8 @@ declared packages. During type checking the shared compiler cache attempted to k
 worktree-local copy of `exact-web-js.exe` with its dependency file via `EXACT_WEB_COMPILER`
 let the Contract command finish. The package and compiler path adjustments took about
 three minutes combined.
+
+A later worktree had the same missing declared clipboard package at its first
+Contract check. The existing junction and the suggested frozen install resolved
+it in about a minute. Reusing the junction let the Contract compile and data
+type check pass.

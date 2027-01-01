@@ -35,7 +35,7 @@ public enum ContactsAccess: Sendable {
 /// bridge's contact list, or the phone number typed. choosing one starts a chat
 /// through the app's existing network chooser.
 public struct FoundPerson: Equatable, Sendable {
-    /// "book:<id>", "bridge:<user id>" or "number:<digits>".
+    /// "book:<id>", "bridge:<user id>" (scoped to a login in compose) or "number:<digits>".
     public var id: String
     public var name: String
     public var accountId: String = ""
@@ -48,6 +48,7 @@ public struct FoundPerson: Equatable, Sendable {
     public var room: String
     /// the numbers to start a chat with, the bridge's (international) first.
     public var phones: [String]
+    public var dialablePhone: String { phones.first.map(PhoneNumber.dialable) ?? "" }
 }
 
 /// a person on a bridged network, from the bridge's contact list.
@@ -181,12 +182,13 @@ final class ContactBook: @unchecked Sendable {
     /// (`chatids`), not a person. a number typed that no one has is a person of its own, to start
     /// a chat with. `limit` people at most. it stops early when its task is cancelled.
     static func find(_ text: String, book: [BookContact], people: [BridgePerson], chats: [RoomSummary],
-                     limit: Int = 8) -> (people: [FoundPerson], chatIds: [String]) {
+                     limit: Int = 8, forConversation: Bool = false, exactPhone: Bool = false) -> (people: [FoundPerson], chatIds: [String]) {
         let whole = SearchIndex.fold(text).trimmingCharacters(in: .whitespacesAndNewlines)
         let words = whole.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return ([], []) }
         let number = PhoneNumber.looksLikeNumber(text) ? PhoneNumber.parse(text).digits : nil
         func named(_ name: String) -> Int? {
+            if exactPhone { return nil }
             let folded = SearchIndex.fold(name)
             guard words.allSatisfy(folded.contains) else { return nil }
             let nameWords = folded.split { !$0.isLetter && !$0.isNumber }
@@ -194,7 +196,7 @@ final class ContactBook: @unchecked Sendable {
         }
         func dialed(_ phones: [String]) -> Bool {
             guard let number else { return false }
-            return phones.contains { PhoneNumber.parse($0).digits.contains(number) || PhoneNumber.same($0, text) }
+            return phones.contains { PhoneNumber.same($0, text) || (!exactPhone && PhoneNumber.parse($0).digits.contains(number)) }
         }
         let visible = Dictionary(chats.filter { !$0.isHidden }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let byUser = Dictionary(chats.filter { !$0.counterpart.isEmpty && !$0.isHidden }.map { ($0.counterpart, $0.id) },
@@ -205,22 +207,41 @@ final class ContactBook: @unchecked Sendable {
         func chat(of person: BridgePerson?) -> String? {
             guard let person else { return nil }
             if !person.room.isEmpty, visible[person.room] != nil { return person.room }
-            return byUser[person.userId]
+            return forConversation ? nil : byUser[person.userId]
         }
         var ranked: [(rank: Int, at: Int, person: FoundPerson)] = []
         var chatIds: [String] = []
         var seenChats = Set<String>()
         func include(_ room: String) {
-            let id = visible[room]?.foldedInto.map { MergeStore.prefix + $0 } ?? room
+            let merge = visible[room]?.isNumberHidden == false ? visible[room]?.foldedInto.map { MergeStore.prefix + $0 } : nil
+            let id = merge.flatMap { visible[$0] == nil ? nil : $0 } ?? room
             if seenChats.insert(id).inserted { chatIds.append(id) }
+        }
+        func endpoint(_ person: BridgePerson) -> String {
+            forConversation ? person.accountId + "|" + person.userId : person.userId
+        }
+        func foundBridge(_ person: BridgePerson, named name: String) -> FoundPerson {
+            FoundPerson(id: "bridge:" + endpoint(person), name: name, accountId: person.accountId,
+                        identifier: person.identifier.isEmpty ? person.userId : person.identifier,
+                        detail: person.phones.first ?? "", network: person.network, room: person.room, phones: person.phones)
         }
         var taken = Set<String>()
         for (i, contact) in book.enumerated() {
             if Task.isCancelled { return ([], []) }
             guard let rank = named(contact.name) ?? (dialed(contact.phones) ? 1 : nil) else { continue }
-            let matchingPhones = number == nil ? contact.phones : contact.phones.filter { dialed([$0]) }
+            let phones = forConversation ? contact.phones.filter { PhoneNumber.looksLikeNumber($0, least: PhoneNumber.shortest) } : contact.phones
+            let matchingPhones = number == nil ? phones : phones.filter { dialed([$0]) }
             for (slot, phone) in (matchingPhones.isEmpty ? [""] : matchingPhones).enumerated() {
-                let bridged = peopleByPhone.matches(phone).first
+                let matches = peopleByPhone.matches(phone)
+                if forConversation {
+                    let phoneRooms = chatsByPhone.matches(phone)
+                    for room in matches.compactMap({ chat(of: $0) }) + phoneRooms { include(room) }
+                    for person in matches where taken.insert(endpoint(person)).inserted && chat(of: person) == nil {
+                        ranked.append((rank, i, foundBridge(person, named: contact.name)))
+                    }
+                    if !phoneRooms.isEmpty || !matches.isEmpty { continue }
+                }
+                let bridged = matches.first
                 if let bridged { taken.insert(bridged.userId) }
                 if let room = chat(of: bridged) ?? chatsByPhone.matches(phone).first {
                     include(room)
@@ -231,16 +252,15 @@ final class ContactBook: @unchecked Sendable {
                     phones: phone.isEmpty ? [] : [phone])))
             }
         }
-        for (i, bridged) in people.enumerated() where !taken.contains(bridged.userId) {
+        for (i, bridged) in people.enumerated() where !taken.contains(endpoint(bridged)) {
             if Task.isCancelled { return ([], []) }
-            guard let rank = named(bridged.name) ?? (dialed(bridged.phones) ? 1 : nil) else { continue }
+            let addressMatch = forConversation && (bridged.identifier == text || bridged.userId == text)
+            guard let rank = named(bridged.name) ?? (addressMatch ? 0 : dialed(bridged.phones) ? 1 : nil) else { continue }
             if let room = chat(of: bridged) {
                 include(room)
                 continue
             }
-            ranked.append((rank, book.count + i, FoundPerson(id: "bridge:" + bridged.userId, name: bridged.name, accountId: bridged.accountId, identifier: bridged.identifier.isEmpty ? bridged.userId : bridged.identifier,
-                                                             detail: bridged.phones.first ?? "", network: bridged.network,
-                                                             room: bridged.room, phones: bridged.phones)))
+            ranked.append((rank, book.count + i, foundBridge(bridged, named: bridged.name)))
         }
         var found = ranked.sorted { ($0.rank, $0.at) < ($1.rank, $1.at) }.map(\.person)
         // a whole number no one has: start a chat with it.
@@ -358,6 +378,7 @@ extension MatrixAccount {
         let linked = ContactBook.link(rooms, book: book, people: people)
         for i in rooms.indices {
             guard let found = linked[rooms[i].id] else { continue }
+            rooms[i].phonesBeforeContacts = rooms[i].phones
             rooms[i].phones = found.phones
             if custom[rooms[i].id] == nil {
                 rooms[i].nameBeforeContacts = rooms[i].name

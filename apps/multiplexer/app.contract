@@ -2605,12 +2605,12 @@ component Multiplexer
                   image "symbol:delete"
                   text "Delete"
         if e.name == "newConversation"
-          NewConversation(route=`${e.id}`, signedIn=(session.userId != ""), query=contactQuery, account=conversationAccount, chooseAccountFirst=(personChoosingNetwork and conversationAccount == ""), largeText=viewport.accessibilityTextSize,
-            accounts=(contactAccountsShown ? conversationAccounts.accounts : []), contacts=(contactsShown ? conversationContacts.contacts.filter(c => not (fullMatrixContact and c.accountId == "matrix" and c.identifier == contactQuery.trim())) : []),
-            loading=(pending(conversationAccounts) or pending(conversationContacts)), problem=contactProblem,
-            starting=pending(conversationStarted), startProblem=contactStartProblem, matrixId=fullMatrixContact,
-            typeQuery=typeContactQuery, chooseAccount=chooseConversationAccount, chooseContact=chooseConversationContact,
-            startMatrix=startMatrixConversation, retry=retryContacts, close=closeNewConversation)
+          NewConversation(route=`${e.id}`, signedIn=(session.userId != ""), query=contactQuery, account=conversationAccount, chooseAccountFirst=(personChoosingNetwork and conversationAccount == ""), phoneTarget=personChoosingNetwork, largeText=viewport.accessibilityTextSize,
+            accounts=contactAccounts, contacts=directoryContacts, local=localContacts, access=(localContactsShown ? localConversationContacts.access : ""),
+            loading=(pending(conversationAccounts) or pending(localConversationContacts) or pending(conversationContacts)), ready=contactSearchReady, problem=contactProblem,
+            starting=pending(conversationStarted), startProblem=contactStartProblem, matrixId=offerMatrixContact, phoneStart=offerPhoneContact,
+            typeQuery=typeContactQuery, chooseAccount=chooseConversationAccount, chooseContact=pickConversationContact,
+            startMatrix=startMatrixConversation, startPhone=startPhoneConversation, retry=retryContacts, close=closeNewConversation)
         if e.name == "spaceSettings"
           match spaceSettingsLabel
             case some(l)
