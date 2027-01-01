@@ -33,11 +33,12 @@ members Multiplexer
   derive sendViaHolds = (sendViaBusy and openRoom == sendViaRoom and not sendViaEdited and composer.replyTo == ""
     and composer.text == sendViaText and composer.attachments == sendViaAttachments)
   // the composer's text can wait: a chat that is not encrypted, a text and nothing picked, not an edit.
-  derive canLater = (laterInfo.room == openRoom and laterInfo.can and not mergeNeedsChoice and editing == "" and composer.attachments.length == 0
-    and composer.text.trim() != "" and not sendViaHolds)
+  derive laterDraftEligible = (laterInfo.room == openRoom and laterInfo.can and not mergeNeedsChoice and not recentImporting and editing == "" and composer.attachments.length == 0
+    and not sendViaHolds)
+  derive canLater = laterDraftEligible and composer.text.trim() != ""
   // one-shot "Send via" for merged chats: independent of Send Later (works on encrypted chats and
   // attachments), and never offered while editing or replying so edits/replies stay on their room.
-  derive canSendVia = (composerReady and editing == "" and composer.replyTo == ""
+  derive canSendVia = (composerReady and not recentImporting and editing == "" and composer.replyTo == ""
     and (composer.attachments.length > 0 or composer.text.trim() != "")
     and sendViaChoices.length > 0)
   derive canHoldSend = canLater or canSendVia

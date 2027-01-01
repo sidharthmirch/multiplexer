@@ -21,6 +21,11 @@ final class Matrix: ExactModule {
         views["composer-keyboard"] = ExactNativeFactory(firstFrame: true) { _, _, events in
             MainActor.assumeIsolated { ComposerKeyboardInstance(events) }
         }
+        views["recent-media-strip"] = ExactNativeFactory(for: Matrix.self) { module, props, events in
+            MainActor.assumeIsolated {
+                RecentMediaInstance(library: module.recentMedia, temporary: module.context.temporary, props: props, events: events)
+            }
+        }
         views["zoom-photo"] = ExactNativeFactory(for: Matrix.self, firstFrame: true) { module, props, events in
             PhotoViewer(module, props, events)
         }
@@ -58,6 +63,9 @@ final class Matrix: ExactModule {
     private var signingOut = false
     @MainActor private var typing: RoomTyping?
     @MainActor private lazy var phoneContacts = PhoneContacts()
+    #if os(iOS)
+    @MainActor private lazy var recentMedia = RecentMediaLibrary()
+    #endif
     /// The chat list's receipt watch reads only while the list is on screen and the app in front.
     private var listShown = true, inFront = true
     private var lifecycle: [NSObjectProtocol] = []
@@ -92,6 +100,7 @@ final class Matrix: ExactModule {
         let activated: @MainActor @Sendable () -> Void = { [weak self] in
             self?.lifecycleAccount?.setForeground(true)
             self?.context.changed("chat-notifications")
+            self?.context.changed("recent-media")
         }
         lifecycle.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                                                  object: nil, queue: .main) { _ in
@@ -139,10 +148,14 @@ final class Matrix: ExactModule {
             return MainActor.assumeIsolated { sendOrigin() }
         case "composerSurface":
             #if os(macOS)
-            return ["groupedGlass": false, "desktop": true]
+            return ["groupedGlass": false, "desktop": true, "ios": false]
             #else
-            return ["groupedGlass": true, "desktop": false]
+            return ["groupedGlass": true, "desktop": false, "ios": true]
             #endif
+        #if os(iOS)
+        case "recentMediaAccess":
+            return MainActor.assumeIsolated { recentMedia.access }
+        #endif
         case "dropBatch":
             return ["id": UUID().uuidString]
         case "session":
@@ -205,6 +218,11 @@ final class Matrix: ExactModule {
                        account.showLatest(roomId: roomId), operation != "latest" { changed(.room(roomId)) }
                 }
                 switch operation {
+                #if os(iOS)
+                case "changeRecentMediaAccess":
+                    await recentMedia.change(enabled: request["enabled"] as? Bool == true)
+                    reply.send(recentMedia.access)
+                #endif
                 case "phoneContacts":
                     try await phoneContacts.update(request["enabled"] as? Bool)
                     if let signed = try? await signedIn() { phoneContacts.apply(signed) }
@@ -1477,6 +1495,9 @@ final class Matrix: ExactModule {
     /// could not be reached, the session waits to be signed out there later.
     @MainActor private func signOut() async throws {
         conversationRevision += 1
+        #if os(iOS)
+        recentMedia.resetSelectionHistory()
+        #endif
         signingOut = true
         defer { signingOut = false }
         warming.end()

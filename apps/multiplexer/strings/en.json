@@ -1,5 +1,6 @@
 {
   "purpose.camera": "Takes the photos you send.",
+  "purpose.recentMedia": "Shows your recent photos and videos in the media panel so you can choose what to attach.",
   "purpose.microphone": "Records the voice messages you send.",
   "purpose.notifications": "Shows each new message, and reminds you to answer a chat at the time you pick.",
   "purpose.recognition": "Turns voice messages into text, on this iPhone.",

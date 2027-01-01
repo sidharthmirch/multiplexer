@@ -8,7 +8,7 @@ use Balloon, BalloonBox, Face, Quote, ReplyCount, senderColor, senderGutter, Com
 use GroupQuote, GroupReplies from "./group-reply.contract"
 use ReplyBackdrop, ReplyFocus from "./reply-focus.contract"
 use TypingBubble from "./typing.contract"
-use ComposerRow, Attachment, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail, mediaPanelHeight from "./attach.contract"
+use ComposerRow, Attachment, Chosen, chosenOf, isPicture, AddButton, AddPanel, Tray, FileBubble, UploadRing, sizeText, fileDetail, mediaPanelHeight, RecentMediaAccess, recentField, recentNumber from "./attach.contract"
 use Room, rowUnread, BarItem, barItem, BottomBar, PinnedGrid, PinnedChat, TitleMenu, InboxHeader, ChooseMark, SelectTitle, SelectBar, emptyTitle, emptyMessage, listTitle, listEmptyTitle, listEmptyMessage, deleteMessage, deleteChatsTitle, deleteChatsMessage from "./inbox.contract"
 use NetworkBadge, NetworkBadges, networkName from "./network.contract"
 use InboxSheet, InboxOverride, ScopeRulesSheet, scopeMode, scopeMute, NetworkCount, CommunityCount from "./sheet.contract"
@@ -70,6 +70,7 @@ shape ClearedNotifications
   count: number
 
 shape ComposerSurface
+  ios: bool
   groupedGlass: bool
   desktop: bool
 
@@ -560,6 +561,10 @@ component Multiplexer
   state roomsPulled = false
   // the "+" panel is open, in the keyboard's place.
   state panel = false
+  state panelVisit = 0
+  state recentBusyScope = ""
+  state recentProblem = ""
+  state laterComposeFirst = false
   state panelRestoresFocus = false
   // Keep the panel's space while the keyboard returns, even after the X becomes a +.
   state panelReturning = false
@@ -607,6 +612,8 @@ component Multiplexer
   resource time = exactTime() as shape Time
   resource viewport = exactViewport() as shape Viewport
   resource composerSurface = composerSurface() as shape ComposerSurface
+  resource recentMediaAccess = loadRecentMediaAccess(recentMediaOffered) as shape RecentMediaAccess else empty()
+  mutation recentMediaChanged as shape RecentMediaAccess refreshes recentMediaAccess
   // short screens can end at the bottom of the controls, with no home indicator band.
   derive compactHeight = viewport.height <= 736
   resource page = exactPage() as shape Page
@@ -739,7 +746,7 @@ component Multiplexer
     (savedDraft.room == openRoom and not pending(savedDraft) and not failed(savedDraft)))
   derive composer = composerOf(composers, openRoom, savedDraft)
   // Send and the draft's Send as they refuse a press: the button is disabled and its arrow dims.
-  derive sendOff = not composerReady or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or pending(sentMedia) or sendViaHolds))
+  derive sendOff = not composerReady or recentImporting or (replyRoom != "" and editing == "" and composer.replyTo == "" and (sendViaBusy or replyVia == none)) or (editing != "" ? pending(edited) or pending(withdrawnEdit) or editText.trim() == "" : ((composer.text.trim() == "" and composer.attachments.length == 0) or pending(sent) or pending(sentMedia) or sendViaHolds))
   derive voiceSendOff = not composerReady or (not draftReady and pending(voicePrepared)) or pending(sentVoice) or (flying and flightVoice)
   resource keptUnsent = loadUnsent(session.userId) as shape UnsentDrafts else empty()
   mutation savedUnsent as shape SavedUnsent then keepDraftNow
@@ -840,7 +847,13 @@ component Multiplexer
   resource emojiRows = loadEmojiRows(emojiQuery, emojiColumns, frequentEmojis.emojis, held != "" or top(nav).name == "reactions") as shape EmojiRow[] else empty()
   derive threadShown = thread.room == openRoom
   derive panelVisible = threadShown and composerReady and (panel or panelReturning)
-  derive panelHeight = mediaPanelHeight(viewport.height, cameraOffered, viewport.accessibilityTextSize)
+  derive recentMediaOffered = composerSurface.ios and session.userId != ""
+  derive recentStrip = recentMediaOffered and recentMediaAccess.enabled and (recentMediaAccess.status == "authorized" or recentMediaAccess.status == "limited")
+  derive recentScope = panel and top(nav).name == "room" ? `${panelVisit}/${top(nav).id}/${encodeURIComponent(openRoom)}/${encodeURIComponent(session.userId)}` : ""
+  derive recentImporting = recentStrip and recentScope != "" and recentBusyScope == recentScope
+  derive panelLater = composerSurface.ios and composerReady and laterDraftEligible
+  derive panelHeight = mediaPanelHeight(viewport.height, cameraOffered, viewport.accessibilityTextSize,
+    (recentMediaOffered ? 1 : 0) + (recentMediaOffered and laterInfo.room == openRoom and laterInfo.can ? 1 : 0), recentStrip)
   // The composer row already has a 6-point bottom margin.
   derive panelDock = panelVisible ? panelHeight + 4 : 0
   // a chat marked unread by hand counts one: reading it takes the mark away.
@@ -1057,6 +1070,8 @@ component Multiplexer
     panelReturning = false
     panelRestoresFocus = false
     panelAnimating = false
+    recentBusyScope = ""
+    laterComposeFirst = false
     tooLarge = ""
   // Flush the outgoing room's text, attachments and reply before navigating; an empty focused reply stays
   // with this visit. The inbox preview stays drawn until settlePeek ends its animation.
@@ -1263,6 +1278,7 @@ component Multiplexer
   // Settings' Sign Out: the sign-in screen shows in the inbox's place.
   action signOut
     observe("auth.sign_out.requested")
+    dismissComposerControls()
     send signedOut = signOut()
     nav = go(nav, path("home"))
     mergeRoute = ""
@@ -1332,8 +1348,17 @@ component Multiplexer
   action pickDraftTime
     if composerReady and canLater
       pickLaterTime()
+  action panelSendLater
+    if panel and panelLater
+      if canLater
+        dismissComposerControls()
+        pickDraftTime()
+      else
+        laterComposeFirst = true
+        yieldPanelToKeyboard()
+        focus("composer")
   action saveDraftLater
-    if composerReady
+    if composerReady and (laterFor != "" or canLater)
       saveLater()
   action reloadThread
     refresh thread
@@ -1343,6 +1368,8 @@ component Multiplexer
   // while an edit is under way the field holds its text; the draft waits.
   action editDraft(v: string)
     if composerReady
+      if v.trim() != ""
+        laterComposeFirst = false
       if editing != ""
         editText = v
       else
@@ -1381,7 +1408,7 @@ component Multiplexer
         dropProblem = "Could not attach these files."
   // as Messages does, Send clears the composer at once and scrolls to the end, even from far up.
   action post
-    if composerReady and (editing == "" or not (pending(edited) or pending(withdrawnEdit)))
+    if composerReady and not recentImporting and (editing == "" or not (pending(edited) or pending(withdrawnEdit)))
       if editing == "" and mergeNeedsChoice
         chooseDraftDestination()
       else if replyRoom != "" and editing == "" and composer.replyTo == ""
@@ -1557,6 +1584,9 @@ component Multiplexer
           panel = false
           panelAnimating = true
       else
+        panelVisit = panelVisit + 1
+        recentBusyScope = ""
+        recentProblem = ""
         panelAnimating = not (composerSurface.desktop or composerFocus or panelReturning)
         panelRestoresFocus = composerSurface.desktop or composerFocus or panelReturning
         panelReturning = false
@@ -1592,6 +1622,36 @@ component Multiplexer
   action chooseFiles
     if composerReady
       showPicker("pick-files")
+  action changeRecentMediaAccess
+    if panel and recentMediaOffered and not pending(recentMediaChanged)
+      recentBusyScope = ""
+      recentProblem = ""
+      send recentMediaChanged = changeRecentMediaAccess(not recentMediaAccess.enabled)
+  // The native strip sends only app-owned copies, never Photos identifiers. A result belongs
+  // to this exact panel visit, even when the same chat is reopened under the same account.
+  action recentMediaEvent(event: string)
+    let fields = event.split("|")
+    let kind = recentField(fields, 0)
+    let path = recentField(fields, 2)
+    if composerReady and recentStrip and recentScope != "" and recentField(fields, 1) == recentScope
+      if kind == "busy"
+        recentBusyScope = recentScope
+      if kind == "ready"
+        recentBusyScope = ""
+      if kind == "notice"
+        recentProblem = recentField(fields, 2)
+      if path.startsWith("app:/tmp/mux-recents/")
+        if kind == "stage" and fields.length == 8 and not composer.attachments.map(a => a.file.path).includes(path)
+          let mediaType = recentField(fields, 3)
+          let name = recentField(fields, 4)
+          let bytes = recentNumber(fields, 5)
+          let sendsAsPhoto = isPicture(mediaType)
+          if uploadLimit.bytes > 0 and bytes > uploadLimit.bytes and (not sendsAsPhoto or mediaType == "image/gif")
+            tooLarge = name
+          else if bytes > 0
+            stagePhotos([Attachment(file=Chosen(path=path, type=mediaType, name=name, size=bytes, width=recentNumber(fields, 6), height=recentNumber(fields, 7)), photo=sendsAsPhoto)])
+        if kind == "remove"
+          unpick(path)
   // what was picked joins the open chat's composer, and the keyboard comes back for a caption.
   // Photos are made ready (smaller, upright, without location) while the caption is typed; videos
   // and GIFs stay as they are. Nothing goes until Send.
@@ -1600,11 +1660,13 @@ component Multiplexer
   // a camera photo or a staged KLIPY GIF comes here too (camera-members, gif-members).
   action attachPhotos(picked: Attachment[])
     if composerReady
-      composers = withComposer(composers, Composer(composer, attachments=composer.attachments.concat(picked)))
-      send staged = stageMedia(picked)
+      stagePhotos(picked)
       yieldPanelToKeyboard()
-      tooLarge = ""
       focus("composer")
+  action stagePhotos(picked: Attachment[])
+    composers = withComposer(composers, Composer(composer, attachments=composer.attachments.concat(picked)))
+    send staged = stageMedia(picked)
+    tooLarge = ""
   // a file over the server's limit would only fail: it stays out, and a line says why.
   action filesPicked(files: Picked[])
     if composerReady
@@ -3443,10 +3505,17 @@ component Multiplexer
                   VoiceStop(press=stopVoice, disabled=(recording != "recording"))
                 else if voiceOffered
                   VoiceButton(press=beginVoice, disabled=(not composerReady or pending(sentVoice)), still=viewport.prefersReducedMotion)
+              if laterComposeFirst and composer.text.trim() == "" and not panelVisible
+                text "Write a message, then touch and hold Send to schedule it." role="status" testId="send-later-compose-first"
+                  font="-exact-footnote" color="-exact-label" padding="4px 14px" align-self="center" backgroundMaterial="glass" border-radius=14
               if panelVisible
                 AddPanel(photos=choosePhotos, camera=openCamera, cameraOffered=cameraOffered, files=chooseFiles, gifs=openGifs,
                   height=panelHeight, solid=(composerSurface.desktop or viewport.prefersReducedTransparency),
-                  desktop=composerSurface.desktop, closing=panelReturning, keyboardReady=panelKeyboardShown)
+                  desktop=composerSurface.desktop, closing=panelReturning, keyboardReady=panelKeyboardShown, laterOffered=panelLater, later=panelSendLater,
+                  recentsOffered=recentMediaOffered, recents=recentMediaAccess, recentScope=recentScope, recentOwner=session.userId,
+                  recentPaths=composer.attachments.map(a => a.file.path).filter(p => p.startsWith("app:/tmp/mux-recents/")).join("|"),
+                  recentLimit=`${uploadLimit.bytes}`, recentBusy=pending(recentMediaChanged), recentProblem=recentProblem,
+                  changeRecents=changeRecentMediaAccess, recentEvent=recentMediaEvent)
             column id="send-later-menu" inert=(not composerReady) popover="auto" role="menu"
               if canLater
                 button press=scheduleDraft("tomorrow") popovertarget="send-later-menu" popovertargetaction="hide" testId="later-tomorrow"

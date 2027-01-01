@@ -31,6 +31,12 @@ also use the cached bridge identity after confirming membership in the notificat
 
 **iPhone media panel (MEDIA-01A, 2027-01-01).** The existing attachment actions scroll within a bounded panel below the composer. The toolbar reserves the panel's space while the keyboard returns. [Windows evidence and pending iPhone checks](todo.md#iphone-media-panel-media-01a-2027-01-01).
 
+**Recent media and Send Later (MEDIA-01B/C, 2027-01-01).** The iPhone media
+panel can show recent photos and videos after an explicit opt-in. Photos still
+opens the system picker. The strip stages selections in the current draft.
+Send Later reuses the existing eligible-room check and time picker. [Windows
+evidence and pending Apple verification](todo.md#recent-media-and-send-later-media-01bc-2027-01-01).
+
 **Search, composer and file label candidate (2026-12-30, `w43/ship-split-vcf`).** Search backfill waits for the inbox list and cancels when the login ends. Preview names and receipts use the store while the list settles. Login expiry cancels active preview-name requests and blocks queued and fresh ones. Outgoing sends request background time, the composer is at least 48 points tall at medium text size, and wrapping file labels use an explicit body size. [Verification](todo.md#search-composer-and-file-label-candidate-2026-12-30) compares ordering and chat deletion with `c9bd7ba5`.
 
 **Inbox slot review fixes (2026-12-30, `phone/jan1-a2`).** A missing community row starts a membership check against the homeserver before clearing its slot. The loaded label list can clear a deleted slot on the first launch after an upgrade. Scope selection and new spaces respect sign-out, and the inbox ignores a persisted scope that matches another account's slot. [Regression coverage](todo.md#inbox-slot-review-fixes-2026-12-30).

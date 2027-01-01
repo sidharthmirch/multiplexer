@@ -29,6 +29,7 @@ export const appId = 'com.ramimaalouf.multiplexer';
 // before it goes; a file message's file is shared from where the module downloaded it. A voice
 // message is recorded from the microphone into app:/tmp/voice.
 export const grants = ['fs.read doc:/', 'fs.read app:/tmp/picked', 'fs.read app:/tmp/camera', 'device.camera purpose.camera', 'fs.read app:/tmp/upload', 'fs.write app:/tmp/upload',
+  'device.photos purpose.recentMedia', 'fs.read app:/tmp/mux-recents',
   'fs.read app:/cache/matrix-files', 'device.microphone purpose.microphone', 'fs.write app:/tmp/voice',
   'fs.read app:/cache/matrix-media', 'fs.read app:/tmp/copy', 'fs.write app:/tmp/copy',
   'device.speech-recognition purpose.recognition', 'fs.read app:/data/transcripts.json', 'fs.write app:/data/transcripts.json', 'fs.read app:/data/unsent', 'fs.write app:/data/unsent',
@@ -620,9 +621,16 @@ const sources: Sources = {
     }
   },
   composerSurface: (_args, _store, _storage, native): Result<'composerSurface'> => {
-    if (!native?.available) return { groupedGlass: false, desktop: false };
+    if (!native?.available) return { groupedGlass: false, desktop: false, ios: false };
     return native.call({ op: 'composerSurface' }) as Result<'composerSurface'>;
   },
+  loadRecentMediaAccess: ([offered], _store, _storage, native): Result<'loadRecentMediaAccess'> => {
+    if (!offered || !native?.available) return { enabled: false, status: '' };
+    native.watch('recent-media');
+    return native.call({ op: 'recentMediaAccess' }) as Result<'loadRecentMediaAccess'>;
+  },
+  changeRecentMediaAccess: async ([enabled], _store, _storage, native): Promise<Result<'changeRecentMediaAccess'>> =>
+    await native!.later({ op: 'changeRecentMediaAccess', enabled }) as Result<'changeRecentMediaAccess'>,
   updateDesktop: async ([userId, desktop, permission, enabled, openRoom, visibility], _store, _storage, native): Promise<Result<'updateDesktop'>> => {
     if (!desktop || !native?.available) return { unread: 0, notified: 0 };
     // Swift knows which ask is the newest and what each room's notifications have seen

@@ -29,9 +29,16 @@ fn sizeText(n: number): string = n < 1000 ? `${n} ${n == 1 ? "byte" : "bytes"}` 
 // a file's kind and size, as Messages names one: "PDF · 2.1 MB".
 fn fileDetail(name: string, size: number): string = match (name.includes(".") ? name.split(".").at(-1) : none) { case some(e) => `${e.toUpperCase()} · ${sizeText(size)}`, case none => sizeText(size) }
 
-// Four 46-point rows (three without a camera), plus 12 points at each end.
-// The viewport cap leaves room for the composer in landscape and at large type.
-fn mediaPanelHeight(height: number, camera: bool, largeText: bool): number = max(46, min(height * 0.32, largeText ? 256 : (camera ? 208 : 162)))
+// Leave room for the composer, including in landscape. The actions can scroll below the strip.
+fn mediaPanelHeight(height: number, camera: bool, largeText: bool, extraRows: number, strip: bool): number = max(46,
+  min(height * (strip ? 0.48 : 0.32), (largeText ? 256 : (camera ? 208 : 162)) + 46 * extraRows + (strip ? 124 : 0)))
+
+shape RecentMediaAccess
+  enabled: bool
+  status: string
+
+fn recentField(fields: string[], index: number): string = match fields.at(index) { case some(v) => v, case none => "" }
+fn recentNumber(fields: string[], index: number): number = match parseNumber(recentField(fields, index)) { case some(v) => v, case none => 0 }
 
 // "+" opens the panel; while it is open the same button is an X, which closes it. An edit adds nothing.
 component AddButton
@@ -71,6 +78,18 @@ component AddPanel
     cameraOffered: bool
     files: action
     gifs: action
+    laterOffered: bool
+    later: action
+    recentsOffered: bool
+    recents: RecentMediaAccess
+    recentScope: string
+    recentOwner: string
+    recentPaths: string
+    recentLimit: string
+    recentBusy: bool
+    recentProblem: string
+    changeRecents: action
+    recentEvent: action
     height: number
     desktop: bool
     solid: bool
@@ -83,11 +102,36 @@ component AddPanel
         pointer-events="none" aria-hidden=true
       scroll overflow-y="auto" overflow-x="hidden" flex=1 min-height=0 inert=closing testId="add-panel-scroll"
         column padding="12px 0"
+          if recentsOffered
+            if recents.enabled and (recents.status == "authorized" or recents.status == "limited")
+              recent-media-strip selection-scope=recentScope library-owner=recentOwner staged-paths=recentPaths byte-limit=recentLimit
+                width="100%" height=124 flex-shrink=0 message=recentEvent testId="recent-media-strip"
+              if recentProblem != ""
+                text recentProblem font="-exact-footnote" color="-exact-label" padding="6px 24px" role="status" testId="recent-media-problem"
+            if recents.status == "denied"
+              text "Recent media is available when you allow Photos access in Settings."
+                font="-exact-footnote" color="-exact-secondary-label" padding="6px 24px" role="status" testId="recent-media-denied"
+            if recents.status == "restricted"
+              text "Recent media is restricted on this device."
+                font="-exact-footnote" color="-exact-secondary-label" padding="6px 24px" role="status"
           AddPanelRow(label="Photos", symbol="symbol:icon.photos", identifier="panel-photos", press=photos)
+          if recentsOffered and not recents.enabled and recents.status != "restricted"
+            if recentBusy
+              progress aria-label="Updating Photos access"
+            else
+              AddPanelRow(label=(recents.status == "denied" ? "Photo Access in Settings" : "Show Recent Media"),
+                symbol="symbol:icon.photos", identifier="panel-recent-media-access", press=changeRecents)
           if cameraOffered
             AddPanelRow(label="Camera", symbol="symbol:camera", identifier="panel-camera", press=camera)
           AddPanelRow(label="Send file", symbol="symbol:icon.folder", identifier="panel-files", press=files)
+          if laterOffered
+            AddPanelRow(label="Send Later", symbol="symbol:icon.clock", identifier="panel-send-later", press=later)
           AddPanelRow(label="Search KLIPY", symbol="symbol:icon.number", identifier="panel-gifs", press=gifs)
+          if recentsOffered and recents.enabled
+            if recentBusy
+              progress aria-label="Updating Photos access"
+            else
+              AddPanelRow(label="Hide Recent Media", symbol="symbol:icon.photos", identifier="panel-hide-recent-media", press=changeRecents)
       if not desktop
         composer-keyboard position="absolute" top=0 left=0 width=0 height=0 pointer-events="none" aria-hidden=true message=keyboardReady
 

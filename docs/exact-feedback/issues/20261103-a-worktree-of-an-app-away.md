@@ -93,3 +93,9 @@ declared packages. During type checking the shared compiler cache attempted to k
 worktree-local copy of `exact-web-js.exe` with its dependency file via `EXACT_WEB_COMPILER`
 let the Contract command finish. The package and compiler path adjustments took about
 three minutes combined.
+
+Another Windows worktree reproduced the missing-package error. Junctions inside
+the app's own `node_modules` pointed at the selected framework packages and let
+the pinned Contract check finish. This took a few minutes. The diagnostic still
+suggests the frozen install without explaining that its file dependencies come
+from paths independent of `EXACT2`.
