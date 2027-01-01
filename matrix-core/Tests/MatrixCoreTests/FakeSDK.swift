@@ -4,6 +4,7 @@ import XCTest
 
 final class FakeTimelineItemProvider: LazyTimelineItemProvider, @unchecked Sendable {
     init() { super.init(noHandle: .init()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError() }
     override func latestJson() -> String? { nil }
 }
 
