@@ -22,6 +22,12 @@
 - [x] Adjust the title inset and compose glass, names, dividers, inline prefixes and bottom capsule. Windows passed the Contract build and 698 Bun checks with LF Contract sources. The test harness treats CRLF as syntax.
 - [ ] Capture matched before/after iPhone stills and confirm that scrolling and return gestures are no slower. Run native tests and review previews on macOS. Use the [fixture steps](evidence/inbox-parity/README.md).
 
+## iPhone pin status (2027-01-01, INB-03b)
+
+- [x] Show unread counts, mentions, mute state and manual unread in the pin caption, with the full name and count for VoiceOver.
+- [x] Show generic incoming media labels on eligible live pins. Cover hidden direct numbers, a visible merge with a hidden route, stale cached pins, simultaneous updates and dismissal on read in the Windows Bun tests. Compile Contract on Windows. The Bun harness requires LF sources.
+- [ ] Run focused MatrixCore merge visibility tests and native iOS and Mac gates on a Mac. Capture and drive the [synthetic pin states](evidence/inbox-parity/README.md#pin-status-and-balloons-inb-03b) to verify layout, gesture handling, VoiceOver and balloon lifetime.
+
 ## Article link cards (2027-01-01)
 
 - LNK-02 retains authored links, destination warnings and the original copy and open actions. Matching attachment metadata precedes the existing device lookup. Article media remains tied to the originating Matrix event. Matrix notices and older snapshots keep the previous text-first layout until the message type is known.

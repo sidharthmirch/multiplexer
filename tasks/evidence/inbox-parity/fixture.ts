@@ -26,6 +26,10 @@ export function inboxFixture(pinCount: number, minimumRows = 12, filter = 'all')
           mergeRooms: [{ id: 'ellis', network: 'signal', numberLabel: '' }, { id: 'ellis-matrix', network: 'matrix', numberLabel: '' }] };
       case 'sam':
         return { ...room, unread: 0, markedUnread: true };
+      case 'hikes':
+        return { ...room, name: 'Weekend hikes and trail conditions 🥾', markedUnread: true };
+      case 'book':
+        return { ...room, unread: 125, mentions: 1, lastMessage: 'Video', lastKind: 'video' };
       default:
         return room;
     }

@@ -2440,7 +2440,8 @@ component Multiplexer
                             case none
                               view height=(composerSurface.desktop ? 0 : inboxHeaderHeight)
                               if gridShown
-                                PinnedGrid(rooms=shownPins, waiting=waitingRows, open=tapPinned, aim=aim, menu="chat-menu", selecting=selecting,
+                                PinnedGrid(rooms=shownPins, summaries=roomList.rooms, previews=(listOnTop and roomsLoaded and not roomList.cached), appearance=appearance,
+                                  waiting=waitingRows, open=tapPinned, aim=aim, menu="chat-menu", selecting=selecting,
                                   chosen=selectedChats, busy=pending(changedChats), desktop=composerSurface.desktop)
                             case some(r)
                               // choosing chats, a tap chooses the row's chat; else it opens it, and a long press holds it.
@@ -2715,7 +2716,7 @@ component Multiplexer
                     text "Clear Search"
               if sampleNeedle == "" and sampleGrid.length > 0
                 column padding=0 border-bottom="none"
-                  PinnedGrid(rooms=sampleGrid, waiting=[], open=openExample, aim=aimExample, menu="sample-pin-menu", selecting=false,
+                  PinnedGrid(rooms=sampleGrid, summaries=sampleRooms, previews=true, appearance=appearance, waiting=[], open=openExample, aim=aimExample, menu="sample-pin-menu", selecting=false,
                     chosen=[], busy=false, desktop=composerSurface.desktop)
               for r in sampleRows key=r.id
                 button appearance="none" press=openExample(r.id) testId=`sample-${r.id}` aria-label=`${r.name}, ${networkName(r.network)}, ${preview(r)}`
