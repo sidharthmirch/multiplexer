@@ -6,14 +6,6 @@ import XCTest
 final class OpenChatsTests: XCTestCase {
     func testTwoCallersShareOneOpeningWhichAReaderDoesNotWaitFor() async throws {
         let (account, room) = try account()
-        // the list is told of a kept delivery as the chat opens: it must find the chat ready.
-        XCTAssertTrue(account.deliveries.record(
-            contentJson: #"{"status":"SUCCESS","network":"","m.relates_to":{"rel_type":"m.reference","event_id":"$d"},"delivered_to_users":["@b:x"]}"#,
-            sender: "@bot:x", timestamp: 2, me: "@a:home.test"))
-        let told = Told()
-        account.onChange { [weak account] change in
-            if case .rooms = change { told.ready.append(account?.readyTimeline("a") != nil) }
-        }
         let first = open(account)
         try await room.opening(1)
         let second = open(account)
@@ -24,7 +16,6 @@ final class OpenChatsTests: XCTestCase {
         let live = try await first.value, same = try await second.value, later = try await open(account).value
         XCTAssertTrue(live === same && live === later && account.readyTimeline("a") === live)
         XCTAssertEqual(room.openings, 1)
-        XCTAssertEqual(told.ready, [true])
         // closed, it is gone at once, and the next caller opens it anew.
         account.closeMessages(roomId: "a")
         XCTAssertNil(account.readyTimeline("a"))
@@ -109,10 +100,6 @@ final class OpenChatsTests: XCTestCase {
     private func fails(_ task: Task<LiveTimeline, Error>) async -> Bool {
         do { _ = try await task.value; return false } catch { return true }
     }
-}
-
-private final class Told: @unchecked Sendable {
-    @FakeLocked var ready: [Bool] = []
 }
 
 private struct Failed: Error {}

@@ -25,6 +25,15 @@ final class NewestMessages: @unchecked Sendable {
             summary.showLast(message: preview, kind: kind ?? "", senderName: channel ? "" : senderName,
                              senderPicture: channel ? "" : senderPicture ?? "", isOwn: isOwn)
         }
+
+        /// The SDK's latest preview has no event ID. Use the ID of the message resolved from
+        /// room history. The timestamp or preview string alone is not delivery evidence.
+        func applyDelivery(to summary: inout RoomSummary, in deliveries: Deliveries, me: String) {
+            if summary.lastStatus == "sent", summary.lastIsOwn, isOwn, sender == me,
+               deliveries.contains(eventId, in: summary.id) {
+                summary.lastStatus = "delivered"
+            }
+        }
     }
 
     struct Request: Hashable {

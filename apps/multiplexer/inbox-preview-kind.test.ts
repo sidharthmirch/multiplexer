@@ -89,14 +89,16 @@ test('the kind icon is a symbol the app already declares, hidden from readers an
     .toEqual(['true', '"middle"', '"-exact-secondary-label"']);
 });
 
-test('inline receipts keep the network-specific symbol and bare WhatsApp scaling', () => {
+test('inbox and chat share three distinct marks and keep the accessible status', () => {
   const app = harness();
-  const symbol = app.read('receiptSymbol') as (network: string, level: number) => string;
-  expect([1, 2, 3].map(level => symbol('whatsapp', level)))
+  const symbol = app.read('receiptSymbol') as (level: number) => string;
+  expect([1, 2, 3].map(symbol))
     .toEqual(['symbol:checkmark', 'symbol:icon.sent', 'symbol:icon.seen']);
-  expect(symbol('signal', 1)).toBe('symbol:icon.sent');
-  const receipt = view('app.contract', 'image receiptSymbol(r.network, receiptLevel)');
+  const receipt = view('app.contract', 'image receiptSymbol(receiptLevel)');
+  const chatReceipt = view('details.contract', 'image receiptSymbol(level)');
   expect(attr(receipt, 'vertical-align')).toBe('"middle"');
   expect(attr(receipt, 'aria-label')).toBe('receiptLabel');
-  expect(app.eval(attr(receipt, 'scale')!, { bareReceipt: true })).toBe(0.8);
+  expect(attr(chatReceipt, 'aria-hidden')).toBe('true');
+  expect([1, 2, 3].map(level => app.eval(attr(receipt, 'scale')!, { receiptLevel: level }))).toEqual([0.8, 1, 1]);
+  expect([1, 2, 3].map(level => app.eval(attr(chatReceipt, 'scale')!, { level }))).toEqual([0.8, 1, 1]);
 });

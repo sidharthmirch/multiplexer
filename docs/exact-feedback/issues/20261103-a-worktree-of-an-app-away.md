@@ -118,3 +118,8 @@ On 2027-01-01, an isolated Windows checkout had the same missing-package
 diagnostic even with a working `EXACT2` checkout. The nearby checkout had a
 matching package lockfile. Linking that installation resolved the check in a few
 minutes. The launcher could show which package paths still resolve independently.
+
+A separate Windows worktree reproduced the missing-package diagnostic with a valid `EXACT2`.
+Linking the declared packages inside that worktree's `node_modules` let the full Contract build
+pass without changing the manifest. The diagnostic could say which dependency folder it resolved
+and that `EXACT2` leaves declared package paths alone. This cost about two minutes.

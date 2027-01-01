@@ -24,10 +24,8 @@ struct SendStatus: Equatable {
     }
 }
 
-/// The event ids of this account's messages that a bridge reported as delivered, the newest 2000,
-/// kept in the account's store folder so a chat opened after a launch still shows them. A status
-/// event comes only by sync while its chat is open (`MatrixAccount.openTimeline`): one that came
-/// while the chat was closed is not known here, and its message stays "sent" until it is read.
+/// Delivery evidence from room sync, kept in the account's store so both the list and chat can
+/// show it after a restart. The pinned SDK only reports custom events received after subscribing.
 ///
 /// Also the status events themselves, by sender and time (`reports`). The sdk counts any event a
 /// member sends as that member having read the chat up to it, so a status event made its sender
@@ -36,9 +34,20 @@ struct SendStatus: Equatable {
 /// reading (`isReport`).
 final class Deliveries: @unchecked Sendable {
     static let limit = 2000
+    private struct Event: Codable, Hashable {
+        let roomId: String
+        let eventId: String
+    }
+
+    private struct Report: Codable, Hashable {
+        let roomId: String
+        let sender: String
+        let timestamp: UInt64
+    }
+
     private struct Kept: Codable {
-        var delivered: [String] = []
-        var reports: [String] = []
+        var delivered: [Event] = []
+        var reports: [Report] = []
     }
 
     private let file: URL?
@@ -47,42 +56,45 @@ final class Deliveries: @unchecked Sendable {
     private var needsSave = false
     /// The oldest first, so the cap drops the oldest.
     private var kept: Kept
-    private var ids: Set<String>
-    private var reports: Set<String>
+    private var ids: Set<Event>
+    private var reports: Set<Report>
 
     /// `file`: where they are kept; nil keeps them in memory only.
     init(file: URL?) {
         self.file = file
         let data = file.flatMap { try? Data(contentsOf: $0) }
+        // The old file stored bare event IDs from any sender. It cannot establish room or bridge attribution.
         let read = data.flatMap { try? JSONDecoder().decode(Kept.self, from: $0) } ?? Kept()
         kept = Kept(delivered: Array(read.delivered.suffix(Self.limit)), reports: Array(read.reports.suffix(Self.limit)))
         ids = Set(kept.delivered)
         reports = Set(kept.reports)
     }
 
-    func contains(_ eventId: String) -> Bool { lock.withLock { ids.contains(eventId) } }
+    func contains(_ eventId: String, in roomId: String) -> Bool {
+        lock.withLock { ids.contains(Event(roomId: roomId, eventId: eventId)) }
+    }
 
     /// Whether `message` is this account's and was reported as delivered.
-    func delivered(_ message: Message) -> Bool {
-        message.isOwn && !message.eventId.isEmpty && contains(message.eventId)
+    func delivered(_ message: Message, in roomId: String) -> Bool {
+        message.isOwn && message.sendState == .sent && contains(message.eventId, in: roomId)
     }
 
     /// Whether a read receipt of `userId` at `timestamp` is a status event's own, not a reading.
-    func isReport(_ userId: String, _ timestamp: UInt64?) -> Bool {
+    func isReport(_ userId: String, _ timestamp: UInt64?, in roomId: String) -> Bool {
         guard let timestamp else { return false }
-        return lock.withLock { reports.contains(Self.report(userId, timestamp)) }
+        return lock.withLock { reports.contains(Report(roomId: roomId, sender: userId, timestamp: timestamp)) }
     }
 
-    private static func report(_ sender: String, _ timestamp: UInt64) -> String { "\(sender) \(timestamp)" }
-
     /// Records what a status event says; true when it changes what a chat shows: a message is now
-    /// delivered, or a receipt is now known as the event's own. An event from `me` is ignored: only
-    /// another member (the bridge) reports a delivery.
-    func record(contentJson: String, sender: String, timestamp: UInt64, me: String) -> Bool {
-        guard sender != me, let status = SendStatus.parse(contentJson) else { return false }
-        let delivered = status.isSuccess && status.isDelivered ? status.eventId : nil
+    /// delivered, or a receipt is now known as the event's own. Only a service member named by
+    /// the room can report a delivery. An ordinary member's status event is still no reading.
+    func record(contentJson: String, roomId: String, sender: String, timestamp: UInt64, me: String,
+                serviceMembers: [String]) -> Bool {
+        guard !me.isEmpty, !sender.isEmpty, sender != me, let status = SendStatus.parse(contentJson) else { return false }
+        let delivered = status.isSuccess && status.isDelivered && serviceMembers.contains(sender)
+            ? Event(roomId: roomId, eventId: status.eventId) : nil
         let changed = lock.withLock {
-            let report = Self.report(sender, timestamp)
+            let report = Report(roomId: roomId, sender: sender, timestamp: timestamp)
             let newReport = reports.insert(report).inserted
             let newDelivery = delivered.map { ids.insert($0).inserted } ?? false
             guard newReport || newDelivery else { return false }
@@ -123,28 +135,41 @@ final class SendStatusListener: RoomMessageLikeEventsListener, @unchecked Sendab
     func onEvent(event: RoomMessageLikeEvent) { handler(event) }
 }
 
-extension MatrixAccount {
-    /// Watches a room's status events while its chat is open: a delivery marks its message
-    /// (`Message.isDelivered`) and tells the chat and the list.
-    func watchDeliveries(_ room: Room, roomId: String) -> TaskHandle {
-        let me = (try? client.userId()) ?? ""
-        return room.subscribeToMessageLikeEvents(
-            eventType: messageLikeEventTypeFromString(s: SendStatus.eventType),
-            listener: SendStatusListener { [weak self] event in
-                guard let self, self.deliveries.record(contentJson: event.contentJson, sender: event.sender, timestamp: UInt64(event.timestamp), me: me) else { return }
-                self.notify(.room(roomId))
-                self.notify(.rooms)
-            })
+/// One sync subscription per joined chat, with the lifetime of the account rather than the transcript.
+final class DeliveryWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handles: [String: TaskHandle] = [:]
+    private var stopped = false
+
+    func watch(_ room: Room, account: MatrixAccount, me: String) {
+        let roomId = room.id()
+        lock.withLock {
+            guard !stopped, handles[roomId] == nil else { return }
+            handles[roomId] = room.subscribeToMessageLikeEvents(
+                eventType: messageLikeEventTypeFromString(s: SendStatus.eventType),
+                listener: SendStatusListener { [weak account] event in
+                    Task {
+                        guard let account, let room = try? account.client.getRoom(roomId: roomId),
+                              room.membership() == .joined else { return }
+                        let services = (try? await room.roomInfo())?.serviceMembers ?? []
+                        guard (try? account.checkLogin()) != nil,
+                              account.deliveries.record(contentJson: event.contentJson, roomId: roomId, sender: event.sender,
+                                                        timestamp: event.timestamp, me: me, serviceMembers: services) else { return }
+                        account.notify(.room(roomId))
+                        account.notify(.rooms)
+                    }
+                })
+        }
     }
 
-    /// for tests only: reports `eventId` as delivered to this account, as a bridge does.
-    func sendDeliveredStatus(roomId: String, eventId: String, timeout: TimeInterval = 120) async throws -> String {
-        let target = try await room(roomId, timeout: timeout)
-        let content = try JSONSerialization.data(withJSONObject: [
-            "status": "SUCCESS", "network": "",
-            "m.relates_to": ["rel_type": "m.reference", "event_id": eventId],
-            "delivered_to_users": [(try? client.userId()) ?? ""],
-        ] as [String: Any])
-        return try await target.sendRaw(eventType: SendStatus.eventType, content: String(decoding: content, as: UTF8.self))
+    func stop() {
+        let active = lock.withLock {
+            stopped = true
+            defer { handles.removeAll() }
+            return Array(handles.values)
+        }
+        for handle in active { handle.cancel() }
     }
+
+    deinit { stop() }
 }

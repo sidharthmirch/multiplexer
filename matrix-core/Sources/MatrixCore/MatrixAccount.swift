@@ -49,6 +49,7 @@ public final class MatrixAccount: @unchecked Sendable {
     var hasBridgeHealthPoller: Bool { lock.withLock { bridgeHealthPoller != nil } }
     /// This account's messages that a bridge reported as delivered (Deliveries.swift).
     let deliveries: Deliveries
+    private let deliveryWatch = DeliveryWatch()
     let accountDataWatch = AccountDataWatch()
     /// The list preview's receipts and the watch that reads them again (PreviewReceipts.swift).
     let receipts = PreviewReceipts()
@@ -303,6 +304,7 @@ public final class MatrixAccount: @unchecked Sendable {
         var limitsToAsk = Set<String>()
         var iMessageToAsk = Set<String>()
         for room in joined {
+            deliveryWatch.watch(room, account: self, me: me)
             let info = try? await room.roomInfo()
             var summary = RoomSummary(id: room.id(), name: "", isDirect: await room.isDirect(),
                                       lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 0,
@@ -342,8 +344,12 @@ public final class MatrixAccount: @unchecked Sendable {
                                             iMessage: iMessage, rawName: info?.rawName)
             let newest = await room.latestEvent()
             if case .none = newest {} else { newestMessages.hasLatest(summary.id) }
+            var confirmedPreview: NewestMessages.Found?
+            var mentionPreview: String?
+            var hasRemotePreview = false
             switch newest {
             case .remote(let timestamp, let sender, let isOwn, let profile, let content):
+                hasRemotePreview = true
                 summary.fillLast(timestamp: timestamp, sender: sender, isOwn: isOwn, profile: profile, content: content)
                 // the latest event may have no profile even though the room member has a name.
                 if !isOwn, summary.channelSenders.contains(sender) {
@@ -363,8 +369,13 @@ public final class MatrixAccount: @unchecked Sendable {
                             if case .msgLike = content {
                                 // The fetched event may still contain the text before an edit.
                                 summary.lastTimestamp = found.timestamp
+                                if found.timestamp == timestamp, found.sender == sender,
+                                   found.preview == summary.lastMessage, (found.kind ?? "") == summary.lastKind {
+                                    confirmedPreview = found
+                                }
                             } else {
                                 found.fill(&summary)
+                                confirmedPreview = found
                                 await fillPreviewName(&summary, sender: found.sender, room: room, unnamed: &unnamed)
                             }
                         } else {
@@ -377,13 +388,9 @@ public final class MatrixAccount: @unchecked Sendable {
                         }
                     }
                 }
-                if summary.lastIsOwn, !summary.lastMessage.isEmpty, summary.lastMessage != "Message deleted" {
-                    summary.lastStatus = await previewStatus(room, info: info, timestamp: summary.lastTimestamp, text: summary.lastMessage)
-                }
                 if summary.lastMessage != "Message deleted", case .msgLike(let like) = content,
-                   case .message(let message) = like.kind,
-                   let text = await FormattedText.mentionPreview(message.msgType, me: me, room: { room }) {
-                    summary.lastMessage = text
+                   case .message(let message) = like.kind {
+                    mentionPreview = await FormattedText.mentionPreview(message.msgType, me: me, room: { room })
                 }
             case .local(let timestamp, let sender, let profile, let content, _):
                 // A queued message keeps its text or media preview without a delivery receipt.
@@ -396,6 +403,8 @@ public final class MatrixAccount: @unchecked Sendable {
                 // A previously visible event may have been deleted.
                 if let found = newestMessages.newest(summary.id), (found.seen ?? 0) == 0 {
                     found.fill(&summary)
+                    hasRemotePreview = true
+                    confirmedPreview = found
                     await fillPreviewName(&summary, sender: found.sender, room: room, unnamed: &unnamed)
                 } else if newestMessages.isBlank(summary.id, showed: latest.hasShown(summary.id), due: { [weak self] in self?.notify(.rooms) }) {
                     unknown.append(.init(id: summary.id, raw: 0))
@@ -405,11 +414,14 @@ public final class MatrixAccount: @unchecked Sendable {
             }
             if let live = readyTimeline(summary.id), let newest = live.items.newestForPreview() {
                 summary.fillDeleted(newest)
-                // a delivery is known only for a chat that is open, whose newest message is at hand.
-                if summary.lastStatus == "sent", newest.isDelivered,
-                   newest.timestamp == summary.lastTimestamp { summary.lastStatus = "delivered" }
             }
-            if summary.lastMessage == "Message deleted" { summary.lastStatus = "" }
+            if hasRemotePreview, summary.lastIsOwn, !summary.lastMessage.isEmpty, summary.lastMessage != "Message deleted" {
+                summary.lastStatus = await previewStatus(room, info: info, timestamp: summary.lastTimestamp, text: summary.lastMessage)
+                confirmedPreview?.applyDelivery(to: &summary, in: deliveries, me: me)
+            }
+            if let mentionPreview, summary.lastMessage != "Message deleted" {
+                summary.lastMessage = mentionPreview
+            }
             if chats.hasReads(summary.id) { summary.fillReads(chats, receipt: await ownReceipt(room)) }
             rooms.append(summary)
         }
@@ -624,7 +636,8 @@ public final class MatrixAccount: @unchecked Sendable {
         // a timeline starts its chat's queue, and one opened while the queues are held would leave it stopped.
         await prepareTimelineQueues()
         let timeline = try await target.timeline()
-        let items = TimelineItems(me: (try? client.userId()) ?? "")
+        let me = (try? client.userId()) ?? ""
+        let items = TimelineItems(me: me, roomId: roomId)
         items.waitingToSend = { [weak self] in self?.waitingToSend(in: roomId) ?? [] }
         items.deliveries = deliveries
         let services = (try? await target.roomInfo())?.serviceMembers ?? []
@@ -642,8 +655,7 @@ public final class MatrixAccount: @unchecked Sendable {
         }
         let handle = await timeline.addListener(listener: items)
         let live = LiveTimeline(timeline: timeline, items: items, handle: handle)
-        // a bridge's delivery reports come as room events of their own, while the chat is open.
-        live.statusHandle = watchDeliveries(target, roomId: roomId)
+        deliveryWatch.watch(target, account: self, me: me)
         // the chat opens on what this device has kept of it, else on the first page with a message
         // (R04: waiting for a full screen of history held a chat on its spinner for a second or more).
         // The timeline hands over what it keeps in its first diff, a moment after the listener; a
@@ -663,8 +675,6 @@ public final class MatrixAccount: @unchecked Sendable {
             self.notify(.room(roomId))
         }
         lock.withLock { chat.ready = live }
-        // the list learns a kept delivery of the chat's newest message only from its open chat.
-        if items.newestForPreview()?.isDelivered == true { notify(.rooms) }
         // the rest of the chat's first screen comes behind it; the chat hears when it is in.
         live.startFill(to: limit) { [weak self] in self?.notify(.room(roomId)) }
         return live
@@ -947,6 +957,7 @@ public final class MatrixAccount: @unchecked Sendable {
         _ = await sendStart?.result
         await enable?.value
         stopSendQueueWatch()
+        deliveryWatch.stop()
         let sync = lock.withLock {
             roomEntries = nil
             roomOrder = nil
@@ -1024,6 +1035,10 @@ public final class MatrixAccount: @unchecked Sendable {
                 try Task.checkCancellation()
                 try await watchSendQueue()
                 try Task.checkCancellation()
+                let me = (try? client.userId()) ?? ""
+                for room in client.rooms() where room.membership() == .joined && !room.isSpace() {
+                    deliveryWatch.watch(room, account: self, me: me)
+                }
                 await service.start()
             }
             try await installSync(service, state: state, timeout: timeout)
@@ -1070,6 +1085,7 @@ public final class MatrixAccount: @unchecked Sendable {
         reportConnectionFailure(persistent: true)
         outgoing.stop()
         search.stop()
+        deliveryWatch.stop()
         sync?.connection.cancel()
         stopSendQueueWatch()
         await previewNames.stop()
@@ -1488,8 +1504,6 @@ final class LiveTimeline: @unchecked Sendable {
     let timeline: Timeline
     let items: TimelineItems
     private let handle: TaskHandle
-    /// The watch on the room's delivery reports (Deliveries.swift), which lives as long as the timeline.
-    var statusHandle: TaskHandle?
     private let lock = NSLock()
     /// The oldest message the chat shows; older ones are loaded but not shown yet.
     private var firstShown: String?
@@ -1774,7 +1788,6 @@ final class LiveTimeline: @unchecked Sendable {
 
     deinit {
         handle.cancel()
-        statusHandle?.cancel()
     }
 }
 
@@ -1783,6 +1796,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     var waitingToSend: @Sendable () -> Set<String> = { [] }
     /// This account's user id: its reactions are marked as its own.
     private let me: String
+    private let roomId: String
     /// Names that a quote or a read receipt needs and its event does not carry (ChatDetails.swift).
     let names = MemberNames()
     /// The account's delivered messages, for a chat's own timeline; nil for a page's.
@@ -1828,7 +1842,10 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         return lock.withLock { reservation.itemId.map { echoes.presentationId(item: $0, event: "") } }
     }
 
-    init(me: String) { self.me = me }
+    init(me: String, roomId: String = "") {
+        self.me = me
+        self.roomId = roomId
+    }
 
     /// The transaction of a message this device sent, by its id in the chat; "" for none.
     func transaction(of messageId: String) -> String { lock.withLock { echoes.transactionId(presentationId: messageId) } }
@@ -1903,8 +1920,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
         lock.withLock {
             for item in items.reversed() {
                 guard let loaded = item.event, loaded.isMessage, loaded.timestamp > cut, let event = item.item.asEvent(),
-                      var message = Message(event, id: echoes.messageId(item), me: me, name: names.name) else { continue }
-                message.isDelivered = deliveries?.delivered(message) == true
+                      let message = Message(event, id: echoes.messageId(item), me: me, name: names.name) else { continue }
                 return message
             }
             return nil
@@ -1928,7 +1944,7 @@ final class TimelineItems: TimelineListener, @unchecked Sendable {
     func rows() -> ChatRows {
         let waiting = waitingToSend()
         return lock.withLock {
-            ChatRows(items, names: names, context: .init(me: me, waitingToSend: waiting, deliveries: deliveries, serviceMembers: serviceMembers,
+            ChatRows(items, names: names, context: .init(me: me, roomId: roomId, waitingToSend: waiting, deliveries: deliveries, serviceMembers: serviceMembers,
                                                          channelSenders: channelSenders(), echoes: echoes, cut: cut, resets: resets))
         }
     }
