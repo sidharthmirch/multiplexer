@@ -66,14 +66,31 @@ public enum MatrixPush {
         guard case .event(let item) = try await notifications.getNotification(roomId: roomId, eventId: eventId) else { return nil }
         let me = (try? client.userId()) ?? saved.userId
         let names = CustomNames.names(json: (try? await client.accountData(eventType: CustomNames.type)) ?? nil)
-        return PushContent(item, roomId: roomId, eventId: eventId, ownUserId: me, customName: names[roomId],
-                           kind: RoomKinds.stored(in: storeDirectory).kind(roomId))
+        return await preview(item, roomId: roomId, eventId: eventId, ownUserId: me, customName: names[roomId],
+                             kinds: RoomKinds.stored(in: storeDirectory)) {
+            // The notification client's short sync keeps its memberships in its own in-memory store.
+            try? notifications.getRoom(roomId: roomId)
+        }
+    }
+
+    static func preview(_ item: NotificationItem, roomId: String, eventId: String, ownUserId: String,
+                        customName: String?, kinds: RoomKinds, room: () -> Room?) async -> PushContent {
+        var iMessage: IMessageDirect?
+        var rawName: String?
+        if item.roomInfo.joinedMembersCount == 3, let bot = kinds.iMessageBot(roomId), !bot.isEmpty,
+           let room = room(), let info = try? await room.roomInfo(), info.joinedMembersCount == 3 {
+            iMessage = await IMessageDirect.resolve(in: room, info: info, ownUserId: ownUserId, bot: bot)
+            rawName = info.rawName
+        }
+        return PushContent(item, roomId: roomId, eventId: eventId, ownUserId: ownUserId, customName: customName,
+                           kind: kinds.kind(roomId), iMessage: iMessage, rawName: rawName)
     }
 }
 
 extension PushContent {
     /// `kind`: the bridge's word on the chat, as the app kept it (`RoomKinds`); nil when not known.
-    init(_ item: NotificationItem, roomId: String, eventId: String, ownUserId: String, customName: String?, kind: BridgedKind?) {
+    init(_ item: NotificationItem, roomId: String, eventId: String, ownUserId: String, customName: String?,
+         kind: BridgedKind?, iMessage: IMessageDirect?, rawName: String?) {
         let room = item.roomInfo
         var sender = ""
         var body = "Message"
@@ -89,18 +106,33 @@ extension PushContent {
         }
         // a bridge's bot is a service member: a bridged chat with one person has two other members.
         let service = UInt64(room.serviceMembers.count)
-        let people = room.joinedMembersCount > service ? room.joinedMembersCount - service : 0
+        let people = iMessage != nil ? 2 : (room.joinedMembersCount > service ? room.joinedMembersCount - service : 0)
         let channel = RoomNetwork.channelSenders(serviceMembers: room.serviceMembers, isDirect: room.isDirect,
                                                  groupPortal: kind == .group).contains(sender)
+        var chatName = room.displayName
+        var senderName = channel ? "" : item.senderInfo.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? sender
+        var senderAvatarUrl = item.senderInfo.avatarUrl ?? ""
+        if let iMessage {
+            chatName = RoomName.display(room.displayName, roomId: roomId, oneToOne: true, counterpart: iMessage.counterpart,
+                                        canonicalAlias: room.canonicalAlias, iMessage: iMessage, rawName: rawName)
+            if sender == iMessage.counterpart {
+                senderName = RoomName.visible(item.senderInfo.displayName) ?? iMessage.contactName ?? iMessage.handle?.label ?? sender
+            } else if sender == iMessage.bot {
+                // Keep the event's identity, but do not present a service event as a person.
+                senderName = ""
+                senderAvatarUrl = ""
+            }
+        }
         self.init(roomId: roomId, eventId: eventId,
-                  chatName: customName ?? room.displayName,
-                  senderName: channel ? "" : item.senderInfo.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? sender,
-                  senderId: sender, senderAvatarUrl: item.senderInfo.avatarUrl ?? "",
+                  chatName: customName ?? chatName, senderName: senderName,
+                  senderId: sender, senderAvatarUrl: senderAvatarUrl,
                   otherRecipientCount: Int(people > 2 ? people - 2 : 0),
                   body: body,
                   // in a bridged chat the sender is a ghost of the bridge (`@whatsapp_123:server`).
-                  network: RoomNetwork.of(serviceMembers: room.serviceMembers, heroes: [sender], ownUserId: ownUserId),
-                  isDirect: RoomSummary.isOneToOne(people: people, isDirect: room.isDirect, bridged: service > 0, kind: kind),
+                  network: iMessage != nil ? "imessage"
+                      : RoomNetwork.of(serviceMembers: room.serviceMembers, heroes: [sender], ownUserId: ownUserId),
+                  isDirect: iMessage != nil || RoomSummary.isOneToOne(people: people, isDirect: room.isDirect,
+                                                                     bridged: service > 0, kind: kind),
                   isNoisy: item.isNoisy ?? false, hasMention: item.hasMention ?? false, threadId: item.threadId,
                   timestamp: sentAt)
     }

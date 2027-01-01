@@ -403,24 +403,8 @@ extension MatrixAccount {
     }
 
     func iMessageDirect(_ room: Room, info: RoomInfo, ownUserId: String) async -> IMessageDirect? {
-        guard info.activeMembersCount == 3, let bot = roomKinds.iMessageBot(info.id), !bot.isEmpty else { return nil }
-        var others: [String: String] = [:]
-        for hero in info.heroes where hero.userId != ownUserId {
-            others[hero.userId] = hero.displayName ?? ""
-        }
-        if let direct = IMessageDirect(bot: bot, ownUserId: ownUserId, activeMembers: info.activeMembersCount, others: others) {
-            return direct
-        }
-        // Named rooms can have no heroes. Consult the SDK's local memberships.
-        guard let members = try? await room.membersNoSync() else { return nil }
-        others.removeAll()
-        while let chunk = members.nextChunk(chunkSize: 32) {
-            for member in chunk where member.userId != ownUserId && (member.membership == .join || member.membership == .invite) {
-                others[member.userId] = member.displayName ?? ""
-            }
-            if others.count > 2 { return nil }
-        }
-        return IMessageDirect(bot: bot, ownUserId: ownUserId, activeMembers: info.activeMembersCount, others: others)
+        guard let bot = roomKinds.iMessageBot(info.id), !bot.isEmpty else { return nil }
+        return await IMessageDirect.resolve(in: room, info: info, ownUserId: ownUserId, bot: bot)
     }
 
     /// Avoid downloading the full state of a large unbridged room on open.
@@ -449,5 +433,28 @@ extension MatrixAccount {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return BridgedChat.of(state: data)
+    }
+}
+
+extension IMessageDirect {
+    static func resolve(in room: Room, info: RoomInfo, ownUserId: String, bot: String) async -> IMessageDirect? {
+        guard info.activeMembersCount == 3 else { return nil }
+        var others: [String: String] = [:]
+        for hero in info.heroes where hero.userId != ownUserId {
+            others[hero.userId] = hero.displayName ?? ""
+        }
+        if let direct = Self(bot: bot, ownUserId: ownUserId, activeMembers: info.activeMembersCount, others: others) {
+            return direct
+        }
+        // Named rooms can have no heroes. Consult the SDK's local memberships.
+        guard let members = try? await room.membersNoSync() else { return nil }
+        others.removeAll()
+        while let chunk = members.nextChunk(chunkSize: 32) {
+            for member in chunk where member.userId != ownUserId && (member.membership == .join || member.membership == .invite) {
+                others[member.userId] = member.displayName ?? ""
+            }
+            if others.count > 2 { return nil }
+        }
+        return Self(bot: bot, ownUserId: ownUserId, activeMembers: info.activeMembersCount, others: others)
     }
 }

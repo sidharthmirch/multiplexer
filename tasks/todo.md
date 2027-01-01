@@ -7,6 +7,7 @@
 - [x] Use the existing address-book lookup for numeric iMessage IDs and show a decoded number or email when the bridge profile supplies no name. Email matching and contact photos require extending the native contact payload and its consumers.
 - [x] Pass 22 focused MatrixCore simulator tests, three offline checks, the Contract error gate and all 22 authored iOS tests. The auth tests use loopback fixtures.
 - [x] Verify that both unnamed DM fixtures show their contact and iMessage badge in the inbox. Capture the legacy DM in search, chat and chat info. Both the iMessage and Matrix group controls keep their group headers and sender bylines.
+- [x] Use the verified bridge bot in notification previews. The SDK loopback probe checks the DM title, recipient count and network with and without functional members. Both group controls retain group context. The follow-up passed 26 focused MatrixCore tests including the loopback probe, a separate rerun of all eight iMessage tests, the notification service and communication intent checks, Contract, and all 22 authored iOS tests.
 
 ## Spaces slice 2 review fixes (2026-12-30)
 

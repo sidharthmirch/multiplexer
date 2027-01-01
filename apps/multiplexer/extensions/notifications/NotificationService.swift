@@ -174,7 +174,7 @@ final class NotificationService: UNNotificationServiceExtension {
     /// sender under it.
     private static func fill(_ content: UNMutableNotificationContent, with shown: PushContent) {
         if shown.isDirect {
-            content.title = shown.senderName
+            content.title = shown.senderName.isEmpty ? shown.chatName : shown.senderName
         } else {
             content.title = shown.chatName
             content.subtitle = shown.senderName

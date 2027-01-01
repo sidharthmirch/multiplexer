@@ -8,7 +8,8 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified
 chat gets the DM layout and iMessage badge. Numeric identifiers use the existing address-book
-name match, and unnamed contacts can fall back to a number or decoded email. [Checks](todo.md#legacy-imessage-direct-chats-2027-01-01).
+name match, and unnamed contacts can fall back to a number or decoded email. Push previews
+also use the cached bridge identity after confirming membership in the notification sync. [Checks](todo.md#legacy-imessage-direct-chats-2027-01-01).
 
 **Spaces slice 2 review fixes (2026-12-30, `w43/sp-02-spaces-2`).** Private chat management opens from Space Settings. Network and shared-space rules read only the signed-in account’s overrides. The menu symbols and route allowlist match the authored sheets. [Verification](todo.md#spaces-slice-2-review-fixes-2026-12-30) covers the Contract compiler and Bun suites.
 

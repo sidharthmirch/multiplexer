@@ -110,6 +110,15 @@ final class Delivery {
     }
 
     static func main() async throws {
+        SessionKeychain.stored = StoredSession(storeLocation: .group)
+        MatrixPush.message = PushContent(senderName: "", chatName: "Alex Test")
+        let notice = Delivery(), noticeService = NotificationService(), request = UNMutableNotificationContent()
+        request.userInfo = ["room_id": "!room:example.org", "event_id": "$notice"]
+        noticeService.didReceive(UNNotificationRequest(identifier: "service-notice", content: request, trigger: nil),
+                           withContentHandler: notice.append)
+        for _ in 0..<100 where notice.values.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        precondition(notice.values.first?.title == "Alex Test", "a direct service notice lost its chat title")
+        MatrixPush.message = nil
         for expired in [true, false] {
             SessionKeychain.stored = StoredSession()
             let service = NotificationService(), delivery = Delivery(), content = UNMutableNotificationContent()

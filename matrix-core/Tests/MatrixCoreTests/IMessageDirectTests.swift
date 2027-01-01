@@ -140,6 +140,97 @@ final class IMessageDirectTests: XCTestCase {
         XCTAssertNil(IMessageHandle("@signal_alex=40example.test:home.test"))
     }
 
+    func testPushUsesTheCachedBridgeIdentityWithAndWithoutFunctionalMembers() async {
+        let id = "!push:home.test"
+        let bot = IMessageFixture.bot
+        let kinds = RoomKinds(file: nil)
+        kinds.remember(id, BridgedChat(events: [bridgeEvent()]))
+        for functional in [[], [bot]] {
+            let room = IMessageFixture(id, functional: functional, directInvite: false)
+            let item = pushItem(sender: IMessageFixture.contact, serviceMembers: functional, senderName: "Alex Test")
+            let shown = await MatrixPush.preview(item, roomId: id, eventId: "$event", ownUserId: "@test1:home.test",
+                                                 customName: nil, kinds: kinds) { room }
+            XCTAssertTrue(shown.isDirect)
+            XCTAssertEqual(shown.network, "imessage")
+            XCTAssertEqual(shown.otherRecipientCount, 0)
+            XCTAssertEqual(shown.chatName, "Alex Test")
+            XCTAssertEqual(shown.senderName, "Alex Test")
+            XCTAssertEqual(shown.senderId, IMessageFixture.contact)
+        }
+    }
+
+    func testPushUsesTheContactHandleAndDoesNotPresentBotNoticesAsPeople() async {
+        let id = "!push:home.test"
+        let bot = IMessageFixture.bot
+        let kinds = RoomKinds(file: nil)
+        kinds.remember(id, BridgedChat(events: [bridgeEvent()]))
+        for (contact, label) in [
+            ("@imessage_14155550123:home.test", "+14155550123"),
+            ("@imessage_alex=40example.test:home.test", "alex@example.test"),
+        ] {
+            let room = PushFixture(id, heroes: [bot, contact])
+            let item = pushItem(sender: contact)
+            let shown = await MatrixPush.preview(item, roomId: id, eventId: "$event", ownUserId: "@test1:home.test",
+                                                 customName: nil, kinds: kinds) { room }
+            XCTAssertTrue(shown.isDirect)
+            XCTAssertEqual(shown.chatName, label)
+            XCTAssertEqual(shown.senderName, label)
+            let notice = pushItem(sender: bot, senderName: "Bridge Bot")
+            let service = await MatrixPush.preview(notice, roomId: id, eventId: "$event", ownUserId: "@test1:home.test",
+                                                   customName: "Saved Test Name", kinds: kinds) { room }
+            XCTAssertTrue(service.isDirect)
+            XCTAssertEqual(service.chatName, "Saved Test Name")
+            XCTAssertEqual(service.senderName, "")
+            XCTAssertEqual(service.senderAvatarUrl, "")
+        }
+    }
+
+    func testPushPreservesGroupsAndRoomsWithoutVerifiedBotMembership() async {
+        let id = "!push:home.test"
+        let bot = IMessageFixture.bot
+        let contact = IMessageFixture.contact
+        let kinds = RoomKinds(file: nil)
+        let verified = BridgedChat(events: [bridgeEvent()])
+        let group = BridgedChat(events: [bridgeEvent(group: true)])
+        for (cached, heroes, count) in [
+            (nil as BridgedChat?, [bot, contact], 3 as UInt64),
+            (group, [bot, contact], 3),
+            (verified, ["@another:home.test", contact], 3),
+            (verified, [bot, contact, "@another:home.test"], 4),
+        ] {
+            let room = PushFixture(id, heroes: heroes, count: count)
+            if let cached { kinds.remember(id, cached) }
+            let item = pushItem(sender: contact, count: count, senderName: "Alex Test", title: "Test Group")
+            let shown = await MatrixPush.preview(item, roomId: id, eventId: "$event", ownUserId: "@test1:home.test",
+                                                 customName: nil, kinds: kinds) { room }
+            XCTAssertFalse(shown.isDirect)
+            XCTAssertEqual(shown.chatName, "Test Group")
+            XCTAssertEqual(shown.senderName, "Alex Test")
+            XCTAssertEqual(shown.network, "matrix")
+            XCTAssertEqual(shown.otherRecipientCount, Int(count - 2))
+        }
+        kinds.remember(id, group)
+        let groupRoom = PushFixture(id, heroes: [bot, contact])
+        let item = pushItem(sender: bot, senderName: "Bridge Bot", title: "Test Group")
+        let shown = await MatrixPush.preview(item, roomId: id, eventId: "$event", ownUserId: "@test1:home.test",
+                                             customName: nil, kinds: kinds) { groupRoom }
+        XCTAssertFalse(shown.isDirect)
+        XCTAssertEqual(shown.chatName, "Test Group")
+        XCTAssertEqual(shown.senderName, "Bridge Bot")
+        XCTAssertEqual(shown.senderAvatarUrl, "mxc://home.test/profile")
+        XCTAssertEqual(shown.otherRecipientCount, 1)
+    }
+
+    private func pushItem(sender: String, serviceMembers: [String] = [], count: UInt64 = 3,
+                          senderName: String? = nil, title: String = "Bridge Bot and Alex Test") -> NotificationItem {
+        return NotificationItem(event: .timeline(event: PushFixtureEvent(sender)), rawEvent: "",
+            senderInfo: NotificationSenderInfo(displayName: senderName, avatarUrl: "mxc://home.test/profile", isNameAmbiguous: false),
+            roomInfo: NotificationRoomInfo(displayName: title, avatarUrl: nil, canonicalAlias: nil, topic: nil, joinRule: nil,
+                joinedMembersCount: count, activeServiceMembersCount: 0, serviceMembers: serviceMembers,
+                isEncrypted: nil, isDirect: false, isSpace: false, isDm: false),
+            isNoisy: true, hasMention: false, threadId: nil, actions: nil)
+    }
+
     private func bridgeEvent(bot: String = IMessageFixture.bot, type: String = "m.bridge",
                              sender: String? = nil, protocolId: String = "imessage", group: Bool = false,
                              dmType: String? = nil, includeGUID: Bool = true) -> [String: Any] {
@@ -200,4 +291,38 @@ private final class IMessageFixture: FakeRoom, @unchecked Sendable {
         info.joinedMembersCount = activeMembers
         return info
     }
+}
+
+private final class PushFixture: FakeRoom, @unchecked Sendable {
+    let ids: [String]
+    let count: UInt64
+
+    init(_ id: String, heroes: [String], count: UInt64 = 3) {
+        ids = heroes
+        self.count = count
+        super.init(id)
+    }
+
+    required init(unsafeFromHandle handle: UInt64) { fatalError() }
+
+    override func roomInfo() async throws -> RoomInfo {
+        var info = fakeRoomInfo(roomId, heroes: ids)
+        info.activeMembersCount = count
+        info.joinedMembersCount = count
+        return info
+    }
+}
+
+private final class PushFixtureEvent: TimelineEvent, @unchecked Sendable {
+    let sender: String
+
+    init(_ sender: String) {
+        self.sender = sender
+        super.init(noHandle: .init())
+    }
+
+    required init(unsafeFromHandle handle: UInt64) { fatalError() }
+    override func senderId() -> String { sender }
+    override func timestamp() -> Timestamp { 1_000 }
+    override func content() throws -> TimelineEventContent { throw URLError(.cannotDecodeContentData) }
 }

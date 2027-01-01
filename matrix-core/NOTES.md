@@ -422,6 +422,9 @@ takes no part: matrix-rust-sdk keeps a message index on the device.
 - **A chat's kind in a push.** `PushContent.isDirect` follows the chat list's rule
   (`isOneToOne`: at most two people besides a bridge's bot, and marked direct or bridged); the
   network comes from the room's service members and the sender, as `RoomNetwork` does.
+  With a verified iMessage bot in the shared room-kind cache, the push checks the room's
+  synced members before removing the bot from the title and recipient count. An unnamed
+  sender can fall back to its decoded iMessage handle.
 - **Pushers.** `setPusher(_:)` (an http pusher, `event_id_only`, `append: false`),
   `deletePusher(appId:pushkey:)` (none to delete is no error), and `pushers()` (`GET
   /_matrix/client/v3/pushers`; the bindings cannot list them). `Pusher.apnsPayload` is the
