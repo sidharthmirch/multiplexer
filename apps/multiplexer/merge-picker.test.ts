@@ -57,7 +57,7 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: records), as: 
 `);
     const binary = join(directory, 'check');
     const sources = ['RoomSummary', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'RoomName',
-      'AddressBook', 'ContactIdentity', 'PersonEndpoints', 'PersonLinks'].map((name) => join(core, `${name}.swift`));
+      'AddressBook', 'Search', 'ContactIdentity', 'PersonEndpoints', 'PersonLinks'].map((name) => join(core, `${name}.swift`));
     const build = Bun.spawnSync(['xcrun', '--sdk', 'macosx', 'swiftc', '-module-cache-path', moduleCache,
       '-D', 'MATRIX_CORE_PURE_TESTS', ...sources, main, '-o', binary]);
     if (build.exitCode !== 0) throw new Error(build.stderr.toString());

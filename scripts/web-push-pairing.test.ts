@@ -17,9 +17,11 @@ ${pusher}
 let key = String(repeating: "A", count: 43)
 let setup = "MUXPUSH1:" + key
 precondition(WebPushPairing.pushkey(from: setup) == key)
-for invalid in ["", " " + setup, setup + "\\n", setup + "=", setup + ":route", "MUXPUSH1:https://example.org",
-                "MUXPUSH1:" + key.dropLast(), "MUXPUSH1:" + key.dropLast() + "+",
-                "MUXPUSH1:" + key.dropLast() + "B", "MUXPUSH1:" + key.dropLast() + "é"] {
+let shortSetup = "MUXPUSH1:" + String(key.dropLast())
+let invalidInputs = ["", " " + setup, setup + "\\n", setup + "=", setup + ":route",
+                     "MUXPUSH1:https://example.org", shortSetup, shortSetup + "+",
+                     shortSetup + "B", shortSetup + "é"]
+for invalid in invalidInputs {
     precondition(WebPushPairing.pushkey(from: invalid) == nil)
 }
 let p = WebPushPairing.pusher(key)

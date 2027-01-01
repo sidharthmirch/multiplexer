@@ -266,6 +266,7 @@ final class GroupMuteTests: XCTestCase {
         }
         var group = room
         group.isDirect = false
+        group.isOneToOne = false
         let groupTarget = G.desired([group], settings: try ScopeSettings(json: network), labels: [],
                                     spaces: [:], user: user, current: current)
         let groupRules = try XCTUnwrap(groupTarget.exceptions.first)

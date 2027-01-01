@@ -29,6 +29,9 @@ test.skipIf(!hasXCTest)('pure MatrixCore XCTest cases run offline', () => {
     const roomKinds = join(directory, 'RoomKinds.swift');
     writeFileSync(roomKinds, readFileSync(join(core, 'Sources/MatrixCore/RoomKinds.swift'), 'utf8').split('extension MatrixAccount')[0]!);
     sources.push(roomKinds);
+    const chatNumbers = join(directory, 'ChatNumbers.swift');
+    writeFileSync(chatNumbers, readFileSync(join(core, 'Sources/MatrixCore/ChatNumbers.swift'), 'utf8').split('public struct WhatsAppLine')[0]!);
+    sources.push(chatNumbers);
     // the two names those sources take from the sdk or the account.
     const stubs = join(directory, 'Stubs.swift');
     writeFileSync(stubs, `

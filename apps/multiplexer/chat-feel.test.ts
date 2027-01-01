@@ -122,7 +122,8 @@ test('scheduled messages use the reply bar styling and draft Play has a 44 point
   expect(scheduled.children[0]!.code).toBe(reply.children[0]!.code);
   const play = view('voice.contract', 'button appearance="none" press=play aria-label=(playing ? "Pause" : "Play") testId="voice-draft-play"');
   expect([attr(play, 'min-width'), attr(play, 'min-height')]).toEqual(['44', '44']);
-  expect(view('attach.contract', 'button appearance="none" press=gifs').children[0]!.code).toContain('"symbol:search"');
+  const gifRow = view('attach.contract', 'AddPanelRow(label="Search KLIPY"');
+  expect(attr(gifRow, 'symbol')).toBe('"symbol:search"');
 });
 
 test('only a sent message the server has can be swiped or offered Reply, and none while editing', () => {

@@ -279,7 +279,7 @@ struct Payload {
     const core = join(import.meta.dir, '../matrix-core/Sources/MatrixCore');
     const compile = Bun.spawnSync(['swiftc', '-parse-as-library', '-D', 'MATRIX_CORE_PURE_TESTS', file,
       join(core, 'RoomSummary.swift'), join(core, 'RoomName.swift'), join(core, 'PhoneNumber.swift'), join(core, 'NumberMask.swift'),
-      join(core, 'AddressBook.swift'), join(core, 'ContactIdentity.swift'), join(core, 'PersonEndpoints.swift'), join(core, 'PersonLinks.swift'),
+      join(core, 'AddressBook.swift'), join(core, 'Search.swift'), join(core, 'ContactIdentity.swift'), join(core, 'PersonEndpoints.swift'), join(core, 'PersonLinks.swift'),
       join(core, 'BridgeConnections.swift'), join(core, 'SavedSession.swift'), join(core, 'RoomNetwork.swift'), '-o', binary]);
     expect(compile.exitCode, compile.stderr.toString()).toBe(0);
     const run = Bun.spawnSync([binary, join(dir, 'cache.json')], { timeout: 5000 });
