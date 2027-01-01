@@ -4,6 +4,12 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Fork-only web notification pairing (2027-01-01).** One iOS Settings entry
+confirms the account and gateway before Mux registers a separate event-only
+pusher. It starts off. The setup key stays in native memory and the account's
+Keychain. [Local server and iOS checks](todo.md#fork-only-web-notification-pairing-2027-01-01)
+are pending.
+
 **Fork-only app activation (APP-LINK, 2027-01-01).** The private iOS build claims
 `muxsid` as an activation scheme. Exact discards the link before it reaches
 navigation. The [device checks](todo.md#fork-only-app-activation-app-link-2027-01-01)

@@ -1312,6 +1312,22 @@ const sources: Sources = {
   // any pusher left from when it was on.
   registerPush: async ([userId, permission, enabled, desktop, visibility], _store, _storage, native): Promise<Result<'registerPush'>> =>
     updatePush(userId, permission, enabled, desktop, visibility, native),
+  webPushStatus: async ([userID, inSettings], _store, _storage, native): Promise<Result<'webPushStatus'>> => {
+    if (!userID || !inSettings || !native?.available) return { available: false, state: '' };
+    return (await native.later({ op: 'webPushStatus', userID })) as Result<'webPushStatus'>;
+  },
+  prepareWebPush: async ([userID], _store, _storage, native): Promise<Result<'prepareWebPush'>> => {
+    const { ticket, account, gateway } =
+      (await native!.later({ op: 'prepareWebPush', userID })) as Result<'prepareWebPush'>;
+    return { ticket, account, gateway };
+  },
+  changeWebPush: async ([userID, action, ticket], _store, _storage, native): Promise<Result<'changeWebPush'>> => {
+    try {
+      return (await native!.later({ op: 'changeWebPush', userID, action, ticket })) as Result<'changeWebPush'>;
+    } catch {
+      return { ok: false };
+    }
+  },
   loadUploadLimit: async ([userId], _store, _storage, native): Promise<Result<'loadUploadLimit'>> => {
     if (userId === '' || !native?.available) return { bytes: 0 };
     return (await native.later({ op: 'maxUploadSize' })) as { bytes: number };
@@ -1440,12 +1456,12 @@ const sources: Sources = {
     return { userId: p.userId, name: p.name, avatar: p.avatar, initials: initials(p.name), version: p.version };
   },
   signOut: async (_args, _store, storage, native): Promise<Result<'signOut'>> => {
-    await native!.later({ op: 'signOut' });
+    const result = (await native!.later({ op: 'signOut' })) as { webPushCleanupPending?: boolean } | undefined;
     useStore('');
     await clearUnsent(storage).catch(() => {});
     // a reminder's notification says a chat's name and last message: none may come after the account left.
     await syncReminders(new Map(), storage).catch((e) => console.log(`reminders: ${e}`));
-    return { ok: true };
+    return { ok: true, webPushCleanupPending: result?.webPushCleanupPending === true };
   },
 };
 export const answer: Answer = (source, args, store, storage, native) =>

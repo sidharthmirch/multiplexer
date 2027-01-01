@@ -1,5 +1,26 @@
 # Mux: tasks
 
+## Fork-only web notification pairing (2027-01-01)
+
+- [x] Add explicit paste and confirmation, a retryable registration, and an
+  independent remove operation. A failed removal stays visible in Settings.
+  If removing the pusher and signing out both fail, show the companion's
+  immediate revocation option. The existing pending logout retries on the server.
+- [x] On Windows, the Contract and data type checks passed with cached compilers.
+  The focused suite passed 17 tests with two Apple-only cases skipped. The changed
+  Swift sources parsed with the Swift grammar on Windows.
+- [ ] On a Mac, run `scripts/setup-matrix-sdk.sh`, compile against the pinned
+  bindings, and run `bun test scripts/web-push-pairing.test.ts scripts/push-registration.test.ts`
+  followed by the authored iOS suite.
+- [ ] Use disposable local Synapse and synthetic accounts. Keep its gateway
+  traffic local. Confirm the exact event-only registration and disable body
+  via the local server. Test an old Keychain session, a declined paste,
+  malformed text, cancellation, confirmation, clipboard replacement,
+  restart, offline retry, disable, sign-out, and a subsequent second account.
+  Verify native push entries and push rules are preserved.
+- [ ] Run the account and storage checks from the testing standard and obtain
+  review before recommending an iPhone build.
+
 ## Fork-only app activation (APP-LINK, 2027-01-01)
 
 - [x] Declare the iOS activation scheme through the local host patch. Exact's

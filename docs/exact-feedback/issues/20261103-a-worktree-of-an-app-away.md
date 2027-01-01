@@ -113,3 +113,8 @@ In a separate Windows worktree on the same day, `EXACT2` resolved the framework 
 Contract still reported the declared local package as not installed. Junctions inside
 the worktree's `node_modules/@exact` pointed directly to the framework packages. The
 Contract build and type check then passed without changing the manifest or lockfile.
+
+The same executable-suffix failure also occurred after preparing an independent
+framework checkout. The cached Contract compiler produced a plan, and the
+prepared checkout's web checker accepted it with `EXACT_WEB_COMPILER` pointing to
+a local copy of the Windows executable and dependency receipt. About two minutes.

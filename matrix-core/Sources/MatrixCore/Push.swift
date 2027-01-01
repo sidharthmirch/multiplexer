@@ -247,7 +247,7 @@ extension MatrixAccount {
         try await client.setPusher(
             identifiers: PusherIdentifiers(pushkey: pusher.pushkey, appId: pusher.appId),
             kind: .http(data: HttpPusherData(url: pusher.url, format: pusher.eventIdOnly ? .eventIdOnly : nil,
-                                             defaultPayload: pusher.defaultPayload)),
+                                             defaultPayload: pusher.defaultPayload.isEmpty ? nil : pusher.defaultPayload)),
             appDisplayName: pusher.appDisplayName, deviceDisplayName: pusher.deviceDisplayName,
             profileTag: nil, lang: pusher.lang, append: false)
     }

@@ -11,7 +11,7 @@ final class PushQueue {
     @discardableResult
     func submit(_ op: String?, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         switch op {
-        case "registerPush", "unregisterPush", "signOut", "signIn":
+        case "registerPush", "unregisterPush", "prepareWebPush", "changeWebPush", "signOut", "signIn":
             let previous = tail
             let task = Task { @MainActor in
                 await previous?.value

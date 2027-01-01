@@ -35,6 +35,9 @@ final class Matrix: ExactModule {
     // the agent's data is a fresh scratch tree, so it keeps its session apart from the app's.
     lazy var keychain = SessionKeychain(service: IOSPushConfiguration.sessionService(agent: context.agent),
                                        sharedContainer: sharedContainer)
+    #if os(iOS)
+    @MainActor var pendingWebPush: PendingWebPush?
+    #endif
     private var signingOutPending = false
     private var sharedContainer: URL? {
         // the mac has no notification extension to share the store with, so no app group.
@@ -688,6 +691,25 @@ final class Matrix: ExactModule {
                     // permission no longer granted: stop the server pushing to this device.
                     try await unregisterPush()
                     reply.send(["ok": true])
+                #if os(iOS)
+                case "webPushStatus", "prepareWebPush", "changeWebPush":
+                    do {
+                        let userID = request["userID"] as? String ?? ""
+                        switch request["op"] as? String {
+                        case "webPushStatus":
+                            reply.send(try webPushStatus(userID: userID))
+                        case "prepareWebPush":
+                            reply.send(try await prepareWebPush(userID: userID))
+                        default:
+                            try await changeWebPush(userID: userID, action: request["action"] as? String ?? "",
+                                                    ticket: request["ticket"] as? String ?? "")
+                            reply.send(["ok": true])
+                        }
+                    } catch {
+                        // A server error can include request data. Keep failures generic.
+                        reply.fail("Web notifications couldn’t be updated.")
+                    }
+                #endif
                 case "readSnapshot", "saveSnapshot":
                     guard let current = try stored(), current.session.store == request["store"] as? String else {
                         throw ExactNativeRefusal("the session changed")
@@ -709,8 +731,8 @@ final class Matrix: ExactModule {
                         }
                     }
                 case "signOut":
-                    try await signOut()
-                    reply.send(["ok": true])
+                    let webPushCleanupPending = try await signOut()
+                    reply.send(["ok": true, "webPushCleanupPending": webPushCleanupPending])
                 default:
                     reply.fail("matrix answers registerPush, unregisterPush, signIn, rooms, search, showMessage, editTarget, pin, unpin, chat, messages, warmThreads, markRead, draft, saveDraft, older, newer, latest, photo, recovery, recover, video, audio, prepareVoice, sendVoice, send, sendMedia, file, maxUploadSize, react, edit, deleteMessage, forward, media, emojis, resetEmojis, retry, discard, profile, openInApp, linkPreviews, bookmarks, bookmark, removeBookmark, chatInfo, chatMembers, memberIdentifiers, chatMedia, rename, customName, nameNumber, invite, setPicture and signOut")
                 }
@@ -1668,7 +1690,7 @@ final class Matrix: ExactModule {
 
     /// Asks the server to forget this device, then forgets the session here. If the server
     /// could not be reached, the session waits to be signed out there later.
-    @MainActor private func signOut() async throws {
+    @MainActor private func signOut() async throws -> Bool {
         conversationRevision += 1
         signingOut = true
         homeserverCheck?.cancel()
@@ -1679,19 +1701,27 @@ final class Matrix: ExactModule {
         indexedSearch = nil
         searches.values.forEach { $0.cancel() }
         searches = [:]
+        #if os(iOS)
+        pendingWebPush = nil
+        #endif
         // resolving first refuses sign-out when the actual store cannot be reached.
         // read the metadata after migration, so deletion always names its actual directory.
         let resolved = try stored()
         guard let resolved else {
             if try keychain.read() != nil { throw ExactNativeRefusal("the session's store is unavailable") }
             signOutPending()
-            return
+            return false
         }
         let stored = resolved.session
         var forgotten = false
+        let webPusher = stored.webPusher
+        var webPushRemoved = webPusher == nil
         if let signedIn = try? await signedIn() {
             await signedIn.avatars.stop()
             await deletePusher(signedIn, stored)
+            if let webPusher {
+                webPushRemoved = (try? await signedIn.deletePusher(appId: WebPushPairing.appID, pushkey: webPusher.pushkey)) != nil
+            }
             forgotten = (try? await signedIn.signOut()) != nil
         }
         account = nil
@@ -1708,6 +1738,7 @@ final class Matrix: ExactModule {
         ChatNotifications.clearAll()
         #endif
         if !forgotten { signOutPending() }
+        return !forgotten && !webPushRemoved
     }
 }
 let exactModule: ExactModule.Type = Matrix.self
