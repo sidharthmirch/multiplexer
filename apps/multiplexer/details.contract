@@ -215,7 +215,7 @@ shape LinkPreviews
 // a text with a link and its preview, as Messages and Beeper show one: the card, with the page's
 // picture across the bubble, its title and the link's own site (from the link, never the page, so
 // a card cannot name another site than the one it opens). A message that is only the link shows
-// the card alone; another keeps its text above the card. A tap on a link-only card opens the message's
+// the card alone; another keeps its text below the card. A tap on a link-only card opens the message's
 // own link: the chat puts it in a SwipeReply, which holds the tap with the swipe and long press; a
 // text's card opens from the link in its text. The picture keeps its shape, up to a cap, so a tall one does not fill the screen.
 component LinkBalloon
@@ -239,26 +239,26 @@ component LinkBalloon
     BalloonBox(appearance=appearance, outgoing=outgoing, notice=false, dimmed=dimmed, card=true, identifier=identifier)
       if sender != ""
         SenderName(name=sender, color=senderColor, card=true, identifier=identifier)
-      column position="relative" gap=6 width="15.5rem" max-width="100%"
+      column position="relative" gap=6 width="17.4rem" max-width="100%"
+        column border-radius=16 overflow="hidden" background-color="-exact-tertiary-fill" min-width=0
+          aria-label=(preview.title != "" ? `${preview.title}, ${site}` : site) testId=`card-${identifier}`
+          if preview.image != ""
+            image preview.image width="100%" aspect-ratio=ratio max-height="14rem" object-fit="cover"
+              aria-label="" testId=`card-image-${identifier}`
+          column gap=3 padding=8 min-width=0
+            if preview.title != ""
+              text preview.title aria-label=(linkOnly ? label : preview.title) font="-exact-subheadline" font-weight=600 color=ink line-clamp=2 overflow-wrap="break-word" min-width=0
+                testId=`card-title-${identifier}`
+            text site aria-label=(linkOnly and preview.title == "" ? label : site) font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
+              testId=`card-site-${identifier}`
         if not linkOnly
-          text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0 padding="6px 8px 0"
+          text aria-label=label color=ink white-space="pre-wrap" overflow-wrap="break-word" hyphens="none" line-height=1.25 min-width=0 padding="0 8px 6px"
             for r in runs key=r.id
               if r.kind == "link"
                 text r.text color=(outgoing ? appearance.onFill : "AccentColor") text-decoration-line="underline" press=open(r)
                   role="link" testId=`link-${identifier}-${r.id}`
               else
                 text r.text color=ink
-        column aria-label=(preview.title != "" ? `${preview.title}, ${site}` : site) gap=3
-          testId=`card-${identifier}`
-          if preview.image != ""
-            image preview.image width="100%" aspect-ratio=ratio max-height="14rem" object-fit="cover" border-radius=16
-              margin-bottom=3 aria-label="" testId=`card-image-${identifier}`
-          column gap=3 padding=(linkOnly and preview.image == "" ? "6px 8px 0" : "0 8px") min-width=0
-            if preview.title != ""
-              text preview.title aria-label=(linkOnly ? label : preview.title) font="-exact-subheadline" font-weight=600 color=ink line-clamp=3 overflow-wrap="break-word" min-width=0
-                testId=`card-title-${identifier}`
-            text site aria-label=(linkOnly and preview.title == "" ? label : site) font="-exact-footnote" color=soft line-clamp=1 overflow-wrap="break-word" min-width=0
-              testId=`card-site-${identifier}`
 
 // a photo, a video, a sticker or a file in the chat: a tap opens it, a long press holds it, and a
 // swipe right answers it, as a text's bubble (it follows the finger and springs back, and the

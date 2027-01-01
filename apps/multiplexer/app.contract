@@ -2976,7 +2976,7 @@ component Multiplexer
                                     view opacity=(heldId == m.id or (flying and flightId == m.presentationId) ? 0 : 1) max-width="100%"
                                       SwipeReply(armed=canReply(m, replyOpen), reply=startReply(m.id), open=openLink(m.previewUrl),
                                         hold=hold(m.id, m.isOwn),
-                                        label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.linkSite}` : m.linkSite), m.state), identifier=`bubble-${m.id}`)
+                                        label=bubbleLabel(m.isOwn ? "You" : m.senderName, (p.title != "" ? `${p.title}, ${m.previewUrl}` : m.previewUrl), m.state), identifier=`bubble-${m.id}`)
                                         LinkBalloon(appearance=appearance, runs=m.runs, linkOnly=true, site=m.linkSite, preview=p, outgoing=m.isOwn,
                                           sender=(namedInside(m) ? m.senderName : ""), senderColor=senderColor(m.sender), dimmed=(m.state == "sending"), identifier=`message-${m.id}`, label=m.displayBody, open=openMessageLink)
                                   case none

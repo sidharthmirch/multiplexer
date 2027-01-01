@@ -59,7 +59,7 @@ component BalloonBox
   derive fill = notice ? "-exact-fill" : (outgoing ? appearance.bubble : "bubble.incoming")
   view
     box id=identifier testId=identifier position="relative" min-width=44 max-width="100%" box-sizing="border-box" font-size=appearance.bubbleText
-      padding=(card ? "4px 4px 10px" : "10px 12px") border-radius=20 background-color=fill opacity=(dimmed and not outgoing ? 0.6 : 1)
+      padding=(card ? "3px" : "10px 12px") border-radius=20 background-color=fill opacity=(dimmed and not outgoing ? 0.6 : 1)
       children
 
 // a sender's picture, or their initials while there is none.
