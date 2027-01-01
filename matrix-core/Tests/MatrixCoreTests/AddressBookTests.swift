@@ -34,6 +34,22 @@ final class AddressBookTests: XCTestCase {
             XCTAssertEqual(before.mustForgetBook(now: now, contactsChanged: changed), goes, "\(before) to \(now), changed \(changed)")
         }
     }
+
+    func testASelectionChangeInvalidatesAnInFlightIdentityRead() throws {
+        let book = ContactBook()
+        let a = BookContact(id: "a", name: "First", phones: [], emails: ["One@example.test"])
+        let b = BookContact(id: "b", name: "Second", phones: [], emails: ["Two@example.test"])
+        book.set([a, b])
+        let before = book.identitySnapshot()
+        XCTAssertEqual(before.index.card(forEmail: "Two@EXAMPLE.TEST"), b.id)
+        book.set([a])
+        let after = book.identitySnapshot()
+        XCTAssertThrowsError(try book.confirmIdentity(before.revision) { XCTFail("stale data reached the caller") })
+        XCTAssertNil(try book.confirmIdentity(after.revision) { after.index.card(forEmail: "Two@example.test") })
+        book.set(nil)
+        XCTAssertThrowsError(try book.confirmIdentity(after.revision) { XCTFail("revoked data reached the caller") })
+        XCTAssertNil(book.identitySnapshot().index.card(forEmail: "One@example.test"))
+    }
     func testNumbersDoNotMergeDifferentCountriesOrShortSuffixes() {
         XCTAssertTrue(PhoneNumber.same("+1 (415) 555-0101", "4155550101"))
         XCTAssertTrue(PhoneNumber.same("00441555550101", "+441555550101"))

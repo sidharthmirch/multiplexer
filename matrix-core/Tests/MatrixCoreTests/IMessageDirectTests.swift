@@ -113,11 +113,39 @@ final class IMessageDirectTests: XCTestCase {
                                network: "imessage")
         room.counterpart = "@imessage_14155550123:home.test"
         room.isOneToOne = true
+        XCTAssertNil(ContactBook.link([room], book: [contact], people: [])[room.id])
+        room.verifiedIMessage = IMessageDirect(bot: IMessageFixture.bot, ownUserId: "@test1:home.test",
+            activeMembers: 3, others: [IMessageFixture.bot: "Bridge Bot", room.counterpart: "Alex Test"])
         XCTAssertEqual(ContactBook.link([room], book: [contact], people: [])[room.id]?.name, "Alex Test")
         XCTAssertEqual(ContactBook.link([room], book: [contact], people: [])[room.id]?.phones, [phone])
         XCTAssertNil(ContactBook.link([room], book: [], people: [])[room.id])
         room.network = "matrix"
         XCTAssertNil(ContactBook.link([room], book: [contact], people: [])[room.id])
+    }
+
+    func testVerifiedEmailNamesTheChatAndSearchFindsItWithTheExactLocalPart() throws {
+        let user = "@imessage__alex+chat=40_example.test:home.test"
+        var room = RoomSummary(id: "!email:home.test", name: "Profile", isDirect: true, lastMessage: "",
+                               lastSenderName: "", lastIsOwn: false, lastTimestamp: 0, network: "imessage")
+        room.isOneToOne = true
+        room.isKindKnown = true
+        room.counterpart = user
+        room.verifiedIMessage = IMessageDirect(bot: IMessageFixture.bot, ownUserId: "@test1:home.test",
+            activeMembers: 3, others: [IMessageFixture.bot: "Bridge Bot", user: "Profile"])
+        let account = try fakeAccount(FakeClient(), in: self)
+        let contact = BookContact(id: "email-only", name: "Local Name", phones: [], emails: ["Alex+chat@example.test"])
+        account.contactBook.set([contact])
+        XCTAssertEqual(ContactBook.link([room], book: [contact], people: [])[room.id]?.name, "Local Name")
+        XCTAssertEqual(account.people("Alex+chat@EXAMPLE.TEST", in: [room]).chats.map(\.id), [room.id])
+        room.hasExplicitIMessageRoomName = true
+        XCTAssertNil(ContactBook.link([room], book: [contact], people: [])[room.id])
+        for address in ["alex+chat@example.test", "Alex@example.test", "Someone@example.test"] {
+            let found = account.people(address, in: [room])
+            XCTAssertTrue(found.chats.isEmpty)
+            XCTAssertTrue(found.people.isEmpty)
+        }
+        account.contactBook.set(nil)
+        XCTAssertTrue(account.people("Alex+chat@example.test", in: [room]).chats.isEmpty)
     }
 
     func testUnnamedContactUsesItsNumberOrDecodedEmail() async throws {

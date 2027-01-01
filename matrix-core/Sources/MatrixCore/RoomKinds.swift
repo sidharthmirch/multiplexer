@@ -115,7 +115,7 @@ struct BridgedChat: Codable, Equatable, Sendable {
     }
 }
 
-struct IMessageDirect {
+struct IMessageDirect: Equatable, Sendable {
     let bot: String
     let counterpart: String
     let contactName: String?
@@ -176,6 +176,11 @@ enum IMessageHandle: Equatable {
 
     var phone: String? {
         if case .number(let number) = self { return number }
+        return nil
+    }
+
+    var email: String? {
+        if case .email(let address) = self { return address }
         return nil
     }
 

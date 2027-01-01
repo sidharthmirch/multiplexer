@@ -1,4 +1,5 @@
 use ConversationAccounts, ConversationContacts, LocalConversationContacts, ConversationStarted from "./new-conversation.contract"
+use MergeCandidate, PersonLinkList from "./merge.contract"
 
 members Multiplexer
   state personChoosingNetwork = false
@@ -10,16 +11,22 @@ members Multiplexer
   resource conversationAccounts = loadConversationAccounts(session.userId, conversationOpen) as shape ConversationAccounts else empty()
   resource localConversationContacts = loadLocalConversationContacts(session.userId, conversationOpen, conversationAccount, contactQuery.trim(), conversationLookup, personChoosingNetwork) as shape LocalConversationContacts else empty()
   resource conversationContacts = loadConversationContacts(session.userId, conversationOpen and not personChoosingNetwork, conversationAccount, contactQuery.trim(), conversationLookup) as shape ConversationContacts else empty()
+  resource newPersonLinks = loadPersonLinkReview(session.userId, conversationOpen and conversationAccount == "" and not personChoosingNetwork, "", contactQuery.trim()) as shape PersonLinkList else empty()
   mutation conversationStarted as shape ConversationStarted refreshes roomList then didStartConversation
   derive contactAccountsShown = conversationAccounts.owner == session.userId
   derive contactsShown = conversationOpen and conversationContacts.owner == session.userId and conversationContacts.account == conversationAccount and conversationContacts.query == contactQuery.trim() and conversationContacts.lookup == conversationLookup
   derive localContactsShown = conversationOpen and not pending(localConversationContacts) and localConversationContacts.owner == session.userId and localConversationContacts.account == conversationAccount and localConversationContacts.query == contactQuery.trim() and localConversationContacts.lookup == conversationLookup
   derive phoneAccounts = contactAccountsShown ? conversationAccounts.accounts.filter(a => ["whatsapp", "signal", "telegram", "imessage"].includes(a.network)) : []
   derive contactAccounts = contactAccountsShown ? (personChoosingNetwork ? phoneAccounts : conversationAccounts.accounts) : []
-  derive localContacts = localContactsShown ? localConversationContacts.contacts.filter(c => c.directRoom != "" or c.accountId != "" or (not personChoosingNetwork and (conversationAccount == "" or (c.phone != "" and phoneAccounts.map(a => a.id).includes(conversationAccount))))) : []
+  derive newPeopleShown = conversationOpen and not pending(newPersonLinks) and newPersonLinks.owner == session.userId and newPersonLinks.query == contactQuery.trim() and conversationAccount == "" and not personChoosingNetwork
+  derive newLinkedPeople = newPeopleShown ? newPersonLinks.linked.filter(p => p.rooms.length > 0) : []
+  derive linkedRoomIds = newLinkedPeople.map(p => p.rooms).flat()
+  derive newLinkedRooms = roomList.rooms.filter(r => linkedRoomIds.includes(r.id)).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials))
+  derive newEmailRooms = newPeopleShown ? roomList.rooms.filter(r => newPersonLinks.emailRooms.includes(r.id) and not linkedRoomIds.includes(r.id) and newLinkedPeople.filter(p => p.merge == r.id).length == 0).map(r => MergeCandidate(id=r.id, name=r.name, network=r.network, numberLabel=r.numberLabel, avatar=r.avatar, initials=r.initials)) : []
+  derive localContacts = localContactsShown ? localConversationContacts.contacts.filter(c => not linkedRoomIds.includes(c.directRoom) and not newEmailRooms.map(r => r.id).includes(c.directRoom)).filter(c => c.directRoom != "" or c.accountId != "" or (not personChoosingNetwork and (conversationAccount == "" or (c.phone != "" and phoneAccounts.map(a => a.id).includes(conversationAccount))))) : []
   derive localContactRooms = localContactsShown ? localConversationContacts.rooms : []
   derive localContactEndpoints = (localContactsShown ? localConversationContacts.endpoints : []).concat(localContacts.map(c => c.endpoint))
-  derive directoryContacts = contactsShown and localContactsShown and not personChoosingNetwork ? conversationContacts.contacts.filter(c => not localContactRooms.includes(c.directRoom) and not localContactEndpoints.includes(c.endpoint) and not (fullMatrixContact and c.accountId == "matrix" and c.identifier == contactQuery.trim())) : []
+  derive directoryContacts = contactsShown and localContactsShown and not personChoosingNetwork ? conversationContacts.contacts.filter(c => not linkedRoomIds.includes(c.directRoom) and not localContactRooms.includes(c.directRoom) and not localContactEndpoints.includes(c.endpoint) and not (fullMatrixContact and c.accountId == "matrix" and c.identifier == contactQuery.trim())) : []
   derive contactSearchReady = contactAccountsShown and localContactsShown and (personChoosingNetwork or contactsShown)
   derive contactProblem = failed(conversationAccounts) or failed(conversationContacts) or failed(localConversationContacts) ? "Could not load contacts. Try again." : [(contactAccountsShown ? conversationAccounts.problem : ""), (localContactsShown ? localConversationContacts.problem : ""), (contactsShown ? conversationContacts.problem : "")].filter(s => s != "").join(" ")
   derive contactStartProblem = failed(conversationStarted) ? "Could not open the conversation. Try again." : (match conversationStarted { case some(r) => r.owner == session.userId and r.visit == `${top(nav).id}` ? r.problem : "", case none => "" })
@@ -50,6 +57,13 @@ members Multiplexer
     refresh conversationAccounts
     refresh localConversationContacts
     refresh conversationContacts
+    refresh newPersonLinks
+  action openNewLinkedRoom(id: string)
+    match first(roomList.rooms.filter(r => r.id == id))
+      case some(r)
+        follow(path("room", r.open))
+      case none
+        haptic("error")
   action pickConversationContact(id: string)
     if conversationOpen and session.userId != "" and not pending(conversationStarted)
       match first(localContacts.concat(directoryContacts).filter(c => c.id == id))

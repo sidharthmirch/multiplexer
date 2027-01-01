@@ -113,3 +113,8 @@ In a separate Windows worktree on the same day, `EXACT2` resolved the framework 
 Contract still reported the declared local package as not installed. Junctions inside
 the worktree's `node_modules/@exact` pointed directly to the framework packages. The
 Contract build and type check then passed without changing the manifest or lockfile.
+
+On 2027-01-01, an isolated Windows checkout had the same missing-package
+diagnostic even with a working `EXACT2` checkout. The nearby checkout had a
+matching package lockfile. Linking that installation resolved the check in a few
+minutes. The launcher could show which package paths still resolve independently.

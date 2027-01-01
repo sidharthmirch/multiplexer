@@ -217,6 +217,7 @@ component InfoPage
     merged: bool
     editMerge: action
     unmerge: action
+    linkChats: action
     // the chat's reminder (ms since 1970; 0 for none), Remind Me's time sheet, and Clear Reminder.
     reminder: number
     remind: action
@@ -325,6 +326,10 @@ component InfoPage
           button press=remind popovertarget="info-more" popovertargetaction="hide" testId="info-more-remind"
             image "symbol:icon.alarm"
             text "Remind Me…"
+        if info.isOneToOne or merged
+          button press=linkChats popovertarget="info-more" popovertargetaction="hide" testId="info-more-link-chats"
+            image "symbol:link"
+            text "Link Chats…"
         if merged
           button press=editMerge popovertarget="info-more" popovertargetaction="hide" testId="info-more-edit-merge"
             image "symbol:pencil"

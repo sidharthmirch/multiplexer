@@ -58,6 +58,7 @@ final class Matrix: ExactModule {
     /// While Sign Out waits on the server, the account is still here: nothing may warm it.
     private var signingOut = false
     @MainActor private var typing: RoomTyping?
+    @MainActor private var sendPermission: OpenRoomSendPermission?
     @MainActor private lazy var phoneContacts = PhoneContacts()
     /// The chat list's receipt watch reads only while the list is on screen and the app in front.
     private var listShown = true, inFront = true
@@ -230,6 +231,7 @@ final class Matrix: ExactModule {
                 case "signIn":
                     conversationRevision += 1
                     typing = nil
+                    sendPermission = nil
                     reply.send(await signIn(server: request["server"] as? String ?? "", user: request["user"] as? String ?? "",
                                             password: request["password"] as? String ?? ""))
                 case "desktopRooms":
@@ -356,12 +358,8 @@ final class Matrix: ExactModule {
                         if request["op"] as? String == "pin" { try await account.pin(roomId: roomId) } else { try await account.unpin(roomId: roomId) }
                     }
                     reply.send(["ok": true])
-                case "mergeSuggestions":
-                    // Merge Chats' suggestions (MatrixCore's Merges.swift): read from the loaded rooms; nothing is changed.
-                    let account = try await signedIn()
-                    reply.send(["suggestions": await account.mergeSuggestions().map {
-                        ["name": $0.name, "defaultRoom": $0.defaultRoom, "rooms": $0.rooms] as [String: Any]
-                    }])
+                case "personLinkReview", "changePersonLink":
+                    reply.send(try await personLinkRequest(request))
                 case "merge", "unmerge", "editMerge":
                     // Merge Chats (MatrixCore's Merges.swift): kept in the account's data.
                     let account = try await signedIn()
@@ -376,7 +374,8 @@ final class Matrix: ExactModule {
                                                       alwaysReplyOnDefault: request["always"] as? Bool)
                         reply.send(["ok": true, "id": id])
                     } else {
-                        try await account.unmerge(request["id"] as? String ?? "")
+                        guard try account.userId == request["owner"] as? String else { throw CancellationError() }
+                        try await account.unmergeKeepingPerson(request["id"] as? String ?? "")
                         reply.send(["ok": true, "id": ""])
                     }
                 case "chat", "chats":
@@ -477,6 +476,13 @@ final class Matrix: ExactModule {
                         typing = room.isEmpty ? nil : RoomTyping(room: room, module: self)
                     }
                     reply.send(["room": room, "active": typing?.active ?? false])
+                case "sendPermission":
+                    let room = request["roomId"] as? String ?? ""
+                    let owner = request["owner"] as? String ?? ""
+                    if sendPermission?.room != room || sendPermission?.owner != owner {
+                        sendPermission = room.isEmpty || owner.isEmpty ? nil : OpenRoomSendPermission(room: room, owner: owner, module: self)
+                    }
+                    reply.send(["room": room, "owner": owner, "denied": sendPermission?.permission == .denied])
                 case "messages":
                     let roomId = request["roomId"] as? String ?? ""
                     warming.asked(roomId)
@@ -806,6 +812,8 @@ final class Matrix: ExactModule {
                 result["access"] = access["denied"] as? Bool == true ? "denied"
                     : access["on"] as? Bool == true ? (access["limited"] as? Bool == true ? "limited" : "on") : "off"
             case "conversationContacts":
+                // A typed email is resolved only against authorized local cards with an existing chat.
+                guard !MatrixAccount.isContactEmail(query) else { break }
                 let listing = try await newestSearch("conversationDirectory", visit: lookup) {
                     let matches = try await account.conversationContacts(accountId: source, query: query)
                     try Task.checkCancellation()
@@ -846,6 +854,46 @@ final class Matrix: ExactModule {
             result["owner"] = ""
             if op == "startConversation" { result["room"] = "" }
         }
+        return result
+    }
+
+    @MainActor private func personLinkRequest(_ request: [String: Any]) async throws -> [String: Any] {
+        let owner = request["owner"] as? String ?? ""
+        let store = request["store"] as? String ?? ""
+        let revision = conversationRevision
+        let signed = try await signedIn()
+        guard !signingOut, revision == conversationRevision, !owner.isEmpty, !store.isEmpty,
+              currentStore == store, try signed.userId == owner else {
+            throw CancellationError()
+        }
+        phoneContacts.apply(signed)
+        let result: [String: Any]
+        if request["op"] as? String == "personLinkReview" {
+            let contactRevision = phoneContacts.searchGeneration
+            let review = try await signed.personLinkReview(anchor: request["anchor"] as? String ?? "",
+                                                           query: request["query"] as? String ?? "")
+            guard !signingOut, revision == conversationRevision else { throw CancellationError() }
+            phoneContacts.apply(signed)
+            guard contactRevision == phoneContacts.searchGeneration else { throw CancellationError() }
+            func record(_ entry: MergeSuggestion) -> [String: Any] {
+                ["name": entry.name, "defaultRoom": entry.defaultRoom, "rooms": entry.rooms]
+            }
+            result = ["suggestions": review.suggestions.map(record), "dismissed": review.dismissed.map(record),
+                      "eligible": review.eligible, "emailRooms": review.emailRooms, "linked": review.linked.map {
+                ["id": $0.id, "name": $0.name, "rooms": $0.rooms, "merge": $0.merge] as [String: Any]
+            }]
+        } else {
+            guard try sendsReadReceipts(signed) else { throw ExactNativeRefusal("a drive changes only a test user's chats") }
+            do {
+                let change = try await signed.changePersonLink(request["action"] as? String ?? "",
+                    rooms: request["rooms"] as? [String] ?? [], defaultRoom: request["defaultRoom"] as? String ?? "",
+                    linkId: request["linkId"] as? String ?? "", suggested: request["suggested"] as? Bool ?? false)
+                result = ["id": change.id, "problem": change.problem]
+            } catch let error as PersonLinkError {
+                result = ["id": "", "problem": error.errorDescription ?? ""]
+            }
+        }
+        guard !signingOut, revision == conversationRevision, currentStore == store else { throw CancellationError() }
         return result
     }
 
@@ -1260,12 +1308,19 @@ final class Matrix: ExactModule {
                 chats = Array(MatrixAccount.chatsNamed(query, in: rooms).prefix(8))
             }
         } else if part == "people" {
+            let revision = conversationRevision
+            guard !signingOut, try account.userId == request["owner"] as? String else { throw CancellationError() }
+            phoneContacts.apply(account)
+            let contactRevision = phoneContacts.searchGeneration
             let rooms = try await account.roomsForSearch()
             (people, chats) = try await newestSearch(part, visit: request["visit"] as? Int ?? 0) {
                 let found = account.people(query, in: rooms)
                 try Task.checkCancellation()
                 return found
             }
+            guard !signingOut, conversationRevision == revision else { throw CancellationError() }
+            phoneContacts.apply(account)
+            guard phoneContacts.searchGeneration == contactRevision else { throw CancellationError() }
             chats = Array(chats.prefix(8))
         } else {
             (messages, links) = try await indexedMessages(account, visit: request["visit"] as? Int ?? 0, query: query, kind: kind)
@@ -1675,6 +1730,7 @@ final class Matrix: ExactModule {
         defer { signingOut = false }
         warming.end()
         typing = nil
+        sendPermission = nil
         indexedSearch?.task?.cancel()
         indexedSearch = nil
         searches.values.forEach { $0.cancel() }

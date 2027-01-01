@@ -23,6 +23,9 @@ final class ConversationRedirects${core('Conversations').split('final class Conv
 }
 ${core('PushAvatar').split('extension MatrixPush')[0]}
 ${core('AvatarDownloads')}
+${core('RoomKinds').split('extension RoomSummary')[0]}
+${core('RoomName')}
+${core('PhoneNumber')}
 ${core('RoomSummary')}
 public struct MergedRoom: Equatable, Sendable { var id: String, network: String, numberLabel: String }
 extension RoomSummary { var networks: [String] { [network] }; var opensRoom: String { opens ?? id } }

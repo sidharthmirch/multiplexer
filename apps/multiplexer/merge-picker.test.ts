@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { contract } from './contract-harness';
 
 const read = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8');
 const core = resolve(import.meta.dir, '../../matrix-core/Sources/MatrixCore');
@@ -19,6 +20,7 @@ function foldedRooms(): { id: string; name: string; merge: string; numberHidden:
     const main = join(directory, 'main.swift');
     writeFileSync(main, `
 import Foundation
+${swift('RoomKinds').split('extension MatrixAccount')[0]}
 ${swift('RoomFilters').split('    /// What the room list service')[0]}
 }
 ${swift('NetworkFilter').split('extension MatrixAccount')[0]}
@@ -54,7 +56,8 @@ let records = rooms.map { room in
 print(String(decoding: try JSONSerialization.data(withJSONObject: records), as: UTF8.self))
 `);
     const binary = join(directory, 'check');
-    const sources = ['RoomSummary', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask'].map((name) => join(core, `${name}.swift`));
+    const sources = ['RoomSummary', 'RoomNetwork', 'Merges', 'PhoneNumber', 'NumberMask', 'RoomName',
+      'AddressBook', 'ContactIdentity', 'PersonEndpoints', 'PersonLinks'].map((name) => join(core, `${name}.swift`));
     const build = Bun.spawnSync(['xcrun', '--sdk', 'macosx', 'swiftc', '-module-cache-path', moduleCache,
       '-D', 'MATRIX_CORE_PURE_TESTS', ...sources, main, '-o', binary]);
     if (build.exitCode !== 0) throw new Error(build.stderr.toString());
@@ -66,15 +69,29 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: records), as: 
   }
 }
 
+type PickerRoom = ReturnType<typeof foldedRooms>[number];
+
+function offered(rooms: PickerRoom[], query: string, options: Record<string, unknown> = {}) {
+  const app = contract({ roomList: { rooms }, mergeQuery: query, ...options });
+  return (app.read('mergeShown') as PickerRoom[]).map(room => room.id);
+}
+
+test('hidden numbers stay out of manual merges and private contact reviews', () => {
+  const rooms = [
+    { id: 'visible', name: 'Visible', merge: '', numberHidden: false },
+    { id: 'hidden', name: 'Hidden', merge: '', numberHidden: true },
+  ];
+  const mergePicked = ['visible', 'hidden'];
+  expect(offered(rooms, 'Hidden')).toEqual([]);
+  expect(offered(rooms, '', { mergePicked, personReview: true, personEligible: mergePicked })).toEqual(['visible']);
+  expect(offered(rooms, '', { mergePicked, personLinkId: 'existing-link' })).toEqual(['visible']);
+});
+
 test.skipIf(!Bun.which('xcrun'))('folded rooms stay out of the merge picker, reminder list and reminder count', () => {
-  const filter = read('merge-members.contract').match(/^ {2}derive mergeShown = (.+)$/m)![1]!
-    .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\s+/g, '!').replace(/(!=|==)/g, '$1=');
-  const shown = new Function('roomList', 'mergePicked', 'mergeQuery', `return (${filter});`);
   const rooms = foldedRooms();
   expect(rooms.map((room) => room.id).sort()).toEqual(['alone', 'hidden', 'merge:m', 'signal', 'whatsapp']);
-  const offered = (query: string) => (shown({ rooms }, [], query) as { id: string }[]).map((room) => room.id);
-  expect(offered('')).toEqual(['alone']);
+  expect(offered(rooms, '')).toEqual(['alone']);
   // a search by a folded room's name does not bring it back.
-  expect(offered('signal')).toEqual([]);
-  expect(offered('hidden')).toEqual([]);
+  expect(offered(rooms, 'signal')).toEqual([]);
+  expect(offered(rooms, 'hidden')).toEqual([]);
 }, 60_000);

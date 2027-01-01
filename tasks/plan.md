@@ -38,6 +38,10 @@ and the transition when one original loads. [Verification](todo.md#group-replies
 
 **Message menu and composer (2027-01-01, `w43/nf-mc`).** A message's actions are grouped, quick reactions show the account's own emoji, and lifted media shares the text preview's entrance. Scheduled messages use the reply bar styling. Holding Send gives feedback when it opens a menu. [Windows results and pending Apple checks](todo.md#message-menu-and-composer-2027-01-01).
 
+**Read-only chat footer (2027-01-01, branch).** CHN-01 shows a footer after Matrix confirms that the current user lacks send permission in the open room. It follows changes to power levels and encryption while the chat is open. Drafts are preserved and existing replies remain readable. [Windows and pending Mac checks](todo.md#read-only-chat-footer-2027-01-01).
+
+**Private contact links (2027-01-01, branch).** Explicit links and dismissals live in the account’s local device store. Suggestions require verified direct routes that match one authorized contact card. iMessage email matching preserves local-part case. New Conversation lists linked routes together, and the existing merge can still combine their inbox rows. See [Windows checks and Apple verification still due](todo.md#private-contact-links-people-01-2027-01-01).
+
 **Legacy iMessage direct chats (2027-01-01, `w43/imsg-01`).** The inbox resolves the
 bot from iMessage bridge state and matches that Matrix ID against the room's members.
 The other participant supplies the generated title and counterpart, and the verified

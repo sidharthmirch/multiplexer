@@ -97,7 +97,7 @@ members Multiplexer
     recentSearches = []
   action rememberSearch
     let q = searchQuery.trim()
-    if q != ""
+    if q != "" and (not q.includes("@") or q.startsWith("@"))
       recentSearches = [q].concat(recentSearches.filter(s => s.toLowerCase() != q.toLowerCase())).slice(0, 10)
   action rememberChat
     recentChats = [openRoom].concat(recentChats.filter(x => x != openRoom)).slice(0, 20)

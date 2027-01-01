@@ -61,6 +61,13 @@ Use `scripts/homeserver-move-fixture.py --upstream-port <local Synapse port> --c
 - [x] Show generic incoming media labels on eligible live pins. Cover hidden direct numbers, a visible merge with a hidden route, stale cached pins, simultaneous updates and dismissal on read in the Windows Bun tests. Compile Contract on Windows. The Bun harness requires LF sources.
 - [ ] Run focused MatrixCore merge visibility tests and native iOS and Mac gates on a Mac. Capture and drive the [synthetic pin states](evidence/inbox-parity/README.md#pin-status-and-balloons-inb-03b) to verify layout, gesture handling, VoiceOver and balloon lifetime.
 
+## Read-only chat footer (2027-01-01)
+
+- CHN-01 uses the signed-in member’s Matrix power levels for the applicable plaintext or encrypted event type. Failed lookups and pending state leave the composer available. Confirmed denial replaces composition controls in the active room with a footer.
+- The open room observes changes to relevant Matrix state. A denial preserves saved and in-progress drafts, stops an ongoing recording into a draft, and keeps existing replies readable.
+- Windows integration passed the Contract error gate and 238 targeted Bun checks. One Swift-backed fixture was skipped. Synthetic tests cover permission changes, room switches, stale accounts, writable discussions and draft recovery with a hidden merge default.
+- Mac verification remains to copy the pinned SDK and MatrixCore, run Swift fixtures and native tests, and check a power-level change in an open synthetic channel alongside a writable discussion, including large text, the keyboard and recording.
+
 ## Article link cards (2027-01-01)
 
 - LNK-02 retains authored links, destination warnings and the original copy and open actions. Matching attachment metadata precedes the existing device lookup. Article media remains tied to the originating Matrix event. Matrix notices and older snapshots keep the previous text-first layout until the message type is known.
@@ -75,6 +82,16 @@ Use `scripts/homeserver-move-fixture.py --upstream-port <local Synapse port> --c
 - [x] Windows passed 57 focused Bun checks using LF Contract sources, the prebuilt Contract compiler with zero errors and five existing warnings, and the app TypeScript check.
 - [ ] On a Mac, run the native gates and drive a synthetic direct chat, group and encrypted chat at 375 pt, with light, dark, largest text and Reduce Motion. Check an own, received and failed message menu, selected reactions and VoiceOver, lifted media, scheduled bar with an active reply, Play beside the scrubber and the existing Send flows. Check gesture and hold haptics on an iPhone.
 - [ ] Optional menu geometry awaits approval. Film the `+` panel and keyboard handoff before changing its timing.
+
+## Private contact links PEOPLE-01 (2027-01-01)
+
+- [x] Match existing verified direct endpoints to a unique authorized card using exact international numbers or exact email. Suppress shared identifiers, conflicting evidence and uncertain endpoints.
+- [x] Review suggestions from New Conversation or Chat Info. Support manual links, dismissal and undo, Link & Merge, and unlink. Keep local writes account-scoped and reconcile merge retries with the existing serialized server-side operation.
+- [x] Match verified iMessage email in local search. Preserve explicit chat titles and keep contact photos deferred pending a revocable in-memory image source.
+- [x] Rebase onto HIDE-01 and apply its number visibility to suggestions and saves. On Windows, the Contract error gate returned zero errors and Bun passed 704 app tests with one existing skip. Bun ran from an LF-normalized scratch copy because the Contract harness parses fixed newline patterns.
+- [x] On the Build G base, the Windows Contract error gate and 170 targeted Bun checks passed with one Swift-backed fixture skipped. The picker regression covers hidden numbers in manual merges, private contact reviews and existing links.
+- [ ] On Mac, run the offline Swift fixtures and the focused MatrixCore suite. Compile the refreshed SDK copy and verify native iOS and macOS flows with synthetic contacts, including permission narrowing, account-switch rejection, relaunch, merge failure/retry, Unmerge, and largest text size.
+- [ ] Upgrade in place from the previous signed build with a synthetic account. Check login, drafts, Spaces and existing manual merges. Confirm link and dismissal persistence across relaunch, isolation across accounts and sign-out, atomic recovery after a failed write, and the protected, backup-excluded local store. Inspect persisted records for raw contact data and run the storage soak, memory comparison and 15-run timings before recommending the build.
 
 ## Legacy iMessage direct chats (2027-01-01)
 
