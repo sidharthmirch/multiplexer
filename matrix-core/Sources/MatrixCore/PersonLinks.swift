@@ -15,6 +15,12 @@ struct PersonLinkState: Codable, Equatable, Sendable {
         let id: String
         let members: [Member]
         var attemptedMerge: Bool? = nil
+        var defaultRoom: String? = nil
+        var alwaysReplyOnDefault: Bool? = nil
+        var separateInInbox: Bool? = nil
+
+        // Older records wrote false after an explicit Unmerge.
+        var groupsInInbox: Bool { !(separateInInbox ?? (attemptedMerge == false)) }
     }
 
     struct Pair: Codable, Hashable, Sendable {
@@ -62,6 +68,20 @@ struct PersonLinkState: Codable, Equatable, Sendable {
 
     mutating func markMerge(_ id: String, attempted: Bool) {
         if let index = links.firstIndex(where: { $0.id == id }) { links[index].attemptedMerge = attempted }
+    }
+
+    mutating func separateInbox(_ id: String) {
+        if let index = links.firstIndex(where: { $0.id == id }) {
+            links[index].separateInInbox = true
+        }
+    }
+
+    mutating func setInboxDefaults(_ id: String, room: String?, always: Bool? = nil) {
+        guard let index = links.firstIndex(where: { $0.id == id }) else { return }
+        if let room, links[index].members.contains(where: { $0.room == room }) {
+            links[index].defaultRoom = room
+        }
+        if let always { links[index].alwaysReplyOnDefault = always }
     }
 }
 

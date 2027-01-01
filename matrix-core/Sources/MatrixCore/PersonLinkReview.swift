@@ -96,6 +96,7 @@ extension MatrixAccount {
             let members = link.members.compactMap { found.entries[$0.room]?.member == $0 ? $0.room : nil }
             let merge = merges.first { $0.id == link.id || Set($0.rooms) == Set(link.members.map(\.room)) }
             let mergeId = merge?.chatId ?? ""
+            let inboxID = merge?.chatId ?? MergeStore.prefix + link.id
             guard let first = members.first, let room = visible[first] else {
                 if anchor.isEmpty && query.isEmpty && merge == nil {
                     linked.append(LinkedPerson(id: link.id, name: "Unavailable Chats", rooms: [], merge: ""))
@@ -110,7 +111,7 @@ extension MatrixAccount {
                room.nameBeforeContacts != nil || room.roomName == room.name {
                 name = local
             }
-            if matches(name, members, mergeId) {
+            if matches(name, members, inboxID) {
                 linked.append(LinkedPerson(id: link.id, name: name, rooms: members, merge: mergeId))
             }
         }
@@ -125,9 +126,13 @@ extension MatrixAccount {
         let suggestions = found.suggestions(state).filter { matches($0.name, $0.rooms) }
         let dismissed = found.suggestions(state, dismissed: true).filter { matches($0.name, $0.rooms) }
         let emailRooms = emailCard.map { found.matchingEmail($0, state: state) } ?? []
+        let localMembers = Set(state.links.filter { link in
+            link.members.allSatisfy { found.entries[$0.room]?.member == $0 } &&
+                merges.allSatisfy { Set($0.rooms).isDisjoint(with: link.members.map(\.room)) }
+        }.flatMap { $0.members.map(\.room) })
         return try contactBook.confirmIdentity(found.revision) {
             PersonLinkReview(suggestions: suggestions, linked: linked, dismissed: dismissed,
-                eligible: rooms.filter { $0.foldedInto == nil && found.entries[$0.id] != nil }.map(\.id),
+                eligible: rooms.filter { ($0.foldedInto == nil || localMembers.contains($0.id)) && found.entries[$0.id] != nil }.map(\.id),
                 emailRooms: emailRooms)
         }
     }
@@ -191,6 +196,7 @@ extension MatrixAccount {
                 throw PersonLinkError.changed
             }
             let link = try state.link(members)
+            if !sameLink { state.setInboxDefaults(link.id, room: defaultRoom) }
             if action == "merge" { state.markMerge(link.id, attempted: true) }
             if !sameLink || (action == "merge" && link.attemptedMerge != true) {
                 try self.contactBook.confirmIdentity(found.revision) { try self.savePersonLinkState(state) }
@@ -213,6 +219,33 @@ extension MatrixAccount {
         }
     }
 
+    func updateLinkedChat(_ id: String, defaultRoom: String?, alwaysReplyOnDefault: Bool?) async throws -> Bool {
+        let result = try await personLinks.writes.run {
+            let synced = await self.merges()
+            if synced.contains(where: { $0.id == id || $0.chatId == id }) {
+                return PersonLinkChange(id: "", problem: "")
+            }
+            var state = try self.personLinks.read()
+            guard let link = state.links.first(where: { $0.id == id || MergeStore.prefix + $0.id == id }) else {
+                return PersonLinkChange(id: "", problem: "")
+            }
+            let rooms = try await self.roomsForSearch()
+            guard let group = self.deviceLinkedChats(state.links, alongside: synced, rooms: rooms, loading: false)
+                .first(where: { $0.id == link.id }) else { throw MatrixCoreError.noMerge }
+            if let defaultRoom {
+                let current = try await self.currentNumberVisibility(rooms.filter { $0.id == defaultRoom })
+                guard group.rooms.contains(defaultRoom), current.first?.isNumberHidden == false else {
+                    throw MatrixCoreError.notInMerge
+                }
+            }
+            state.setInboxDefaults(link.id, room: defaultRoom, always: alwaysReplyOnDefault)
+            try self.savePersonLinkState(state)
+            self.notify(.rooms)
+            return PersonLinkChange(id: link.id, problem: "")
+        }
+        return !result.id.isEmpty
+    }
+
     private func removePersonMerge(linkId: String, local: PersonLinkState.Link?) async throws -> Bool {
         let merges = await merges()
         let ids = Set(local?.members.map(\.room) ?? [])
@@ -228,21 +261,33 @@ extension MatrixAccount {
     public func unmergeKeepingPerson(_ id: String) async throws {
         _ = try await personLinks.writes.run {
             let merge = await self.merges().first { $0.chatId == id || $0.id == id }
-            let rooms = (try? await self.storedRooms()) ?? []
             try self.checkLogin()
-            var retained: PersonLinkState.Link?
-            if let merge, let endpoints = try? ReviewEndpoints(rooms, contacts: self.contactBook, includeHidden: true).select(merge.rooms) {
-                let before = try self.personLinks.read()
-                var state = before
-                let members = endpoints.map(\.member)
-                retained = try? state.link(members)
-                if state != before {
-                    try self.savePersonLinkState(state)
-                    self.notify(.rooms)
+            let before = try self.personLinks.read()
+            var state = before
+            let mergeRooms = Set(merge?.rooms ?? [])
+            let existing = state.links.first {
+                $0.id == id || MergeStore.prefix + $0.id == id || Set($0.members.map(\.room)) == mergeRooms
+            }
+            var retained = existing
+            if retained == nil, let merge {
+                let rooms = (try? await self.storedRooms()) ?? []
+                if let endpoints = try? ReviewEndpoints(rooms, contacts: self.contactBook, includeHidden: true).select(merge.rooms) {
+                    retained = try? state.link(endpoints.map(\.member))
                 }
             }
-            try await self.unmerge(id)
-            if let retained, retained.attemptedMerge == true, var state = try? self.personLinks.read() {
+            if let retained {
+                state.separateInbox(retained.id)
+            }
+            if state != before {
+                try self.savePersonLinkState(state)
+                self.notify(.rooms)
+            }
+            if merge != nil || existing == nil {
+                try await self.unmerge(id)
+            } else if let existing, existing.attemptedMerge == true {
+                _ = try await self.removePersonMerge(linkId: existing.id, local: existing)
+            }
+            if let retained, retained.attemptedMerge == true {
                 state.markMerge(retained.id, attempted: false)
                 try? self.savePersonLinkState(state)
             }

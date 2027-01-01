@@ -77,6 +77,30 @@ test('suggestion review passes only the checked rooms and requires a separate ch
     args: ['me', visit, 'dismiss', ['!a', '!b'], '!a', '', true] }]);
 });
 
+test('Link Contact groups locally and requests no account-wide merge', async () => {
+  const rooms = ['!a', '!b'];
+  const suggestion = { name: 'Local Name', defaultRoom: rooms[0]!, rooms };
+  const app = harness({ session: { userId: 'me' }, mergeSuggestionsShown: [suggestion],
+    personEligible: rooms, roomList: { rooms: [] } });
+  app.act('openPersonReview', '');
+  app.act('pickMergeSuggestion', rooms[0]);
+  app.act('chooseMergeDefault', rooms[1]);
+  expect(app.sends).toEqual([]);
+
+  const footer = view('merge.contract', 'text "Linking groups these chats');
+  expect(app.eval(content(footer))).toBe('Linking groups these chats in your inbox on this device. Merging groups them on all your devices.');
+  const link = view('merge.contract', 'button press=changeLink("link")');
+  app.press(attr(link, 'press')!, { changeLink: (action: string) => app.act('changePersonLink', action) });
+  const visit = String((app.read('nav') as { id: number }[]).at(-1)!.id);
+  const args = ['me', visit, 'link', rooms, rooms[1]!, '', true] as const;
+  expect(app.sends).toEqual([{ mutation: 'personLinkChanged', source: 'savePersonLink', args: [...args] }]);
+  const { native, calls } = nativeWith(() => ({ id: 'local', problem: '' }));
+  expect(await answer('savePersonLink', [...args], {} as never, {} as never, native as never))
+    .toMatchObject({ id: 'local', problem: '' });
+  expect(calls).toEqual([{ op: 'changePersonLink', owner: 'me', store: 'store-a', action: 'link',
+    rooms, defaultRoom: rooms[1], linkId: '', suggested: true }]);
+});
+
 test('a searched email stays out of recent search storage', () => {
   const app = harness({ recentSearches: [] });
   app.act('typeSearch', 'Alias@example.test');

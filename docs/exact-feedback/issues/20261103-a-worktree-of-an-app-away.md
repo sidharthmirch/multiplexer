@@ -98,3 +98,7 @@ On 2027-01-01, an isolated Windows checkout had the same missing-package
 diagnostic even with a working `EXACT2` checkout. The nearby checkout had a
 matching package lockfile. Linking that installation resolved the check in a few
 minutes. The launcher could show which package paths still resolve independently.
+
+A later isolated Windows checkout passed the frozen install with the expected package
+path already available. Diagnosing why the Contract launcher found the framework but
+its package lookup failed took about a minute.

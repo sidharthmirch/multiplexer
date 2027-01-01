@@ -961,6 +961,7 @@ public final class MatrixAccount: @unchecked Sendable {
             guard !signingOut else { throw CancellationError() }
             guard !loginEnded else { throw MatrixCoreError.loginEnded }
             try personLinks.save(state)
+            lastRooms = nil
         }
     }
 

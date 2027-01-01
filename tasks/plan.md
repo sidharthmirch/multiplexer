@@ -4,6 +4,11 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Linked people in the inbox (2027-01-01, `w43/mrg-stage1`).** Confirmed device-local links
+use the existing merged row and open one room tab at a time. Synced merges take precedence.
+Hidden numbers stay outside the row's preview, counts and automatic routes. Unmerge restores
+separate rows and keeps the contact link. [Verification and remaining Mac checks](todo.md#linked-people-in-the-inbox-2027-01-01).
+
 **WhatsApp number visibility (2027-01-01, `w43/hide-01`).** Manage Numbers applies one
 visibility rule to confirmed direct chats across inboxes, merged chat previews and automatic
 routes. Bulk hides keep pins eligible unless Include pinned is selected. Restore preserves

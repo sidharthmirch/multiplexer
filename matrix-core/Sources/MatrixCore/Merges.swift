@@ -82,6 +82,28 @@ enum MergeStore {
         merges.append(ChatMerge(id: link.id, name: "", rooms: ids, defaultRoom: ids.contains(defaultRoom) ? defaultRoom : first))
     }
 
+    /// Device-only links share the existing row and actions. A synced merge takes precedence
+    /// over a local link with overlapping membership, even while some of its rooms load.
+    static func linkedChats(_ links: [PersonLinkState.Link], alongside synced: [ChatMerge],
+                            rooms: [RoomSummary], loading: Bool, endpoint: (RoomSummary) -> String?) -> [ChatMerge] {
+        let byID = Dictionary(rooms.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let syncedIDs = Set(synced.map(\.id))
+        var claimed = Set(synced.flatMap(\.rooms))
+        return links.compactMap { link in
+            guard link.groupsInInbox, !syncedIDs.contains(link.id),
+                  claimed.isDisjoint(with: link.members.map(\.room)) else { return nil }
+            let verified = link.members.filter { member in
+                if let summary = byID[member.room] { return endpoint(summary) == member.endpoint }
+                return loading
+            }
+            let ids = verified.map(\.room)
+            guard ids.count >= 2, let first = link.members.first else { return nil }
+            claimed.formUnion(ids)
+            return ChatMerge(id: link.id, name: "", rooms: ids, defaultRoom: link.defaultRoom ?? first.room,
+                             alwaysReplyOnDefault: link.alwaysReplyOnDefault ?? false)
+        }
+    }
+
     /// The members the inbox shows by themselves, else those a setting keeps out of it, else Low
     /// Priority's, else the archived ones. Deleted rooms never contribute.
     static func listedMembers(_ chats: [RoomSummary]) -> [RoomSummary] {
@@ -282,6 +304,7 @@ extension MatrixAccount {
     }
 
     public func updateMerge(_ id: String, defaultRoom: String? = nil, alwaysReplyOnDefault: Bool? = nil) async throws {
+        if try await updateLinkedChat(id, defaultRoom: defaultRoom, alwaysReplyOnDefault: alwaysReplyOnDefault) { return }
         try await changeMerges { all in
             do {
                 try MergeStore.applyingUpdate(id: id, defaultRoom: defaultRoom, alwaysReplyOnDefault: alwaysReplyOnDefault, to: &all)
@@ -321,7 +344,7 @@ extension MatrixAccount {
     /// Check a prepared destination against current account data before dispatching it.
     /// A physical room chosen directly can still be opened and used deliberately.
     public func permitsAutomaticDestination(_ roomId: String, mergeId: String = "", useDefault: Bool = false) async throws -> Bool {
-        let merge = mergeId.isEmpty ? nil : await merges().first { $0.chatId == mergeId }
+        let merge = mergeId.isEmpty ? nil : await inboxMerge(mergeId)
         if !mergeId.isEmpty && merge?.rooms.contains(roomId) != true { return false }
         let defaultRoom = useDefault && merge?.alwaysReplyOnDefault == true ? merge?.defaultRoom : nil
         let candidates = try await roomsForSearch().filter { $0.id == roomId || $0.id == defaultRoom }
@@ -335,18 +358,40 @@ extension MatrixAccount {
     /// The rooms a chat id stands for: a merged chat's rooms, else the room itself.
     public func roomsOf(_ chatId: String) async -> [String] {
         guard chatId.hasPrefix(MergeStore.prefix) else { return [chatId] }
-        let key = String(chatId.dropFirst(MergeStore.prefix.count))
-        guard let merge = await merges().first(where: { $0.id == key }) else { return [] }
+        guard let merge = await inboxMerge(chatId) else { return [] }
         return merge.joinedRooms(loading: isLoading(client.rooms())) { id in
             (try? client.getRoom(roomId: id)).map { $0.membership() == .joined }
         }
     }
 
-    /// Each merge's rooms folded into one chat (`MergeStore.fold`).
+    private func inboxMerge(_ chatId: String) async -> ChatMerge? {
+        let synced = await merges()
+        if let merge = synced.first(where: { $0.chatId == chatId }) { return merge }
+        guard let links = try? personLinks.read().links,
+              links.contains(where: { MergeStore.prefix + $0.id == chatId && $0.groupsInInbox }),
+              let rooms = try? await roomsForSearch() else { return nil }
+        let latestSynced = await merges()
+        let current = (try? personLinks.read().links) ?? []
+        return latestSynced.first { $0.chatId == chatId } ??
+            deviceLinkedChats(current, alongside: latestSynced, rooms: rooms, loading: isLoading(client.rooms()))
+                .first { $0.chatId == chatId }
+    }
+
+    func deviceLinkedChats(_ links: [PersonLinkState.Link], alongside synced: [ChatMerge],
+                           rooms: [RoomSummary], loading: Bool) -> [ChatMerge] {
+        guard links.contains(where: \.groupsInInbox) else { return [] }
+        let (index, _) = contactBook.identitySnapshot()
+        return MergeStore.linkedChats(links, alongside: synced, rooms: rooms, loading: loading) {
+            index.endpoint(for: $0, includeHidden: true).map { DevicePersonLinks.key($0.identity) }
+        }
+    }
+
+    /// Each synced merge or confirmed device link's rooms folded into one chat.
     func fillMerges(_ rooms: inout [RoomSummary], loading: Bool) async {
-        let merges = await merges()
-        guard !merges.isEmpty else { return }
-        rooms = MergeStore.fold(rooms, merges, loading: loading)
+        let synced = await merges()
+        let links = (try? personLinks.read().links) ?? []
+        let local = deviceLinkedChats(links, alongside: synced, rooms: rooms, loading: loading)
+        rooms = MergeStore.fold(rooms, synced + local, loading: loading)
     }
 
     func changeMerges(_ change: @escaping @Sendable (inout [ChatMerge]) throws -> Void) async throws {

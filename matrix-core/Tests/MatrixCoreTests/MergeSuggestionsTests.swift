@@ -136,6 +136,70 @@ final class MergeSuggestionsTests: XCTestCase {
         XCTAssertTrue(restored.isDismissed("opaque-d", "opaque-c"))
     }
 
+    func testAnExplicitLocalLinkProjectsOneRowWithOnlyItsEligibleTabs() throws {
+        var hidden = chat("!hidden", "whatsapp", last: 30)
+        hidden.isNumberHidden = true
+        hidden.isPinned = true
+        hidden.unreadCount = 20
+        let signal = chat("!signal", "signal", last: 10)
+        var telegram = chat("!telegram", "telegram", last: 20)
+        telegram.unreadCount = 2
+        let sameName = chat("!unlinked", "matrix")
+        let rooms = [hidden, signal, telegram, sameName]
+        let members = [hidden, signal, telegram].map { PersonLinkState.Member(endpoint: $0.counterpart, room: $0.id) }
+        var state = PersonLinkState()
+        let link = try state.link(members)
+        state.setInboxDefaults(link.id, room: hidden.id, always: true)
+        let restored = try JSONDecoder().decode(PersonLinkState.self, from: JSONEncoder().encode(state))
+        let groups = MergeStore.linkedChats(restored.links, alongside: [], rooms: rooms, loading: false, endpoint: \.counterpart)
+        let folded = MergeStore.fold(rooms, groups)
+        let group = try XCTUnwrap(groups.first)
+        let row = try XCTUnwrap(folded.first { $0.id == group.chatId })
+        XCTAssertEqual(group.rooms, members.map(\.room))
+        let visible = folded.filter { $0.foldedInto == nil && !$0.isHidden && !$0.isNumberHidden }
+        XCTAssertEqual(visible.map(\.id), [group.chatId, sameName.id])
+        XCTAssertEqual(row.opensRoom, telegram.id)
+        XCTAssertEqual(row.mergeRooms.map(\.id), [signal.id, telegram.id])
+        XCTAssertEqual(row.unreadCount, 2)
+        XCTAssertEqual(row.mergeDefault, "")
+        XCTAssertTrue(row.mergeDefaultHidden)
+        XCTAssertTrue(row.mergeAlways)
+        XCTAssertFalse(row.isPinned)
+
+        let allHidden = rooms.dropLast().map { original in
+            var room = original
+            room.isNumberHidden = true
+            return room
+        }
+        XCTAssertEqual(MergeStore.fold(allHidden, groups).map(\.id), members.map(\.room))
+        XCTAssertTrue(MergeStore.listedMembers(allHidden).isEmpty)
+    }
+
+    func testLocalGroupingRequiresSavedMembershipAndKeepsUnmergedLinksSeparate() throws {
+        let a = chat("!a", "signal")
+        var b = chat("!b", "telegram")
+        let rooms = [a, b]
+        let old = #"{"links":[{"id":"saved","members":[{"endpoint":"@signal_fixture:example.test","room":"!a"},{"endpoint":"@telegram_fixture:example.test","room":"!b"}]}],"dismissed":[]}"#
+        var state = try JSONDecoder().decode(PersonLinkState.self, from: Data(old.utf8))
+        func project(_ rooms: [RoomSummary], synced: [ChatMerge] = []) -> [ChatMerge] {
+            MergeStore.linkedChats(state.links, alongside: synced, rooms: rooms, loading: false, endpoint: \.counterpart)
+        }
+        XCTAssertEqual(project(rooms).first?.chatId, "merge:saved")
+        XCTAssertEqual(project(rooms).first?.defaultRoom, a.id)
+        b.counterpart = "@new_peer:example.test"
+        XCTAssertTrue(project([a, b]).isEmpty)
+        let synced = ChatMerge(id: "synced", name: "Existing merge", rooms: [a.id, "!elsewhere"], defaultRoom: a.id)
+        XCTAssertTrue(project(rooms, synced: [synced]).isEmpty)
+        state.markMerge("saved", attempted: false)
+        XCTAssertTrue(project(rooms).isEmpty)
+        state.markMerge("saved", attempted: true)
+        state.separateInbox("saved")
+        state = try JSONDecoder().decode(PersonLinkState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(state.links.first?.members.map(\.room), [a.id, b.id])
+        XCTAssertTrue(project(rooms).isEmpty)
+        XCTAssertTrue(MergeStore.linkedChats([], alongside: [], rooms: rooms, loading: false, endpoint: \.counterpart).isEmpty)
+    }
+
     func testOnlyTheDomainFoldsAndNoProviderAliasRulesApply() {
         XCTAssertEqual(ContactIdentityIndex.email("  Alex+tag@EXAMPLE.TEST  "), "Alex+tag@example.test")
         XCTAssertNotEqual(ContactIdentityIndex.email("Alex@example.test"), ContactIdentityIndex.email("alex@example.test"))

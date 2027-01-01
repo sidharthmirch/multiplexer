@@ -201,7 +201,7 @@ component MergeSheet
                 button press=askUnlink disabled=saving destructive=true testId="person-link-unlink"
                   text "Unlink…"
             footer
-              text "Contact links stay on this device. Merging combines the inbox rows on all your devices."
+              text "Linking groups these chats in your inbox on this device. Merging groups them on all your devices."
 
 component EditMergeSheet
   props

@@ -1,5 +1,12 @@
 # Mux: tasks
 
+## Linked people in the inbox (2027-01-01)
+
+- [x] Project confirmed device-local links through the existing inbox grouping. Keep per-room views and actions, respect number eligibility and keep synced merges authoritative.
+- [x] Keep the local default preference across launches. Unmerge separates the rows and preserves the link.
+- [x] Run the Windows Contract build and 103 focused Bun tests. The Swift-dependent Windows fixture was unavailable because `swiftc` was missing. Run the Contract harness with LF inputs on Windows.
+- [ ] On a Mac, refresh the SDK copy, run the offline MatrixCore suite and Swift-backed number tests, then verify iOS and macOS with synthetic chats. Check linking, relaunch online and offline, tabs and per-room actions, local default edits, hidden-number restore, and Unmerge across a synced overlap. Bridged routes need endpoint evidence again after restart when it is not cached.
+
 ## WhatsApp number visibility (2027-01-01)
 
 - [x] Apply confirmed WhatsApp DM number rules before inbox, pins, aggregate reads, reminders and merge projection. Keep individual hidden chats available through Manage Numbers and search.
