@@ -1,0 +1,52 @@
+diff --git a/host/apple/documents.mjs b/host/apple/documents.mjs
+--- a/host/apple/documents.mjs
++++ b/host/apple/documents.mjs
+@@ -16,11 +16,14 @@
+ export function openingLinks(app, platform, development, distributed) {
+   const handlers = registered(app, platform, distributed);
+   const web = handlers.filter((h) => isWebScheme(h.protocol)).map((h) => h.protocol);
+-  const schemes = [...new Map([...(app.manifest.host?.[platform]?.urlSchemes ?? []), ...handlers.filter((h) => !isWebScheme(h.protocol)).map((h) => h.protocol), ...(development ? [development.scheme] : [])].map((s) => [s.toLowerCase(), s])).values()];
++  const activationOnly = platform === 'ios' && !app.widgetTV && !app.widgetHost && !app.clipParent
++    ? app.manifest.host?.ios?.activationOnlyURLSchemes ?? [] : [];
++  const schemes = [...new Map([...(app.manifest.host?.[platform]?.urlSchemes ?? []), ...activationOnly, ...handlers.filter((h) => !isWebScheme(h.protocol)).map((h) => h.protocol), ...(development ? [development.scheme] : [])].map((s) => [s.toLowerCase(), s])).values()];
+   const types = [...(schemes.length ? [{ CFBundleURLName: app.id, CFBundleURLSchemes: schemes }] : []), ...(web.length ? [{ CFBundleURLName: 'Web site URL', CFBundleTypeRole: 'Viewer', CFBundleURLSchemes: web }] : [])];
+   // The schemes `openURL` may hand to the system (`open_url`), read by the hosts' `openURL`.
+   const opens = app.manifest.open_url?.schemes ?? [];
+   return { ...(types.length ? { CFBundleURLTypes: types } : {}), ...(handlers.length ? { ExactProtocolHandlers: handlers } : {}),
++    ...(activationOnly.length ? { ExactActivationOnlyURLSchemes: activationOnly } : {}),
+     ...(opens.length ? { ExactOpenURLSchemes: opens } : {}),
+     ...(development ? { ExactDevelopmentURLScheme: development.scheme, ExactDevelopmentOrigins: development.origins, ExactDevelopmentToken: development.token } : {}) };
+ }
+diff --git a/host/apple/Sources/ExactKit/LaunchURL.swift b/host/apple/Sources/ExactKit/LaunchURL.swift
+--- a/host/apple/Sources/ExactKit/LaunchURL.swift
++++ b/host/apple/Sources/ExactKit/LaunchURL.swift
+@@ -125,9 +125,14 @@
+ /// A file is a document unless `webPage` says it is a page for a browser's
+ /// links (`isWebPageFile`).
+ package enum IncomingURLBatch {
++    private static let activationOnlySchemes = Set(
++        (ExactEnv.appMetadata["ExactActivationOnlyURLSchemes"] as? [String] ?? []).map { $0.lowercased() }
++    )
++
+     package static func deliver(_ urls: [URL], development: (URL) -> Bool, webPage: (URL) -> Bool = { _ in false },
+                                 document: (URL) -> Void, location: (URL) -> Void) {
+         for url in urls {
++            if let scheme = url.scheme?.lowercased(), activationOnlySchemes.contains(scheme) { continue }
+             if url.isFileURL, !webPage(url) { document(url) }
+             else if url.isFileURL || !development(url) { location(url) }
+         }
+diff --git a/scripts/app.schema.json b/scripts/app.schema.json
+--- a/scripts/app.schema.json
++++ b/scripts/app.schema.json
+@@ -775,6 +775,11 @@
+               "description": "Further URL schemes the bundle registers. Not http or https: those are protocol_handlers' pair.",
+               "items": { "type": "string" }
+             },
++            "activationOnlyURLSchemes": {
++              "description": "iOS schemes that activate the app without opening a route.",
++              "type": "array",
++              "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$" }
++            },
+             "queriesSchemes": {
+               "description": "Other apps' URL schemes a native module may ask `canOpenURL` about, to see whether the app is installed (Info.plist's LSApplicationQueriesSchemes): iOS answers false for any scheme not listed, and honours at most 50. A scheme as RFC 3986 writes it, without `:`.",
+               "type": "array",

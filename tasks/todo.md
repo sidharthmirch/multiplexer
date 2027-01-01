@@ -1,5 +1,22 @@
 # Mux: tasks
 
+## Fork-only app activation (APP-LINK, 2027-01-01)
+
+- [x] Declare the iOS activation scheme through the local host patch. Exact's
+  stock host does not claim it. This commit stays in the fork.
+- [x] On Windows, prepared the patched host from a fresh checkout, passed three
+  packaging and ingress checks, and compiled the Contract with the pinned host's
+  cached compiler (`[]`). The Swift batch fixture was skipped on Windows.
+- [ ] On a Mac, prepare a separate Exact checkout with `bun scripts/setup-exact.ts <new-directory>`.
+  Use that same checkout for the app build and `EXACT2=<new-directory> bun test scripts/app-activation-link.test.ts`.
+  Check the final signed app's plist for `muxsid` in both its registered URL types and
+  its activation-only list.
+- [ ] Open `muxsid://open` from Safari after terminating the app, while a signed-in
+  chat or Settings is already open, and while signed out. Compare to normal launch
+  or return to the foreground. Repeat with the crafted URLs in the test on a
+  disposable account. Verify no chat, sign-in, sign-out, send, or web page is opened
+  by the URL. Tap a test notification as a control.
+
 ## New Conversation search (2027-01-01)
 
 - [x] Show saved matches during directory loading and failure. Keep separate login choices and open existing rooms directly, including explicit search for a hidden-number chat.

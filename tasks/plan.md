@@ -4,6 +4,11 @@ Mux (formerly Multiplexer) combines many chat networks into one inbox on a serve
 
 ## Status
 
+**Fork-only app activation (APP-LINK, 2027-01-01).** The private iOS build claims
+`muxsid` as an activation scheme. Exact discards the link before it reaches
+navigation. The [device checks](todo.md#fork-only-app-activation-app-link-2027-01-01)
+are pending.
+
 **New Conversation search (2027-01-01, `w43/search-03`).** Compose uses Inbox
 Search's local chat and people results alongside the directory. Existing matches open
 the selected room. A phone-only contact goes through explicit account selection.

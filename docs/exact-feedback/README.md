@@ -26,6 +26,7 @@ Later-lane evidence (2026-11-04): communities and Requests, finding 122; New Spa
 
 | # | Finding | Cost | Severity | File |
 |---|---|---|---|---|
+| 204 | Registered custom URL schemes always go to navigation. | About 4 min | P3 | [activation-only URL schemes](issues/20270101-activation-only-url-schemes.md) |
 | 1 | Each Swift edit compiles all of `modules/apple` again, including a vendor's 2 MB of bindings. Simulator builds on 2026-12-20 took 91.5 to 118.1 seconds in the arms stage. Further evidence on 2026-11-04 and 2026-11-12. | 31 to 42 s for each edit; branding rebuild: arms 95.8 s; self-hosted configuration rebuild: modules 79.7 s; 2027-01-01 Simulator build: 3 min 53 s total | P2 | [module-swift-recompiles-vendor-bindings](issues/20261027-module-swift-recompiles-vendor-bindings.md) |
 | 2 | An authored test cannot read a secret, so `verify` never reaches the screens behind a sign-in. | A text-size bug that `verify` missed | P2 | [authored-tests-cannot-read-a-secret](issues/20261027-authored-tests-cannot-read-a-secret.md) |
 | 3 | A native module can use only real files in `modules/apple`: no links, no local Swift package. | About 20 min, then a copy step after each edit | P3 | [module-swift-only-from-modules-apple](issues/20261027-module-swift-only-from-modules-apple.md) |
