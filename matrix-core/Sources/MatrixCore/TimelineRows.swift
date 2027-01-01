@@ -112,6 +112,7 @@ final class ChatRows {
     /// What the messages depend on beside their items.
     struct Context {
         var me: String
+        var waitingToSend: Set<String> = []
         var deliveries: Deliveries?
         var serviceMembers: Set<String> = []
         var channelSenders: Set<String> = []
@@ -179,6 +180,8 @@ final class ChatRows {
             .sorted { ($0.timestamp ?? 0, $0.userId) < ($1.timestamp ?? 0, $1.userId) }
         message.presentationId = context.echoes.presentationId(items[index])
         message.transactionId = context.echoes.transactionId(presentationId: message.presentationId)
+        if message.sendState == .sending, message.uploadProgress == nil,
+           context.waitingToSend.contains(message.transactionId) { message.sendState = .waiting }
         message.isDelivered = context.deliveries?.delivered(message) == true
         made[index] = message
         return message

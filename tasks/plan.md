@@ -1555,3 +1555,10 @@ packet versus bounded typed record needs an explicit design decision before impl
 Public account-free crash probe: https://gist.github.com/rami-maalouf/670cc6083729abf9d089d5a938b38755 (intermittent, 1 SIGTRAP / 2 authored-test runs).
 
 Avatar diary sent with explicit approval, receipt `594fc919-b6ac-4b88-8a0d-52c99bc57f93`; no other diaries, command logs or attachments were sent.
+
+### Offline send status (OFF-01, 2027-01-01)
+
+Recoverable SDK errors show **Waiting to Send**. The queue watcher uses the SDK's replay of
+unsent transactions across a relaunch and resumes those transactions in place. Deletion pauses
+the room before looking up the queued row. The Windows Contract and synthetic app checks passed.
+Native send and release checks are pending in [the task list](todo.md#offline-send-status-off-01-2027-01-01).

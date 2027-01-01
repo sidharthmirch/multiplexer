@@ -4068,3 +4068,9 @@ the current Exact checkout; new build-cost evidence was added to finding 30. The
 
 - [x] Sent only the group-profile diary with explicit approval; receipt
   `e584da31-3ea8-456b-bbc4-d3fda3238d90`. No command logs or attachments.
+
+## Offline send status (OFF-01, 2027-01-01)
+
+- [x] Distinguish recoverable sends from refusals in the transcript and focused replies. Keep the inbox preview receipt-free while local. Reuse SDK transaction identity on reconnect and protect queued deletion from retry and new sends.
+- [x] Windows checks passed. Contract build reported zero errors, 100 targeted Bun tests passed, and the Swift syntax parser reported zero errors across six changed files. The Bun Contract harness needed LF checkouts on Windows. Native tests are pending.
+- [ ] On the Mac, refresh the pinned SDK copy and run full Swift, iOS and Contract gates. Run synthetic text, rapid and long sends, replies, photo/file and voice, permanent refusal with Retry, offline close/reopen and kill/relaunch, reconnect with one delivery per transaction, and Delete while waiting. Verify the inbox preview through reconnect and close mid-send. For signing, confirm upgrade retains login, drafts and Spaces, and complete the send soak before recommending the build.

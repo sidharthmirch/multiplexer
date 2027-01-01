@@ -405,11 +405,18 @@ function rememberThread(roomId: string, answer: MessagesAnswer) {
   if (threadCopies.size > 40) threadCopies.delete(threadCopies.keys().next().value!);
 }
 
+type ThreadSnapshot = MessagesAnswer & { distinguishesSendFailures?: true };
+
 // the chat's kept copy: this session's, else the one on disk.
 async function keptThread(native: Native, store: string, roomId: string): Promise<MessagesAnswer | undefined> {
   if (!store) return undefined;
-  const saved = await readSnapshot<MessagesAnswer>(native, store, roomId);
+  const saved = await readSnapshot<ThreadSnapshot>(native, store, roomId);
   if (saved && Array.isArray(saved.messages) && saved.messages.length && !threadCopies.has(roomId)) {
+    // Old snapshots used failed for both recoverable and permanent failures. The SDK's
+    // live answer decides which of those rows can be retried.
+    if (!saved.distinguishesSendFailures) {
+      saved.messages = saved.messages.map(m => m.state === 'failed' ? { ...m, state: 'waiting' } : m);
+    }
     rememberThread(roomId, saved);
   }
   return threadCopies.get(roomId);
@@ -421,7 +428,7 @@ function keepThread(native: Native, store: string, roomId: string, answer: Messa
   const recent = answer.messages.length > 2 * MESSAGE_COUNT
     ? { ...answer, atStart: false, messages: answer.messages.slice(-2 * MESSAGE_COUNT) } : answer;
   rememberThread(roomId, recent);
-  saveSnapshot(native, store, roomId, recent);
+  saveSnapshot(native, store, roomId, { ...recent, distinguishesSendFailures: true });
 }
 
 /** While the first answer still fills (it holds the newest messages only), the copy's older

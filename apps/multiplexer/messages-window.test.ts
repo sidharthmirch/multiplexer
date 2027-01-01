@@ -84,6 +84,36 @@ test('legacy answers default to live and keep only the newest 40 rows', async ()
   expect(JSON.parse(saved[0]).messages).toHaveLength(40);
 });
 
+test('old snapshots defer ambiguous failures to the live queue state', async () => {
+  const message = { ...rows(1)[0], event: '', isOwn: true, state: 'failed' };
+  for (const distinguishesSendFailures of [undefined, true] as const) {
+    const store = `pending-${distinguishesSendFailures}`;
+    const snapshot = { atStart: true, settling: false, firstUnread: '', messages: [message], distinguishesSendFailures };
+    const native = {
+      available: true, watch() {}, call: () => ({ userId: '@me:server', store }),
+      later: async ({ op }: { op: string }) => op === 'readSnapshot' ? { text: JSON.stringify(snapshot) } : snapshot,
+    };
+    const params = [{} as never, {} as never, native as never] as const;
+    const load = () => answer('loadMessages', ['!pending:server', false, 'Room', 0, 'matrix', 'thread'], ...params);
+    await answer('currentSession', [], ...params);
+    expect(await load()).toMatchObject({ cached: true, messages: [{ state: distinguishesSendFailures ? 'failed' : 'waiting', ticks: 0 }] });
+    expect(await load()).toMatchObject({ cached: false, messages: [{ state: 'failed', ticks: 0 }] });
+    await answer('signOut', [], ...params);
+  }
+});
+
+test('normal and focused threads offer quiet status and Delete for queued sends', () => {
+  for (const id of ['transcript', 'reply-list']) {
+    const list = view('app.contract', `list id="${id}"`);
+    const waiting = paths(list, code => code === 'if m.state == "waiting"')[0]!.at(-1)!;
+    const label = paths(waiting, code => code.startsWith('text "Waiting to Send"'))[0]!.at(-1)!;
+    expect(attr(label, 'color')).toBe('"-exact-secondary-label"');
+    expect(paths(waiting, code => code.startsWith('button ')).map(path => attr(path.at(-1)!, 'press'))).toEqual(['discard(m.id)']);
+    const failed = paths(list, code => code === 'if m.state == "failed"')[0]!.at(-1)!;
+    expect(paths(failed, code => code.startsWith('button press=retry(m.id)'))).toHaveLength(1);
+  }
+});
+
 test('newer rows load only in a chat anchored in history', () => {
   const thread = { atStart: false, atEnd: false, settling: false };
   for (const action of ['loadNewer', 'loadOlder']) {

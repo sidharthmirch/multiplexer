@@ -218,8 +218,10 @@ public struct MessageImage: Equatable, Sendable {
 /// Where a message is on its way to the server. Others' messages are `sent`.
 public enum SendState: String, Sendable {
     case sending
+    /// Still in the SDK's send queue and eligible to go out automatically.
+    case waiting
     case sent
-    /// The server refused it, or could not be reached: `MatrixAccount.retry` tries again.
+    /// The SDK stopped retrying this message. The user can retry or delete it.
     case failed
 }
 

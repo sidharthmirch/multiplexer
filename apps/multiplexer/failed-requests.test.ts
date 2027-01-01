@@ -721,4 +721,6 @@ test('the first message that failed says it holds later ones, only while some wa
   expect(holder('failed', 'failed', 'sending')).toBe('m0');
   expect(holder('sent', 'failed')).toBe('');
   expect(holder('sent', 'sending')).toBe('');
+  expect(holder('sent', 'waiting', 'sending')).toBe('');
+  expect(holder('failed', 'waiting')).toBe('m0');
 });

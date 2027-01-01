@@ -290,8 +290,38 @@ final class SendQueueRecoveryTests: XCTestCase {
         _ = try await control("all/-1")
         try await account.send(roomId: room, text: "sent from offline")
         try await waitForPausedQueue(account, room)
+        try await waitUntil {
+            try await account.messages(roomId: room, limit: 20).contains { $0.body == "sent from offline" && $0.sendState == .waiting }
+        }
+        account.closeMessages(roomId: room)
+        try await waitUntil {
+            try await account.messages(roomId: room, limit: 20).contains { $0.body == "sent from offline" && $0.sendState == .waiting }
+        }
         _ = try await control("pass")
         try await expectDelivery(account, room, ["sent from offline"])
+    }
+
+    func testWaitingSendsSurviveRelaunchAndOneCanBeDeletedBeforeReconnect() async throws {
+        let (account, room, folder) = try await openRoom()
+        // Block sends while allowing the restored session to sync with the fixture.
+        _ = try await control("event/-1")
+        try await account.send(roomId: room, text: "discard while waiting")
+        try await waitForPausedQueue(account, room)
+        try await account.send(roomId: room, text: "keep waiting")
+
+        let (again, _) = try await relaunched(account, folder.appendingPathComponent("store"))
+        try await waitUntil {
+            let waiting = try await again.messages(roomId: room, limit: 20).filter { $0.sendState == .waiting }
+            return waiting.map(\.body) == ["discard while waiting", "keep waiting"]
+        }
+        let messages = try await again.messages(roomId: room, limit: 20)
+        let discarded = try XCTUnwrap(messages.first { $0.body == "discard while waiting" })
+        try await again.discard(roomId: room, messageId: discarded.id)
+        _ = try await control("pass")
+        try await expectDelivery(again, room, ["keep waiting"])
+        let received = try await serverBodies(again, room)
+        XCTAssertEqual(received, ["keep waiting"])
+        await again.stopSync()
     }
 
     func testForbiddenSendRemainsWedged() async throws {
@@ -308,6 +338,10 @@ final class SendQueueRecoveryTests: XCTestCase {
         XCTAssertNil(later["recoveryMs"], "a permanently refused send must never be retried automatically")
         let received = try await serverBodies(account, room)
         XCTAssertFalse(received.contains("forbidden"))
+        let messages = try await account.messages(roomId: room, limit: 20)
+        let refused = try XCTUnwrap(messages.first { $0.body == "forbidden" })
+        try await account.retry(roomId: room, messageId: refused.id)
+        try await expectDelivery(account, room, ["forbidden"])
     }
 
     /// the app ends while an alert tells of a refused edit: the queue on disk still has it, and the one behind it.
