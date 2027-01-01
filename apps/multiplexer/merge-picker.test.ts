@@ -9,7 +9,7 @@ const core = resolve(import.meta.dir, '../../matrix-core/Sources/MatrixCore');
 const moduleCache = join(tmpdir(), 'mux-swift-module-cache');
 
 /** The rooms as MatrixCore folds one merge, each with the `merge` field the native module sends. */
-function foldedRooms(): { id: string; name: string; merge: string }[] {
+function foldedRooms(): { id: string; name: string; merge: string; numberHidden: boolean }[] {
   const expression = read('modules/apple/Matrix.swift').match(/"merge": (.+?), *$/m)![1]!;
   const count = read('modules/apple/Matrix.swift').match(/"reminders": (.+),$/m)![1]!;
   const swift = (name: string) => readFileSync(join(core, name + '.swift'), 'utf8');
@@ -31,10 +31,11 @@ struct MatrixAccount {
 ${swift('RoomFilters').match(/    public func scopedInbox\([\s\S]*?\n    }/)![0]}
 ${list}
 }
-var rooms = ["whatsapp", "signal", "alone"].map { name in
+var rooms = ["whatsapp", "signal", "alone", "hidden"].map { name in
     var room = RoomSummary(id: name, name: name, isDirect: true, lastMessage: "", lastSenderName: "", lastIsOwn: false, lastTimestamp: 1, unreadCount: 0)
     room.network = name
     room.reminderAt = name == "signal" ? 10 : 20
+    room.isNumberHidden = name == "hidden"
     return room
 }
 rooms = MergeStore.fold(rooms, [ChatMerge(id: "m", name: "Ana", rooms: ["whatsapp", "signal"], defaultRoom: "signal")])
@@ -47,7 +48,9 @@ let inbox = try await MatrixAccount(chats: rooms).reminderList()
 precondition(inbox.listed == ["merge:m", "alone"])
 precondition(inbox.rooms.first { $0.id == "merge:m" }?.reminderAt == 10)
 precondition(${count} == 2, "one reminder per visible chat")
-let records = rooms.map { room in ["id": room.id, "name": room.name, "merge": ${expression}] }
+let records = rooms.map { room in
+    ["id": room.id, "name": room.name, "merge": ${expression}, "numberHidden": room.isNumberHidden] as [String: Any]
+}
 print(String(decoding: try JSONSerialization.data(withJSONObject: records), as: UTF8.self))
 `);
     const binary = join(directory, 'check');
@@ -65,12 +68,13 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: records), as: 
 
 test.skipIf(!Bun.which('xcrun'))('folded rooms stay out of the merge picker, reminder list and reminder count', () => {
   const filter = read('merge-members.contract').match(/^ {2}derive mergeShown = (.+)$/m)![1]!
-    .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/(!=|==)/g, '$1=');
+    .replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/\bnot\s+/g, '!').replace(/(!=|==)/g, '$1=');
   const shown = new Function('roomList', 'mergePicked', 'mergeQuery', `return (${filter});`);
   const rooms = foldedRooms();
-  expect(rooms.map((room) => room.id).sort()).toEqual(['alone', 'merge:m', 'signal', 'whatsapp']);
+  expect(rooms.map((room) => room.id).sort()).toEqual(['alone', 'hidden', 'merge:m', 'signal', 'whatsapp']);
   const offered = (query: string) => (shown({ rooms }, [], query) as { id: string }[]).map((room) => room.id);
   expect(offered('')).toEqual(['alone']);
   // a search by a folded room's name does not bring it back.
   expect(offered('signal')).toEqual([]);
+  expect(offered('hidden')).toEqual([]);
 }, 60_000);
